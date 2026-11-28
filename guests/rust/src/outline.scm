@@ -158,7 +158,10 @@
 
 ; A named function owns its signature. Function-pointer types and closures can also have parameter lists.
 ((_ "fn" name: (_) type_parameters: (type_parameters
-  (attribute_item) @annotation . [(attribute_item) (line_comment) (block_comment)]* .
+  [(attribute_item)
+   (line_comment outer: (outer_doc_comment_marker))
+   (block_comment outer: (outer_doc_comment_marker))] @annotation
+  . [(attribute_item) (line_comment) (block_comment)]* .
   [
     (type_parameter name: (_) @label)
     (const_parameter name: (_) @label)
@@ -167,20 +170,20 @@
   ] @node))
   (#set! kind "generic"))
 
+; Tree-sitter anchors skip anonymous siblings. Capture commas explicitly so an attribute on a bare
+; Rust 2015 underscore cannot extend the following input's range.
 ((_ "fn" name: (_) parameters: (parameters
-  (attribute_item) @annotation . [(attribute_item) (line_comment) (block_comment)]* .
+  (attribute_item) @annotation . [(line_comment) (block_comment) "," @separator "_"]* .
   [
     (parameter pattern: _ @label)
     (self_parameter (self) @label)
     (variadic_parameter pattern: _ @label)
     (variadic_parameter !pattern "..." @label)
+    ; Older Rust signatures also allow unnamed inputs consisting of just a type.
+    (_type)
+    "_"
   ] @node))
-  (#set! kind "parameter"))
-
-; Older Rust signatures allow unnamed inputs consisting of just a type.
-((_ "fn" name: (_) parameters: (parameters
-  (attribute_item) @annotation . [(attribute_item) (line_comment) (block_comment)]* .
-  [(_type) "_"] @node))
+  (#not-eq? @separator ",")
   (#set! kind "parameter"))
 
 ; Match parameters without a preceding attribute at any position in the list.
@@ -199,11 +202,9 @@
     (self_parameter (self) @label)
     (variadic_parameter pattern: _ @label)
     (variadic_parameter !pattern "..." @label)
+    (_type)
+    "_"
   ] @node))
-  (#set! kind "parameter"))
-
-; Older Rust signatures allow unnamed inputs consisting of just a type.
-((_ "fn" name: (_) parameters: (parameters [(_type) "_"] @node))
   (#set! kind "parameter"))
 
 ((_ "fn" name: (_) "->" @annotation return_type: (_) @node)

@@ -241,6 +241,52 @@ mod tests {
     }
 
     #[test]
+    fn signature_attributes_stop_at_the_parameter_separator() -> TestResult {
+        let text = "trait X { fn f(#[cfg(any())] _, x: i32, #[cfg(any())] /* first */ _, /* next */ u8); }";
+        let outline = outline("a.rs", text)?;
+        let inputs: Vec<_> = outline
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "parameter")
+            .map(|n| (n.path.as_str(), &text[n.range.clone()]))
+            .collect();
+        assert_eq!(
+            inputs,
+            [
+                ("a.rs#trait X/fn f/parameter.1", "#[cfg(any())] _"),
+                ("a.rs#trait X/fn f/x", "x: i32"),
+                (
+                    "a.rs#trait X/fn f/parameter.2",
+                    "#[cfg(any())] /* first */ _"
+                ),
+                ("a.rs#trait X/fn f/parameter.3", "u8"),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generic_previews_include_outer_doc_comments() -> TestResult {
+        let text = "fn f</// First type.\nT: Copy, /** Second type. */ #[allow(unused)] U, /* ordinary */ V>() {}";
+        let outline = outline("a.rs", text)?;
+        let previews: Vec<_> = outline
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "generic")
+            .map(|n| &text[n.range.clone()])
+            .collect();
+        assert_eq!(
+            previews,
+            [
+                "/// First type.\nT: Copy",
+                "/** Second type. */ #[allow(unused)] U",
+                "V",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn properties_on_rust_declarations() -> TestResult {
         use guest::properties::Guest as _;
 
