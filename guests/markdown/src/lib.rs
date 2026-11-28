@@ -96,7 +96,11 @@ mod tests {
     fn checkbox_belongs_to_the_item_with_the_marker() -> TestResult {
         use guest::properties::Guest as _;
 
-        let text = "- [x] done\n- [ ] pending\n- plain\n  - [X] nested\n";
+        let text = concat!(
+            "- [x] done\n- [ ] pending\n- plain\n  - [X] nested\n",
+            "- [x]\n  finished\n- [ ]\r\n  pending\r\n",
+            "- plain\n\n  [x] later paragraph\n- [x]attached\n- `[x]` code\n",
+        );
         let outline = outline("a.md", text)?;
         let groups = Component::properties(text.as_bytes().to_vec());
         let rows: Vec<_> = groups
@@ -119,6 +123,8 @@ mod tests {
                 ("a.md#list.1/item.1", "checked", "true", true),
                 ("a.md#list.1/item.2", "checked", "false", true),
                 ("a.md#list.1/item.3/list.1/item.1", "checked", "true", true),
+                ("a.md#list.1/item.4", "checked", "true", true),
+                ("a.md#list.1/item.5", "checked", "false", true),
             ]
         );
         Ok(())
