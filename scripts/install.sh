@@ -144,6 +144,16 @@ publish() {
     phase=committed
 }
 
+prepare_tracking() (
+    if [ -f "$root/.crates.toml" ] && [ -f "$root/.crates2.json" ]; then
+        return
+    fi
+    stage=$(mktemp -d "$root/.ardent-cargo.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    cargo install --list --root "$stage" >/dev/null
+    "$driver" publish-tracking "$root" "$stage"
+)
+
 main() {
     work=$(mktemp -d "${TMPDIR:-/tmp}/ardent-install.XXXXXXXX")
     trap 'rm -rf "$work"' EXIT
@@ -161,12 +171,9 @@ main() {
     find_install_root "${1:-}"
     case "$root" in /*) ;; *) root=$PWD/$root ;; esac
     mkdir -p "$root"
-    shared_mask=$("$driver" shared-umask "$root")
-    if [ -n "$shared_mask" ]; then
-        # Cargo creates its tracking files on first use and preserves their access on later installs.
-        (umask "$shared_mask" && mkdir -p "$root/bin" && cargo install --list --root "$root" >/dev/null)
-    else
-        mkdir -p "$root/bin"
+    sharing=$("$driver" prepare-bin "$root")
+    if [ "$sharing" = shared ]; then
+        prepare_tracking
     fi
     root=$(cd "$root" && pwd -P)
     original_umask=$(umask)

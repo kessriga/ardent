@@ -132,6 +132,31 @@ fn main() {
         for name in (".crates.toml", ".crates2.json"):
             self.assertEqual((root / name).stat().st_mode & 0o077, 0o060)
 
+    @unittest.skipUnless(os.name == "posix", "requires Unix group ownership")
+    def test_shared_root_without_setgid_keeps_its_supplementary_group(self):
+        groups = set(os.getgroups()) - {os.getegid()}
+        if not groups:
+            self.skipTest("account has no supplementary group distinct from its primary group")
+        group = min(groups)
+        _, root = self.prepare_install()
+        root.mkdir()
+        os.chown(root, -1, group)
+        root.chmod(0o770)
+        subprocess.run(["just", "install", str(root)], cwd=self.root, env=self.env, umask=0o077, check=True)
+        for name in ("bin", "bin/plugins", "bin/ardent", ".crates.toml", ".crates2.json"):
+            with self.subTest(path=name):
+                self.assertEqual((root / name).stat().st_gid, group)
+        self.assertEqual((root / "bin").stat().st_mode & 0o077, 0o070)
+        for name in (".crates.toml", ".crates2.json"):
+            tracker = root / name
+            self.assertEqual(tracker.stat().st_mode & 0o077, 0o060)
+            self.assertIn("ardent 0.1.0", tracker.read_text())
+        self.assertEqual(subprocess.check_output([root / "bin/ardent", "--identity"], text=True).strip(), "first")
+        for name in ("markdown", "rust"):
+            component = root / "bin/plugins" / name / "format.wasm"
+            self.assertEqual(component.stat().st_gid, group)
+            self.assertEqual(component.read_bytes(), name.encode())
+
     def test_existing_probe_is_preserved_and_stale_journal_blocks_binary_replacement(self):
         _, install_root = self.prepare_install()
         binary_dir = install_root / "bin"

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 20:30'
-updated_date: '2026-11-28 22:36'
+updated_date: '2026-11-28 23:29'
 labels: []
 dependencies: []
 references:
@@ -63,6 +63,10 @@ regressions and rerun the full gate.
 
 Fix shared installer publication and access, resolve picker availability by project precedence and plugin kind, and
 preserve YAML merge sequences. Verify with overlapping installs, terminal regressions and the project gate.
+
+Refresh bundled user plugins under one user lock, preserve the group of a non-setgid shared Cargo root during setup, and
+remove inherited plugin entries from YAML merges. Verify with concurrent installations, two Linux users and init
+regression tests.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -82,6 +86,11 @@ The second review added terminal regressions for project precedence, wrong-kind 
 Shared Cargo installs serialize publication through the user refresh and preserve destination permissions under umask
 077. The macOS gate passed 268 Rust tests and 10 recipe tests. Both installer entry points refreshed the real release
 packages from a local source snapshot.
+
+One CLI operation now holds the user plugin lock across both bundled refreshes. Two real installations into different
+Cargo destinations produced matching user packages. On Linux, two accounts with different primary groups installed into
+a non-setgid 0770 root using their shared supplementary group and umask 077. Terminal tests cover disabling merged
+entries, preserving sibling settings and retaining comments.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -97,4 +106,9 @@ gate and installer regressions passed.
 Verified the second review fixes with the full workspace gate and terminal regressions. On Linux, two distinct users
 completed overlapping installs and each received both packages from one release. A fresh shared Cargo root and its next
 reinstall retained group access under umask 077.
+
+Verified all three third-round fixes. Concurrent installs into separate Cargo roots kept each user refresh within one
+release. Two Linux accounts shared a fresh non-setgid Cargo root, and interactive init disabled inherited YAML
+selections while preserving sibling settings. The final workspace gate passed 272 Rust tests and 11 installer recipe
+tests.
 <!-- SECTION:FINAL_SUMMARY:END -->

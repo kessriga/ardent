@@ -3,7 +3,7 @@ mod access;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -41,12 +41,17 @@ fn main() -> io::Result<()> {
         // Serialize installers through both user copies. Only publication blocks release readers.
         Some("install-lock") => File::open(directory)?,
         Some("release-lock") => open_lock(&directory.join(".ardent-release.lock"))?,
-        Some("shared-umask") => {
-            let mode = fs::metadata(directory)?.mode();
-            if mode & 0o022 != 0 {
-                println!("{:03o}", !mode & 0o077);
+        Some("prepare-bin") => {
+            if access::prepare_bin(directory)? {
+                println!("shared");
             }
             return Ok(());
+        }
+        Some("publish-tracking") => {
+            let stage = args
+                .next()
+                .ok_or_else(|| io::Error::other("missing Cargo staging directory"))?;
+            return access::publish_tracking(Path::new(&stage), directory);
         }
         Some("package-root-access" | "package-access") => {
             let path = args

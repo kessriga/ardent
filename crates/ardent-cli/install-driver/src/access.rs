@@ -1,7 +1,44 @@
-use std::fs::{self, Metadata, Permissions};
+use std::fs::{self, File, Metadata, Permissions};
 use std::io;
 use std::os::unix::fs::{self as unix, MetadataExt, PermissionsExt};
 use std::path::Path;
+
+/// Create bin and report whether Cargo's tracking files need shared access as well.
+pub(super) fn prepare_bin(root: &Path) -> io::Result<bool> {
+    let bin = root.join("bin");
+    let policy = fs::metadata(root)?;
+    if policy.mode() & 0o022 == 0 {
+        fs::create_dir_all(bin)?;
+        return Ok(false);
+    }
+    let guard = File::open(root)?;
+    guard.lock()?;
+    match fs::create_dir(&bin) {
+        Ok(()) => prepare_root(&bin, &policy)?,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists && bin.is_dir() => {}
+        Err(error) => return Err(error),
+    }
+    Ok(true)
+}
+
+/// Publish Cargo's own empty tracking files with the destination policy and keep existing records.
+pub(super) fn publish_tracking(stage: &Path, root: &Path) -> io::Result<()> {
+    let policy = fs::metadata(root)?;
+    for name in [".crates.toml", ".crates2.json"] {
+        let source = stage.join(name);
+        set_access(
+            &source,
+            &fs::metadata(&source)?,
+            policy.gid(),
+            0o600 | (policy.mode() & 0o066),
+        )?;
+        match fs::hard_link(&source, root.join(name)) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn prepare_root(path: &Path, policy: &Metadata) -> io::Result<()> {
     set_access(
