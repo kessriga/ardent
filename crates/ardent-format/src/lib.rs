@@ -4,5 +4,5 @@ mod package;
 pub mod patterns;
 mod runtime;
 
-pub use package::{FormatPlugin, InstalledPackages, PluginError};
+pub use package::{FormatPlugin, InstalledPackages, Package, PluginError};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};

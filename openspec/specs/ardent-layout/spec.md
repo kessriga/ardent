@@ -10,31 +10,30 @@ Decision-8 defines the installed format package for TASK-12 and plugin selection
 
 ### Requirement: Project root
 
-The project root SHALL be the nearest directory, starting at the working directory and going up, that contains a
-`.ardent/` directory. Every command other than `ardent init` SHALL use that project root. The search SHALL start at the
-working directory with symbolic links resolved. When Ardent cannot check a directory for `.ardent/` for a reason other
-than a missing entry, the command SHALL fail with a message that names the path.
+Project commands SHALL find the nearest ancestor containing `.ardent/`, starting at the resolved working directory. Init
+SHALL operate at the working directory. User package management SHALL work outside a project. Project-scope package
+operations SHALL require a project. A lookup error other than a missing entry SHALL identify the path.
 
 #### Scenario: Command in a subdirectory
 
-- **WHEN** a person runs an Ardent command in `docs/` of a project whose root contains `.ardent/`
-- **THEN** the command uses the project root, not `docs/`
+- **WHEN** a person runs a project command in a project's `docs/` directory
+- **THEN** the command uses the project root.
 
 #### Scenario: No project
 
-- **WHEN** a person runs an Ardent command other than `ardent init`, and no ancestor directory contains `.ardent/`
-- **THEN** the command fails with a message that the directory is not inside an Ardent project, and writes no file
+- **WHEN** someone runs `ardent plugin ls` or installs or removes a user package outside a project
+- **THEN** the command uses the user installation.
+- **AND** a project-scope operation there fails without creating a project.
 
 #### Scenario: Directory reached through a symbolic link
 
-- **WHEN** `/p/docs` is a symbolic link to `/data/docs`, only `/p` contains `.ardent/`, and a person runs an Ardent
-  command other than `ardent init` in `/p/docs`
-- **THEN** the command fails with a message that the directory is not inside an Ardent project
+- **WHEN** `/p/docs` links to `/data/docs`, only `/p` contains a project, and someone runs sync in `/p/docs`
+- **THEN** sync reports that the directory is outside an Ardent project and writes nothing.
 
 #### Scenario: Directory that cannot be searched
 
-- **WHEN** the operating system denies Ardent the permission to look for `.ardent` in a directory on the way up
-- **THEN** the command fails with a message that names the path, and writes no file
+- **WHEN** the system denies access to a directory during project discovery
+- **THEN** the command fails, names the path and writes nothing.
 
 ### Requirement: Source paths
 
@@ -58,56 +57,51 @@ SHALL write `.ardent/.gitignore` with the single line `/cache/`, so git ignores 
 
 ### Requirement: Initial content
 
-`ardent init` SHALL write `.ardent/.gitignore` with the line `/cache/` and a schema-1 `.ardent/config.yaml` with empty
-views and excludes. It SHALL enable exactly the selected names under `formats` with their default patterns. Per-project
-installation SHALL copy complete release packages into `.ardent/plugins/<name>/`. Per-user installation SHALL make each
-selected package available under the user's XDG `ardent/plugins/<name>/` directory.
-
-#### Scenario: Files after init
-
-- **WHEN** a person chooses per-project and selects only Rust
-- **THEN** `.ardent/plugins/rust/` contains the release manifest, component and accompanying README
-- **AND** the project enables only Rust and its first sync scans `src/main.rs` and skips `README.md`
-
-#### Scenario: Shared installation in two projects
-
-- **WHEN** a person selects Rust per-user in two new projects and Rust is initially absent from the user installation
-- **THEN** the first init copies the complete Rust release package and the second reuses it
-- **AND** both projects enable Rust, create no project package, and can sync a Rust source file
-
-#### Scenario: Existing shared package
-
-- **WHEN** the user already has a valid Rust format package with a different version or additional files
-- **THEN** selecting Rust per-user enables the existing package and preserves all its files
+After the user confirms, fresh init SHALL create a schema-1 project configuration with the chosen plugins under
+`formats` or `views` according to kind, default settings for new entries, and empty excludes. It SHALL write
+`.ardent/.gitignore` with the line `/cache/`.
 
 #### Scenario: No formats selected
 
-- **WHEN** a person declines additional plugins, confirms an empty checklist or runs `ardent init --plugins ''`
-- **THEN** init creates a project with an empty `formats` mapping and only `.gitignore` and `config.yaml` in `.ardent/`
-- **AND** init creates no user package directory
+- **WHEN** the user confirms the fresh checklist without selecting anything
+- **THEN** the project contains only `.ardent/.gitignore` and `.ardent/config.yaml` under `.ardent/`, with empty format
+  and view mappings.
+
+#### Scenario: Files after init
+
+- **WHEN** Markdown and Rust are installed and the user selects only Markdown
+- **THEN** the project enables Markdown with default settings and its first sync skips Rust files.
+
+#### Scenario: Shared installation in two projects
+
+- **WHEN** two projects select Rust in init and only the user has Rust installed
+- **THEN** both can sync Rust files using the same user package, and neither project gains a copy.
+
+#### Scenario: Existing shared package
+
+- **WHEN** a user enables an installed package with a different version or extra files
+- **THEN** init preserves the complete installed package and enables it in the project.
 
 #### Scenario: A selected package cannot be installed
 
-- **WHEN** init cannot install or reuse a selected package
-- **THEN** init reports the affected path or package, exits unsuccessfully and leaves the project ready for another init
-- **AND** existing shared packages stay intact and no partially copied package becomes visible
+- **WHEN** the user enables an installed read-only package while the release files are unavailable
+- **THEN** init saves the selection without trying to install or refresh the package.
 
 ### Requirement: Init in an existing project
 
-When the working directory already contains a file or directory named `.ardent`, `ardent init` SHALL fail with a message
-that names that path, and SHALL change no file.
+At an existing project root, init SHALL open the enablement picker and update the current configuration on confirmation.
+It SHALL retain settings for entries that stay enabled and preserve unrelated configuration and project files. If it
+cannot read a valid project configuration it SHALL report the problem and leave the project intact.
 
 #### Scenario: Second init
 
-- **WHEN** a person runs `ardent init` in a directory that already contains `.ardent/`
-- **THEN** the command exits with a nonzero status and a message that `.ardent` already exists
-- **AND** every file and directory in the working directory keeps its content
+- **WHEN** Markdown has custom file patterns and the user keeps it checked and enables Rust
+- **THEN** both formats are enabled and the Markdown patterns and other project settings retain their values.
 
 #### Scenario: File named .ardent
 
-- **WHEN** a person runs `ardent init` in a directory that contains a file named `.ardent`
-- **THEN** the command exits with a nonzero status and a message that `.ardent` already exists
-- **AND** the file keeps its content
+- **WHEN** the working directory contains a file named `.ardent`
+- **THEN** init fails, identifies the path and preserves the file.
 
 ### Requirement: Init inside a project
 
@@ -122,20 +116,23 @@ message that names the nearest such directory as the project root, and SHALL cha
 
 ### Requirement: Init write locations
 
-`ardent init` SHALL limit writes to the new project's `.ardent/` directory unless the person selects per-user and at
-least one package. In that case init MAY also create the directories and files needed for installation under the user's
-Ardent plugin directory. It SHALL preserve user settings, existing user packages and project source files.
+Init SHALL write only project initialization files or changes to project enablement. It SHALL leave installed packages
+in both scopes intact.
 
 #### Scenario: Directory with source files
 
-- **WHEN** a person initializes a project containing `README.md` and `src/main.rs` with per-project packages
-- **THEN** `.ardent/` is the only new entry in the working directory
-- **AND** both source files and the user's configuration directory keep their contents
+- **WHEN** someone initializes a directory that already contains Markdown and Rust source files
+- **THEN** init preserves both files and creates only the project configuration and ignore file under `.ardent/`.
 
 #### Scenario: User configuration already exists
 
-- **WHEN** a person installs Rust per-user while creating a project and already has an XDG Ardent settings file
-- **THEN** the user settings file keeps its original contents and the project config enables Rust
+- **WHEN** a person saves a selection while their user configuration and plugins already exist
+- **THEN** init preserves the contents of the user configuration and all shared packages.
+
+#### Scenario: Disable an installed plugin
+
+- **WHEN** a user unchecks an enabled plugin in init and confirms
+- **THEN** Ardent removes its configuration entry and preserves both the project and user copies.
 
 ### Requirement: Directories on demand
 
@@ -474,40 +471,6 @@ Ardent SHALL write each file in `.ardent/` into `.ardent/cache/tmp/` first and t
 - **THEN** the view file has either its old content or its new content
 - **AND** any partly written file is under `.ardent/cache/tmp/`
 
-### Requirement: Select release format plugins during init
-
-In a terminal, `ardent init` SHALL first ask `Install format plugins? [Y/n]`. Yes SHALL lead to an installation scope
-picker followed by a plugin checklist. No SHALL skip both. Init SHALL resolve the selection before writing the project
-or shared packages. An explicit `--plugins` value SHALL use project scope and bypass all prompts.
-
-#### Scenario: Interactive selection
-
-- **WHEN** the person presses Enter at the first question
-- **THEN** the picker asks `Where should Ardent install them?` and highlights `For my user account` above
-  `In this project`
-- **AND** confirming the scope opens `Select format plugins` with every plugin unchecked
-- **AND** Space toggles the focused plugin and Enter confirms the checked items. Pressing Enter immediately selects none
-
-#### Scenario: Cancel the prompt
-
-- **WHEN** the person cancels at any of the three prompts
-- **THEN** init restores the terminal and leaves the project and user plugin directories unchanged
-
-#### Scenario: Scripted selection
-
-- **WHEN** a script runs `ardent init --plugins markdown,rust` with standard input closed
-- **THEN** the command installs and enables both packages in the project without prompting
-
-#### Scenario: Missing flag outside a terminal
-
-- **WHEN** a script runs `ardent init` without a terminal or a plugin selection
-- **THEN** init exits with a failure, names `--plugins` and creates no project
-
-#### Scenario: Unknown name mixed with a valid name
-
-- **WHEN** a person runs `ardent init --plugins markdown,html`
-- **THEN** init exits with a failure, names `html`, lists `markdown` and `rust` as available and creates no project
-
 ### Requirement: Update installed release format plugins
 
 From any directory in a project, `ardent update` SHALL replace each differing, installed release format plugin with a
@@ -668,22 +631,6 @@ project scope SHALL isolate compiled code by project root. The scope SHALL affec
 - **WHEN** two projects select project scope and both compile the same user package
 - **THEN** each project populates its own compilation cache, and clearing one preserves the other's compiled code
 
-### Requirement: Explicit project scope for scripted init
-
-`ardent init` SHALL accept `--project` with `--plugins NAMES` to install the selected format plugins in the project. The
-command SHALL document the flag in its help. It SHALL require `--plugins` when `--project` is present.
-
-#### Scenario: Select a project installation in a script
-
-- **WHEN** a script runs `ardent init --plugins rust --project` with standard input closed
-- **THEN** init installs the bundled Rust package in `.ardent/plugins/rust/` and enables only Rust in the project
-- **AND** the user plugin directory keeps its prior contents, including when a shared Rust package already exists
-
-#### Scenario: Project flag without a plugin list
-
-- **WHEN** a person runs `ardent init --project`
-- **THEN** argument parsing exits with a usage error that names `--plugins` and creates no project or user packages
-
 ### Requirement: Select a named theme
 
 The optional `theme` key in project and user `config.yaml` SHALL select a filename stem. The project selector SHALL win
@@ -740,3 +687,94 @@ missing from the user theme directory, the diagnostic SHALL identify the expecte
 - **WHEN** a reader sets `source.comment` to `"#GG1020"` in the user theme and opens the browser
 - **THEN** Ardent names the theme file and reports the invalid comment setting
 - **AND** the reader can still run `ardent sync`
+
+### Requirement: Select enabled plugins
+
+Interactive init SHALL show **Enabled plugins** with one row per distinct installed plugin across both scopes plus any
+enabled plugin missing from both scopes. Fresh rows SHALL start unchecked. On a repeat visit enabled rows SHALL start
+checked. Missing enabled rows SHALL be checked, disabled and labeled missing. Init SHALL preserve them when saving other
+choices.
+
+#### Scenario: Inventory and project precedence
+
+- **WHEN** init reopens a project with no enabled plugins, both scopes contain Markdown, the user has a third-party
+  plugin and Rust exists only beside the executable
+- **THEN** the picker shows one Markdown row and one third-party row, both unchecked, and omits Rust.
+- **AND** selecting Markdown uses the project copy on sync.
+
+#### Scenario: Reopen after removal
+
+- **WHEN** the user removes the last installed copy of enabled Rust and opens init again
+- **THEN** Rust appears checked and marked missing, cannot be toggled, and remains configured after confirmation.
+- **AND** reinstalling Rust makes its checked row selectable on the next visit.
+
+#### Scenario: Cancel init
+
+- **WHEN** the user cancels init in the picker
+- **THEN** the terminal is restored and no project or package changes.
+
+#### Scenario: Run without a terminal
+
+- **WHEN** init runs without an interactive terminal in a new or existing project directory
+- **THEN** it exits unsuccessfully, explains that an interactive terminal is required and writes nothing.
+
+### Requirement: Install the release and user packages
+
+On macOS and Linux, `just install` and the README's `curl ... | sh` command SHALL install Ardent and its matching
+Markdown and Rust packages without Python. The latter SHALL work outside a source checkout. Installation SHALL create
+the XDG user plugin directory and refresh the complete built-in packages there when their paths or contents differ. It
+SHALL preserve other plugins and project installations.
+
+#### Scenario: Reinstall with a changed component at the same version
+
+- **WHEN** the user's older Markdown package reports the release version and the user reinstalls Ardent
+- **THEN** the user copy matches the release, including the component bytes, and other named plugins retain their
+  contents.
+- **AND** after fresh init with Markdown selected and no project pin, Tab on a checked Markdown item shows
+  `checked: true`.
+
+#### Scenario: Install outside the checkout
+
+- **WHEN** someone runs the documented shell pipeline from an empty directory with the documented prerequisites
+- **THEN** the installed executable runs and both complete built-ins exist under the user's XDG Ardent plugin directory.
+
+### Requirement: Manage installed packages by scope
+
+`ardent plugin ls` SHALL list the name, version and scope of each installed copy. `ardent plugin install <name>` SHALL
+install or refresh a named release package. `ardent plugin remove <name>` SHALL remove only the named installed copy.
+Both commands SHALL default to user scope and accept `--project` for project scope. Neither command SHALL edit project
+enablement.
+
+#### Scenario: List both copies
+
+- **WHEN** the user runs the list command inside a project with Markdown installed at both scopes
+- **THEN** the output identifies both versions and their respective scopes, including when the versions match.
+
+#### Scenario: Refresh one copy and remove the other
+
+- **WHEN** someone runs `ardent plugin install markdown --project` and then `ardent plugin remove markdown`
+- **THEN** the project copy matches the release, the user copy is absent and the project configuration retains its
+  contents.
+
+#### Scenario: Remove a project pin
+
+- **WHEN** someone runs `ardent plugin remove rust --project` with Rust installed in both scopes
+- **THEN** the user copy remains and the next sync of a project that enables Rust uses it.
+
+### Requirement: Interactive package management
+
+`ardent plugin` SHALL ask for user or project scope before opening its checklist. It SHALL check packages installed in
+that scope and leave available release packages missing there unchecked. Unchecking an installed package SHALL visibly
+mark it **Remove** before confirmation. Confirming SHALL install or refresh checked release packages and remove
+unchecked installed packages in that scope.
+
+#### Scenario: Review removal before confirmation
+
+- **WHEN** the user chooses user scope, unchecks installed Rust and checks missing Markdown
+- **THEN** the picker marks the user Rust copy **Remove** before any package changes.
+- **AND** confirming installs user Markdown and removes user Rust while preserving project copies and enablement.
+
+#### Scenario: Cancel package changes
+
+- **WHEN** the user cancels after marking a package for removal
+- **THEN** all installed packages retain their contents.

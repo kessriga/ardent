@@ -1,175 +1,185 @@
-//! `ardent init`: make a directory an Ardent project with the initial content of the spec `ardent-layout`.
+//! Select the plugins enabled in a new or existing project.
 
-mod selection;
-mod shared;
-
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fmt;
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+use std::path::Path;
 
-use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR};
+use same_file::Handle;
 
-use crate::project_root;
-use crate::release;
-use selection::{Scope, Selection};
+use ardent_core::config::{self, Config};
+use ardent_core::layout::{self, ARDENT_DIR};
 
-const GITIGNORE: &str = "/cache/\n";
+use crate::picker::{self, Mode, Row};
+use crate::plugin::{self, Package, Scope};
+use crate::staging::Stage;
+use crate::{project_root, sync, update, xdg};
 
-/// Why `ardent init` created no project.
-pub enum InitError {
-    Selection(String),
-    DirectoryMoved(PathBuf),
-    /// The directory already contains a file or directory named `.ardent`. Nothing changed.
-    AlreadyExists(PathBuf),
-    /// A parent directory is already a project root. Nothing changed.
-    InsideProject(PathBuf),
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
-    /// The file system failed at `path`, and init could not remove the `.ardent/` it had started.
-    Incomplete {
-        path: PathBuf,
-        source: io::Error,
-        ardent_dir: PathBuf,
-        cleanup: io::Error,
-    },
-}
+mod enablement;
 
-impl fmt::Display for InitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Selection(message) => f.write_str(message),
-            Self::DirectoryMoved(path) => write!(
-                f,
-                "working directory {} moved during plugin selection; run init again",
-                path.display()
-            ),
-            Self::AlreadyExists(path) => {
-                write!(f, "{} already exists; nothing changed", path.display())
-            }
-            Self::InsideProject(root) => write!(
-                f,
-                "this directory is inside the Ardent project at {}; nothing changed",
-                root.display()
-            ),
-            Self::Io { path, source } => {
-                write!(f, "{}: {source}; project not created", path.display())
-            }
-            Self::Incomplete {
-                path,
-                source,
-                ardent_dir,
-                cleanup,
-            } => write!(
-                f,
-                "{}: {source}; cannot remove {}: {cleanup}; remove it before you run init again",
-                path.display(),
-                ardent_dir.display()
-            ),
-        }
-    }
-}
+const INITIAL: &str = "schema: 1\nformats: {}\nviews: {}\nexclude: []\n";
 
-/// Initializes the current working directory. `project_dir` is its absolute path at startup.
-pub fn run(project_dir: &Path, names: Option<&str>) -> Result<PathBuf, InitError> {
-    let ardent_dir = project_dir.join(ARDENT_DIR);
-    refuse_existing_project(project_dir, &ardent_dir)?;
-    let selected = selection::select(names).map_err(InitError::Selection)?;
-    if names.is_none() {
-        let current = env::current_dir().map_err(|source| InitError::Io {
-            path: project_dir.to_owned(),
-            source,
-        })?;
-        if current != project_dir {
-            return Err(InitError::DirectoryMoved(project_dir.to_owned()));
-        }
-        refuse_existing_project(project_dir, &ardent_dir)?;
-    }
-    // Relative writes and rollback stay in the process's working directory even if it is renamed.
-    let destination = Path::new(ARDENT_DIR);
-    create_ardent_dir(destination)?;
-    let mut published = Vec::new();
-    write_initial_files(destination, &selected, &mut published).map_err(|(path, mut source)| {
-        if !published.is_empty() {
-            source = io::Error::new(
-                source.kind(),
-                format!("{source}; retained user plugins: {}", published.join(", ")),
-            );
-        }
-        roll_back(destination, path, source)
-    })?;
-    Ok(ardent_dir)
-}
-
-/// Checks `project_dir` itself before its parents, so that the error names the nearest project.
-fn refuse_existing_project(project_dir: &Path, ardent_dir: &Path) -> Result<(), InitError> {
-    if fs::symlink_metadata(ardent_dir).is_ok() {
-        return Err(InitError::AlreadyExists(ardent_dir.to_path_buf()));
-    }
-    let Some(parent) = project_dir.parent() else {
-        return Ok(());
-    };
-    match project_root::find(parent) {
-        Ok(Some(root)) => Err(InitError::InsideProject(root)),
-        Ok(None) => Ok(()),
-        Err((path, source)) => Err(InitError::Io { path, source }),
-    }
-}
-
-/// `create_dir` fails when `.ardent` exists, so a concurrent init in the same directory cannot also succeed.
-fn create_ardent_dir(ardent_dir: &Path) -> Result<(), InitError> {
-    fs::create_dir(ardent_dir).map_err(|source| match source.kind() {
-        io::ErrorKind::AlreadyExists => InitError::AlreadyExists(ardent_dir.to_path_buf()),
-        _ => InitError::Io {
-            path: ardent_dir.to_path_buf(),
-            source,
-        },
-    })
-}
-
-fn write_initial_files(
-    ardent_dir: &Path,
-    selected: &Selection,
-    published: &mut Vec<&'static str>,
-) -> Result<(), (PathBuf, io::Error)> {
-    let mut config = String::from("schema: 1\nformats:");
-    if selected.plugins.is_empty() {
-        config.push_str(" {}\n");
+pub fn run(project: &Path) -> Result<(), String> {
+    let root = Path::new(".").join(ARDENT_DIR);
+    let root = root.as_path();
+    let existing = project_handle(project, root)?;
+    picker::require_terminal("init")?;
+    let path = root.join(config::FILE_NAME);
+    let original = if existing.is_some() {
+        read_config(&path)?
     } else {
-        match selected.scope {
-            Scope::Project => {
-                let source = release::release_dir()?;
-                for plugin in &selected.plugins {
-                    plugin.install(&source, ardent_dir, ardent_dir)?;
-                }
-            }
-            Scope::User => shared::install(ardent_dir, &selected.plugins, published)?,
-        }
-        config.push('\n');
-        for plugin in &selected.plugins {
-            config.push_str(&format!("  {}: {{}}\n", plugin.name));
-        }
+        INITIAL.to_owned()
+    };
+    let config =
+        Config::from_yaml(&original).map_err(|err| format!("{}: {err}", path.display()))?;
+    sync::validate_patterns(project, &config).map_err(|err| err.to_string())?;
+    let mut installed = match xdg::config_dir() {
+        Some(user) => plugin::scoped_inventory(&user, Scope::User)?,
+        None => BTreeMap::new(),
+    };
+    if existing.is_some() {
+        installed.extend(plugin::scoped_inventory(root, Scope::Project)?);
     }
-    config.push_str("views: {}\nexclude: []\n");
-    for (name, contents) in [(".gitignore", GITIGNORE), ("config.yaml", config.as_str())] {
-        layout::write_atomic(ardent_dir, name, contents.as_bytes())
-            .map_err(|source| (ardent_dir.join(name), source))?;
+    let mut rows = enabled_rows(&config, &installed);
+    picker::checklist("Enabled plugins", &mut rows, Mode::Enable)?;
+
+    if env::current_dir().map_err(|err| err.to_string())? != project {
+        return Err(format!(
+            "working directory {} moved during plugin selection; run init again",
+            project.display()
+        ));
     }
-    layout::remove_empty_cache(ardent_dir).map_err(|source| (ardent_dir.join(CACHE_DIR), source))
+    let mut selected = config.clone();
+    apply_selection(&mut selected, &rows, &installed);
+    if existing.is_some() && selected == config {
+        return Ok(());
+    }
+    let contents = enablement::edit(&original, &config, &selected)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    if project_handle(project, root)? != existing {
+        return Err(format!(
+            "{} changed during plugin selection; run init again",
+            root.display()
+        ));
+    }
+    if let Some(identity) = existing {
+        return update_config(root, &identity, &path, &original, &contents);
+    }
+    create_project(root, &contents).map_err(|err| format!("{}: {err}", root.display()))
 }
 
-/// Removes the `.ardent/` this run created after a failure at `path`.
-fn roll_back(ardent_dir: &Path, path: PathBuf, source: io::Error) -> InitError {
-    match fs::remove_dir_all(ardent_dir) {
-        Ok(()) => InitError::Io { path, source },
-        Err(cleanup) => InitError::Incomplete {
-            path,
-            source,
-            ardent_dir: ardent_dir.to_path_buf(),
-            cleanup,
-        },
+fn project_handle(project: &Path, root: &Path) -> Result<Option<Handle>, String> {
+    match fs::symlink_metadata(root) {
+        Ok(meta) if meta.is_dir() => {
+            return Handle::from_path(root)
+                .map(Some)
+                .map_err(|err| format!("{}: {err}", root.display()));
+        }
+        Ok(_) => {
+            return Err(format!(
+                "{} already exists and is not a project directory",
+                root.display()
+            ));
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("{}: {err}", root.display())),
     }
+    if let Some(parent) = project.parent()
+        && let Some(outer) = project_root::find(parent)
+            .map_err(|(path, err)| format!("{}: {err}", path.display()))?
+    {
+        return Err(format!(
+            "this directory is inside the Ardent project at {}",
+            outer.display()
+        ));
+    }
+    Ok(None)
+}
+
+fn read_config(path: &Path) -> Result<String, String> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!("{} must be a regular file", path.display()));
+    }
+    fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+fn enabled_rows(config: &Config, installed: &BTreeMap<String, Package>) -> Vec<Row> {
+    let names: BTreeSet<_> = installed
+        .keys()
+        .chain(config.formats.keys())
+        .chain(config.views.keys())
+        .collect();
+    names
+        .into_iter()
+        .map(|name| Row {
+            name: name.clone(),
+            checked: config.formats.contains_key(name) || config.views.contains_key(name),
+            missing: !installed.contains_key(name),
+        })
+        .collect()
+}
+
+fn apply_selection(config: &mut Config, rows: &[Row], installed: &BTreeMap<String, Package>) {
+    for row in rows {
+        let name = &row.name;
+        let was_enabled = config.formats.contains_key(name) || config.views.contains_key(name);
+        if row.missing || row.checked == was_enabled {
+            continue;
+        }
+        if !row.checked {
+            config.formats.remove(name);
+            config.views.remove(name);
+        } else if installed[name].kind == "view" {
+            config.views.entry(name.clone()).or_default();
+        } else {
+            config.formats.entry(name.clone()).or_default();
+        }
+    }
+}
+
+fn update_config(
+    root: &Path,
+    identity: &Handle,
+    path: &Path,
+    original: &str,
+    contents: &str,
+) -> Result<(), String> {
+    let _guard = sync::lock(root).map_err(|err| err.to_string())?;
+    let tmp = layout::create_dir(root, "cache/tmp").map_err(|err| err.to_string())?;
+    let stage = Stage::new(&tmp).map_err(|err| format!("{}: {err}", tmp.display()))?;
+    let staged = stage.path().join(config::FILE_NAME);
+    let mut candidate = fs::File::create_new(&staged).map_err(|err| err.to_string())?;
+    candidate
+        .write_all(contents.as_bytes())
+        .map_err(|err| err.to_string())?;
+    candidate.sync_all().map_err(|err| err.to_string())?;
+    drop(candidate);
+    update::prepare_access(&staged, path)?;
+    let current = Handle::from_path(root).map_err(|err| format!("{}: {err}", root.display()))?;
+    if &current != identity || read_config(path)? != original {
+        return Err(format!(
+            "{} changed during plugin selection; run init again",
+            path.display()
+        ));
+    }
+    fs::rename(&staged, path).map_err(|err| format!("{}: {err}", path.display()))?;
+    #[cfg(unix)]
+    fs::File::open(root)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn create_project(root: &Path, contents: &str) -> io::Result<()> {
+    // Publish both files together. A concurrent init can never observe a half-created project.
+    let stage = tempfile::tempdir_in(".")?;
+    let candidate = stage.path().join(ARDENT_DIR);
+    fs::create_dir(&candidate)?;
+    layout::write_atomic(&candidate, ".gitignore", b"/cache/\n")?;
+    layout::write_atomic(&candidate, config::FILE_NAME, contents.as_bytes())?;
+    layout::remove_empty_cache(&candidate)?;
+    layout::publish_directory(&candidate, root)
 }

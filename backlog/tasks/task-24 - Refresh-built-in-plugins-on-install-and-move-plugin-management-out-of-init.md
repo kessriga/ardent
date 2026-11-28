@@ -1,14 +1,17 @@
 ---
 id: TASK-24
 title: Refresh built-in plugins on install and move plugin management out of init
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@codex'
 created_date: '2026-11-28 20:30'
+updated_date: '2026-11-28 21:25'
 labels: []
 dependencies: []
 references:
   - openspec/specs/ardent-layout/spec.md
   - openspec/specs/format-components/spec.md
+  - openspec/changes/archive/2026-11-29-task-24-plugin-management
 priority: high
 type: feature
 ordinal: 24000
@@ -27,23 +30,47 @@ initialize a project independently and manage shared or project-specific plugins
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On macOS and Linux, `just install` installs `ardent` with a shell script that runs without Python.
-- [ ] #2 The README’s `curl ... | sh` command installs Ardent and its built-ins from outside a source checkout.
-- [ ] #3 Installation creates `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and installs Markdown and Rust there.
-- [ ] #4 Reinstalling refreshes outdated built-ins even at the same manifest version and preserves all other plugins.
-- [ ] #5 `ardent init` only initializes `.ardent/`. It has no plugin prompts, plugin install flags, or package writes.
-- [ ] #6 `ardent plugin ls` shows the name, version, and installation scope of each installed plugin.
-- [ ] #7 `ardent plugin install <name>` installs or refreshes the user copy. `--project` targets the project copy.
-- [ ] #8 `ardent plugin remove <name>` removes only the user copy. `--project` removes only the project copy.
-- [ ] #9 `ardent plugin` opens the picker and asks for per-user or project scope before showing the plugin checklist.
-- [ ] #10 The picker checks plugins installed in that scope, leaves missing ones unchecked, and installs the selection.
-- [ ] #11 After reinstall and fresh init, Tab on a checked Markdown item shows `checked: true` with user plugins.
+- [x] #1 On macOS and Linux, `just install` installs `ardent` with a shell script that runs without Python.
+- [x] #2 The README’s `curl ... | sh` command installs Ardent and its built-ins from outside a source checkout.
+- [x] #3 Installation creates `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and installs Markdown and Rust there.
+- [x] #4 Reinstalling refreshes outdated built-ins even at the same manifest version and preserves all other plugins.
+- [x] #5 Init starts unchecked, edits existing enablement, never installs and fails without writes when headless.
+- [x] #6 `ardent plugin ls` shows the name, version, and installation scope of each installed plugin.
+- [x] #7 `ardent plugin install <name>` installs or refreshes the user copy. `--project` targets the project copy.
+- [x] #8 `ardent plugin remove <name>` removes only the user copy. `--project` removes only the project copy.
+- [x] #9 `ardent plugin` opens the picker and asks for per-user or project scope before showing the plugin checklist.
+- [x] #10 The picker checks installed copies, installs chosen release packages and marks removals before confirmation.
+- [x] #11 After reinstall, fresh init enabling user Markdown makes Tab show `checked: true` on a checked item.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Applicable checks in the AGENTS.md verification gate pass
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #1 Applicable checks in the AGENTS.md verification gate pass
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement scoped package discovery and management, both interactive pickers, and the shell installer. Verify isolated
+reinstalls, existing project settings, terminal behavior, macOS and Linux install paths, then run the project gate.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The installer entry points ran on macOS and Linux against a locally served copy of the unpublished source. Reinstall
+replaced the old 0.1.0 Markdown component and preserved other named packages. With Markdown selected in fresh init, the
+terminal showed checked: true from the user copy. The CLI uses yaml-edit to retain comments and formatting when updating
+project enablement.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Separated project enablement from package installation. Installers refresh the bundled user packages on macOS and Linux.
+Verified the original same-version Markdown regression in the terminal, both installation paths, the full workspace gate
+and Windows cross-target Clippy.
+<!-- SECTION:FINAL_SUMMARY:END -->

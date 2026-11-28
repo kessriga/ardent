@@ -3,7 +3,8 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use crate::common::{snapshot, stage_release, temp_dir};
+use crate::common::{create_project, snapshot, temp_dir};
+use crate::release::stage_release;
 
 #[test]
 fn copies_all_files_in_the_selected_package() -> io::Result<()> {
@@ -21,8 +22,9 @@ fn copies_all_files_in_the_selected_package() -> io::Result<()> {
 
         fs::write(data.join(OsStr::from_bytes(b"query-\xff")), b"contents")?;
     }
+    create_project(project.path(), &[])?;
     let output = Command::new(release.executable())
-        .args(["init", "--plugins", "markdown"])
+        .args(["plugin", "install", "markdown", "--project"])
         .current_dir(project.path())
         .output()?;
     assert!(
@@ -48,8 +50,9 @@ fn finds_the_release_when_launched_through_a_symlink() -> io::Result<()> {
     fs::create_dir_all(bin.join("plugins"))?;
     let link = bin.join("ardent");
     unix_fs::symlink(release.executable(), &link)?;
+    create_project(project.path(), &[])?;
     let output = Command::new(link)
-        .args(["init", "--plugins", "rust"])
+        .args(["plugin", "install", "rust", "--project"])
         .current_dir(project.path())
         .output()?;
     assert!(
@@ -68,14 +71,15 @@ fn finds_the_release_when_launched_through_a_symlink() -> io::Result<()> {
 
 fn assert_invalid_package(executable: &Path, bad_entry: &str) -> io::Result<()> {
     let project = temp_dir()?;
+    create_project(project.path(), &[])?;
     let output = Command::new(executable)
-        .args(["init", "--plugins", "markdown,rust"])
+        .args(["plugin", "install", "rust", "--project"])
         .current_dir(project.path())
         .output()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains(bad_entry), "{stderr}");
-    assert!(!project.path().join(".ardent").exists());
+    assert!(!project.path().join(".ardent/plugins/rust").exists());
     Ok(())
 }
 
@@ -139,8 +143,9 @@ fn installs_inside_a_selected_package_without_copying_its_output() -> io::Result
     fs::write(other.join("config.yaml"), "schema: 1")?;
     let expected = snapshot(&package)?;
 
+    create_project(&project, &[])?;
     let output = Command::new(release.executable())
-        .args(["init", "--plugins", "markdown,rust"])
+        .args(["plugin", "install", "rust", "--project"])
         .current_dir(&project)
         .output()?;
     assert!(

@@ -1,5 +1,8 @@
 mod browse;
 mod init;
+mod picker;
+mod plugin;
+mod plugin_command;
 mod project_root;
 mod release;
 mod staging;
@@ -28,14 +31,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Make the working directory an Ardent project by creating `.ardent/` in it
-    Init {
-        /// Install these comma-separated format plugins in this project (e.g. markdown,rust). Omit to select in a terminal.
-        #[arg(long, value_name = "NAMES")]
-        plugins: Option<String>,
-        /// Explicitly install the named plugins in .ardent/plugins/ (the default with --plugins).
-        #[arg(long, requires = "plugins")]
-        project: bool,
+    /// Choose the plugins enabled in a new or existing project
+    Init,
+    /// Manage installed user and project plugins
+    Plugin {
+        #[command(subcommand)]
+        command: Option<plugin_command::Command>,
     },
     /// Bring the structure of each tracked source file in `.ardent/cache/` up to date
     Sync,
@@ -52,7 +53,8 @@ fn main() -> ExitCode {
         Err(err) => return fail(format_args!("cannot read the working directory: {err}")),
     };
     match command {
-        Command::Init { plugins, .. } => init(working_dir, plugins.as_deref()),
+        Command::Init => status(init::run(&working_dir)),
+        Command::Plugin { command } => status(plugin_command::run(&working_dir, command)),
         Command::Update => match update::run(&working_dir) {
             Ok(report) => {
                 let mut out = io::stdout().lock();
@@ -83,13 +85,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn init(project_dir: PathBuf, plugins: Option<&str>) -> ExitCode {
-    match init::run(&project_dir, plugins) {
-        Ok(ardent_dir) => {
-            // The project exists now, so a closed stdout must not turn this run into a failure.
-            let _ = writeln!(io::stdout(), "Created {}", ardent_dir.display());
-            ExitCode::SUCCESS
-        }
+fn status(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(err) => fail(err),
     }
 }

@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/release.rs"]
+mod release;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,7 +9,8 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
-use common::{run_init, snapshot, stage_release, temp_dir};
+use crate::release::stage_release;
+use common::{create_project, snapshot, temp_dir};
 
 fn run(binary: &Path, project: &Path, command: &str) -> io::Result<Output> {
     common::ardent_command(binary)
@@ -39,7 +42,7 @@ fn updates_installed_formats_without_touching_selection_or_configuration() -> io
     let project = temp_dir()?;
     let root = project.path();
     let binary = release.executable();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let ardent = root.join(".ardent");
     let before = snapshot(&ardent)?;
     assert!(success(run(binary, root, "update")?).contains("up to date"));
@@ -78,7 +81,7 @@ fn verifying_an_update_leaves_compilation_caches_untouched() -> io::Result<()> {
     let release = stage_release()?;
     let project = temp_dir()?;
     let home = temp_dir()?;
-    success(run_init(project.path(), &["--plugins", "markdown"])?);
+    create_project(project.path(), &["markdown"])?;
     let ardent = project.path().join(".ardent");
     fs::write(
         ardent.join("config.yaml"),
@@ -99,7 +102,7 @@ fn verifying_an_update_leaves_compilation_caches_untouched() -> io::Result<()> {
 #[test]
 fn preserves_a_view_with_the_same_name_as_a_release_format() -> io::Result<()> {
     let project = temp_dir()?;
-    success(run_init(project.path(), &["--plugins", ""])?);
+    create_project(project.path(), &[])?;
     let dir = project.path().join(".ardent/plugins/markdown");
     fs::create_dir_all(&dir)?;
     fs::write(
@@ -133,7 +136,7 @@ fn assert_failed_update(binary: &Path, root: &Path) -> io::Result<()> {
 fn invalid_replacement_keeps_the_working_component() -> io::Result<()> {
     let project = temp_dir()?;
     let release = stage_release()?;
-    success(run_init(project.path(), &["--plugins", "markdown"])?);
+    create_project(project.path(), &["markdown"])?;
     fs::write(
         release.path().join("plugins/markdown/format.wasm"),
         "invalid component",
@@ -146,7 +149,7 @@ fn concurrent_sync_and_update_leave_a_complete_package() -> io::Result<()> {
     let release = stage_release()?;
     let project = temp_dir()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     fs::write(root.join("notes.md"), "# Hello\n")?;
     success(run(release.executable(), root, "sync")?);
     let lock = fs::File::options()
@@ -180,9 +183,10 @@ fn updating_inside_the_release_package_excludes_the_project_installation() -> io
     let bundled = release.path().join("plugins/markdown");
     let project = bundled.join("example");
     fs::create_dir(&project)?;
+    create_project(&project, &[])?;
     success(
         Command::new(release.executable())
-            .args(["init", "--plugins", "markdown"])
+            .args(["plugin", "install", "markdown", "--project"])
             .current_dir(&project)
             .output()?,
     );
@@ -200,7 +204,7 @@ fn reports_each_updated_plugin_even_when_another_fails() -> io::Result<()> {
     let project = temp_dir()?;
     let release = stage_release()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown,rust"])?);
+    create_project(root, &["markdown", "rust"])?;
     let installed = root.join(".ardent/plugins");
     let bundled = release.path().join("plugins");
     fs::write(bundled.join("markdown/notes"), "new")?;
@@ -232,7 +236,7 @@ fn current_project_can_be_checked_with_a_read_only_lock() -> io::Result<()> {
     let project = temp_dir()?;
     let root = project.path();
     let exe = Path::new(env!("CARGO_BIN_EXE_ardent"));
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     success(run(exe, root, "sync")?);
     let lock = root.join(".ardent/cache/lock");
     let original = fs::metadata(&lock)?.permissions();
@@ -252,7 +256,7 @@ fn sync_and_update_recover_after_cache_removal_at_either_rename() -> io::Result<
         for published in [false, true] {
             let project = temp_dir()?;
             let root = project.path();
-            success(run_init(root, &["--plugins", "markdown"])?);
+            create_project(root, &["markdown"])?;
             fs::write(root.join("notes.md"), "# Notes\n")?;
             success(run(binary, root, "sync")?);
             let ardent = root.join(".ardent");
@@ -284,7 +288,7 @@ fn invalid_config_prevents_replacement_and_recovery() -> io::Result<()> {
     let project = temp_dir()?;
     let root = project.path();
     let binary = Path::new(env!("CARGO_BIN_EXE_ardent"));
-    success(run_init(root, &["--plugins", "markdown,rust"])?);
+    create_project(root, &["markdown", "rust"])?;
     let ardent = root.join(".ardent");
     fs::write(ardent.join("plugins/markdown/local"), "keep")?;
     let marker = ardent.join("plugins/.ardent-update-rust/ardent-plugin-update-v1");
@@ -308,7 +312,7 @@ fn invalid_config_prevents_replacement_and_recovery() -> io::Result<()> {
 fn check_reports_a_reserved_third_party_plugin() -> io::Result<()> {
     let project = temp_dir()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let dir = root.join(".ardent/plugins/structure");
     fs::create_dir(&dir)?;
     fs::write(dir.join("plugin.yaml"), "schema: 1\n")?;
@@ -325,7 +329,7 @@ fn check_reports_a_reserved_third_party_plugin() -> io::Result<()> {
 fn recovery_restores_into_an_empty_path_and_keeps_unrelated_files() -> io::Result<()> {
     let project = temp_dir()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let installed = root.join(".ardent/plugins/markdown");
     fs::write(installed.join("local"), "previous")?;
     let journal = installed.with_file_name(".ardent-update-markdown");
@@ -351,7 +355,7 @@ fn update_ignores_a_manifest_only_in_a_recognized_recovery_directory() -> io::Re
     let project = temp_dir()?;
     let root = project.path();
     let binary = Path::new(env!("CARGO_BIN_EXE_ardent"));
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let installed = root.join(".ardent/plugins/markdown");
     let journal = installed.with_file_name(".ardent-update-markdown");
     let marker = journal.join("ardent-plugin-update-v1");
@@ -378,7 +382,7 @@ fn ambiguous_recovery_keeps_both_copies_and_scans_healthy_formats() -> io::Resul
     let project = temp_dir()?;
     let root = project.path();
     let binary = Path::new(env!("CARGO_BIN_EXE_ardent"));
-    success(run_init(root, &["--plugins", "markdown,rust"])?);
+    create_project(root, &["markdown", "rust"])?;
     fs::write(root.join("notes.md"), "# Old\n")?;
     success(run(binary, root, "sync")?);
     let ardent = root.join(".ardent");
@@ -409,7 +413,7 @@ fn update_preserves_shared_access_under_a_private_umask() -> io::Result<()> {
     let project = temp_dir()?;
     let root = project.path();
     let binary = release.executable();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let installed = root.join(".ardent/plugins/markdown");
     let ardent = root.join(".ardent");
     fs::set_permissions(&ardent, fs::Permissions::from_mode(0o775))?;
@@ -456,13 +460,14 @@ fn update_preserves_shared_access_under_a_private_umask() -> io::Result<()> {
 
 #[cfg(unix)]
 #[test]
-fn init_and_update_reject_linked_package_and_release_roots() -> io::Result<()> {
+fn install_and_update_reject_linked_package_and_release_roots() -> io::Result<()> {
     use std::os::unix::fs::symlink;
     for name in ["plugins/markdown", "plugins"] {
         let release = stage_release()?;
         let project = temp_dir()?;
         let fresh = temp_dir()?;
-        success(run_init(project.path(), &["--plugins", "markdown"])?);
+        create_project(fresh.path(), &[])?;
+        create_project(project.path(), &["markdown"])?;
         let root = release.path().join(name);
         let moved = release.path().join("bundle");
         fs::rename(&root, &moved)?;
@@ -471,12 +476,12 @@ fn init_and_update_reject_linked_package_and_release_roots() -> io::Result<()> {
             if dangling {
                 fs::rename(&moved, moved.with_extension("away"))?;
             }
-            let init = Command::new(release.executable())
-                .args(["init", "--plugins", "markdown"])
+            let install = Command::new(release.executable())
+                .args(["plugin", "install", "markdown", "--project"])
                 .current_dir(fresh.path())
                 .output()?;
-            assert!(!init.status.success());
-            assert!(!fresh.path().join(".ardent").try_exists()?);
+            assert!(!install.status.success());
+            assert!(!fresh.path().join(".ardent/plugins/markdown").try_exists()?);
             assert!(
                 !run(release.executable(), project.path(), "update")?
                     .status
@@ -495,7 +500,7 @@ fn update_keeps_named_access_and_inherits_it_for_new_paths() -> io::Result<()> {
     let project = temp_dir()?;
     let release = stage_release()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let installed = root.join(".ardent/plugins/markdown");
     let inheritable = AclEntry::allow_group(
         "everyone",
@@ -560,7 +565,7 @@ fn check_posix_acl_inheritance(parent_mode: u32, mask: u16) -> io::Result<()> {
     let project = temp_dir()?;
     let release = stage_release()?;
     let root = project.path();
-    success(run_init(root, &["--plugins", "markdown"])?);
+    create_project(root, &["markdown"])?;
     let ardent = root.join(".ardent");
     let installed = ardent.join("plugins/markdown");
     let manifest = installed.join("plugin.yaml");

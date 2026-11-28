@@ -97,12 +97,11 @@ fn validate_project(root: &Path, ardent: &Path) -> Result<()> {
 }
 
 /// Compare under a shared lock when the project already has one. A fresh project needs no cache.
-fn check(ardent: &Path, inspect: impl Fn() -> Result<Report>) -> Result<Report> {
-    let path = ardent.join(LOCK_FILE);
-    let existing = || match fs::File::open(&path) {
+pub(crate) fn read_locked<T>(path: &Path, inspect: impl Fn() -> Result<T>) -> Result<T> {
+    let existing = || match fs::File::open(path) {
         Ok(file) => Ok(Some(file)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(path_error((path.clone(), err))),
+        Err(err) => Err(path_error((path.to_owned(), err))),
     };
     let lock = match existing()? {
         Some(file) => file,
@@ -115,14 +114,15 @@ fn check(ardent: &Path, inspect: impl Fn() -> Result<Report>) -> Result<Report> 
             file
         }
     };
-    lock.lock_shared().map_err(|e| path_error((path, e)))?;
+    lock.lock_shared()
+        .map_err(|e| path_error((path.to_owned(), e)))?;
     inspect()
 }
 
 pub(super) fn available(root: &Path) -> Result<Report> {
     let ardent = root.join(ARDENT_DIR);
     let release = release::release_dir().map_err(path_error)?;
-    check(&ardent, || inspect(&ardent, &release))
+    read_locked(&ardent.join(LOCK_FILE), || inspect(&ardent, &release))
 }
 
 pub(super) fn run(working_dir: &Path) -> Result<Report> {
@@ -143,7 +143,7 @@ fn apply(
     {
         return Err(format!("{} must be a directory", ardent.display()));
     }
-    let mut initial = check(&ardent, || {
+    let mut initial = read_locked(&ardent.join(LOCK_FILE), || {
         validate_project(root, &ardent)?;
         inspect(&ardent, release)
     })?;
@@ -175,7 +175,14 @@ fn apply(
         if blocked.contains(&plugin.name) {
             continue;
         }
-        match replace(plugin, root, release, &publish, &mut report.warnings) {
+        match replace(
+            plugin,
+            &ardent,
+            release,
+            "cache/tmp",
+            &publish,
+            &mut report.warnings,
+        ) {
             Ok(()) => report.packages.push(plugin),
             Err(e) => report.errors.push(package_error(plugin.name, e)),
         }
@@ -187,22 +194,89 @@ fn replace(
     plugin: &ReleasePlugin,
     root: &Path,
     release: &Path,
+    stage_dir: &str,
     publish: &impl Fn(&Path, &Path, &mut Vec<String>) -> io::Result<()>,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
-    let ardent = root.join(ARDENT_DIR);
-    let tmp = layout::create_dir(&ardent, "cache/tmp").map_err(|e| e.to_string())?;
+    let tmp = layout::create_dir(root, stage_dir).map_err(|e| e.to_string())?;
     let stage = Stage::new(&tmp).map_err(|e| e.to_string())?;
     let result = stage_candidate(plugin, root, release, stage.path()).and_then(|candidate| {
-        let installed = ardent.join("plugins").join(plugin.name);
-        #[cfg(unix)]
-        unix::preserve_access(&candidate, &installed).map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        windows::prepare_access(&candidate, &installed).map_err(|e| e.to_string())?;
+        let installed = root.join("plugins").join(plugin.name);
+        prepare_access(&candidate, &installed)?;
         publish(&candidate, &installed, warnings).map_err(|e| e.to_string())
     });
     close_stage(stage, plugin.name, warnings);
     result
+}
+
+pub(crate) fn prepare_access(candidate: &Path, reference: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let result = unix::preserve_access(candidate, reference);
+    #[cfg(windows)]
+    let result = windows::prepare_access(candidate, reference);
+    result.map_err(|e| e.to_string())
+}
+
+pub(crate) fn install(
+    plugin: &ReleasePlugin,
+    root: &Path,
+    release: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    if InstalledPackages::discover(root)
+        .and_then(|packages| packages.contains_format(plugin.name))
+        .map_err(|e| e.to_string())?
+    {
+        if plugin.differs(release, root).map_err(path_error)? {
+            replace(plugin, root, release, "plugins", &publish, warnings)?;
+        }
+        return Ok(());
+    }
+    let plugins = layout::create_dir(root, "plugins").map_err(|e| e.to_string())?;
+    let destination = plugins.join(plugin.name);
+    match destination.symlink_metadata() {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(path_error((destination, err))),
+        Ok(_) => {
+            return Err(format!(
+                "{} already belongs to another package",
+                destination.display()
+            ));
+        }
+    }
+    let stage = Stage::new(&plugins).map_err(|e| e.to_string())?;
+    let candidate = stage_candidate(plugin, root, release, stage.path())?;
+    // A private staging directory has different inheritance from the installed package's parent.
+    let mut template = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        template.permissions(fs::Permissions::from_mode(0o777));
+    }
+    let reference = template
+        .prefix(".ardent-access-")
+        .tempdir_in(&plugins)
+        .map_err(|e| e.to_string())?;
+    prepare_access(&candidate, reference.path())?;
+    layout::publish_directory(&candidate, &destination)
+        .map_err(|e| path_error((destination, e)))?;
+    close_stage(stage, plugin.name, warnings);
+    Ok(())
+}
+
+pub(crate) fn pending(root: &Path, name: &str) -> Result<bool> {
+    transaction::pending(root, name).map_err(|e| e.to_string())
+}
+
+pub(crate) fn recover_one(
+    root: &Path,
+    plugin: &ReleasePlugin,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    if pending(root, plugin.name)? {
+        transaction::recover(root, plugin, warnings).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn close_stage(stage: Stage, name: &str, warnings: &mut Vec<String>) {
@@ -222,12 +296,7 @@ pub(crate) fn recover(
 ) -> HashSet<&'static str> {
     let mut blocked = HashSet::new();
     for plugin in RELEASE {
-        let result = transaction::pending(ardent, plugin.name).and_then(|pending| {
-            if pending {
-                transaction::recover(ardent, plugin, warnings)?;
-            }
-            Ok(())
-        });
+        let result = recover_one(ardent, plugin, warnings);
         if let Err(err) = result {
             errors.push(format!("cannot recover {}: {err}", plugin.name));
             blocked.insert(plugin.name);
@@ -242,16 +311,17 @@ fn stage_candidate(
     release: &Path,
     stage: &Path,
 ) -> Result<PathBuf> {
-    let ardent = root.join(ARDENT_DIR);
-    plugin
-        .install(release, &ardent, stage)
-        .map_err(path_error)?;
+    plugin.install(release, root, stage).map_err(path_error)?;
     let format = InstalledPackages::for_sync(stage, None, None)
         .and_then(|packages| packages.load_format(plugin.name))
         .map_err(|e| e.to_string())?
         .ok_or("missing staged package")?;
-    patterns::compile_defaults(root, &format.default_files, &format.default_prefixes)
-        .map_err(|e| e.to_string())?;
+    patterns::compile_defaults(
+        root.parent().unwrap_or(root),
+        &format.default_files,
+        &format.default_prefixes,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(stage.join("plugins").join(plugin.name))
 }
 

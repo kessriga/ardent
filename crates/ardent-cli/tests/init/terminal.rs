@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -10,8 +11,10 @@ use rustix::process::{self, Pid, Signal};
 
 use rustix::termios::{self, LocalModes};
 
-use super::{stage_release, temp_dir};
+use crate::common::{create_project, snapshot, temp_dir};
 use crate::pty::{open_terminal, resize_to};
+use crate::release::stage_release;
+use ardent_core::config::Config;
 
 fn interact(
     project: &Path,
@@ -88,117 +91,6 @@ fn interact_with_home(
 }
 
 #[test]
-fn selects_rust_in_a_short_terminal_and_after_resizing() -> io::Result<()> {
-    for rows in [2, 24] {
-        let project = temp_dir()?;
-        let (status, output) = interact(project.path(), rows, |terminal, _| {
-            resize_to(terminal, 2, 14)?;
-            terminal.write_all(b"\r\x1b[B\r\x1b[B \r")
-        })?;
-        assert!(status.success(), "{status}: {output}");
-        let packages = project.path().join(".ardent/plugins");
-        assert!(packages.join("rust/format.wasm").is_file());
-        assert!(!packages.join("markdown").exists());
-    }
-    Ok(())
-}
-
-#[test]
-fn scope_picker_redraws_with_compact_labels_after_resize() -> io::Result<()> {
-    let project = temp_dir()?;
-    let (status, output) = interact(project.path(), 24, |term, _| {
-        term.write_all(b"\r")?;
-        let mut display = Vec::new();
-        let start = Instant::now();
-        while !String::from_utf8_lossy(&display).contains("In this project") {
-            match term.read_to_end(&mut display) {
-                Err(err) if err.kind() != io::ErrorKind::WouldBlock => return Err(err),
-                _ => {}
-            }
-            if start.elapsed() > Duration::from_secs(5) {
-                return Err(io::Error::other("scope picker did not appear"));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        resize_to(term, 2, 14)?;
-        term.write_all(b"\x1b[B\r \r")
-    })?;
-    assert!(status.success(), "{output}");
-    assert!(output.contains("Per-project"), "{output}");
-    assert!(
-        project
-            .path()
-            .join(".ardent/plugins/markdown/format.wasm")
-            .is_file()
-    );
-    Ok(())
-}
-
-#[test]
-fn reuses_a_user_package_under_a_symlinked_configuration_directory() -> io::Result<()> {
-    let release = stage_release()?;
-    let project = temp_dir()?;
-    let home = temp_dir()?;
-    let managed = tempfile::tempdir_in(release.path())?;
-    fs::rename(
-        release.path().join("plugins"),
-        managed.path().join("plugins"),
-    )?;
-    std::os::unix::fs::symlink(managed.path(), home.path().join("ardent"))?;
-    let before = super::snapshot(managed.path())?;
-    let (status, output) = interact_with_home(
-        project.path(),
-        24,
-        home.path(),
-        release.executable(),
-        |term, _| term.write_all(b"\r\r\x1b[B \r"),
-    )?;
-    assert!(status.success(), "{output}");
-    assert!(fs::read_to_string(project.path().join(".ardent/config.yaml"))?.contains("rust: {}"));
-    assert_eq!(fs::read_dir(project.path().join(".ardent"))?.count(), 2);
-    assert_eq!(super::snapshot(managed.path())?, before);
-    Ok(())
-}
-
-#[test]
-fn installs_a_missing_package_through_a_linked_user_configuration_root() -> io::Result<()> {
-    let release = stage_release()?;
-    let project = temp_dir()?;
-    let home = temp_dir()?;
-    let managed = temp_dir()?;
-    fs::write(managed.path().join("config.yaml"), "schema: 1\n")?;
-    std::os::unix::fs::symlink(managed.path(), home.path().join("ardent"))?;
-    let install = || {
-        interact_with_home(
-            project.path(),
-            24,
-            home.path(),
-            release.executable(),
-            |term, _| term.write_all(b"\r\r\x1b[B \r"),
-        )
-    };
-    let elsewhere = temp_dir()?;
-    let plugins = managed.path().join("plugins");
-    std::os::unix::fs::symlink(elsewhere.path(), &plugins)?;
-    let (status, output) = install()?;
-    assert!(!status.success() && output.contains("plugins"), "{output}");
-    assert!(super::snapshot(elsewhere.path())?.is_empty());
-    fs::remove_file(plugins)?;
-    let (status, output) = install()?;
-    assert!(status.success(), "{output}");
-    assert_eq!(
-        super::snapshot(&managed.path().join("plugins/rust"))?,
-        super::snapshot(&release.path().join("plugins/rust"))?
-    );
-    assert_eq!(
-        fs::read_to_string(managed.path().join("config.yaml"))?,
-        "schema: 1\n"
-    );
-    assert!(!project.path().join(".ardent/plugins").exists());
-    Ok(())
-}
-
-#[test]
 fn interrupt_leaves_the_cursor_visible_and_creates_no_project() -> io::Result<()> {
     let project = temp_dir()?;
     let (status, output) = interact(project.path(), 24, |terminal, _| {
@@ -221,7 +113,7 @@ fn refuses_a_parent_project_created_during_selection() -> io::Result<()> {
     fs::create_dir(&child)?;
     let (status, output) = interact(&child, 24, |terminal, _| {
         fs::create_dir(parent.path().join(".ardent"))?;
-        terminal.write_all(b"n")
+        terminal.write_all(b"\r")
     })?;
     assert_eq!(status.code(), Some(1), "{status}: {output}");
     assert!(
@@ -236,25 +128,6 @@ fn refuses_a_parent_project_created_during_selection() -> io::Result<()> {
 }
 
 #[test]
-fn accepts_split_arrows_in_normal_and_application_cursor_modes() -> io::Result<()> {
-    for prefix in [b'[', b'O'] {
-        let project = temp_dir()?;
-        let (status, output) = interact(project.path(), 24, |terminal, _| {
-            terminal.write_all(b"y\x1b[B\r\x1b")?;
-            thread::sleep(Duration::from_millis(100));
-            terminal.write_all(&[prefix])?;
-            thread::sleep(Duration::from_millis(100));
-            terminal.write_all(b"B \r")
-        })?;
-        assert!(status.success(), "{status}: {output}");
-        let packages = project.path().join(".ardent/plugins");
-        assert!(packages.join("rust/format.wasm").is_file());
-        assert!(!packages.join("markdown").exists());
-    }
-    Ok(())
-}
-
-#[test]
 fn refuses_a_working_directory_replaced_during_selection() -> io::Result<()> {
     let parent = temp_dir()?;
     let project = parent.path().join("checkout");
@@ -263,7 +136,7 @@ fn refuses_a_working_directory_replaced_during_selection() -> io::Result<()> {
     let (status, output) = interact(&project, 24, |terminal, _| {
         fs::rename(&project, &moved)?;
         fs::create_dir(&project)?;
-        terminal.write_all(b"n")
+        terminal.write_all(b"\r")
     })?;
     assert!(!status.success(), "{status}: {output}");
     assert!(
@@ -290,147 +163,255 @@ fn termination_signals_restore_the_terminal() -> io::Result<()> {
 }
 
 #[test]
-fn defaults_and_cancellation_leave_user_configuration_untouched() -> io::Result<()> {
+fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
+-> Result<(), Box<dyn std::error::Error>> {
     let release = stage_release()?;
     let home = temp_dir()?;
-    for (keys, stages, done) in [
-        ("n", 1, true),
-        ("\r\r\r", 3, true),
-        ("q", 1, false),
-        ("\rq", 2, false),
-        ("\r\rq", 3, false),
+    // Release sources and the user installation may both live behind a linked XDG directory.
+    let user = temp_dir()?;
+    fs::rename(release.path().join("plugins"), user.path().join("plugins"))?;
+    std::os::unix::fs::symlink(user.path(), home.path().join("ardent"))?;
+    let before = snapshot(user.path())?;
+    for keys in [b"\r".as_slice(), b"\x1b[B \r"] {
+        let project = temp_dir()?;
+        fs::write(project.path().join("main.rs"), "fn main() {}\n")?;
+        fs::write(project.path().join("readme.md"), "# Heading\n")?;
+        let (status, output) = interact_with_home(
+            project.path(),
+            24,
+            home.path(),
+            release.executable(),
+            |term, _| term.write_all(keys),
+        )?;
+        assert!(status.success(), "{output}");
+        assert!(
+            output.contains("Enabled plugins")
+                && output.contains("[ ] markdown")
+                && output.contains("[ ] rust"),
+            "{output}"
+        );
+        assert!(!output.contains("install them"), "{output}");
+        let root = project.path().join(".ardent");
+        assert_eq!(fs::read_dir(&root)?.count(), 2);
+        assert_eq!(fs::read_to_string(root.join(".gitignore"))?, "/cache/\n");
+        let config = Config::from_yaml(&fs::read_to_string(root.join("config.yaml"))?)?;
+        assert_eq!(snapshot(user.path())?, before);
+        if keys == b"\r" {
+            assert!(config.formats.is_empty() && config.views.is_empty());
+        } else {
+            assert_eq!(config.formats.keys().collect::<Vec<_>>(), ["rust"]);
+            let sync = crate::common::ardent_command(release.executable())
+                .arg("sync")
+                .env("XDG_CONFIG_HOME", home.path())
+                .current_dir(project.path())
+                .output()?;
+            assert!(
+                sync.status.success(),
+                "{}",
+                String::from_utf8_lossy(&sync.stderr)
+            );
+            assert!(root.join("cache/files/main.rs/structure.yaml").is_file());
+            assert!(!root.join("cache/files/readme.md").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn handles_an_empty_catalog_and_navigation_in_a_short_terminal() -> io::Result<()> {
+    let project = temp_dir()?;
+    let (status, output) = interact(project.path(), 2, |term, _| {
+        resize_to(term, 2, 14)?;
+        term.write_all(b"jka \r")
+    })?;
+    assert!(status.success(), "{status}: {output}");
+    assert!(
+        !output.contains("[ ] rust") && !output.contains("[ ] markdown"),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[test]
+fn repeat_init_preserves_overrides_missing_entries_and_source_packages()
+-> Result<(), Box<dyn std::error::Error>> {
+    let release = stage_release()?;
+    let project = temp_dir()?;
+    let home = temp_dir()?;
+    let root = project.path().join(".ardent");
+    create_project(project.path(), &["markdown", "rust"])?;
+    let user = home.path().join("ardent");
+    fs::create_dir_all(user.join("plugins/comments"))?;
+    fs::write(
+        user.join("plugins/comments/plugin.yaml"),
+        "schema: 1\nname: comments\nversion: '1'\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::write(user.join("plugins/comments/view.wasm"), [])?;
+    fs::rename(
+        release.path().join("plugins/markdown"),
+        user.join("plugins/markdown"),
+    )?;
+    let before = (snapshot(&user)?, snapshot(&root.join("plugins"))?);
+    let config_path = root.join("config.yaml");
+    fs::write(
+        &config_path,
+        "# retain settings\nschema: 1\nformats: {absent: {files: ['old']}, markdown: {files: ['docs/*.md']}, rust: {}}\nviews: {notes: {}}\ntheme: 'night' # keep this spelling\n",
+    )?;
+    fs::set_permissions(&config_path, fs::Permissions::from_mode(0o600))?;
+    let open = |keys: &[u8]| {
+        interact_with_home(
+            project.path(),
+            24,
+            home.path(),
+            release.executable(),
+            |term, _| term.write_all(keys),
+        )
+    };
+    let initial = fs::read(&config_path)?;
+    for keys in [b"q".as_slice(), b"\r"] {
+        let (status, output) = open(keys)?;
+        assert_eq!(status.success(), keys == b"\r", "{output}");
+        assert_eq!(fs::read(&config_path)?, initial);
+    }
+    // absent (missing), comments, markdown, notes (missing), rust
+    let (status, output) = open(b" j jjj \r")?;
+    assert!(status.success(), "{output}");
+    assert!(
+        output.contains("absent") && output.contains("missing") && output.contains("[ ] comments"),
+        "{output}"
+    );
+    assert_eq!(
+        output
+            .lines()
+            .take_while(|line| !line.contains("rust"))
+            .filter(|line| line.contains("markdown"))
+            .count(),
+        1
+    );
+    let edited = fs::read_to_string(&config_path)?;
+    assert!(
+        edited.starts_with("# retain settings\nschema: 1\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("theme: 'night' # keep this spelling"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("markdown: {files: ['docs/*.md']}"),
+        "{edited}"
+    );
+    let config = Config::from_yaml(&edited)?;
+    assert_eq!(
+        config.formats.keys().collect::<Vec<_>>(),
+        ["absent", "markdown"]
+    );
+    assert_eq!(
+        config.formats["absent"].files.as_deref(),
+        Some(["old".into()].as_slice())
+    );
+    assert_eq!(
+        config.formats["markdown"].files.as_deref(),
+        Some(["docs/*.md".into()].as_slice())
+    );
+    assert_eq!(
+        config.views.keys().collect::<Vec<_>>(),
+        ["comments", "notes"]
+    );
+    assert_eq!(
+        fs::metadata(&config_path)?.permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(config.theme.as_deref(), Some("night"));
+    assert_eq!(config.exclude, None);
+    assert_eq!(before, (snapshot(&user)?, snapshot(&root.join("plugins"))?));
+    Ok(())
+}
+
+#[test]
+fn refuses_to_overwrite_a_changed_configuration() -> io::Result<()> {
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown"])?;
+    let path = project.path().join(".ardent/config.yaml");
+    let edit = "schema: 1\ntheme: night\n";
+    let (status, output) = interact(project.path(), 24, |term, _| {
+        fs::write(&path, edit)?;
+        term.write_all(b" \r")
+    })?;
+    assert!(
+        !status.success() && output.contains("changed during plugin selection"),
+        "{output}"
+    );
+    assert_eq!(fs::read_to_string(path)?, edit);
+    Ok(())
+}
+
+#[test]
+fn repeat_init_refuses_a_replaced_project_with_identical_configuration() -> io::Result<()> {
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown"])?;
+    let root = project.path().join(".ardent");
+    let original = snapshot(&root)?;
+    let (status, output) = interact(project.path(), 24, |term, _| {
+        fs::rename(&root, project.path().join("previous"))?;
+        create_project(project.path(), &["markdown"])?;
+        term.write_all(b" \r")
+    })?;
+    assert!(
+        !status.success() && output.contains("changed during plugin selection"),
+        "{output}"
+    );
+    assert_eq!(snapshot(&root)?, original);
+    Ok(())
+}
+
+#[test]
+fn invalid_existing_configuration_is_preserved() -> io::Result<()> {
+    let project = temp_dir()?;
+    create_project(project.path(), &[])?;
+    for (contents, message) in [
+        ("schema: 12\n", "schema 12"),
+        ("schema: 1\nexclude: ['[z-a]']\n", "invalid pattern"),
     ] {
+        fs::write(project.path().join(".ardent/config.yaml"), contents)?;
+        let before = snapshot(project.path())?;
+        let (status, output) = interact(project.path(), 24, |term, _| term.write_all(b"\r"))?;
+        assert!(
+            !status.success() && output.contains("config.yaml") && output.contains(message),
+            "{output}"
+        );
+        assert_eq!(snapshot(project.path())?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn split_arrow_sequences_select_the_same_row() -> io::Result<()> {
+    let release = stage_release()?;
+    let home = temp_dir()?;
+    let user = home.path().join("ardent");
+    fs::create_dir(&user)?;
+    fs::rename(release.path().join("plugins"), user.join("plugins"))?;
+    for prefix in [b'[', b'O'] {
         let project = temp_dir()?;
         let (status, output) = interact_with_home(
             project.path(),
             24,
             home.path(),
             release.executable(),
-            |term, _| term.write_all(keys.as_bytes()),
+            |term, _| {
+                resize_to(term, 2, 14)?;
+                term.write_all(b"\x1b")?;
+                thread::sleep(Duration::from_millis(100));
+                term.write_all(&[prefix])?;
+                thread::sleep(Duration::from_millis(100));
+                term.write_all(b"B \r")
+            },
         )?;
-        assert_eq!(status.success(), done, "{output}");
-        assert!(output.contains("Install format plugins? [Y/n]"));
-        assert_eq!(output.contains("> For my user account"), stages >= 2);
-        assert_eq!(output.contains("In this project"), stages >= 2);
-        assert_eq!(output.contains("> [ ] markdown"), stages == 3);
-        assert_eq!(output.contains("  [ ] rust"), stages == 3);
-        let ardent = project.path().join(".ardent");
-        if done {
-            assert!(fs::read_to_string(ardent.join("config.yaml"))?.contains("formats: {}"));
-            assert_eq!(fs::read_dir(ardent)?.count(), 2);
-        } else {
-            assert!(!ardent.exists());
-        }
-        assert_eq!(fs::read_dir(home.path())?.count(), 0);
-    }
-    Ok(())
-}
-
-#[test]
-fn concurrent_user_installs_share_one_rust_package_and_both_projects_sync() -> io::Result<()> {
-    let home = temp_dir()?;
-    let release = stage_release()?;
-    let projects = [temp_dir()?, temp_dir()?];
-    let start = std::sync::Barrier::new(2);
-    let init = |project: &Path| -> io::Result<()> {
-        let (status, output) =
-            interact_with_home(project, 24, home.path(), release.executable(), |term, _| {
-                start.wait();
-                term.write_all(b"\r\r\x1b[B \r")
-            })?;
         assert!(status.success(), "{output}");
-        assert!(!project.join(".ardent/plugins").exists());
-        let config = fs::read_to_string(project.join(".ardent/config.yaml"))?;
-        assert_eq!(
-            config,
-            "schema: 1\nformats:\n  rust: {}\nviews: {}\nexclude: []\n"
-        );
-        Ok(())
-    };
-    thread::scope(|scope| -> io::Result<()> {
-        let first = scope.spawn(|| init(projects[0].path()));
-        init(projects[1].path())?;
-        first.join().expect("first init")
-    })?;
-    assert_eq!(fs::read_dir(home.path().join("ardent/plugins"))?.count(), 1);
-    assert_eq!(
-        super::snapshot(&home.path().join("ardent/plugins/rust"))?,
-        super::snapshot(&release.path().join("plugins/rust"))?
-    );
-    for project in projects {
-        fs::write(project.path().join("main.rs"), "fn main() {}\n")?;
-        let sync = super::common::ardent_command(release.executable())
-            .arg("sync")
-            .current_dir(project.path())
-            .env("XDG_CONFIG_HOME", home.path())
-            .output()?;
         assert!(
-            sync.status.success(),
-            "{}",
-            String::from_utf8_lossy(&sync.stderr)
-        );
-        assert!(
-            project
-                .path()
-                .join(".ardent/cache/files/main.rs/structure.yaml")
-                .is_file()
+            fs::read_to_string(project.path().join(".ardent/config.yaml"))?.contains("rust: {}")
         );
     }
-    Ok(())
-}
-
-#[test]
-fn failed_user_install_preserves_complete_packages_and_allows_retry() -> io::Result<()> {
-    let home = temp_dir()?;
-    let release = stage_release()?;
-    let project = temp_dir()?;
-    let user = home.path().join("ardent");
-    fs::create_dir(&user)?;
-    fs::write(user.join("config.yaml"), "# keep this comment\nschema: 1\n")?;
-    let run = || {
-        interact_with_home(
-            project.path(),
-            24,
-            home.path(),
-            release.executable(),
-            |term, _| term.write_all(b"y\ra\r"),
-        )
-    };
-    let release_wasm = release.path().join("plugins/rust/format.wasm");
-    let component = fs::read(&release_wasm)?;
-    fs::remove_file(&release_wasm)?;
-    let (status, output) = run()?;
-    assert!(!status.success(), "{output}");
-    assert!(
-        output.contains("retained user plugins: markdown"),
-        "{output}"
-    );
-    assert!(output.contains("format.wasm"), "{output}");
-    assert!(!project.path().join(".ardent").exists());
-    assert!(!user.join("plugins/rust").exists());
-    let markdown = user.join("plugins/markdown");
-    fs::write(markdown.join("user-notes"), "my package")?;
-    let retained = super::snapshot(&markdown)?;
-    fs::remove_file(release.path().join("plugins/markdown/plugin.yaml"))?;
-    fs::write(release_wasm, component)?;
-    // A broken user package takes precedence over the now-complete release.
-    let rust = user.join("plugins/rust");
-    fs::create_dir(&rust)?;
-    fs::write(rust.join("plugin.yaml"), "broken")?;
-    let before = super::snapshot(&user)?;
-    let (status, output) = run()?;
-    assert!(!status.success(), "{output}");
-    assert!(output.contains("plugins/rust"), "{output}");
-    assert!(!project.path().join(".ardent").exists());
-    assert_eq!(super::snapshot(&user)?, before);
-    fs::remove_dir_all(rust)?;
-    let (status, output) = run()?;
-    assert!(status.success(), "{output}");
-    assert_eq!(super::snapshot(&markdown)?, retained);
-    assert_eq!(
-        fs::read_to_string(user.join("config.yaml"))?,
-        "# keep this comment\nschema: 1\n"
-    );
-    assert!(!project.path().join(".ardent/plugins").exists());
     Ok(())
 }

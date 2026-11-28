@@ -46,8 +46,7 @@ enum Manifest {
         #[serde(rename = "schema")]
         _schema: u32,
         name: String,
-        #[serde(rename = "version")]
-        _version: String,
+        version: String,
         component: String,
     },
 }
@@ -107,6 +106,12 @@ fn check_manifest_name(path: &Path, declared: &str, directory: &str) -> Result<(
     Ok(())
 }
 
+/// Identity and version from an installed manifest, without starting its component.
+pub struct Package {
+    pub kind: String,
+    pub version: String,
+}
+
 /// Directory entries as spelled on disk, including on case-insensitive filesystems.
 pub struct InstalledPackages<'a> {
     ardent_dir: &'a Path,
@@ -161,33 +166,60 @@ impl<'a> InstalledPackages<'a> {
             .collect()
     }
 
-    fn check_other_manifest(&self, name: &OsStr) -> Result<(), PluginError> {
+    /// List the packages installed in this directory, excluding caller-owned update journals.
+    pub fn inventory(
+        &self,
+        skip: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, Package>, PluginError> {
+        let mut inventory = BTreeMap::new();
+        for name in &self.names {
+            if name.to_str().is_some_and(&skip) {
+                continue;
+            }
+            let (name, kind, version) = match self.check_other_manifest(name)? {
+                Some(Manifest::Format(format)) => (format.name, "format", format.version),
+                Some(Manifest::View { name, version, .. }) => (name, "view", version),
+                None => continue,
+            };
+            inventory.insert(
+                name,
+                Package {
+                    kind: kind.to_owned(),
+                    version,
+                },
+            );
+        }
+        Ok(inventory)
+    }
+
+    fn check_other_manifest(&self, name: &OsStr) -> Result<Option<Manifest>, PluginError> {
         let dir = self.ardent_dir.join("plugins").join(name);
         if !fs::symlink_metadata(&dir)
             .map_err(|err| io_error(&dir, err))?
             .is_dir()
         {
-            return Ok(());
+            return Ok(None);
         }
         let Some(path) = exact_entry(&dir, &entry_names(&dir)?, OsStr::new("plugin.yaml"))? else {
-            return Ok(());
+            return Ok(None);
         };
         if fs::symlink_metadata(&path)
             .map_err(|err| io_error(&path, err))?
             .is_dir()
         {
-            return Ok(());
+            return Ok(None);
         }
         let name = name
             .to_str()
             .ok_or_else(|| invalid(&dir, "plugin names must be ASCII"))?;
         config::check_plugin_name(name).map_err(|err| invalid(&path, err.to_string()))?;
-        if let (Manifest::Format(format), _) = Manifest::read(&path, name)? {
+        let (manifest, _) = Manifest::read(&path, name)?;
+        if let Manifest::Format(format) = &manifest {
             let root = self.ardent_dir.parent().unwrap_or(self.ardent_dir);
             patterns::compile_defaults(root, &format.files, &format.prefixes)
                 .map_err(|err| invalid(&path, err.to_string()))?;
         }
-        Ok(())
+        Ok(Some(manifest))
     }
 
     /// Loads an enabled format under the project's sync lock. A missing directory gives `Ok(None)`.
@@ -207,12 +239,21 @@ impl<'a> InstalledPackages<'a> {
 
     /// Reports whether the installed manifest identifies a format with this exact name.
     pub fn contains_format(&self, name: &str) -> Result<bool, PluginError> {
-        let Some(dir) = self.directory(name)? else {
-            return Ok(false);
-        };
-        let path = package_file(&dir, Path::new("plugin.yaml"))?;
-        let (manifest, _) = Manifest::read(&path, name)?;
-        Ok(matches!(manifest, Manifest::Format(_)))
+        Ok(matches!(self.manifest(name)?, Some(Manifest::Format(_))))
+    }
+
+    /// Check the identity of a single installed package before removing its directory.
+    pub fn contains_package(&self, name: &str) -> Result<bool, PluginError> {
+        Ok(self.manifest(name)?.is_some())
+    }
+
+    fn manifest(&self, name: &str) -> Result<Option<Manifest>, PluginError> {
+        self.directory(name)?
+            .map(|dir| {
+                let path = package_file(&dir, Path::new("plugin.yaml"))?;
+                Manifest::read(&path, name).map(|(manifest, _)| manifest)
+            })
+            .transpose()
     }
 
     fn directory(&self, name: &str) -> Result<Option<PathBuf>, PluginError> {

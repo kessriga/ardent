@@ -31,4 +31,4 @@ check: fmt-check lint test build test-recipes
 # Install the release binary and its bundled format plugins.
 [positional-arguments]
 install root="":
-    python3 scripts/install.py "$1"
+    sh scripts/install.sh --checkout "$1"

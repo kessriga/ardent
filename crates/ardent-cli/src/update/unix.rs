@@ -55,6 +55,9 @@ pub(super) fn preserve_access(candidate: &Path, installed: &Path) -> io::Result<
         .ok_or_else(|| io::Error::other("missing staging directory"))?;
     let mut root = Access::existing(&fs::symlink_metadata(installed)?);
     root.mode = acl::copy(Some(installed), candidate, scratch, scratch, root.mode)?;
+    if candidate.is_file() {
+        return root.apply(candidate);
+    }
     let mut dirs = vec![(candidate.to_owned(), Some(installed.to_owned()), root)];
     let mut directory_modes = Vec::new();
     while let Some((dir, old_dir, access)) = dirs.pop() {

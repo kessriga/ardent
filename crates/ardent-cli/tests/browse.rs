@@ -3,6 +3,8 @@
 mod common;
 #[path = "common/terminal.rs"]
 mod pty;
+#[path = "common/release.rs"]
+mod release;
 
 use rustix::process::{self, Pid, Signal};
 use std::fs::{self, File};
@@ -21,17 +23,16 @@ use vt100::{Parser, Screen};
 // Keep cold component compilation outside the deadlines for terminal interaction.
 static BROWSER_CACHE: LazyLock<io::Result<()>> = LazyLock::new(|| {
     let project = common::temp_dir()?;
-    let release = common::stage_release()?;
-    for args in [&["init", "--plugins", "markdown,rust"][..], &["sync"]] {
-        let output = common::ardent_command(release.executable())
-            .args(args)
-            .current_dir(project.path())
-            .output()?;
-        if !output.status.success() {
-            return Err(io::Error::other(
-                String::from_utf8_lossy(&output.stderr).into_owned(),
-            ));
-        }
+    let release = release::stage_release()?;
+    common::create_project(project.path(), &["markdown", "rust"])?;
+    let output = common::ardent_command(release.executable())
+        .arg("sync")
+        .current_dir(project.path())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
     }
     Ok(())
 });
@@ -175,11 +176,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     let project = common::temp_dir()?;
     let home = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     fs::write(root.join("notes.md"), "# One\n\n# Two\n")?;
     let config = root.join(".ardent/config.yaml");
     let original = fs::read_to_string(&config)?;
@@ -302,12 +299,7 @@ fn refreshes_when_user_format_patterns_change_outside_the_project() -> io::Resul
     let project = common::temp_dir()?;
     let home = common::temp_dir()?;
     let root = project.path();
-    let init = common::run_init(root, &["--plugins", "markdown"])?;
-    assert!(
-        init.status.success(),
-        "{}",
-        String::from_utf8_lossy(&init.stderr)
-    );
+    common::create_project(root, &["markdown"])?;
     fs::write(root.join("first.md"), "# First\n")?;
     fs::write(root.join("second.txt"), "# Second\n")?;
     let (master, slave) = pty::open_terminal(24)?;
@@ -332,11 +324,11 @@ fn refreshes_when_user_format_patterns_change_outside_the_project() -> io::Resul
 
 #[test]
 fn discovers_an_enabled_plugin_installed_while_browsing() -> io::Result<()> {
-    let release = common::stage_release()?;
+    let release = release::stage_release()?;
     let home = tempfile::tempdir_in(release.path())?;
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(common::run_init(root, &["--plugins", ""])?.status.success());
+    common::create_project(root, &[])?;
     fs::write(
         root.join(".ardent/config.yaml"),
         "schema: 1\nformats: {markdown: {}}\n",
@@ -375,15 +367,11 @@ fn discovers_an_enabled_plugin_installed_while_browsing() -> io::Result<()> {
 
 #[test]
 fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<()> {
-    let release = common::stage_release()?;
+    let release = release::stage_release()?;
     for args in [vec![], vec!["browse"]] {
         let project = common::temp_dir()?;
         let root = project.path();
-        assert!(
-            common::run_init(root, &["--plugins", "markdown,rust"])?
-                .status
-                .success()
-        );
+        common::create_project(root, &["markdown", "rust"])?;
         if !args.is_empty() {
             fs::write(
                 root.join(".ardent/config.yaml"),
@@ -441,13 +429,9 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
 #[test]
 fn shows_available_updates_alongside_a_bundle_error() -> io::Result<()> {
     let project = common::temp_dir()?;
-    let release = common::stage_release()?;
+    let release = release::stage_release()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown,rust"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown", "rust"])?;
     fs::write(release.path().join("plugins/markdown/guide"), "new")?;
     fs::remove_file(release.path().join("plugins/rust/README.md"))?;
     let (master, slave) = pty::open_terminal(24)?;
@@ -473,11 +457,7 @@ fn shows_available_updates_alongside_a_bundle_error() -> io::Result<()> {
 fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown,rust"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown", "rust"])?;
     let docs = root.join("docs");
     fs::create_dir(&docs)?;
     let markdown = root.join("a.md");
@@ -543,11 +523,7 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
 fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     let guide = root.join("docs/guide");
     fs::create_dir_all(&guide)?;
     fs::write(guide.join("alpha.md"), "# First passage\n")?;
@@ -607,11 +583,7 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
 #[test]
 fn interruption_restores_an_empty_browser() -> io::Result<()> {
     let project = common::temp_dir()?;
-    assert!(
-        common::run_init(project.path(), &["--plugins", ""])?
-            .status
-            .success()
-    );
+    common::create_project(project.path(), &[])?;
     let (master, slave) = pty::open_terminal(12)?;
     let original = termios::tcgetattr(&slave)?.local_modes;
     let mut session = Session::open(project.path(), &slave, master)?;
@@ -627,11 +599,7 @@ fn interruption_restores_an_empty_browser() -> io::Result<()> {
 fn quit_during_refresh_restores_terminal_before_the_sync_lock_is_released() -> io::Result<()> {
     let project = common::temp_dir()?;
     let dir = project.path();
-    assert!(
-        common::run_init(dir, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(dir, &["markdown"])?;
     fs::write(dir.join("notes.md"), "# First\n")?;
     let (master, slave) = pty::open_terminal(12)?;
     let original = termios::tcgetattr(&slave)?.local_modes;
@@ -671,11 +639,7 @@ fn healthy_file_refreshes_with_an_unreadable_ignored_directory() -> io::Result<(
 
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     fs::write(root.join(".gitignore"), "private/\n")?;
     let private = root.join("private");
     fs::create_dir(&private)?;
@@ -703,11 +667,7 @@ fn losing_a_nested_project_never_syncs_the_enclosing_project() -> io::Result<()>
     let inner = outer.join("nested");
     fs::create_dir(&inner)?;
     for root in [inner.as_path(), outer] {
-        assert!(
-            common::run_init(root, &["--plugins", "markdown"])?
-                .status
-                .success()
-        );
+        common::create_project(root, &["markdown"])?;
     }
     fs::write(outer.join("parent.md"), "# Parent\n")?;
     let (master, slave) = pty::open_terminal(12)?;
@@ -724,11 +684,7 @@ fn losing_a_nested_project_never_syncs_the_enclosing_project() -> io::Result<()>
 fn rechecks_an_open_file_when_a_restore_preserves_its_stamp() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     let notes = root.join("notes.md");
     fs::write(&notes, "# First\n")?;
     let time = File::open(&notes)?.metadata()?.modified()?;
@@ -757,11 +713,7 @@ fn restoring_read_permission_recovers_without_another_edit() -> io::Result<()> {
 
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     let notes = root.join("private.md");
     fs::write(&notes, "# Readable\n")?;
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o000))?;
@@ -785,11 +737,7 @@ fn restoring_read_permission_recovers_without_another_edit() -> io::Result<()> {
 fn repairs_an_open_syntax_error_without_a_size_or_mtime_change() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "rust"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["rust"])?;
     let source = root.join("notes.rs");
     fs::write(&source, "fn item(  \n")?;
     let time = source.metadata()?.modified()?;
@@ -833,11 +781,7 @@ fn help_lists_commands_outside_a_project() -> io::Result<()> {
 fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     fs::write(
         root.join("steps.md"),
         "- First step\n  - Only child\n- Last step\n",
@@ -873,11 +817,7 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
 fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown"])?;
     fs::write(root.join("notes.md"), "# Hello\n")?;
     let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
         .current_dir(root)
@@ -893,11 +833,7 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
 fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
-    assert!(
-        common::run_init(root, &["--plugins", "markdown,rust"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown", "rust"])?;
     fs::write(root.join("a.md"), "- [x] Done\n- [ ] Pending\n")?;
     fs::write(root.join("b.rs"), "pub static EAST_FIELD: Gauge = Gauge;\n")?;
     let (master, slave) = pty::open_terminal(28)?;
@@ -928,11 +864,7 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     let root = project.path();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let packages = root.join(".ardent/plugins");
-    assert!(
-        common::run_init(root, &["--plugins", "markdown,rust"])?
-            .status
-            .success()
-    );
+    common::create_project(root, &["markdown", "rust"])?;
     fs::write(
         root.join(".ardent/config.yaml"),
         "schema: 1\nformats: {markdown: {}, rust: {}, probe: {}}\n",
@@ -979,5 +911,65 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> {
+    let release = release::stage_release()?;
+    let project = common::temp_dir()?;
+    let home = common::temp_dir()?;
+    common::create_project(project.path(), &["rust"])?;
+    let project_package = project.path().join(".ardent/plugins/rust");
+    let project_files = common::snapshot(&project_package)?;
+    let packages = home.path().join("ardent/plugins");
+    fs::create_dir_all(&packages)?;
+    fs::rename(release.path().join("plugins/rust"), packages.join("rust"))?;
+
+    for confirm in [false, true] {
+        let mut command = common::ardent_command(release.executable());
+        command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
+        let (master, slave) = pty::open_terminal(24)?;
+        let mut session = Session::open_command(command, project.path(), &slave, master)?;
+        session.wait_screen(
+            &["For my user account", "In this project"],
+            &["[ ] markdown"],
+        )?;
+        session.keys(b"\r")?;
+        session.wait_screen(&["User plugins", "[ ] markdown", "[x] rust"], &[])?;
+        session.keys(b" j ")?;
+        session.wait_screen(&["[x] markdown", "[ ] rust Remove"], &[])?;
+        assert!(packages.join("rust/plugin.yaml").is_file());
+        assert!(!packages.join("markdown").exists());
+        session.keys(if confirm { b"\r" } else { b"q" })?;
+        assert_eq!(session.child.wait()?.success(), confirm);
+        assert_eq!(packages.join("rust").exists(), !confirm);
+        assert_eq!(packages.join("markdown/plugin.yaml").is_file(), confirm);
+        assert_eq!(common::snapshot(&project_package)?, project_files);
+    }
+    Ok(())
+}
+
+#[test]
+fn signal_during_second_package_menu_restores_the_terminal() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let home = common::temp_dir()?;
+    let (master, slave) = pty::open_terminal(24)?;
+    use termios::LocalModes;
+    let raw_input_flags =
+        LocalModes::ICANON | LocalModes::ISIG | LocalModes::ECHO | LocalModes::IEXTEN;
+    let original = termios::tcgetattr(&slave)?.local_modes & raw_input_flags;
+    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
+    let mut session = Session::open_command(command, project.path(), &slave, master)?;
+    session.wait_for("For my user account")?;
+    session.keys(b"\r")?;
+    session.wait_for("[ ] rust")?;
+    session.signal(Signal::TERM)?;
+    assert_eq!(session.child.wait()?.signal(), Some(Signal::TERM.as_raw()));
+    assert_eq!(
+        termios::tcgetattr(&slave)?.local_modes & raw_input_flags,
+        original
+    );
     Ok(())
 }
