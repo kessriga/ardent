@@ -12,9 +12,9 @@ use ardent_core::config::{self, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
 
 use crate::picker::{self, Mode, Row};
-use crate::plugin::{self, Package, Scope};
+use crate::plugin::{self, Package};
 use crate::staging::Stage;
-use crate::{project_root, sync, update, xdg};
+use crate::{project_root, sync, update};
 
 mod enablement;
 
@@ -34,13 +34,7 @@ pub fn run(project: &Path) -> Result<(), String> {
     let config =
         Config::from_yaml(&original).map_err(|err| format!("{}: {err}", path.display()))?;
     sync::validate_patterns(project, &config).map_err(|err| err.to_string())?;
-    let mut installed = match xdg::config_dir() {
-        Some(user) => plugin::scoped_inventory(&user, Scope::User)?,
-        None => BTreeMap::new(),
-    };
-    if existing.is_some() {
-        installed.extend(plugin::scoped_inventory(root, Scope::Project)?);
-    }
+    let installed = plugin::available_for_init(existing.as_ref().map(|_| root))?;
     let mut rows = enabled_rows(&config, &installed);
     picker::checklist("Enabled plugins", &mut rows, Mode::Enable)?;
 
@@ -117,7 +111,10 @@ fn enabled_rows(config: &Config, installed: &BTreeMap<String, Package>) -> Vec<R
         .map(|name| Row {
             name: name.clone(),
             checked: config.formats.contains_key(name) || config.views.contains_key(name),
-            missing: !installed.contains_key(name),
+            missing: installed.get(name).is_none_or(|package| {
+                (config.formats.contains_key(name) && package.kind != "format")
+                    || (config.views.contains_key(name) && package.kind != "view")
+            }),
         })
         .collect()
 }

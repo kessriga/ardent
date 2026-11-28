@@ -62,18 +62,41 @@ fn resolve_user_root(root: &Path) -> Result<PathBuf> {
     Err(format!("cannot resolve {}", root.display()))
 }
 
-fn inventory(root: &Path) -> Result<BTreeMap<String, Package>> {
+fn inventory(root: &Path, user: &BTreeMap<String, Package>) -> Result<BTreeMap<String, Package>> {
     let packages = InstalledPackages::discover(root).map_err(|e| e.to_string())?;
-    Ok(packages.inventory(
-        |name| update::is_internal_entry(root, name),
-        |error| {
-            let _ = writeln!(io::stderr().lock(), "ardent: warning: {error}");
-        },
-    ))
+    let warn = |error| {
+        let _ = writeln!(io::stderr().lock(), "ardent: warning: {error}");
+    };
+    let mut available = packages.inventory(|name| update::is_internal_entry(root, name), warn);
+    for (name, package) in user {
+        match packages.allows_user_package(name) {
+            Ok(true) => {
+                available.insert(name.clone(), package.clone());
+            }
+            Ok(false) => {}
+            Err(error) => warn(error),
+        }
+    }
+    Ok(available)
 }
 
-pub(crate) fn scoped_inventory(root: &Path, scope: Scope) -> Result<BTreeMap<String, Package>> {
-    update::read_locked(&lock_path(root, scope), || inventory(root))
+pub(crate) fn available_for_init(project: Option<&Path>) -> Result<BTreeMap<String, Package>> {
+    let user = match xdg::config_dir() {
+        Some(root) => scoped_inventory(&root, Scope::User)?,
+        None => BTreeMap::new(),
+    };
+    match project {
+        Some(root) => {
+            update::read_locked(&lock_path(root, Scope::Project), || inventory(root, &user))
+        }
+        None => Ok(user),
+    }
+}
+
+fn scoped_inventory(root: &Path, scope: Scope) -> Result<BTreeMap<String, Package>> {
+    update::read_locked(&lock_path(root, scope), || {
+        inventory(root, &BTreeMap::new())
+    })
 }
 
 fn lock_path(root: &Path, scope: Scope) -> PathBuf {
@@ -233,7 +256,7 @@ impl Selection {
         let root = scope.root(&location)?;
         update::read_locked(&lock_path(&root, scope), || {
             let anchor = anchor(&root)?;
-            let installed = inventory(&root)?;
+            let installed = inventory(&root, &BTreeMap::new())?;
             let copies = installed
                 .keys()
                 .map(|name| Ok((name.clone(), handle(&root.join("plugins").join(name))?)))

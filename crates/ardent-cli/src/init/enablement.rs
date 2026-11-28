@@ -70,31 +70,47 @@ fn detach_shared_section(doc: &Document, root: &Mapping, key: &str) -> Result<()
     if anchors.anchor_names().next().is_none() {
         return Ok(());
     }
-    let mappings = doc
+    let references_section = |node: &YamlNode| -> Result<bool, String> {
+        let Some(alias) = node.as_alias() else {
+            return Ok(false);
+        };
+        let target = anchors.resolve_alias(alias).map_err(|e| e.to_string())?;
+        Ok(section.as_alias() == Some(alias) || target.as_node() == section.as_node())
+    };
+    let mut entries = Vec::new();
+    let mut items = Vec::new();
+    for node in doc
         .as_node()
         .into_iter()
         .flat_map(|node| node.descendants())
-        .filter_map(YamlNode::from_syntax);
-    let mut aliases = Vec::new();
-    for entry in mappings
-        .filter_map(|node| node.as_mapping().cloned())
-        .flat_map(|map| map.entries())
+        .filter_map(YamlNode::from_syntax)
     {
-        let Some(YamlNode::Alias(alias)) = entry.value_node() else {
-            continue;
-        };
-        let target = anchors.resolve_alias(&alias).map_err(|e| e.to_string())?;
-        if section.as_alias() == Some(&alias) || target.as_node() == section.as_node() {
-            aliases.push(entry);
+        if let Some(map) = node.as_mapping() {
+            for entry in map.entries() {
+                if let Some(value) = entry.value_node()
+                    && references_section(&value)?
+                {
+                    entries.push(entry);
+                }
+            }
+        } else if let Some(seq) = node.as_sequence() {
+            for (index, value) in seq.values().enumerate() {
+                if references_section(&value)? {
+                    items.push((seq.clone(), index));
+                }
+            }
         }
     }
-    if !aliases.is_empty() {
+    if !entries.is_empty() || !items.is_empty() {
         let value = doc
             .get_resolved(key)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("expected a mapping for {key}"))?;
-        for entry in aliases {
+        for entry in entries {
             entry.set_value(&value, true);
+        }
+        for (sequence, index) in items {
+            sequence.set(index, &value);
         }
     }
     Ok(())

@@ -329,6 +329,63 @@ fn repeat_init_preserves_overrides_missing_entries_and_source_packages()
 }
 
 #[test]
+fn repeat_init_preserves_a_format_shadowed_by_an_unusable_project_copy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let release = stage_release()?;
+    let home = temp_dir()?;
+    let user = home.path().join("ardent");
+    fs::create_dir(&user)?;
+    fs::rename(release.path().join("plugins"), user.join("plugins"))?;
+    for manifest in [
+        "bad yaml",
+        "schema: 1\nkind: view\nname: markdown\nversion: '1'\ncomponent: view.wasm\n",
+    ] {
+        let project = temp_dir()?;
+        create_project(project.path(), &[])?;
+        let root = project.path().join(".ardent");
+        let pin = root.join("plugins/markdown");
+        fs::create_dir_all(&pin)?;
+        fs::write(pin.join("plugin.yaml"), manifest)?;
+        fs::write(pin.join("view.wasm"), [])?;
+        let path = root.join("config.yaml");
+        let original = "schema: 1\nformats: {markdown: {files: ['docs/*.md']}}\n";
+        fs::write(&path, original)?;
+        let (status, output) = interact_with_home(
+            project.path(),
+            24,
+            home.path(),
+            release.executable(),
+            |term, _| term.write_all(b" j \r"),
+        )?;
+        assert!(status.success(), "{output}");
+        assert!(output.contains("[x] markdown missing"), "{output}");
+        assert!(output.contains("[ ] rust"), "{output}");
+        let mut expected = Config::from_yaml(original)?;
+        expected.formats.insert("rust".into(), Default::default());
+        assert_eq!(Config::from_yaml(&fs::read_to_string(path)?)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn repeat_init_preserves_views_that_merge_the_previous_format_selection()
+-> Result<(), Box<dyn std::error::Error>> {
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown"])?;
+    let path = project.path().join(".ardent/config.yaml");
+    let original = "schema: 1\nformats: &base {rust: {}}\nviews: {<<: [*base]}\n";
+    fs::write(&path, original)?;
+    let (status, output) = interact(project.path(), 24, |term, _| term.write_all(b" \r"))?;
+    assert!(status.success(), "{output}");
+    let mut expected = Config::from_yaml(original)?;
+    expected
+        .formats
+        .insert("markdown".into(), Default::default());
+    assert_eq!(Config::from_yaml(&fs::read_to_string(path)?)?, expected);
+    Ok(())
+}
+
+#[test]
 fn refuses_to_overwrite_a_changed_configuration() -> io::Result<()> {
     let project = temp_dir()?;
     create_project(project.path(), &["markdown"])?;

@@ -51,9 +51,10 @@ Enter to save. Press q, Escape or Ctrl-C to cancel. The first time, every box st
 any other installed plugin you want this project to use. Then run `ardent` to browse.
 
 Run `ardent init` again at the project root to change the selection. Each name appears once, even when you have both a
-user copy and a project copy. A previously enabled plugin whose last copy has been removed appears checked and marked
-missing. Its configuration survives until you reinstall it. An uninstalled plugin the project never enabled does not
-appear in the list. Clearing a checkbox disables the plugin in this project and leaves its files in place.
+user copy and a project copy. The project copy takes precedence. If the effective copy is absent, has an invalid
+manifest, or has the wrong kind for an enabled plugin, the picker marks the row missing and preserves its settings. An
+uninstalled plugin the project never enabled does not appear in the list. Clearing a checkbox disables the plugin in
+this project and leaves its files in place.
 
 Init requires an interactive terminal. In CI, check in the project configuration and run package commands and
 `ardent sync` without prompts. Init refuses to create a nested project.

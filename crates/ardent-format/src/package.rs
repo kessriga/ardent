@@ -107,6 +107,7 @@ fn check_manifest_name(path: &Path, declared: &str, directory: &str) -> Result<(
 }
 
 /// Identity and version from an installed manifest, without starting its component.
+#[derive(Clone)]
 pub struct Package {
     pub kind: String,
     pub version: String,
@@ -225,6 +226,11 @@ impl<'a> InstalledPackages<'a> {
                 .map_err(|err| invalid(&path, err.to_string()))?;
         }
         Ok(Some(manifest))
+    }
+
+    /// User packages are eligible only when no project entry occupies this name.
+    pub fn allows_user_package(&self, name: &str) -> Result<bool, PluginError> {
+        self.directory(name).map(|entry| entry.is_none())
     }
 
     /// Loads an enabled format under the project's sync lock. A missing directory gives `Ok(None)`.
