@@ -218,6 +218,29 @@ mod tests {
     }
 
     #[test]
+    fn comments_between_signature_attributes_and_parameters_stay_in_the_preview() -> TestResult {
+        let text = "trait X { fn f<#[a] /* why */ #[b] // detail\n T, U>(#[cfg(unix)] /* platform */ x: T, y: U, #[c] // unnamed\n u8); }";
+        let outline = outline("a.rs", text)?;
+        let previews: Vec<_> = outline
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind.as_str(), "generic" | "parameter"))
+            .map(|node| &text[node.range.clone()])
+            .collect();
+        assert_eq!(
+            previews,
+            [
+                "#[a] /* why */ #[b] // detail\n T",
+                "U",
+                "#[cfg(unix)] /* platform */ x: T",
+                "y: U",
+                "#[c] // unnamed\n u8",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn properties_on_rust_declarations() -> TestResult {
         use guest::properties::Guest as _;
 
