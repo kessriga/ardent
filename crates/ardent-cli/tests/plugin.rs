@@ -162,3 +162,67 @@ fn same_name_view_survives_install_and_only_the_named_copy_is_removed() -> io::R
     );
     Ok(())
 }
+
+#[test]
+fn inventory_reports_a_bad_package_and_lists_healthy_copies_in_both_scopes() -> io::Result<()> {
+    let root = temp_dir()?;
+    let user = root.path().join("xdg");
+    create_project(root.path(), &["rust"])?;
+    let plugins = user.join("ardent/plugins");
+    fs::create_dir_all(plugins.join("broken"))?;
+    fs::write(plugins.join("broken/plugin.yaml"), "bad yaml")?;
+    let view = plugins.join("comments");
+    fs::create_dir(&view)?;
+    fs::write(
+        view.join("plugin.yaml"),
+        "schema: 1\nkind: view\nname: comments\nversion: '1'\ncomponent: view.wasm\n",
+    )?;
+    let output = run(
+        Path::new(env!("CARGO_BIN_EXE_ardent")),
+        root.path(),
+        &user,
+        &["plugin", "ls"],
+    )?;
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains(&plugins.join("broken/plugin.yaml").display().to_string())
+    );
+    assert_eq!(success(output), "comments\t1\tuser\nrust\t0.1.0\tproject\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn private_install_staging_does_not_block_other_project_members() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown"])?;
+    let plugins = project.path().join(".ardent/plugins");
+    let stage = plugins.join(".ardent-A2b8cD");
+    fs::create_dir(&stage)?;
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o000))?;
+    let check = |args: &[&str]| {
+        run(
+            Path::new(env!("CARGO_BIN_EXE_ardent")),
+            project.path(),
+            &project.path().join("xdg"),
+            args,
+        )
+    };
+    let ls = check(&["plugin", "ls"])?;
+    let sync = check(&["sync"])?;
+    fs::set_permissions(&stage, fs::Permissions::from_mode(0o700))?;
+    assert!(
+        ls.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&ls.stderr)
+    );
+    assert_eq!(success(ls), "markdown\t0.1.0\tproject\n");
+    success(sync);
+    let unrelated = stage.join("plugin.yaml");
+    fs::write(&unrelated, "bad manifest")?;
+    let ls = check(&["plugin", "ls"])?;
+    assert!(String::from_utf8_lossy(&ls.stderr).contains(&unrelated.display().to_string()));
+    success(ls);
+    Ok(())
+}

@@ -166,20 +166,25 @@ impl<'a> InstalledPackages<'a> {
             .collect()
     }
 
-    /// List the packages installed in this directory, excluding caller-owned update journals.
+    /// List installed packages, reporting each unreadable manifest while retaining valid siblings.
     pub fn inventory(
         &self,
         skip: impl Fn(&str) -> bool,
-    ) -> Result<BTreeMap<String, Package>, PluginError> {
+        mut warn: impl FnMut(PluginError),
+    ) -> BTreeMap<String, Package> {
         let mut inventory = BTreeMap::new();
         for name in &self.names {
             if name.to_str().is_some_and(&skip) {
                 continue;
             }
-            let (name, kind, version) = match self.check_other_manifest(name)? {
-                Some(Manifest::Format(format)) => (format.name, "format", format.version),
-                Some(Manifest::View { name, version, .. }) => (name, "view", version),
-                None => continue,
+            let (name, kind, version) = match self.check_other_manifest(name) {
+                Ok(Some(Manifest::Format(format))) => (format.name, "format", format.version),
+                Ok(Some(Manifest::View { name, version, .. })) => (name, "view", version),
+                Ok(None) => continue,
+                Err(err) => {
+                    warn(err);
+                    continue;
+                }
             };
             inventory.insert(
                 name,
@@ -189,7 +194,7 @@ impl<'a> InstalledPackages<'a> {
                 },
             );
         }
-        Ok(inventory)
+        inventory
     }
 
     fn check_other_manifest(&self, name: &OsStr) -> Result<Option<Manifest>, PluginError> {

@@ -126,7 +126,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             .check_other_manifests(|name| {
                 config.formats.contains_key(name)
                     || blocked.contains(name)
-                    || crate::update::is_journal(&ardent_dir, name)
+                    || crate::update::is_internal_entry(&ardent_dir, name)
             })
             .into_iter()
             .map(|err| err.to_string()),

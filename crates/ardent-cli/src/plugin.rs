@@ -63,9 +63,13 @@ fn resolve_user_root(root: &Path) -> Result<PathBuf> {
 }
 
 fn inventory(root: &Path) -> Result<BTreeMap<String, Package>> {
-    InstalledPackages::discover(root)
-        .and_then(|packages| packages.inventory(|name| update::is_journal(root, name)))
-        .map_err(|e| e.to_string())
+    let packages = InstalledPackages::discover(root).map_err(|e| e.to_string())?;
+    Ok(packages.inventory(
+        |name| update::is_internal_entry(root, name),
+        |error| {
+            let _ = writeln!(io::stderr().lock(), "ardent: warning: {error}");
+        },
+    ))
 }
 
 pub(crate) fn scoped_inventory(root: &Path, scope: Scope) -> Result<BTreeMap<String, Package>> {

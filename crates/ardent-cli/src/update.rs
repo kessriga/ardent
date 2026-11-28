@@ -12,7 +12,7 @@ use crate::release::{self, RELEASE, ReleasePlugin};
 use crate::sync;
 
 mod transaction;
-pub(crate) use transaction::is_journal;
+
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -50,6 +50,23 @@ impl Report {
     }
 }
 
+/// An interrupted install can leave a private stage that another project member cannot enumerate.
+pub(crate) fn is_internal_entry(root: &Path, name: &str) -> bool {
+    if transaction::is_journal(root, name) {
+        return true;
+    }
+    let suffix = name
+        .strip_prefix(".ardent-access-")
+        .or_else(|| name.strip_prefix(".ardent-"));
+    suffix.is_some_and(|suffix| {
+        suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    }) && root
+        .join("plugins")
+        .join(name)
+        .read_dir()
+        .is_err_and(|err| err.kind() == io::ErrorKind::PermissionDenied)
+}
+
 fn inspect(ardent: &Path, release: &Path) -> Result<Report> {
     let installed = InstalledPackages::discover(ardent).map_err(|e| e.to_string())?;
     let mut report = Report::default();
@@ -84,7 +101,7 @@ fn validate_project(root: &Path, ardent: &Path) -> Result<()> {
     sync::validate_config(root).map_err(|err| err.to_string())?;
     let installed = InstalledPackages::discover(ardent).map_err(|err| err.to_string())?;
     let errors = installed.check_other_manifests(|name| {
-        RELEASE.iter().any(|plugin| plugin.name == name) || is_journal(ardent, name)
+        RELEASE.iter().any(|plugin| plugin.name == name) || is_internal_entry(ardent, name)
     });
     if !errors.is_empty() {
         return Err(errors
