@@ -4,6 +4,7 @@
 
 use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
+use tree_sitter::Node as SyntaxNode;
 
 mod highlight;
 mod properties;
@@ -15,6 +16,29 @@ fn plugin() -> Result<QueryEngine, PluginError> {
         tree_sitter_rust::LANGUAGE.into(),
         include_str!("outline.scm"),
     )
+    .map(|engine| engine.with_leading_annotation(signature_annotation))
+}
+
+fn signature_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
+    if !matches!(kind, "generic" | "parameter") {
+        return None;
+    }
+    let mut siblings = node.parent()?.walk();
+    siblings.goto_first_child_for_byte(node.start_byte())?;
+    let mut first = None;
+    while siblings.goto_previous_sibling() {
+        let previous = siblings.node();
+        match previous.kind() {
+            "attribute_item" => first = Some(previous),
+            "line_comment" | "block_comment" => {
+                if kind == "generic" && previous.child_by_field_name("outer").is_some() {
+                    first = Some(previous);
+                }
+            }
+            _ => break,
+        }
+    }
+    first
 }
 
 thread_local! {

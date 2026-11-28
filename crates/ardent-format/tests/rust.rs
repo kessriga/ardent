@@ -72,6 +72,32 @@ fn packaged_syntax_spans() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn long_signature_annotations_fit_the_scan_and_property_budgets() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let docs = "/// T is a value.\n".repeat(256);
+    let src = format!("pub fn f<\n{docs}T: Copy>(arg: T) {{}}");
+    let outline = Outline::build(
+        "api.rs",
+        src.as_bytes(),
+        &rust.scan("api.rs", src.as_bytes())?,
+    );
+    let generic = &outline.nodes[2];
+    assert_eq!(generic.label, "T");
+    assert_eq!(&src[generic.range.clone()], format!("{docs}T: Copy"));
+    let props = rust.properties(src.as_bytes(), outline.nodes.len())?;
+    assert_eq!(props[&2][0].value, "Copy");
+
+    let inputs = vec!["_"; 1024].join(", ");
+    let src = format!("#[cfg(any())] trait Legacy {{ fn f(#[cfg(any())] _, {inputs}); }}");
+    let roots = rust.scan("legacy.rs", src.as_bytes())?;
+    let parameters = &roots[0].children[0].children;
+    assert_eq!(parameters.len(), 1025);
+    assert_eq!(&src[parameters[0].range.clone()], "#[cfg(any())] _");
+    assert!(parameters[1..].iter().all(|p| &src[p.range.clone()] == "_"));
+    Ok(())
+}
+
+#[test]
 fn contextual_words_in_macro_tokens() -> Result<(), Box<dyn Error>> {
     use ardent_core::highlight::Category::{Comment, Keyword};
     let source = concat!(

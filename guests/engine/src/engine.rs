@@ -28,11 +28,14 @@ pub struct QueryEngine {
     query: CompiledQuery,
 }
 
+type LeadingAnnotation = for<'tree> fn(&str, Node<'tree>) -> Option<Node<'tree>>;
+
 struct CompiledQuery {
     query: Query,
     node_capture: u32,
     label_capture: Option<u32>,
     annotation_capture: Option<u32>,
+    leading_annotation: Option<LeadingAnnotation>,
     /// The `kind` and `level` properties of each pattern, by pattern index.
     patterns: Vec<PatternProperties>,
 }
@@ -128,6 +131,12 @@ impl QueryEngine {
         })
     }
 
+    /// Let the format find the first leading annotation of a matched declaration before nesting it.
+    pub fn with_leading_annotation(mut self, find: LeadingAnnotation) -> Self {
+        self.query.leading_annotation = Some(find);
+        self
+    }
+
     /// Parses `source` and returns the top-level nodes of its outline, each with its descendants, in document order.
     /// Match [`QueryScanError::Syntax`](crate::QueryScanError::Syntax) to display the first syntax error.
     ///
@@ -211,6 +220,7 @@ impl CompiledQuery {
             node_capture,
             label_capture,
             annotation_capture,
+            leading_annotation: None,
             patterns,
         })
     }
@@ -275,7 +285,9 @@ impl CompiledQuery {
             .captures()
             .iter()
             .filter(|c| Some(c.index) == self.annotation_capture)
-            .map(|c| c.node.byte_range())
+            .map(|c| c.node)
+            .chain(self.leading_annotation.and_then(|find| find(&kind, node)))
+            .map(|annotation| annotation.byte_range())
             .fold(node.byte_range(), |range, annotation| {
                 range.start.min(annotation.start)..range.end.max(annotation.end)
             });
