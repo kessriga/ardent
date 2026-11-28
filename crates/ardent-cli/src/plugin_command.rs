@@ -68,6 +68,7 @@ fn manage(cwd: &Path) -> Result<(), String> {
     };
     picker::checklist(title, &mut rows, Mode::Packages)?;
     let mut actions = Vec::new();
+    let mut removals = Vec::new();
     for row in &rows {
         if row.checked
             && release.contains(row.name.as_str())
@@ -77,8 +78,10 @@ fn manage(cwd: &Path) -> Result<(), String> {
         {
             actions.push(Action::Install(&row.name));
         } else if !row.checked && installed.contains_key(&row.name) {
-            actions.push(Action::Remove(&row.name));
+            removals.push(Action::Remove(&row.name));
         }
     }
+    // A failed install must leave every package marked for removal available.
+    actions.extend(removals);
     selection.apply(&actions)
 }

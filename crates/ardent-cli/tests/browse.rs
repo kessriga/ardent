@@ -951,6 +951,37 @@ fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> 
 }
 
 #[test]
+fn failed_picker_install_preserves_a_third_party_package_marked_for_removal() -> io::Result<()> {
+    let release = release::stage_release()?;
+    fs::remove_file(release.path().join("plugins/rust/format.wasm"))?;
+    let project = common::temp_dir()?;
+    let home = common::temp_dir()?;
+    let comments = home.path().join("ardent/plugins/comments");
+    fs::create_dir_all(&comments)?;
+    fs::write(
+        comments.join("plugin.yaml"),
+        "schema: 1\nkind: view\nname: comments\nversion: '1'\ncomponent: view.wasm\n",
+    )?;
+    fs::write(comments.join("view.wasm"), b"custom package")?;
+    let before = common::snapshot(&comments)?;
+
+    let mut command = common::ardent_command(release.executable());
+    command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut session = Session::open_command(command, project.path(), &slave, master)?;
+    session.wait_for("For my user account")?;
+    session.keys(b"\r")?;
+    session.wait_screen(&["[x] comments", "[ ] markdown", "[ ] rust"], &[])?;
+    session.keys(b" jj ")?;
+    session.wait_screen(&["[ ] comments Remove", "[ ] markdown", "[x] rust"], &[])?;
+    session.keys(b"\r")?;
+    session.wait_for("cannot install rust")?;
+    assert!(!session.child.wait()?.success());
+    assert_eq!(common::snapshot(&comments)?, before);
+    Ok(())
+}
+
+#[test]
 fn signal_during_second_package_menu_restores_the_terminal() -> io::Result<()> {
     let project = common::temp_dir()?;
     let home = common::temp_dir()?;
