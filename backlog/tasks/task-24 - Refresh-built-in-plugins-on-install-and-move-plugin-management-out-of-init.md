@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 20:30'
-updated_date: '2026-11-28 21:25'
+updated_date: '2026-11-28 22:07'
 labels: []
 dependencies: []
 references:
@@ -56,6 +56,10 @@ initialize a project independently and manage shared or project-specific plugins
 <!-- SECTION:PLAN:BEGIN -->
 Implement scoped package discovery and management, both interactive pickers, and the shell installer. Verify isolated
 reinstalls, existing project settings, terminal behavior, macOS and Linux install paths, then run the project gate.
+
+Fix the six PR review findings. Run picker installs before removals, retain valid inventory entries, inherit project
+permissions, detach YAML aliases, and coordinate release readers with destination-wide installer publication. Add
+regressions and rerun the full gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -65,6 +69,11 @@ The installer entry points ran on macOS and Linux against a locally served copy 
 replaced the old 0.1.0 Markdown component and preserved other named packages. With Markdown selected in fresh init, the
 terminal showed checked: true from the user copy. The CLI uses yaml-edit to retain comments and formatting when updating
 project enablement.
+
+PR review regressions cover a failed install with a pending removal, malformed manifests, shared project permissions
+under umask 077, and YAML aliases. Installers and readers coordinate on the Cargo destination. Verified rollback,
+overlapping installs, and a Linux reinstall by two different Unix users. Both installer entry points refreshed a
+same-version component on macOS and Linux using a locally served source snapshot.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -73,4 +82,7 @@ project enablement.
 Separated project enablement from package installation. Installers refresh the bundled user packages on macOS and Linux.
 Verified the original same-version Markdown regression in the terminal, both installation paths, the full workspace gate
 and Windows cross-target Clippy.
+
+Resolved the PR review findings and verified shared-destination installs with distinct Unix accounts. The full workspace
+gate and installer regressions passed.
 <!-- SECTION:FINAL_SUMMARY:END -->

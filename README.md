@@ -35,9 +35,14 @@ installs Markdown and Rust under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugi
 executable. Reinstalling refreshes the user packages even when a component changes at the same version. Other named
 plugins and project copies keep their files.
 
-If a stopped installer leaves a lock, its next run reports the path. Check that the installer has exited before moving
-the reported directory aside and running the install again. Keep any files from `bin/plugins/.ardent-installing` until
-the new installation succeeds. They may contain the previous release packages.
+Installers that share a Cargo destination take turns replacing the executable and its release packages. Keep
+`bin/.ardent-release.lock` in place. The operating system releases the lock when the writer exits.
+
+If a command reports an interrupted installation, check that no installer is running. Move
+`bin/plugins/.ardent-installing` aside and rerun the installer. Keep the saved directory and any sibling
+`.ardent-retired.*` package backups until installation succeeds. The saved directory can contain the previous
+executable. If the installer reports a directory for manual cleanup, the new release is ready and the owner of the old
+files can remove them.
 
 ## Choose the plugins for a project
 

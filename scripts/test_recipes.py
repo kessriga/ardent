@@ -1,10 +1,10 @@
 """Exercise the install and format recipes in a disposable checkout."""
 
-import json
 import os
 import shutil
 import subprocess
 import tarfile
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,17 +37,39 @@ class RecipeTests(unittest.TestCase):
         (crate / "src").mkdir(parents=True)
         (crate / "Cargo.toml").write_text('[package]\nname = "ardent"\nversion = "0.1.0"\nedition = "2024"\n')
         (crate / "src/main.rs").write_text("""
-use std::{env, fs::OpenOptions, io::Write};
+use std::{env, fs, fs::OpenOptions, io::Write, path::Path, thread, time::Duration};
 fn main() {
+    if env::args().nth(1).as_deref() == Some("--identity") {
+        println!("{}", include_str!("../identity"));
+        return;
+    }
+    if env::args().nth(3).as_deref() == Some("markdown") {
+        if let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
+            let path = Path::new(&path);
+            fs::write(path.with_extension("ready"), "").unwrap();
+            while !path.exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    if let Some(user) = env::var_os("OBSERVED_PACKAGES") {
+        let name = env::args().nth(3).unwrap();
+        let binary = env::current_exe().unwrap();
+        let component = binary.parent().unwrap().join("plugins").join(&name).join("format.wasm");
+        fs::copy(component, Path::new(&user).join(name)).unwrap();
+    }
     let mut log = OpenOptions::new().create(true).append(true)
         .open(env::var_os("PLUGIN_CALLS").unwrap()).unwrap();
     writeln!(log, "{}", env::args().skip(1).collect::<Vec<_>>().join(" ")).unwrap();
 }
 """)
+        (crate / "identity").write_text("first")
+        shutil.copytree(REPO / "crates/ardent-cli/install-driver", crate / "install-driver",
+                        ignore=shutil.ignore_patterns("target"))
         subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=crate, env=self.env, check=True)
         (self.root / ".cargo").mkdir()
         install_root = self.root / "local tools"
-        (self.root / ".cargo/config.toml").write_text(f"[install]\nroot = {json.dumps(str(install_root))}\n")
+        (self.root / ".cargo/config.toml").write_text('[install]\nroot = "local tools/"\n')
         (self.root / "scripts").mkdir()
         shutil.copy(REPO / "scripts/install.sh", self.root / "scripts")
         for name in ("markdown", "rust"):
@@ -66,7 +88,8 @@ fn main() {
 
     def test_install_refreshes_only_the_bundles_at_cargos_destination(self):
         calls, install_root = self.prepare_install()
-        self.just("install")
+        subprocess.run(["sh", "-c", "umask 077 && just install"], cwd=self.root, env=self.env, check=True)
+        self.assertEqual((install_root / "bin/.ardent-release.lock").stat().st_mode & 0o777, 0o444)
         packages = install_root / "bin/plugins"
         (packages / "third-party").mkdir()
         (packages / "rust/retired.txt").touch()
@@ -78,25 +101,112 @@ fn main() {
         self.just("install", "override")
         self.assertEqual((self.root / "override/bin/plugins/markdown/format.wasm").read_bytes(), b"markdown")
         self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"] * 3)
+        self.assertFalse((install_root / "bin/ardent-install-driver").exists())
 
-    def test_occupied_installer_lock_stops_before_cargo_replaces_the_binary(self):
+    def test_existing_probe_is_preserved_and_stale_journal_blocks_binary_replacement(self):
         _, install_root = self.prepare_install()
-        lock = self.root / ".ardent-installing"
-        lock.mkdir()
-        owner = lock / "pid"
-        owner.write_text("other installer")
+        binary_dir = install_root / "bin"
+        journal = binary_dir / "plugins/.ardent-installing"
+        journal.mkdir(parents=True)
+        (journal / "prior").touch()
+        probe = binary_dir / "ardent-install-driver"
+        probe.write_bytes(b"someone else's executable")
         result = subprocess.run(["just", "install"], cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(str(lock), result.stderr)
-        self.assertIn("move the lock directory aside", result.stderr)
-        self.assertFalse((install_root / "bin/ardent").exists())
-        self.assertEqual(owner.read_text(), "other installer")
+        self.assertIn("plugins/.ardent-installing", result.stderr)
+        self.assertFalse((binary_dir / "ardent").exists())
+        self.assertTrue((journal / "prior").exists())
+        self.assertEqual(probe.read_bytes(), b"someone else's executable")
+
+    @unittest.skipUnless(os.name == "posix", "uses Unix advisory locks")
+    def test_two_accounts_share_the_destination_lock_and_refresh_the_current_release(self):
+        import fcntl
+
+        _, install_root = self.prepare_install()
+        other = self.root / "second-checkout"
+        other.mkdir()
+        for name in ("crates", "plugins", "scripts"):
+            shutil.copytree(self.root / name, other / name, ignore=shutil.ignore_patterns("target"))
+        shutil.copy(self.root / "Justfile", other)
+        (other / ".cargo").mkdir()
+        (other / ".cargo/config.toml").write_text('[install]\nroot = "../local tools/"\n')
+        (other / "crates/ardent-cli/identity").write_text("second")
+        for name in ("markdown", "rust"):
+            (other / f"plugins/{name}/format.wasm").write_bytes(b"second")
+        home = self.root / "second-account"
+        home.mkdir()
+        observed = self.root / "observed"
+        observed.mkdir()
+        signal = self.root / "resume-user"
+        self.env["OBSERVED_PACKAGES"] = str(observed)
+        bin_dir = install_root / "bin"
+        bin_dir.mkdir(parents=True)
+        lock = bin_dir / ".ardent-release.lock"
+        lock.touch(mode=0o444)
+        with lock.open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            first = subprocess.Popen(["just", "install"], cwd=self.root,
+                                     env=dict(self.env, WAIT_FOR_OTHER_USER=str(signal)))
+            try:
+                # The implicit-root driver probe is published before it waits for the release lock.
+                self.wait_for(bin_dir / "ardent-install-driver", first)
+                self.assertFalse((bin_dir / "ardent").exists())
+                # Hold the second probe's diagnostic until the first installer starts updating user packages.
+                wrapper = other / "tools"
+                wrapper.mkdir()
+                cargo = wrapper / "cargo"
+                cargo.write_text("""#!/bin/sh
+case " $* " in
+    *" --root "*) exec "$REAL_CARGO" "$@" ;;
+    *"/install-driver "*) "$REAL_CARGO" "$@"; result=$?
+        touch "$PROBE_FINISHED"
+        while [ ! -f "$RELEASE_PROBE" ]; do sleep 0.05; done
+        exit "$result" ;;
+esac
+exec "$REAL_CARGO" "$@"
+""")
+                cargo.chmod(0o755)
+                probed = self.root / "second-probed"
+                proceed = self.root / "allow-second"
+                second_env = dict(self.env, HOME=str(home), PATH=f"{wrapper}:{self.env['PATH']}",
+                                  REAL_CARGO=shutil.which("cargo"), PROBE_FINISHED=str(probed),
+                                  RELEASE_PROBE=str(proceed))
+                second = subprocess.Popen(["just", "install"], cwd=other, env=second_env)
+                try:
+                    self.wait_for(probed, second)
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                    self.wait_for(signal.with_suffix(".ready"), first)
+                finally:
+                    proceed.touch()
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                    second.wait(timeout=60)
+                self.assertEqual(second.returncode, 0)
+            finally:
+                fcntl.flock(held, fcntl.LOCK_UN)
+                signal.touch()
+                first.wait(timeout=60)
+        self.assertEqual(first.returncode, 0)
+        self.assertFalse((bin_dir / "ardent-install-driver").exists())
+        self.assertEqual(subprocess.check_output([bin_dir / "ardent", "--identity"], text=True).strip(), "second")
+        for name in ("markdown", "rust"):
+            self.assertEqual((bin_dir / f"plugins/{name}/format.wasm").read_bytes(), b"second")
+            self.assertEqual((observed / name).read_bytes(), b"second")
+
+    def wait_for(self, path, process):
+        deadline = time.monotonic() + 45
+        while not path.exists():
+            self.assertIsNone(process.poll(), f"installer exited before creating {path}")
+            self.assertLess(time.monotonic(), deadline, f"installer never created {path}")
+            time.sleep(0.02)
 
     def test_failed_release_publication_restores_both_bundles(self):
         calls, install_root = self.prepare_install()
         self.just("install")
         for name in ("markdown", "rust"):
             (self.root / f"plugins/{name}/format.wasm").write_bytes(b"new component")
+        binary = install_root / "bin/ardent"
+        previous_binary = binary.read_bytes()
+        (self.root / "crates/ardent-cli/identity").write_text("second")
         move = self.root / "tools/mv"
         move.write_text("""#!/bin/sh
 case "$1" in */.ardent-installing/rust) exit 1 ;; esac
@@ -106,16 +216,76 @@ exec "$REAL_MV" "$@"
         self.env["REAL_MV"] = shutil.which("mv")
         with self.assertRaises(subprocess.CalledProcessError):
             self.just("install")
+        self.assertEqual(binary.read_bytes(), previous_binary)
         for name in ("markdown", "rust"):
             installed = install_root / f"bin/plugins/{name}/format.wasm"
             self.assertEqual(installed.read_bytes(), name.encode())
         self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"])
 
+    def test_cargo_failure_after_binary_replacement_restores_a_previous_or_empty_install(self):
+        calls, install_root = self.prepare_install()
+        self.just("install")
+        binary = install_root / "bin/ardent"
+        original = binary.read_bytes()
+        original_link = self.root / "original-binary"
+        os.link(binary, original_link)
+        for name in ("markdown", "rust"):
+            (self.root / f"plugins/{name}/format.wasm").write_bytes(b"replacement")
+        cargo = self.root / "tools/cargo"
+        cargo.write_text("""#!/bin/sh
+case " $* " in
+    *" --force --root "*) echo "partial executable" > "$BROKEN_BINARY.new"
+        mv "$BROKEN_BINARY.new" "$BROKEN_BINARY"; exit 1 ;;
+esac
+exec "$REAL_CARGO" "$@"
+""")
+        cargo.chmod(0o755)
+        empty = self.root / "fresh"
+        for root in (install_root, empty):
+            self.env.update(REAL_CARGO=shutil.which("cargo"), BROKEN_BINARY=str(root / "bin/ardent"))
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.just("install", str(root))
+            self.assertFalse((root / "bin/plugins/.ardent-installing").exists())
+        self.assertEqual(binary.read_bytes(), original)
+        self.assertTrue(binary.samefile(original_link))
+        self.assertFalse((empty / "bin/ardent").exists())
+        for name in ("markdown", "rust"):
+            self.assertFalse((empty / f"bin/plugins/{name}").exists())
+            self.assertEqual((install_root / f"bin/plugins/{name}/format.wasm").read_bytes(), name.encode())
+        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"])
+
+    def test_foreign_backup_cleanup_does_not_block_the_committed_release(self):
+        calls, install_root = self.prepare_install()
+        self.just("install")
+        packages = install_root / "bin/plugins"
+        removal = self.root / "tools/rm"
+        removal.write_text("""#!/bin/sh
+case "$2" in */plugins/.ardent-retired.*.rust) exit 1 ;; esac
+exec "$REAL_RM" "$@"
+""")
+        removal.chmod(0o755)
+        move = self.root / "tools/mv"
+        move.write_text("""#!/bin/sh
+case "$1" in */plugins/markdown|*/plugins/rust)
+    test "${1%/*}" = "${2%/*}" || exit 1 ;;
+esac
+exec "$REAL_MV" "$@"
+""")
+        move.chmod(0o755)
+        self.env.update(REAL_RM=shutil.which("rm"), REAL_MV=shutil.which("mv"))
+        result = subprocess.run(["just", "install"], cwd=self.root, env=self.env, check=True,
+                                capture_output=True, text=True)
+        self.assertFalse((packages / ".ardent-installing").exists())
+        retired, = packages.glob(".ardent-retired.*")
+        self.assertIn(retired.name, result.stderr)
+        self.assertEqual((retired / "format.wasm").read_bytes(), b"rust")
+        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"] * 2)
+
     def test_piped_installer_builds_and_installs_from_the_downloaded_snapshot(self):
         calls, _ = self.prepare_install()
         archive = self.root / "source.tar.gz"
         with tarfile.open(archive, "w:gz") as snapshot:
-            for name in ("crates", "plugins"):
+            for name in ("crates", "plugins", "scripts"):
                 snapshot.add(self.root / name, arcname=f"ardent-main/{name}")
         # Serve the unpublished snapshot through curl's file transport.
         curl = self.root / "tools/curl"
