@@ -1,16 +1,17 @@
 use std::collections::BTreeMap;
 
 use ardent_core::config::Config;
-use yaml_edit::{Mapping, YamlFile};
+use yaml_edit::anchor_resolution::DocumentResolvedExt;
+use yaml_edit::{AsYaml, Document, Mapping, YamlFile, YamlNode};
 
 pub(super) fn edit(source: &str, before: &Config, after: &Config) -> Result<String, String> {
     let file = source.parse::<YamlFile>().map_err(|err| err.to_string())?;
-    let root = file
-        .document()
-        .and_then(|doc| doc.as_mapping())
+    let doc = file.document().ok_or("expected a project configuration")?;
+    let root = doc
+        .as_mapping()
         .ok_or("expected a project configuration mapping")?;
-    edit_section(&root, "formats", &before.formats, &after.formats)?;
-    edit_section(&root, "views", &before.views, &after.views)?;
+    edit_section(&doc, &root, "formats", &before.formats, &after.formats)?;
+    edit_section(&doc, &root, "views", &before.views, &after.views)?;
     let rendered = file.to_string();
     let parsed = Config::from_yaml(&rendered).map_err(|err| err.to_string())?;
     if parsed != *after {
@@ -22,6 +23,7 @@ pub(super) fn edit(source: &str, before: &Config, after: &Config) -> Result<Stri
 }
 
 fn edit_section<T>(
+    doc: &Document,
     root: &Mapping,
     key: &str,
     before: &BTreeMap<String, T>,
@@ -30,6 +32,7 @@ fn edit_section<T>(
     if before.keys().eq(after.keys()) {
         return Ok(());
     }
+    detach_shared_section(doc, root, key)?;
     if after.is_empty() {
         root.set(key, Mapping::new_flow());
         return Ok(());
@@ -58,9 +61,101 @@ fn edit_section<T>(
     Ok(())
 }
 
+/// Give a shared section and its readers independent values before changing its entries.
+fn detach_shared_section(doc: &Document, root: &Mapping, key: &str) -> Result<(), String> {
+    let Some(section) = root.get(key) else {
+        return Ok(());
+    };
+    let anchors = doc.build_anchor_registry();
+    if anchors.anchor_names().next().is_none() {
+        return Ok(());
+    }
+    let mappings = doc
+        .as_node()
+        .into_iter()
+        .flat_map(|node| node.descendants())
+        .filter_map(YamlNode::from_syntax);
+    let mut aliases = Vec::new();
+    for entry in mappings
+        .filter_map(|node| node.as_mapping().cloned())
+        .flat_map(|map| map.entries())
+    {
+        let Some(YamlNode::Alias(alias)) = entry.value_node() else {
+            continue;
+        };
+        let target = anchors.resolve_alias(&alias).map_err(|e| e.to_string())?;
+        if section.as_alias() == Some(&alias) || target.as_node() == section.as_node() {
+            aliases.push(entry);
+        }
+    }
+    if !aliases.is_empty() {
+        let value = doc
+            .get_resolved(key)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("expected a mapping for {key}"))?;
+        for entry in aliases {
+            entry.set_value(&value, true);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_either_side_of_a_shared_section_independently()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for sections in [
+            "formats: &shared {}\nviews: *shared # keep the other selection\n",
+            "formats: &shared {rust: {}}\nviews: *shared # keep the other selection\n",
+            "views: &shared {rust: {}} # keep the other selection\nformats: *shared\n",
+            "formats: &shared {}\nviews: {notes: *shared} # keep the other selection\n",
+        ] {
+            let unchanged = "theme: &night 'night'\nexclude: [*night] # retain this alias\n";
+            let source = format!("schema: 1\n{sections}{unchanged}");
+            let before = Config::from_yaml(&source)?;
+            let mut enabled = before.clone();
+            enabled
+                .formats
+                .insert("markdown".into(), Default::default());
+            let mut disabled = before.clone();
+            disabled.formats.clear();
+            for after in [enabled, disabled] {
+                let output = edit(&source, &before, &after)?;
+                assert_eq!(Config::from_yaml(&output)?, after);
+                assert!(output.contains("# keep the other selection"), "{output}");
+                assert!(output.contains(unchanged), "{output}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_plugin_preserves_references_to_its_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let header = "schema: 1\n# keep this setting\ncompilation_cache: &cache 'user'\n";
+        for other in ["", ", markdown: {}"] {
+            for (rust, readers) in [
+                ("&default {}", "views: {notes: *default}"),
+                ("{files: &patterns ['*.rs']}", "exclude: *patterns"),
+                ("{files: [&name 'night']}", "theme: *name"),
+            ] {
+                let source = format!(
+                    "{header}formats: {{rust: {rust}{other}}}\n{readers} # keep the reader\n"
+                );
+                let before = Config::from_yaml(&source)?;
+                let mut after = before.clone();
+                after.formats.remove("rust");
+                let output = edit(&source, &before, &after)?;
+                assert_eq!(Config::from_yaml(&output)?, after);
+                assert!(output.starts_with(header), "{output}");
+                assert!(output.contains("# keep the reader"), "{output}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn edits_flow_and_block_mappings_preserving_unrelated_text()
