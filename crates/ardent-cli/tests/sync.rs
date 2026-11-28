@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, SystemTime};
 
-use common::{Tree, run_init, snapshot, temp_dir};
+use common::{Tree, create_project, snapshot, temp_dir};
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -84,7 +84,7 @@ nodes:
     fingerprint: 7b8f8a6fa531fab0
 ";
 
-/// A project made by `ardent init`, with `README.md` and `docs/spec.md`.
+/// An initialized project, with `README.md` and `docs/spec.md`.
 struct Project {
     dir: TempDir,
 }
@@ -92,12 +92,7 @@ struct Project {
 impl Project {
     fn new() -> io::Result<Self> {
         let project = Self { dir: temp_dir()? };
-        let output = run_init(project.root(), &["--plugins", "markdown,rust"])?;
-        if !output.status.success() {
-            return Err(io::Error::other(
-                String::from_utf8_lossy(&output.stderr).into_owned(),
-            ));
-        }
+        create_project(project.root(), &["markdown", "rust"])?;
         project.write("README.md", "# Readme\n\nRead me.\n")?;
         project.write("docs/spec.md", SPEC_MD)?;
         Ok(project)

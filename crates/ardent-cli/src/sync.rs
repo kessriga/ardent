@@ -126,7 +126,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             .check_other_manifests(|name| {
                 config.formats.contains_key(name)
                     || blocked.contains(name)
-                    || crate::update::is_journal(&ardent_dir, name)
+                    || crate::update::is_internal_entry(&ardent_dir, name)
             })
             .into_iter()
             .map(|err| err.to_string()),
@@ -134,6 +134,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     let (mut plugins, unavailable) = load_plugins(
         root,
         &packages,
+        user_dir.as_deref(),
         overrides,
         &mut patterns,
         &mut report,
@@ -195,7 +196,14 @@ pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {
 pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
     let path = root.join(ARDENT_DIR).join(config::FILE_NAME);
     let config = settings::read(&path, Config::from_yaml)?;
-    project_patterns(root, &config).map_err(|source| SyncError::Pattern { path, source })?;
+    validate_patterns(root, &config)
+}
+
+pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), SyncError> {
+    project_patterns(root, config).map_err(|source| SyncError::Pattern {
+        path: root.join(ARDENT_DIR).join(config::FILE_NAME),
+        source,
+    })?;
     Ok(())
 }
 
@@ -239,6 +247,7 @@ fn configured_patterns<'a>(
 fn load_plugins<'a>(
     root: &Path,
     packages: &InstalledPackages<'_>,
+    user_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
     patterns: &mut Patterns<'a>,
     report: &mut Report,
@@ -249,7 +258,15 @@ fn load_plugins<'a>(
         if unavailable.contains(name) {
             continue;
         }
-        let plugin = match packages.load_format(name) {
+        let read = || packages.load_format(name).map_err(|e| e.to_string());
+        let local_package = root.join(ARDENT_DIR).join("plugins").join(name);
+        let loaded = match user_dir {
+            Some(user) if matches!(local_package.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) => {
+                crate::plugin::read_user(user, name, read)
+            }
+            _ => read(),
+        };
+        let plugin = match loaded {
             Ok(Some(plugin)) => plugin,
             Ok(None) => {
                 report.warnings.push(format!(

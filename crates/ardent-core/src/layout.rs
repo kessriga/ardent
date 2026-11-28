@@ -7,6 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use tempfile::NamedTempFile;
 
 mod shared;
+#[cfg(unix)]
+pub use shared::inherit_directory_access;
 pub use shared::{create_shared_dir, open_lock, publish_directory};
 
 /// Name of the directory that marks a project root and holds all Ardent data.

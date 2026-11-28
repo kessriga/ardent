@@ -25,9 +25,13 @@ pub(super) const RELEASE: &[ReleasePlugin] = &[
 pub(super) fn release_dir() -> Result<PathBuf, (PathBuf, io::Error)> {
     let executable =
         env::current_exe().map_err(|err| (PathBuf::from("current executable"), err))?;
-    let dir = fs::canonicalize(&executable)
-        .map_err(|err| (executable, err))?
-        .with_file_name("plugins");
+    let dir = match executable.canonicalize() {
+        Ok(path) => path.with_file_name("plugins"),
+        // Linux can report the old executable as deleted after a concurrent cargo install.
+        #[cfg(target_os = "linux")]
+        Err(err) if err.kind() == io::ErrorKind::NotFound => executable.with_file_name("plugins"),
+        Err(err) => return Err((executable, err)),
+    };
     #[cfg(debug_assertions)]
     match fs::symlink_metadata(&dir) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -46,39 +50,44 @@ impl ReleasePlugin {
         project_ardent: &Path,
         destination_root: &Path,
     ) -> PackageResult<()> {
-        let package = source.join(self.name);
-        let files = self.release_entries(source, project_ardent)?;
-        let target = Path::new("plugins").join(self.name);
-        layout::create_dir(destination_root, &format!("plugins/{}", self.name))
-            .map_err(|err| (destination_root.join(&target), err))?;
-        for (relative, kind) in files {
-            let destination = target.join(&relative);
-            if kind.is_dir() {
-                let dir = destination_root.join(destination);
-                fs::create_dir(&dir).map_err(|err| (dir, err))?;
-            } else {
-                let path = package.join(relative);
-                let bytes = fs::read(&path).map_err(|err| (path, err))?;
-                layout::write_atomic(destination_root, &destination, &bytes)
-                    .map_err(|err| (destination_root.join(destination), err))?;
+        read_release(source, || {
+            let package = source.join(self.name);
+            let files = self.release_entries(source, project_ardent)?;
+            let target = Path::new("plugins").join(self.name);
+            layout::create_dir(destination_root, &format!("plugins/{}", self.name))
+                .map_err(|err| (destination_root.join(&target), err))?;
+            for (relative, kind) in files {
+                let destination = target.join(&relative);
+                if kind.is_dir() {
+                    let dir = destination_root.join(destination);
+                    fs::create_dir(&dir).map_err(|err| (dir, err))?;
+                } else {
+                    let path = package.join(relative);
+                    let bytes = fs::read(&path).map_err(|err| (path, err))?;
+                    layout::write_atomic(destination_root, &destination, &bytes)
+                        .map_err(|err| (destination_root.join(destination), err))?;
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn differs(&self, release: &Path, project_ardent: &Path) -> PackageResult<bool> {
-        let source = release.join(self.name);
-        let installed = project_ardent.join("plugins").join(self.name);
-        let bundled = self.release_entries(release, project_ardent)?;
-        if entries(&installed, None, &[])? != bundled {
-            return Ok(true);
-        }
-        for (path, kind) in bundled {
-            if kind.is_file() && digest(&source.join(&path))? != digest(&installed.join(path))? {
+        read_release(release, || {
+            let source = release.join(self.name);
+            let installed = project_ardent.join("plugins").join(self.name);
+            let bundled = self.release_entries(release, project_ardent)?;
+            if entries(&installed, None, &[])? != bundled {
                 return Ok(true);
             }
-        }
-        Ok(false)
+            for (path, kind) in bundled {
+                if kind.is_file() && digest(&source.join(&path))? != digest(&installed.join(path))?
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
     }
 
     fn release_entries(
@@ -92,6 +101,47 @@ impl ReleasePlugin {
 }
 
 type PackageResult<T> = Result<T, (PathBuf, io::Error)>;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn read_release<T>(packages: &Path, read: impl FnOnce() -> PackageResult<T>) -> PackageResult<T> {
+    let bin = packages
+        .parent()
+        .ok_or_else(|| invalid_entry(packages, "release packages need a parent directory"))?;
+    let lock = bin.join(".ardent-release.lock");
+    let guard = match fs::File::open(&lock) {
+        Ok(file) => {
+            file.lock_shared().map_err(|err| (lock.clone(), err))?;
+            Some(file)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err((lock, err)),
+    };
+    let stage = packages.join(".ardent-installing");
+    match stage.symlink_metadata() {
+        Ok(_) => {
+            return Err(invalid_entry(
+                &stage,
+                "unfinished release installation; once the installer has stopped, move this directory aside and reinstall Ardent",
+            ));
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err((stage, err)),
+    }
+    let result = read();
+    // A first upgrade can introduce the lock while we read a legacy release. Discard that candidate.
+    if guard.is_none() && lock.try_exists().map_err(|err| (lock.clone(), err))? {
+        return Err(invalid_entry(
+            &lock,
+            "release changed while reading; retry the command",
+        ));
+    }
+    result
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn read_release<T>(_: &Path, read: impl FnOnce() -> PackageResult<T>) -> PackageResult<T> {
+    read()
+}
 
 fn digest(path: &Path) -> PackageResult<blake3::Hash> {
     let mut hash = blake3::Hasher::new();
@@ -185,6 +235,86 @@ fn invalid_entry(path: &Path, message: &'static str) -> (PathBuf, io::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn first_upgrade_invalidates_a_legacy_read() -> io::Result<()> {
+        let bin = tempfile::tempdir()?;
+        let packages = bin.path().join("plugins");
+        let lock = bin.path().join(".ardent-release.lock");
+        let (path, err) = read_release(&packages, || {
+            fs::File::create_new(&lock).map_err(|err| (lock.clone(), err))?;
+            Ok(())
+        })
+        .expect_err("new installer started while reading");
+        assert_eq!(path, lock);
+        assert!(err.to_string().contains("retry"));
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn readers_report_an_unfinished_release_installation() -> io::Result<()> {
+        let bin = tempfile::tempdir()?;
+        let packages = bin.path().join("plugins");
+        let stage = packages.join(".ardent-installing");
+        fs::create_dir_all(&stage)?;
+        let (path, err) = read_release(&packages, || Ok(())).expect_err("stale installer stage");
+        assert_eq!(path, stage);
+        assert!(err.to_string().contains("reinstall Ardent"));
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn readers_wait_for_publication_before_reading_release_files() -> io::Result<()> {
+        use std::sync::Barrier;
+        use std::thread;
+        use std::time::Duration;
+
+        let bin = tempfile::tempdir()?;
+        let project = tempfile::tempdir()?;
+        let candidate = tempfile::tempdir()?;
+        let packages = bin.path().join("plugins");
+        fs::create_dir_all(project.path().join("plugins/markdown"))?;
+        let staged = bin.path().join("staged");
+        fs::create_dir_all(staged.join("markdown"))?;
+        for file in ["plugin.yaml", "format.wasm"] {
+            fs::write(staged.join("markdown").join(file), "published")?;
+        }
+        let writer = fs::File::create_new(bin.path().join(".ardent-release.lock"))?;
+        writer.lock()?;
+        let ready = Barrier::new(3);
+        thread::scope(|scope| -> io::Result<()> {
+            let compare = scope.spawn(|| {
+                ready.wait();
+                RELEASE[0].differs(&packages, project.path())
+            });
+            let copy = scope.spawn(|| {
+                ready.wait();
+                RELEASE[0].install(&packages, project.path(), candidate.path())
+            });
+            ready.wait();
+            thread::sleep(Duration::from_millis(150));
+            let waiting = !compare.is_finished() && !copy.is_finished();
+            let published = fs::rename(staged, &packages);
+            drop(writer);
+            published?;
+            assert!(waiting, "a reader inspected an unpublished release");
+            assert!(
+                compare
+                    .join()
+                    .expect("comparison completed")
+                    .map_err(|(_, err)| err)?
+            );
+            copy.join().expect("copy completed").map_err(|(_, err)| err)
+        })?;
+        assert_eq!(
+            fs::read(candidate.path().join("plugins/markdown/format.wasm"))?,
+            b"published"
+        );
+        Ok(())
+    }
 
     #[test]
     fn compares_the_whole_tree_even_when_versions_match() -> io::Result<()> {

@@ -61,11 +61,15 @@ function Sync-PackageAccess($source, $target, [switch]$Verify) {
 }
 
 if ($env:ARDENT_ACL_ACTION -in 'prepare', 'repair') {
-    $source = [IO.DirectoryInfo]::new($env:ARDENT_PREVIOUS_ACL)
-    $target = [IO.DirectoryInfo]::new($path)
+    $source = Get-Item -LiteralPath $env:ARDENT_PREVIOUS_ACL -Force
+    $target = Get-Item -LiteralPath $path -Force
     Sync-PackageAccess $source $target
     if ($env:ARDENT_ACL_ACTION -eq 'prepare') {
-        Set-StagingInheritance $target.Parent $source.Parent
+        if ($target -is [IO.FileInfo]) {
+            Set-StagingInheritance $target.Directory $source.Directory
+        } else {
+            Set-StagingInheritance $target.Parent $source.Parent
+        }
     }
     Sync-PackageAccess $source $target -Verify
     return

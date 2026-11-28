@@ -2,7 +2,7 @@
 
 use std::io::{self, Stdin};
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use console::Key;
@@ -14,6 +14,14 @@ use signal_hook::iterator::{backend::SignalDelivery, exfiltrator::SignalOnly};
 use signal_hook::{flag, low_level};
 
 const TERMINATION: [i32; 4] = [SIGHUP, SIGINT, SIGQUIT, SIGTERM];
+// Both menus must suspend the same default handlers until they restore the terminal.
+static RESTORED: AtomicBool = AtomicBool::new(true);
+static HANDLERS: LazyLock<io::Result<()>> = LazyLock::new(|| {
+    for signal in TERMINATION {
+        flag::register_conditional_default(signal, &RESTORED)?;
+    }
+    Ok(())
+});
 const ESCAPE_TIMEOUT: Timespec = Timespec {
     tv_sec: 0,
     tv_nsec: 400_000_000,
@@ -26,18 +34,16 @@ pub(super) fn with_raw_input<T>(
     let original = termios::tcgetattr(&input)?;
     let (read, write) = UnixStream::pair()?;
     let mut signals = SignalDelivery::with_pipe(read, write, SignalOnly, TERMINATION)?;
-    // After the picker returns, the process must still terminate on these signals.
-    let restored = Arc::new(AtomicBool::new(false));
-    for signal in TERMINATION {
-        flag::register_conditional_default(signal, Arc::clone(&restored))?;
-    }
+    HANDLERS.as_ref().map_err(io::Error::other)?;
     let mut raw = original.clone();
     raw.make_raw();
     raw.output_modes = original.output_modes;
-    termios::tcsetattr(&input, OptionalActions::Now, &raw)?;
-    let result = pick(&mut || read_key(&input, signals.get_read()));
+    RESTORED.store(false, Ordering::SeqCst);
+    let result = termios::tcsetattr(&input, OptionalActions::Now, &raw)
+        .map_err(io::Error::from)
+        .and_then(|()| pick(&mut || read_key(&input, signals.get_read())));
     let restore = termios::tcsetattr(&input, OptionalActions::Now, &original);
-    restored.store(true, Ordering::SeqCst);
+    RESTORED.store(true, Ordering::SeqCst);
     if let Some(signal) = signals.pending().next() {
         low_level::emulate_default_handler(signal)?;
     }

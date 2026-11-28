@@ -3,8 +3,8 @@
 Ardent is a terminal outliner for structured text. It reads the files in a project, such as Markdown, Rust, or HTML, and
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
-> **Status:** The CLI provides `ardent init`, `ardent sync`, and `ardent browse`. Markdown and Rust ship as separate
-> WebAssembly components. Install the formats your project uses. Run `backlog milestone list` for milestone progress.
+> **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
+> Rust ship as separate WebAssembly components. Run `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -21,24 +21,64 @@ each function, or review comments from a team about a particular function. A vie
 A structured, hierarchical picture of a project helps people. It should also help AI agents, which work better when they
 can address a function or a section by its place in a tree rather than by line numbers.
 
-## How it should work
+## Install Ardent
 
-Keep the release's `plugins/` directory beside the `ardent` executable. Run `ardent init` in the project root.
-
-1. Press Enter at `Install format plugins? [Y/n]` to continue, or press N to create a project with no formats enabled.
-2. Choose **For my user account** (the default) to share packages across projects, or **In this project** to keep them
-   in `.ardent/plugins/`. Use the arrow keys and Enter.
-3. Choose the formats to enable in `.ardent/config.yaml`. Every checkbox starts empty. Use the arrow keys to move, Space
-   to toggle a format, and Enter to confirm. Confirming an empty list installs nothing.
-
-Press q, Escape, or Ctrl-C at any prompt to cancel. Init refuses to run where `.ardent` already exists or inside another
-Ardent project. In MSYS and Cygwin pipe terminals, enter the numbered scope, then the format names separated by commas.
-
-In scripts, `--plugins` installs the named formats in the project without prompting. Add `--project` to make that scope
-explicit. Use `--plugins ''` for none.
+On macOS or Linux, install a current stable Rust toolchain with Cargo, a C compiler and linker, curl and tar. From any
+directory, run:
 
 ```sh
-ardent init --plugins markdown,rust --project && ardent sync
+curl -fsSL https://raw.githubusercontent.com/kessriga/ardent/main/scripts/install.sh | sh
+```
+
+The installer builds Ardent from source. Add Cargo's install `bin` directory to your `PATH` (usually `~/.cargo/bin`). It
+installs Markdown and Rust under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and keeps release copies beside the
+executable. Reinstalling refreshes the user packages even when a component changes at the same version. Other named
+plugins and project copies keep their files.
+
+Installers that share a Cargo destination take turns publishing the release. Installers that target the same user
+refresh Markdown and Rust together, even when the executables are in different Cargo roots. The executable inherits read
+and execute access from `bin`. Bundled packages inherit read access from `bin/plugins`, even when the installer uses a
+restrictive umask. To set up a new group-writable Cargo root, pass the path to `just install /path/to/root` or set
+`CARGO_INSTALL_ROOT`. If you use only Cargo's `install.root` setting, create the shared `bin` directory with the
+intended permissions first. Keep `bin/.ardent-release.lock` in place.
+
+If a command reports an interrupted installation, check that no installer is running. Move
+`bin/plugins/.ardent-installing` aside and rerun the installer. Keep the saved directory and any sibling
+`.ardent-retired.*` package backups until installation succeeds. The saved directory can contain the previous
+executable. If the installer reports a directory for manual cleanup, the new release is ready and the owner of the old
+files can remove them.
+
+## Choose the plugins for a project
+
+Run `ardent init` in the project root. Under **Enabled plugins**, use the arrows to move, Space to toggle a plugin, and
+Enter to save. Press q, Escape or Ctrl-C to cancel. The first time, every box starts unchecked. Choose Markdown, Rust or
+any other installed plugin you want this project to use. Then run `ardent` to browse.
+
+Run `ardent init` again at the project root to change the selection. Each name appears once, even when you have both a
+user copy and a project copy. The project copy takes precedence. If the effective copy is absent, has an invalid
+manifest, or has the wrong kind for an enabled plugin, the picker marks the row missing and preserves its settings. An
+uninstalled plugin the project never enabled does not appear in the list. Clearing a checkbox disables the plugin in
+this project and leaves its files in place. If a YAML merge enabled the plugin, init keeps the other selected plugins
+and their settings in the project configuration.
+
+Init requires an interactive terminal. In CI, check in the project configuration and run package commands and
+`ardent sync` without prompts. Init refuses to create a nested project.
+
+### Manage installed plugins
+
+Run `ardent plugin` and choose the user account or the project before making a selection. Packages already installed in
+that scope start checked. Checking a release package installs or refreshes it. Clearing an installed package marks it
+**Remove**. Confirming removes that copy, which can affect other projects when you choose user scope. Press q to cancel
+before any files change.
+
+For scripts, the named commands default to user scope. Add `--project` to install or remove a copy in the current
+project. To list all installed copies with their versions and scopes, run `ardent plugin ls`.
+
+```sh
+ardent plugin install markdown
+ardent plugin install rust --project
+ardent plugin ls
+ardent plugin remove rust --project
 ```
 
 The browser names project-installed plugins that differ from the running release. The notice clears after you update
@@ -58,36 +98,19 @@ installed directory contains files Ardent cannot identify as the staged replacem
 prints the backup path. Move the installed directory aside, then run `ardent sync` to restore the backup. Other formats
 remain available while you resolve the conflict.
 
-When upgrading an existing project, make sure each format listed in `.ardent/config.yaml` has a package in the project
-or your user configuration before the first sync. Sync prunes cached structures for files it no longer tracks. For
-example, if both packages are missing, set `ARDENT_RELEASE` to the directory that contains the release executable and
-run these commands from the project root.
-
-```sh
-mkdir -p .ardent/plugins &&
-  cp -R "$ARDENT_RELEASE/plugins/markdown" "$ARDENT_RELEASE/plugins/rust" .ardent/plugins/ &&
-  ardent sync
-```
-
-Commit the installed packages with the project. Each includes a `plugin.yaml` manifest and a `format.wasm` component.
-Sync warns for each configured format whose package is missing. If a package fails verification, sync reports the
-format, keeps existing structures, scans files for healthy formats and exits with status 1.
+A project package in `.ardent/plugins/markdown/` pins the project to that copy. Commit the package to share the pin.
+After removing it, the next sync uses the user copy if one exists. A broken pin produces an error even if a user copy is
+available. Sync retains the last good structures for that format and scans files for healthy formats.
 
 ### Share format plugins and settings
 
-Choose **For my user account** during init to install missing packages under `$XDG_CONFIG_HOME/ardent/plugins/`. The
-configuration home defaults to `~/.config`. Init reuses an existing valid package, including a different version. Each
-project enables its own formats. For example, selecting Markdown writes this entry to `.ardent/config.yaml`:
+Each project enables its own plugins in `.ardent/config.yaml`. For example, selecting Markdown in init adds:
 
 ```yaml
 schema: 1
 formats:
   markdown: {}
 ```
-
-A package in `.ardent/plugins/markdown/` pins that project to its own copy. Removing the pin selects the user copy on
-the next sync. If the pin fails verification, sync reports the error and keeps the last good structure. To enable a
-shared package in an existing project, add its name under `formats`. `ardent update` updates project installations.
 
 Put shared settings in the optional `$XDG_CONFIG_HOME/ardent/config.yaml`. For example:
 

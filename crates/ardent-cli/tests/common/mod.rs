@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use tempfile::TempDir;
 
@@ -24,47 +24,6 @@ pub fn temp_dir() -> io::Result<TempDir> {
     Ok(dir)
 }
 
-pub struct Release {
-    dir: TempDir,
-    executable: PathBuf,
-}
-
-impl Release {
-    pub fn path(&self) -> &Path {
-        self.dir.path()
-    }
-
-    pub fn executable(&self) -> &Path {
-        &self.executable
-    }
-}
-
-/// Stages the release on the Cargo binary's filesystem so it works with a noexec temporary directory.
-pub fn stage_release() -> io::Result<Release> {
-    let binary = Path::new(env!("CARGO_BIN_EXE_ardent"));
-    let parent = binary
-        .parent()
-        .ok_or_else(|| io::Error::other("Cargo binary has no parent directory"))?;
-    let dir = tempfile::tempdir_in(parent)?;
-    let executable = dir
-        .path()
-        .join(format!("ardent{}", std::env::consts::EXE_SUFFIX));
-    let release = Release { dir, executable };
-    if fs::hard_link(binary, release.executable()).is_err() {
-        fs::copy(binary, release.executable())?;
-    }
-    let plugins = release.path().join("plugins");
-    fs::create_dir(&plugins)?;
-    for (path, contents) in snapshot(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins"))?
-    {
-        match contents {
-            Some(bytes) => fs::write(plugins.join(path), bytes)?,
-            None => fs::create_dir(plugins.join(path))?,
-        }
-    }
-    Ok(release)
-}
-
 /// Isolate child processes from the developer's Ardent settings, packages and compilation cache.
 pub fn ardent_command(binary: impl AsRef<Path>) -> Command {
     let home = Path::new(env!("CARGO_BIN_EXE_ardent")).with_file_name("ardent-test-home");
@@ -75,13 +34,33 @@ pub fn ardent_command(binary: impl AsRef<Path>) -> Command {
     command
 }
 
-pub fn run_init(project: &Path, args: &[&str]) -> io::Result<Output> {
-    let release = stage_release()?;
-    ardent_command(release.executable())
-        .arg("init")
-        .args(args)
-        .current_dir(project)
-        .output()
+/// Set up a project and its format packages directly for tests of other commands.
+pub fn create_project(project: &Path, names: &[&str]) -> io::Result<()> {
+    let root = project.join(".ardent");
+    fs::create_dir(&root)?;
+    let mut config = String::from("schema: 1\nformats:");
+    if names.is_empty() {
+        config.push_str(" {}\n");
+    } else {
+        config.push('\n');
+        for name in names {
+            config.push_str(&format!("  {name}: {{}}\n"));
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../plugins")
+                .join(name);
+            let dest = root.join("plugins").join(name);
+            fs::create_dir_all(&dest)?;
+            for (path, contents) in snapshot(&source)? {
+                match contents {
+                    Some(bytes) => fs::write(dest.join(path), bytes)?,
+                    None => fs::create_dir(dest.join(path))?,
+                }
+            }
+        }
+    }
+    config.push_str("views: {}\nexclude: []\n");
+    fs::write(root.join(".gitignore"), "/cache/\n")?;
+    fs::write(root.join("config.yaml"), config)
 }
 
 pub fn snapshot(root: &Path) -> io::Result<Tree> {
