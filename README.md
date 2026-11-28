@@ -35,8 +35,11 @@ installs Markdown and Rust under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugi
 executable. Reinstalling refreshes the user packages even when a component changes at the same version. Other named
 plugins and project copies keep their files.
 
-Installers that share a Cargo destination take turns replacing the executable and its release packages. Keep
-`bin/.ardent-release.lock` in place. The operating system releases the lock when the writer exits.
+Installers that share a Cargo destination take turns publishing the release and refreshing each user's plugins. The
+executable inherits read and execute access from `bin`. Bundled packages inherit read access from `bin/plugins`, even
+when the installer uses a restrictive umask. To set up a new group-writable Cargo root, pass the path to
+`just install /path/to/root` or set `CARGO_INSTALL_ROOT`. If you use only Cargo's `install.root` setting, create the
+shared `bin` directory with the intended permissions first. Keep `bin/.ardent-release.lock` in place.
 
 If a command reports an interrupted installation, check that no installer is running. Move
 `bin/plugins/.ardent-installing` aside and rerun the installer. Keep the saved directory and any sibling

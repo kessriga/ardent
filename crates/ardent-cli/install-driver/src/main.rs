@@ -1,7 +1,9 @@
+mod access;
+
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -28,10 +30,37 @@ fn open_lock(path: &Path) -> io::Result<File> {
 
 fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
+    let mode = args
+        .next()
+        .ok_or_else(|| io::Error::other("missing operation"))?;
     let directory = args
         .next()
-        .ok_or_else(|| io::Error::other("missing install directory"))?;
-    let lock = open_lock(&Path::new(&directory).join(".ardent-release.lock"))?;
+        .ok_or_else(|| io::Error::other("missing directory"))?;
+    let directory = Path::new(&directory);
+    let lock = match mode.to_str() {
+        // Serialize installers through both user copies. Only publication blocks release readers.
+        Some("install-lock") => File::open(directory)?,
+        Some("release-lock") => open_lock(&directory.join(".ardent-release.lock"))?,
+        Some("shared-umask") => {
+            let mode = fs::metadata(directory)?.mode();
+            if mode & 0o022 != 0 {
+                println!("{:03o}", !mode & 0o077);
+            }
+            return Ok(());
+        }
+        Some("package-root-access" | "package-access") => {
+            let path = args
+                .next()
+                .ok_or_else(|| io::Error::other("missing package path"))?;
+            let policy = fs::metadata(directory)?;
+            return if mode == "package-root-access" {
+                access::prepare_root(Path::new(&path), &policy)
+            } else {
+                access::prepare_package(Path::new(&path), &policy)
+            };
+        }
+        _ => return Err(io::Error::other("unknown installer operation")),
+    };
     lock.lock()?;
     // The publishing shell and Cargo retain this descriptor if the original caller is interrupted.
     Err(Command::new("sh")

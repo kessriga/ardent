@@ -99,7 +99,10 @@ publish() {
         echo "refusing to replace packages in a linked directory: $packages" >&2
         exit 1
     fi
-    mkdir -p "$packages"
+    if [ ! -d "$packages" ]; then
+        mkdir "$packages"
+        "$driver" package-root-access "$bin" "$packages"
+    fi
     if ! (umask 077 && mkdir "$packages/.ardent-installing"); then
         echo "cannot stage packages at $packages/.ardent-installing; move the interrupted installation aside and retry" >&2
         exit 1
@@ -117,6 +120,7 @@ publish() {
     fi
     for name in $builtins; do
         cp -R "$checkout/plugins/$name" "$stage/$name"
+        "$driver" package-access "$packages" "$stage/$name"
     done
     # The marker records a unique sibling prefix. Linux permits renaming a foreign 0755 directory within its parent.
     marker=$(mktemp "$stage/.ardent-retired.XXXXXXXX")
@@ -136,6 +140,7 @@ publish() {
     done
     phase=binary
     cargo install --locked --path "$checkout/crates/ardent-cli" --force --root "$root"
+    "$driver" package-access "$bin" "$bin/ardent"
     phase=committed
 }
 
@@ -155,17 +160,34 @@ main() {
     build_driver
     find_install_root "${1:-}"
     case "$root" in /*) ;; *) root=$PWD/$root ;; esac
-    mkdir -p "$root/bin"
+    mkdir -p "$root"
+    shared_mask=$("$driver" shared-umask "$root")
+    if [ -n "$shared_mask" ]; then
+        # Cargo creates its tracking files on first use and preserves their access on later installs.
+        (umask "$shared_mask" && mkdir -p "$root/bin" && cargo install --list --root "$root" >/dev/null)
+    else
+        mkdir -p "$root/bin"
+    fi
     root=$(cd "$root" && pwd -P)
     original_umask=$(umask)
-    # Publish the lock readable on first sight, then restore the caller's permissions in the child.
-    (umask 022 && exec "$driver" "$root/bin" "$checkout/scripts/install.sh" --publish "$original_umask" "$root" "$checkout" "$work")
+    (umask 022 && exec "$driver" install-lock "$root/bin" "$checkout/scripts/install.sh" --install "$original_umask" "$root" "$checkout" "$work")
+}
+
+install() {
+    root=$2
+    checkout=$3
+    work=$4
+    "$work/driver/bin/$driver_name" release-lock "$root/bin" "$checkout/scripts/install.sh" --publish "$@"
+    umask "$1"
     for name in $builtins; do
         "$root/bin/ardent" plugin install "$name"
     done
 }
 
-if [ "${1:-}" = --publish ]; then
+if [ "${1:-}" = --install ]; then
+    shift
+    install "$@"
+elif [ "${1:-}" = --publish ]; then
     shift
     publish "$@"
 else

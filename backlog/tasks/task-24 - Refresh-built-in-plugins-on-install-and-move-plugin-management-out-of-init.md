@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 20:30'
-updated_date: '2026-11-28 22:07'
+updated_date: '2026-11-28 22:36'
 labels: []
 dependencies: []
 references:
@@ -60,6 +60,9 @@ reinstalls, existing project settings, terminal behavior, macOS and Linux instal
 Fix the six PR review findings. Run picker installs before removals, retain valid inventory entries, inherit project
 permissions, detach YAML aliases, and coordinate release readers with destination-wide installer publication. Add
 regressions and rerun the full gate.
+
+Fix shared installer publication and access, resolve picker availability by project precedence and plugin kind, and
+preserve YAML merge sequences. Verify with overlapping installs, terminal regressions and the project gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -74,6 +77,11 @@ PR review regressions cover a failed install with a pending removal, malformed m
 under umask 077, and YAML aliases. Installers and readers coordinate on the Cargo destination. Verified rollback,
 overlapping installs, and a Linux reinstall by two different Unix users. Both installer entry points refreshed a
 same-version component on macOS and Linux using a locally served source snapshot.
+
+The second review added terminal regressions for project precedence, wrong-kind packages and YAML merge sequences.
+Shared Cargo installs serialize publication through the user refresh and preserve destination permissions under umask
+077. The macOS gate passed 268 Rust tests and 10 recipe tests. Both installer entry points refreshed the real release
+packages from a local source snapshot.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -85,4 +93,8 @@ and Windows cross-target Clippy.
 
 Resolved the PR review findings and verified shared-destination installs with distinct Unix accounts. The full workspace
 gate and installer regressions passed.
+
+Verified the second review fixes with the full workspace gate and terminal regressions. On Linux, two distinct users
+completed overlapping installs and each received both packages from one release. A fresh shared Cargo root and its next
+reinstall retained group access under umask 077.
 <!-- SECTION:FINAL_SUMMARY:END -->

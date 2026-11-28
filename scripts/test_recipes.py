@@ -43,7 +43,7 @@ fn main() {
         println!("{}", include_str!("../identity"));
         return;
     }
-    if env::args().nth(3).as_deref() == Some("markdown") {
+    if env::args().nth(3).as_deref() == Some("rust") {
         if let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
             let path = Path::new(&path);
             fs::write(path.with_extension("ready"), "").unwrap();
@@ -103,6 +103,34 @@ fn main() {
         self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"] * 3)
         self.assertFalse((install_root / "bin/ardent-install-driver").exists())
 
+    def test_restrictive_umask_keeps_release_packages_accessible_to_the_bin_directory_audience(self):
+        self.prepare_install()
+        for mode in (0o755, 0o775, 0o770, 0o700):
+            with self.subTest(bin_mode=oct(mode)):
+                root = self.root / f"install-{mode:o}"
+                bin_dir = root / "bin"
+                bin_dir.mkdir(parents=True)
+                bin_dir.chmod(mode)
+                for umask in (0o077, 0o022, 0o077):
+                    subprocess.run(["just", "install", str(root)], cwd=self.root, env=self.env, umask=umask, check=True)
+                    self.assertEqual((bin_dir / "ardent").stat().st_mode & 0o055, mode & 0o055)
+                    packages = bin_dir / "plugins"
+                    self.assertEqual(packages.stat().st_mode & 0o077, mode & 0o077)
+                    for name in ("markdown", "rust"):
+                        package = packages / name
+                        self.assertEqual(package.stat().st_mode & 0o055, mode & 0o055)
+                        self.assertEqual((package / "format.wasm").stat().st_mode & 0o044, mode & 0o044)
+
+    def test_shared_cargo_root_keeps_tracking_files_writable_for_the_next_installer(self):
+        self.prepare_install()
+        root = self.root / "shared"
+        root.mkdir()
+        root.chmod(0o2770)
+        subprocess.run(["just", "install", str(root)], cwd=self.root, env=self.env, umask=0o077, check=True)
+        self.assertEqual((root / "bin").stat().st_mode & 0o077, 0o070)
+        for name in (".crates.toml", ".crates2.json"):
+            self.assertEqual((root / name).stat().st_mode & 0o077, 0o060)
+
     def test_existing_probe_is_preserved_and_stale_journal_blocks_binary_replacement(self):
         _, install_root = self.prepare_install()
         binary_dir = install_root / "bin"
@@ -135,10 +163,11 @@ fn main() {
             (other / f"plugins/{name}/format.wasm").write_bytes(b"second")
         home = self.root / "second-account"
         home.mkdir()
-        observed = self.root / "observed"
-        observed.mkdir()
+        first_packages = self.root / "first-packages"
+        second_packages = home / "second-packages"
+        first_packages.mkdir()
+        second_packages.mkdir()
         signal = self.root / "resume-user"
-        self.env["OBSERVED_PACKAGES"] = str(observed)
         bin_dir = install_root / "bin"
         bin_dir.mkdir(parents=True)
         lock = bin_dir / ".ardent-release.lock"
@@ -146,12 +175,13 @@ fn main() {
         with lock.open("rb") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             first = subprocess.Popen(["just", "install"], cwd=self.root,
-                                     env=dict(self.env, WAIT_FOR_OTHER_USER=str(signal)))
+                                     env=dict(self.env, WAIT_FOR_OTHER_USER=str(signal),
+                                              OBSERVED_PACKAGES=str(first_packages)))
             try:
                 # The implicit-root driver probe is published before it waits for the release lock.
                 self.wait_for(bin_dir / "ardent-install-driver", first)
                 self.assertFalse((bin_dir / "ardent").exists())
-                # Hold the second probe's diagnostic until the first installer starts updating user packages.
+                # Hold the second probe's diagnostic until the first account has copied Markdown.
                 wrapper = other / "tools"
                 wrapper.mkdir()
                 cargo = wrapper / "cargo"
@@ -169,6 +199,7 @@ exec "$REAL_CARGO" "$@"
                 probed = self.root / "second-probed"
                 proceed = self.root / "allow-second"
                 second_env = dict(self.env, HOME=str(home), PATH=f"{wrapper}:{self.env['PATH']}",
+                                  XDG_CONFIG_HOME=str(home / "user settings"), OBSERVED_PACKAGES=str(second_packages),
                                   REAL_CARGO=shutil.which("cargo"), PROBE_FINISHED=str(probed),
                                   RELEASE_PROBE=str(proceed))
                 second = subprocess.Popen(["just", "install"], cwd=other, env=second_env)
@@ -176,9 +207,20 @@ exec "$REAL_CARGO" "$@"
                     self.wait_for(probed, second)
                     fcntl.flock(held, fcntl.LOCK_UN)
                     self.wait_for(signal.with_suffix(".ready"), first)
+                    self.assertEqual((first_packages / "markdown").read_bytes(), b"markdown")
+                    self.assertFalse((first_packages / "rust").exists())
+                    # The destination stays locked for installers while release readers can proceed.
+                    installer_fd = os.open(bin_dir, os.O_RDONLY)
+                    try:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(installer_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        os.close(installer_fd)
+                    fcntl.flock(held, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 finally:
                     proceed.touch()
                     fcntl.flock(held, fcntl.LOCK_UN)
+                    signal.touch()
                     second.wait(timeout=60)
                 self.assertEqual(second.returncode, 0)
             finally:
@@ -190,7 +232,8 @@ exec "$REAL_CARGO" "$@"
         self.assertEqual(subprocess.check_output([bin_dir / "ardent", "--identity"], text=True).strip(), "second")
         for name in ("markdown", "rust"):
             self.assertEqual((bin_dir / f"plugins/{name}/format.wasm").read_bytes(), b"second")
-            self.assertEqual((observed / name).read_bytes(), b"second")
+            self.assertEqual((first_packages / name).read_bytes(), name.encode())
+            self.assertEqual((second_packages / name).read_bytes(), b"second")
 
     def wait_for(self, path, process):
         deadline = time.monotonic() + 45
