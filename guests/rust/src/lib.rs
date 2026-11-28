@@ -287,6 +287,14 @@ mod tests {
     }
 
     #[test]
+    fn an_item_in_a_parameter_type_belongs_to_the_parameter() -> TestResult {
+        let text = "fn f(input: [u8; { const N: usize = 1; N }]) {}";
+        let range = range("a.rs", text, "a.rs#fn f/input/const N")?;
+        assert_eq!(&text[range], "const N: usize = 1;");
+        Ok(())
+    }
+
+    #[test]
     fn properties_on_rust_declarations() -> TestResult {
         use guest::properties::Guest as _;
 

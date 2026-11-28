@@ -1,5 +1,29 @@
 # Rust format
 
+## MODIFIED Requirements
+
+### Requirement: Nesting of items
+
+An item SHALL be a child of the nearest other node whose range contains it, as defined by the "Parent by containment"
+rule in the `outline` spec. This includes items declared inside a function parameter's type. An item at the top of the
+file SHALL be a child of the root node.
+
+#### Scenario: Function in an inline module
+
+- **WHEN** `src/lib.rs` has `mod tests { fn helper() {} }`
+- **THEN** the function has the node path `src/lib.rs#mod tests/fn helper`
+
+#### Scenario: Items of a trait
+
+- **WHEN** `src/scan.rs` has `trait Scan { type Output; const LIMIT: usize; fn scan(&self) -> Self::Output; }`
+- **THEN** the outline has the nodes `src/scan.rs#trait Scan/type Output`, `src/scan.rs#trait Scan/const LIMIT`, and
+  `src/scan.rs#trait Scan/fn scan`
+
+#### Scenario: A constant in a function parameter's type
+
+- **WHEN** `src/lib.rs` contains `fn f(input: [u8; { const N: usize = 1; N }]) {}`
+- **THEN** the constant has the node path `src/lib.rs#fn f/input/const N`
+
 ## ADDED Requirements
 
 ### Requirement: Applicable declaration properties
