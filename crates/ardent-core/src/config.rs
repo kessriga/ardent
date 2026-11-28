@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt;
 
 use serde::de::{DeserializeOwned, IgnoredAny};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::yaml::{self, ReadError};
 
@@ -54,17 +54,19 @@ pub enum CompilationCache {
 }
 
 /// Settings of one enabled format plugin. A key that is absent keeps the default of the plugin.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatConfig {
     /// Gitignore-style patterns of the files that the plugin parses.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<String>>,
     /// Search prefixes, each with the patterns of the files it covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prefixes: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// Settings of one enabled view plugin. Schema version 1 has none.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
 

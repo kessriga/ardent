@@ -57,7 +57,8 @@ Run `ardent init` again at the project root to change the selection. Each name a
 user copy and a project copy. The project copy takes precedence. If the effective copy is absent, has an invalid
 manifest, or has the wrong kind for an enabled plugin, the picker marks the row missing and preserves its settings. An
 uninstalled plugin the project never enabled does not appear in the list. Clearing a checkbox disables the plugin in
-this project and leaves its files in place.
+this project and leaves its files in place. If a YAML merge enabled the plugin, init keeps the other selected plugins
+and their settings in the project configuration.
 
 Init requires an interactive terminal. In CI, check in the project configuration and run package commands and
 `ardent sync` without prompts. Init refuses to create a nested project.

@@ -386,6 +386,24 @@ fn repeat_init_preserves_views_that_merge_the_previous_format_selection()
 }
 
 #[test]
+fn repeat_init_disables_a_format_supplied_by_a_merge() -> Result<(), Box<dyn std::error::Error>> {
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown", "rust"])?;
+    let path = project.path().join(".ardent/config.yaml");
+    let merged = "schema: 1\nformats:\n  <<: [{markdown: {}, rust: {files: ['src/*.rs']}}]\n";
+    for overrides in ["", "  markdown: {files: ['docs/*.md']}\n"] {
+        let original = format!("{merged}{overrides}");
+        let mut expected = Config::from_yaml(&original)?;
+        expected.formats.remove("markdown");
+        fs::write(&path, original)?;
+        let (status, output) = interact(project.path(), 24, |term, _| term.write_all(b" \r"))?;
+        assert!(status.success(), "{output}");
+        assert_eq!(Config::from_yaml(&fs::read_to_string(&path)?)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn refuses_to_overwrite_a_changed_configuration() -> io::Result<()> {
     let project = temp_dir()?;
     create_project(project.path(), &["markdown"])?;
