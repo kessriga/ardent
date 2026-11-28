@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::plugin::Scope;
 use crate::staging::Stage;
 use ardent_core::layout::{self, ARDENT_DIR, LOCK_FILE};
 use ardent_format::{InstalledPackages, patterns};
@@ -238,6 +239,7 @@ pub(crate) fn install(
     plugin: &ReleasePlugin,
     root: &Path,
     release: &Path,
+    scope: Scope,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if InstalledPackages::discover(root)
@@ -249,7 +251,15 @@ pub(crate) fn install(
         }
         return Ok(());
     }
-    let plugins = layout::create_dir(root, "plugins").map_err(|e| e.to_string())?;
+    let plugins = root.join("plugins");
+    if scope == Scope::Project {
+        match layout::create_shared_dir(&plugins) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(path_error((plugins, err))),
+        }
+    }
+    layout::create_dir(root, "plugins").map_err(|e| e.to_string())?;
     let destination = plugins.join(plugin.name);
     match destination.symlink_metadata() {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -274,6 +284,10 @@ pub(crate) fn install(
         .prefix(".ardent-access-")
         .tempdir_in(&plugins)
         .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if scope == Scope::Project {
+        layout::inherit_directory_access(reference.path()).map_err(|err| err.to_string())?;
+    }
     prepare_access(&candidate, reference.path())?;
     layout::publish_directory(&candidate, &destination)
         .map_err(|e| path_error((destination, e)))?;

@@ -123,6 +123,12 @@ pub fn publish_directory(source: &Path, destination: &Path) -> io::Result<()> {
     fs::rename(source, destination)
 }
 
+/// Apply the parent's Unix sharing policy to a newly created directory.
+#[cfg(unix)]
+pub fn inherit_directory_access(path: &Path) -> io::Result<()> {
+    inherit_access(path, &File::open(path)?).map(|_| ())
+}
+
 #[cfg(unix)]
 fn inherit_access(path: &Path, file: &File) -> io::Result<bool> {
     use rustix::fs::{self as posix, Gid};

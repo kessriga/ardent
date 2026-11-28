@@ -181,9 +181,9 @@ impl<'a> Action<'a> {
         }
     }
 
-    fn apply(self, root: &Path, release: &Path) -> Result<()> {
+    fn apply(self, root: &Path, release: &Path, scope: Scope) -> Result<()> {
         match self {
-            Self::Install(name) => install(root, release, name),
+            Self::Install(name) => install(root, release, name, scope),
             Self::Remove(name) => remove(root, name),
         }
     }
@@ -298,7 +298,7 @@ impl Selection {
         let release = release_path(&self.root)?;
         for action in actions {
             verify()?;
-            action.apply(&self.root, &release)?;
+            action.apply(&self.root, &release, self.scope)?;
         }
         Ok(())
     }
@@ -328,14 +328,14 @@ pub(crate) fn run(cwd: &Path, scope: Scope, action: Action<'_>) -> Result<()> {
         ));
     }
     let _lock = lock(&root, scope)?;
-    action.apply(&root, &release_path(&root)?)
+    action.apply(&root, &release_path(&root)?, scope)
 }
 
-fn install(root: &Path, release: &Path, name: &str) -> Result<()> {
+fn install(root: &Path, release: &Path, name: &str, scope: Scope) -> Result<()> {
     let plugin = bundled(name).ok_or_else(|| format!("unknown release plugin {name:?}"))?;
     recover(root, plugin)?;
     let mut warnings = Vec::new();
-    let result = update::install(plugin, root, release, &mut warnings);
+    let result = update::install(plugin, root, release, scope, &mut warnings);
     report_warnings(warnings);
     result.map_err(|e| format!("cannot install {name}: {e}"))
 }

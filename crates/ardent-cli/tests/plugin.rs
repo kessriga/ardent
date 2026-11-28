@@ -226,3 +226,37 @@ fn private_install_staging_does_not_block_other_project_members() -> io::Result<
     success(ls);
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_new_project_package_inherits_sharing_with_a_private_umask() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let release = stage_release()?;
+    let project = temp_dir()?;
+    create_project(project.path(), &[])?;
+    let root = project.path().join(".ardent");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o775))?;
+    success(
+        ardent_command("sh")
+            .args([
+                "-c",
+                "umask 077 && exec \"$1\" plugin install markdown --project",
+                "sh",
+            ])
+            .arg(release.executable())
+            .current_dir(project.path())
+            .output()?,
+    );
+    for (relative, mode) in [
+        ("plugins", 0o775),
+        ("plugins/markdown", 0o775),
+        ("plugins/markdown/format.wasm", 0o664),
+    ] {
+        assert_eq!(
+            fs::metadata(root.join(relative))?.permissions().mode() & 0o777,
+            mode,
+            "{relative}"
+        );
+    }
+    Ok(())
+}
