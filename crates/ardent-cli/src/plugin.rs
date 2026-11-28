@@ -206,7 +206,11 @@ impl<'a> Action<'a> {
 
     fn apply(self, root: &Path, release: &Path, scope: Scope) -> Result<()> {
         match self {
-            Self::Install(name) => install(root, release, name, scope),
+            Self::Install(name) => {
+                let plugin =
+                    bundled(name).ok_or_else(|| format!("unknown release plugin {name:?}"))?;
+                install(root, release, plugin, scope)
+            }
             Self::Remove(name) => remove(root, name),
         }
     }
@@ -354,13 +358,24 @@ pub(crate) fn run(cwd: &Path, scope: Scope, action: Action<'_>) -> Result<()> {
     action.apply(&root, &release_path(&root)?, scope)
 }
 
-fn install(root: &Path, release: &Path, name: &str, scope: Scope) -> Result<()> {
-    let plugin = bundled(name).ok_or_else(|| format!("unknown release plugin {name:?}"))?;
+/// Keep both user copies on the same release when different Cargo roots install concurrently.
+pub(crate) fn refresh_bundled(cwd: &Path) -> Result<()> {
+    let root = scope_root(cwd, Scope::User)?;
+    fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let _lock = lock(&root, Scope::User)?;
+    let release = release_path(&root)?;
+    for plugin in RELEASE {
+        install(&root, &release, plugin, Scope::User)?;
+    }
+    Ok(())
+}
+
+fn install(root: &Path, release: &Path, plugin: &ReleasePlugin, scope: Scope) -> Result<()> {
     recover(root, plugin)?;
     let mut warnings = Vec::new();
     let result = update::install(plugin, root, release, scope, &mut warnings);
     report_warnings(warnings);
-    result.map_err(|e| format!("cannot install {name}: {e}"))
+    result.map_err(|e| format!("cannot install {}: {e}", plugin.name))
 }
 
 fn remove(root: &Path, name: &str) -> Result<()> {

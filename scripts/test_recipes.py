@@ -43,24 +43,25 @@ fn main() {
         println!("{}", include_str!("../identity"));
         return;
     }
-    if env::args().nth(3).as_deref() == Some("rust") {
-        if let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
+    let args: Vec<_> = env::args().skip(1).collect();
+    assert_eq!(args, ["plugin", "refresh-bundled"]);
+    for name in ["markdown", "rust"] {
+        if name == "rust" && let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
             let path = Path::new(&path);
             fs::write(path.with_extension("ready"), "").unwrap();
             while !path.exists() {
                 thread::sleep(Duration::from_millis(10));
             }
         }
-    }
-    if let Some(user) = env::var_os("OBSERVED_PACKAGES") {
-        let name = env::args().nth(3).unwrap();
-        let binary = env::current_exe().unwrap();
-        let component = binary.parent().unwrap().join("plugins").join(&name).join("format.wasm");
-        fs::copy(component, Path::new(&user).join(name)).unwrap();
+        if let Some(user) = env::var_os("OBSERVED_PACKAGES") {
+            let binary = env::current_exe().unwrap();
+            let component = binary.parent().unwrap().join("plugins").join(name).join("format.wasm");
+            fs::copy(component, Path::new(&user).join(name)).unwrap();
+        }
     }
     let mut log = OpenOptions::new().create(true).append(true)
         .open(env::var_os("PLUGIN_CALLS").unwrap()).unwrap();
-    writeln!(log, "{}", env::args().skip(1).collect::<Vec<_>>().join(" ")).unwrap();
+    writeln!(log, "{}", args.join(" ")).unwrap();
 }
 """)
         (crate / "identity").write_text("first")
@@ -100,7 +101,7 @@ fn main() {
         self.assertTrue((packages / "third-party").is_dir())
         self.just("install", "override")
         self.assertEqual((self.root / "override/bin/plugins/markdown/format.wasm").read_bytes(), b"markdown")
-        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"] * 3)
+        self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"] * 3)
         self.assertFalse((install_root / "bin/ardent-install-driver").exists())
 
     def test_restrictive_umask_keeps_release_packages_accessible_to_the_bin_directory_audience(self):
@@ -263,7 +264,7 @@ exec "$REAL_MV" "$@"
         for name in ("markdown", "rust"):
             installed = install_root / f"bin/plugins/{name}/format.wasm"
             self.assertEqual(installed.read_bytes(), name.encode())
-        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"])
+        self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
 
     def test_cargo_failure_after_binary_replacement_restores_a_previous_or_empty_install(self):
         calls, install_root = self.prepare_install()
@@ -295,7 +296,7 @@ exec "$REAL_CARGO" "$@"
         for name in ("markdown", "rust"):
             self.assertFalse((empty / f"bin/plugins/{name}").exists())
             self.assertEqual((install_root / f"bin/plugins/{name}/format.wasm").read_bytes(), name.encode())
-        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"])
+        self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
 
     def test_foreign_backup_cleanup_does_not_block_the_committed_release(self):
         calls, install_root = self.prepare_install()
@@ -322,7 +323,7 @@ exec "$REAL_MV" "$@"
         retired, = packages.glob(".ardent-retired.*")
         self.assertIn(retired.name, result.stderr)
         self.assertEqual((retired / "format.wasm").read_bytes(), b"rust")
-        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"] * 2)
+        self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"] * 2)
 
     def test_piped_installer_builds_and_installs_from_the_downloaded_snapshot(self):
         calls, _ = self.prepare_install()
@@ -345,7 +346,7 @@ exec "$REAL_CURL" -fsSL "$SNAPSHOT" -o "$4"
         subprocess.run(["sh", "-c", '"$REAL_CURL" -fsSL "$1" | sh', "sh", script_url],
                        cwd=outside, env=self.env, check=True)
         self.assertEqual(list(outside.iterdir()), [])
-        self.assertEqual(calls.read_text().splitlines(), ["plugin install markdown", "plugin install rust"])
+        self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
         for name in ("markdown", "rust"):
             component = self.root / f"installed/bin/plugins/{name}/format.wasm"
             self.assertEqual(component.read_bytes(), name.encode())

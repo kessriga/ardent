@@ -27,6 +27,65 @@ fn success(output: Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
+    use std::fs::{File, TryLockError};
+    use std::process::Stdio;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let first = stage_release()?;
+    let second = stage_release()?;
+    let user = temp_dir()?;
+    let installed = user.path().join("ardent");
+    fs::create_dir(&installed)?;
+    let user_lock = File::create(installed.join("plugins.lock"))?;
+    for (release, id) in [(&first, "first"), (&second, "second")] {
+        for name in ["markdown", "rust"] {
+            fs::write(
+                release.path().join("plugins").join(name).join("release-id"),
+                id,
+            )?;
+        }
+    }
+    let start = |release: &release::Release| {
+        ardent_command(release.executable())
+            .env("XDG_CONFIG_HOME", user.path())
+            .args(["plugin", "refresh-bundled"])
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+    // Pause the first batch at its release read, after it takes the user lock.
+    let publishing = File::create(first.path().join(".ardent-release.lock"))?;
+    publishing.lock()?;
+    let mut first_child = start(&first)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match user_lock.try_lock() {
+            Err(TryLockError::WouldBlock) => break,
+            Err(TryLockError::Error(error)) => return Err(error),
+            Ok(()) => user_lock.unlock()?,
+        }
+        assert!(
+            first_child.try_wait()?.is_none() && Instant::now() < deadline,
+            "first refresh never took the user lock"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let second_child = start(&second)?;
+    drop(publishing);
+    success(first_child.wait_with_output()?);
+    success(second_child.wait_with_output()?);
+    for name in ["markdown", "rust"] {
+        assert_eq!(
+            fs::read_to_string(installed.join("plugins").join(name).join("release-id"))?,
+            "second"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn manages_copies_independently_and_refreshes_equal_versions() -> io::Result<()> {
     let release = stage_release()?;

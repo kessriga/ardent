@@ -179,9 +179,7 @@ install() {
     work=$4
     "$work/driver/bin/$driver_name" release-lock "$root/bin" "$checkout/scripts/install.sh" --publish "$@"
     umask "$1"
-    for name in $builtins; do
-        "$root/bin/ardent" plugin install "$name"
-    done
+    "$root/bin/ardent" plugin refresh-bundled
 }
 
 if [ "${1:-}" = --install ]; then

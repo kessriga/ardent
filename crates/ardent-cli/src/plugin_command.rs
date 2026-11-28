@@ -18,6 +18,9 @@ pub(crate) enum Command {
         #[arg(long)]
         project: bool,
     },
+    /// Refresh all user packages shipped by the installer
+    #[command(hide = true)]
+    RefreshBundled,
     /// Remove an installed copy
     Remove {
         name: String,
@@ -30,6 +33,7 @@ pub(crate) enum Command {
 pub(crate) fn run(cwd: &Path, command: Option<Command>) -> Result<(), String> {
     match command {
         Some(Command::Ls) => plugin::list(cwd),
+        Some(Command::RefreshBundled) => plugin::refresh_bundled(cwd),
         Some(Command::Install { name, project }) => plugin::run(
             cwd,
             Scope::from_project_flag(project),
