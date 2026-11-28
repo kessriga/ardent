@@ -16,10 +16,11 @@ struct Cached {
     source_hash: String,
     format_hash: String,
     outline_len: usize,
-    details: Details,
+    highlights: Option<Arc<[Highlight]>>,
+    properties: Option<Arc<NodeProperties>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Details {
     pub(super) highlights: Arc<[Highlight]>,
     pub(super) properties: Arc<NodeProperties>,
@@ -45,28 +46,29 @@ impl DocumentPlugins {
         else {
             return Details::default();
         };
-        if let Some(cached) = &self.cached
-            && cached.source_hash == stamp.hash
-            && cached.format_hash == stamp.format_hash
-            && cached.outline_len == outline_len
-        {
-            return cached.details.clone();
+        self.cached.take_if(|cached| {
+            cached.source_hash != stamp.hash || cached.format_hash != stamp.format_hash
+        });
+        let cached = self.cached.get_or_insert_with(|| Cached {
+            source_hash: stamp.hash.clone(),
+            format_hash: stamp.format_hash.clone(),
+            outline_len,
+            highlights: None,
+            properties: None,
+        });
+        if cached.outline_len != outline_len {
+            cached.properties = None;
+            cached.outline_len = outline_len;
         }
-        let highlights = plugin.highlight(bytes);
-        let properties = plugin.properties(bytes, outline_len);
-        let reusable = highlights.is_ok() && properties.is_ok();
-        let details = Details {
-            highlights: highlights.unwrap_or_default().into(),
-            properties: Arc::new(properties.unwrap_or_default()),
-        };
-        if reusable {
-            self.cached = Some(Cached {
-                source_hash: stamp.hash.clone(),
-                format_hash: stamp.format_hash.clone(),
-                outline_len,
-                details: details.clone(),
-            });
+        if cached.highlights.is_none() {
+            cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);
         }
-        details
+        if cached.properties.is_none() {
+            cached.properties = plugin.properties(bytes, outline_len).ok().map(Arc::new);
+        }
+        Details {
+            highlights: cached.highlights.clone().unwrap_or_default(),
+            properties: cached.properties.clone().unwrap_or_default(),
+        }
     }
 }

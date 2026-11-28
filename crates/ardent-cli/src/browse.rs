@@ -155,6 +155,12 @@ mod tests {
             Outline::build(path, source, &plugin.scan(path, source)?),
         );
         let mut plugins = DocumentPlugins::new(vec![plugin]);
+        // A property group outside the supplied outline fails validation; highlighting still succeeds.
+        let partial = plugins.details(&structure.stamp, source, 1);
+        let retried = plugins.details(&structure.stamp, source, 1);
+        assert_eq!(partial.highlights.len(), 1);
+        assert!(Arc::ptr_eq(&partial.highlights, &retried.highlights));
+        assert!(partial.properties.is_empty() && retried.properties.is_empty());
         let preview =
             |structure: &Structure, plugins: &mut DocumentPlugins| -> io::Result<Document> {
                 layout::write_atomic(
@@ -166,6 +172,7 @@ mod tests {
             };
         let first = preview(&structure, &mut plugins)?;
         assert_eq!(first.highlights.len(), 1);
+        assert!(Arc::ptr_eq(&partial.highlights, &first.highlights));
         let checkbox = |document: &Document| {
             assert_eq!(document.properties.len(), 1);
             let (&index, properties) = document
