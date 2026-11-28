@@ -68,6 +68,11 @@ impl Tree {
         self.rows[index].properties_open
     }
 
+    pub(crate) fn has_visible_child(&self, index: usize) -> bool {
+        let row = &self.rows[index];
+        row.expanded && row.end > index + 1
+    }
+
     pub(crate) fn row_prefix(&self, index: usize) -> (usize, char) {
         let row = &self.rows[index];
         let marker = if row.end == index + 1 {

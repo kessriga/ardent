@@ -198,9 +198,10 @@ fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Pag
     };
     let selected = open.tree.selected;
     let position = rows().take_while(|(index, _)| *index != selected).count();
-    // Keep the selected label and as many of its open properties as fit in the viewport.
     let height = usize::from(nodes.height);
-    let block_height = 1 + open.visible_properties(selected).count();
+    let properties = open.visible_properties(selected).count();
+    let show_child = properties > 0 && open.tree.has_visible_child(selected);
+    let block_height = 1 + properties + usize::from(show_child);
     let start = position.saturating_sub(height.saturating_sub(block_height));
     let visible = rows()
         .skip(start)

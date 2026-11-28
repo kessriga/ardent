@@ -442,6 +442,53 @@ mod tests {
     }
 
     #[test]
+    fn opening_properties_keeps_the_expanded_branch_and_first_child_in_view() {
+        use KeyCode::{Down, Enter, Right, Tab};
+        let load = |path: &str| {
+            let mut doc = document(path)?;
+            let branch = doc.outline.nodes[1].clone();
+            for label in ["one", "two", "three"] {
+                let mut sibling = branch.clone();
+                sibling.path = format!("{path}#{label}");
+                sibling.label = label.into();
+                doc.outline.nodes.insert(1, sibling);
+            }
+            let mut child = branch;
+            child.path.push_str("/child");
+            child.label = "child".into();
+            doc.outline.nodes.push(child);
+            doc.properties = Arc::new(NodeProperties::from([(
+                4,
+                vec![Property {
+                    name: "flag".into(),
+                    value: "on".into(),
+                    inline: true,
+                }],
+            )]));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        for key in [Enter, Down, Down, Down, Down, Right] {
+            browser.key(key, 3, false, &load);
+        }
+        assert!(
+            snapshot(&browser, 100, 16)
+                .0
+                .iter()
+                .any(|r| r.ends_with("child"))
+        );
+        browser.key(Tab, 3, false, &load);
+        let rows = snapshot(&browser, 100, 16).0;
+        assert!(
+            rows.windows(3).any(|r| r[0].contains('>')
+                && r[0].ends_with("passage")
+                && r[1].ends_with("⚬ flag: on")
+                && r[2].ends_with("child")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
     fn inline_rows_stay_with_their_node_through_navigation_and_refresh() {
         use KeyCode::{BackTab, Down, Enter, PageDown, Right, Tab};
 
