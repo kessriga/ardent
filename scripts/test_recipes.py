@@ -21,6 +21,7 @@ class RecipeTests(unittest.TestCase):
         shutil.copy(REPO / "Justfile", self.root)
         self.env = os.environ.copy()
         self.env.pop("CARGO_INSTALL_ROOT", None)
+        self.env.pop("CARGO_TARGET_DIR", None)
 
     def just(self, *args):
         subprocess.run(["just", *args], cwd=self.root, env=self.env, check=True)
