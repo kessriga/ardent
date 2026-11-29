@@ -1,19 +1,24 @@
 //! Bind the required stored view interface and its optional inline properties on the same instance.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use ardent_core::properties::Property;
 use ardent_core::view::{FieldValue, Fields};
 use wasmtime::component::InstancePre;
-use wasmtime::{CacheConfig, Store, StoreLimits};
+use wasmtime::{CacheConfig, Store};
 
 use super::{
-    CALL_FUEL, RuntimeError, compile_component, diagnostic, exports_interface, limited_store,
+    CALL_FUEL, HostState, RuntimeError, compile_component, diagnostic, exports_interface,
+    limited_store,
 };
 
 wasmtime::component::bindgen!({ path: "../../wit/view", world: "stored-view-properties" });
 use ardent::plugin::types::{Field, Value};
 use exports::ardent::plugin::{inline_properties, stored};
+
+mod host;
+pub use host::{Backlink, ViewHost};
 
 pub(crate) const INTERFACES: &str =
     "ardent:plugin/stored@0.1.0+ardent:plugin/inline-properties@0.1.0";
@@ -21,19 +26,20 @@ const INLINE_PROPERTIES: &str = "ardent:plugin/inline-properties@0.1.0";
 
 /// A stored view that validates entry fields and may contribute properties to the open outline.
 pub(crate) struct ViewRuntime {
-    compiled: InstancePre<StoreLimits>,
+    compiled: InstancePre<HostState>,
     active: Option<Instance>,
 }
 
 struct Instance {
-    store: Store<StoreLimits>,
+    store: Store<HostState>,
     stored: stored::Guest,
     properties: Option<inline_properties::Guest>,
 }
 
 impl Instance {
-    fn new(compiled: &InstancePre<StoreLimits>) -> wasmtime::Result<Self> {
+    fn new(compiled: &InstancePre<HostState>, host: &Arc<ViewHost>) -> wasmtime::Result<Self> {
         let mut store = limited_store(compiled.engine())?;
+        store.data_mut().view = Arc::clone(host);
         let instance = compiled.instantiate(&mut store)?;
         let stored = stored::GuestIndices::new(compiled)?.load(&mut store, &instance)?;
         let properties = if exports_interface(compiled, INLINE_PROPERTIES) {
@@ -51,7 +57,7 @@ impl Instance {
 
 impl ViewRuntime {
     pub(crate) fn compile(bytes: &[u8], cache: Option<CacheConfig>) -> Result<Self, RuntimeError> {
-        let compiled = compile_component(bytes, cache)?;
+        let compiled = compile_component(bytes, cache, host::link)?;
         if !exports_interface(&compiled, "ardent:plugin/stored@0.1.0") {
             return Err(RuntimeError::Invalid(
                 "missing ardent:plugin/stored@0.1.0 export",
@@ -64,17 +70,21 @@ impl ViewRuntime {
     }
 
     pub(crate) fn info(&mut self) -> Result<(String, String), RuntimeError> {
-        let info = self.call(|i| i.stored.call_info(&mut i.store))?;
+        let info = self.call(&Arc::default(), |i| i.stored.call_info(&mut i.store))?;
         Ok((info.name, info.version))
     }
 
     fn call<T>(
         &mut self,
+        host: &Arc<ViewHost>,
         run: impl FnOnce(&mut Instance) -> wasmtime::Result<T>,
     ) -> Result<T, RuntimeError> {
         let mut instance = match self.active.take() {
-            Some(instance) => instance,
-            None => Instance::new(&self.compiled)?,
+            Some(mut i) => {
+                i.store.data_mut().view = Arc::clone(host);
+                i
+            }
+            None => Instance::new(&self.compiled, host)?,
         };
         instance.store.set_fuel(CALL_FUEL)?;
         let result = run(&mut instance)?;
@@ -83,10 +93,10 @@ impl ViewRuntime {
     }
 
     /// Validates the entry through the component, preserving the normalized field order.
-    pub fn check(&mut self, fields: &Fields) -> Result<Fields, RuntimeError> {
+    pub fn check(&mut self, host: &Arc<ViewHost>, fields: &Fields) -> Result<Fields, RuntimeError> {
         let fields = guest_fields(fields);
         let result = self
-            .call(|i| i.stored.call_check(&mut i.store, &fields))?
+            .call(host, |i| i.stored.call_check(&mut i.store, &fields))?
             .map_err(|error| RuntimeError::ViewFields(diagnostic::summary(error)))?;
         let mut checked = Fields::new();
         for field in result {
@@ -104,14 +114,25 @@ impl ViewRuntime {
         Ok(checked)
     }
 
+    pub(crate) fn summary(
+        &mut self,
+        host: &Arc<ViewHost>,
+        fields: &Fields,
+    ) -> Result<String, RuntimeError> {
+        self.call(host, |i| {
+            i.stored.call_summary(&mut i.store, &guest_fields(fields))
+        })
+    }
+
     /// Requests display values from already checked fields and the target node’s source properties.
     pub fn properties(
         &mut self,
+        host: &Arc<ViewHost>,
         fields: &Fields,
         format: &str,
         source: &[Property],
     ) -> Result<Vec<Property>, RuntimeError> {
-        let result = self.call(|i| {
+        let result = self.call(host, |i| {
             let Some(bindings) = &i.properties else {
                 return Ok(Vec::new());
             };
@@ -149,6 +170,8 @@ fn guest_fields(fields: &Fields) -> Vec<Field> {
             name: name.clone(),
             value: match value {
                 FieldValue::Text(text) => Value::Text(text.clone()),
+                FieldValue::Integer(number) => Value::Number(*number as f64),
+                FieldValue::Unsigned(number) => Value::Number(*number as f64),
                 FieldValue::Number(number) => Value::Number(*number),
                 FieldValue::Flag(flag) => Value::Flag(*flag),
                 FieldValue::Texts(texts) => Value::Texts(texts.clone()),
@@ -218,6 +241,62 @@ mod tests {
     }
 
     #[test]
+    fn stored_plugin_reads_current_outlines_and_backlink_summaries() -> Result<(), Box<dyn Error>> {
+        use ardent_core::outline::{Outline, ScannedNode};
+
+        let file = "src/notes.md";
+        let target = "src/notes.md#Example";
+        let outline = Outline::build(
+            file,
+            b"Example",
+            &[ScannedNode {
+                kind: "heading".into(),
+                label: "Example".into(),
+                range: 0..7,
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        );
+        let fields = Fields::from([
+            ("file".into(), FieldValue::Text(file.into())),
+            ("target".into(), FieldValue::Text(target.into())),
+            ("text".into(), FieldValue::Text("See the plan".into())),
+        ]);
+        let mut runtime = ViewRuntime::compile(
+            include_bytes!("../../tests/components/test-view.wasm"),
+            None,
+        )?;
+        let empty = Arc::default();
+        assert_eq!(runtime.check(&empty, &fields)?, fields);
+        let mut host = ViewHost::default();
+        Arc::make_mut(&mut host.outlines).insert(file.into(), outline);
+        host.backlinks.insert(
+            target.into(),
+            vec![Backlink {
+                view: "comments".into(),
+                anchor: "plan.md".into(),
+                summary: "Read this".into(),
+            }],
+        );
+        let host = Arc::new(host);
+        let checked = runtime.check(&host, &fields)?;
+        assert_eq!(checked["last-label"], FieldValue::Text("Example".into()));
+        assert_eq!(checked["last-parent"], FieldValue::Number(0.0));
+        assert_eq!(
+            checked["link-summary"],
+            FieldValue::Text("Read this".into())
+        );
+        assert_eq!(runtime.summary(&host, &fields)?, "See the plan");
+        let rows = runtime.properties(&host, &fields, "markdown", &[])?;
+        assert!(
+            rows.iter()
+                .any(|p| p.name == "link-summary" && p.value == "Read this")
+        );
+        assert_eq!(runtime.check(&empty, &fields)?, fields);
+        Ok(())
+    }
+
+    #[test]
     fn base_interface_still_validates_entries_without_inline_properties()
     -> Result<(), Box<dyn Error>> {
         let mut bytes = fs::read(release().join("view.wasm"))?;
@@ -229,14 +308,18 @@ mod tests {
         }
         let mut view = ViewRuntime::compile(&bytes, None)?;
         let fields = Fields::from([("deadline".into(), FieldValue::Text("2026-12-01".into()))]);
-        let checked = view.check(&fields)?;
+        let host = Arc::default();
+        let checked = view.check(&host, &fields)?;
         assert_eq!(fields, checked);
         let source = [Property {
             name: "checked".into(),
             value: "false".into(),
             inline: true,
         }];
-        assert!(view.properties(&checked, "markdown", &source)?.is_empty());
+        assert!(
+            view.properties(&host, &checked, "markdown", &source)?
+                .is_empty()
+        );
         Ok(())
     }
 }

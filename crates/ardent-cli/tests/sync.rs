@@ -2,6 +2,8 @@
 //! `ardent-layout`).
 
 mod common;
+#[path = "sync/views.rs"]
+mod views;
 #[path = "sync/xdg.rs"]
 mod xdg;
 

@@ -1,6 +1,7 @@
 //! A typed component instance belongs to one format and survives successful scans and guest-reported errors.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ardent_core::outline::ScannedNode;
 use thiserror::Error;
@@ -50,13 +51,18 @@ pub(crate) struct Metadata {
     pub prefixes: BTreeMap<String, Vec<String>>,
 }
 
+struct HostState {
+    limits: StoreLimits,
+    view: Arc<view::ViewHost>,
+}
+
 pub(crate) struct Runtime {
-    compiled: FormatPluginPre<StoreLimits>,
+    compiled: FormatPluginPre<HostState>,
     active: Option<Instance>,
 }
 
 struct Instance {
-    store: Store<StoreLimits>,
+    store: Store<HostState>,
     component: wasmtime::component::Instance,
     bindings: FormatPlugin,
     prepare_query: Option<TypedFunc<(), ()>>,
@@ -65,7 +71,8 @@ struct Instance {
 fn compile_component(
     bytes: &[u8],
     cache: Option<CacheConfig>,
-) -> wasmtime::Result<InstancePre<StoreLimits>> {
+    link_host: impl FnOnce(&mut Linker<HostState>) -> wasmtime::Result<()>,
+) -> wasmtime::Result<InstancePre<HostState>> {
     let mut config = Config::new();
     config
         .consume_fuel(true)
@@ -76,11 +83,12 @@ fn compile_component(
     let engine = Engine::new(&config)?;
     let component = Component::from_binary(&engine, bytes)?;
     let mut linker = Linker::new(&engine);
+    link_host(&mut linker)?;
     wasi::link(&mut linker, &component)?;
     linker.instantiate_pre(&component)
 }
 
-fn exports_interface(compiled: &InstancePre<StoreLimits>, interface: &str) -> bool {
+fn exports_interface(compiled: &InstancePre<HostState>, interface: &str) -> bool {
     compiled
         .component()
         .component_type()
@@ -88,7 +96,7 @@ fn exports_interface(compiled: &InstancePre<StoreLimits>, interface: &str) -> bo
         .any(|(name, _)| name == interface)
 }
 
-fn limited_store(engine: &Engine) -> wasmtime::Result<Store<StoreLimits>> {
+fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
     let limits = StoreLimitsBuilder::new()
         .memory_size(MEMORY_BYTES)
         .memories(4)
@@ -97,8 +105,14 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<StoreLimits>> {
         .table_elements(65_536)
         .trap_on_grow_failure(true)
         .build();
-    let mut store = Store::new(engine, limits);
-    store.limiter(|limits| limits);
+    let mut store = Store::new(
+        engine,
+        HostState {
+            limits,
+            view: Arc::default(),
+        },
+    );
+    store.limiter(|state| &mut state.limits);
     store.set_hostcall_fuel(MEMORY_BYTES);
     store.set_fuel(CALL_FUEL)?;
     Ok(store)
@@ -111,7 +125,7 @@ impl Runtime {
     }
 
     pub fn compile_using(bytes: &[u8], cache: Option<CacheConfig>) -> Result<Self, RuntimeError> {
-        let compiled = compile_component(bytes, cache)?;
+        let compiled = compile_component(bytes, cache, |_| Ok(()))?;
         if !exports_interface(&compiled, INTERFACE) {
             return Err(RuntimeError::Invalid(
                 "missing ardent:format/scanner@0.1.0 export",
@@ -200,7 +214,7 @@ impl Instance {
         Ok(())
     }
 
-    fn new(compiled: &FormatPluginPre<StoreLimits>) -> wasmtime::Result<Self> {
+    fn new(compiled: &FormatPluginPre<HostState>) -> wasmtime::Result<Self> {
         let mut store = limited_store(compiled.engine())?;
         let instance = compiled.instance_pre().instantiate(&mut store)?;
         let bindings = FormatPlugin::new(&mut store, &instance)?;

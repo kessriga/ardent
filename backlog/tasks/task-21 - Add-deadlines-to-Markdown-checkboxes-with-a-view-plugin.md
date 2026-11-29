@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 08:39'
+updated_date: '2026-11-29 09:21'
 labels: []
 dependencies:
   - TASK-20
@@ -47,6 +47,10 @@ checkbox. A fixture with a stored deadline demonstrates the feature before the p
 <!-- SECTION:PLAN:BEGIN -->
 Follow the linked OpenSpec checklist to bind stored views, ship markdown-task, and verify inline deadlines with the
 packaged guest and the examples project. Use the accepted path-first rule when a sibling occupies an existing node path.
+
+Address PR review by reconciling stored entries after every source scan, repairing missing host metadata, and supplying
+project outlines and backlinks to stored plugins. Cover moves, repeated syncs, and both component imports with
+regression tests.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -56,4 +60,9 @@ The bundled markdown-task view plugin displays a stored deadline beneath the anc
 integration test covers sibling selection, live edits, cache rebuild, reopen, and disabled or missing packages.
 Rebuilding preserves the Markdown and valid view file byte for byte. Anchors follow the path-first rule from decisions 1
 and 2.
+
+Sync now saves recovered anchors and refreshed fingerprints, moves entries across files even while a view plugin is
+disabled, and fills missing IDs and creation times. Stored view plugins can query outlines and backlink summaries. CLI,
+terminal and recovery tests cover these behaviors, including an unreadable destination and interrupted moves. The
+workspace gate, guest checks and strict OpenSpec validation passed.
 <!-- SECTION:FINAL_SUMMARY:END -->

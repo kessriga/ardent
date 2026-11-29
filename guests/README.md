@@ -27,6 +27,13 @@ scanner changes, copy its rebuilt component to the fixture directory.
 cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-scanner.wasm
 ```
 
+The `test-view` fixture calls the stored view host's `outline-of` and `backlinks` imports. After changing it, copy its
+rebuilt component into the host tests.
+
+```sh
+cp target/guests/wasm32-wasip2/release/test_view.wasm crates/ardent-format/tests/components/test-view.wasm
+```
+
 Run the native guest tests with Cargo. Run the packaging tests in the same Python environment used to build the
 packages.
 
@@ -40,8 +47,12 @@ python -B -m unittest guests.test_package
 The `markdown-task` component uses the `stored-view-properties` world in `wit/view/view.wit`. Its base `stored`
 interface reports package metadata, checks fields, and provides a summary. The optional `inline-properties` export
 receives the checked fields, the format plugin name, and the source properties of the anchored node. For a Markdown
-checkbox with a stored deadline it returns a `deadline` display value with `inline` set to true. This host supplies node
-context through that call. Calling the reserved `outline-of` or `backlinks` host imports currently traps.
+checkbox with a stored deadline it returns a `deadline` display value with `inline` set to true. A stored view can call
+`outline-of(file)` to read a tracked file’s current outline. It can call `backlinks(target)` to get the view name,
+anchor and summary of each stored entry that references that node path. Each query shares the calling guest’s fuel
+budget and accepts a result of up to 64 MiB. Keep a summary independent of its own backlinks. Ardent computes summaries
+in memory and reports any that still change after 32 rounds. A failed summary appears as empty text. The project
+backlink snapshot has a 64 MiB budget for rows and expanded summaries.
 
 ## Selecting the scanner world
 

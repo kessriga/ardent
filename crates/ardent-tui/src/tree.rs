@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io;
 
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use crossterm::event::KeyCode;
 
 struct Row {
@@ -32,7 +32,7 @@ impl Tree {
         let mut rows: Vec<Row> = Vec::with_capacity(nodes.len());
         let mut ancestors: Vec<usize> = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
-            let parent_path = parent_path(&node.path);
+            let parent_path = outline::parent_path(&node.path);
             while let Some(&ancestor) = ancestors.last() {
                 if Some(nodes[ancestor].path.as_str()) == parent_path {
                     break;
@@ -138,27 +138,6 @@ impl Tree {
             }
         }
     }
-}
-
-/// Find the parent without treating escaped separators or source directories as ancestors.
-fn parent_path(path: &str) -> Option<&str> {
-    let mut in_outline = false;
-    let mut delimiter = None;
-    let mut chars = path.char_indices();
-    while let Some((i, ch)) = chars.next() {
-        match ch {
-            '\\' => {
-                chars.next();
-            }
-            '#' => {
-                in_outline = true;
-                delimiter = Some(i);
-            }
-            '/' if in_outline => delimiter = Some(i),
-            _ => {}
-        }
-    }
-    delimiter.map(|i| &path[..i])
 }
 
 #[cfg(test)]

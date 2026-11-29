@@ -923,6 +923,95 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
 }
 
 #[test]
+fn stored_view_queries_other_outlines_and_referring_entries() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}, test-view: {}}\n",
+    )?;
+    let probe = root.join(".ardent/plugins/test-view");
+    fs::create_dir(&probe)?;
+    fs::write(
+        probe.join("plugin.yaml"),
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        probe.join("view.wasm"),
+    )?;
+    fs::write(root.join("a.md"), "# Selected\n")?;
+    fs::write(root.join("b.md"), "# Before\n")?;
+    let views = root.join(".ardent/views");
+    fs::create_dir_all(views.join("a.md"))?;
+    fs::create_dir_all(views.join("b.md"))?;
+    fs::write(
+        views.join("a.md/test-view.yaml"),
+        "schema: 1
+entries:
+  - id: 4k2m9qx7tb
+    created: 2026-11-29T08:00:00Z
+    anchor: {path: a.md, fingerprint: '0000000000000000', status: confirmed}
+    fields: {file: b.md, target: a.md, expect-label: Before}
+",
+    )?;
+    let referring = views.join("b.md/markdown-task.yaml");
+    fs::write(
+        &referring,
+        "schema: 1
+entries:
+  - id: m3tz8e5kdp
+    created: 2026-11-29T08:00:00Z
+    anchor: {path: b.md, fingerprint: '0000000000000000', status: confirmed}
+    fields: {deadline: tomorrow, note: 'See @[a.md]'}
+    refs:
+      - {path: a.md, fingerprint: '0000000000000000', status: confirmed}
+",
+    )?;
+    let sync = || {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(root)
+            .arg("sync")
+            .output()
+    };
+    let initial = sync()?;
+    assert!(
+        initial.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initial.stderr)
+    );
+    fs::write(root.join("b.md"), "# After\n")?;
+    let invalid = sync()?;
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("unexpected outline label"),
+        "{}",
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+    fs::write(root.join("b.md"), "# Before\n")?;
+
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("b.md")?;
+    session.keys(b"\r\t")?;
+    session.wait_screen(
+        &["last-label: Before", "link-summary: deadline: tomorrow"],
+        &[],
+    )?;
+    fs::write(
+        &referring,
+        fs::read_to_string(&referring)?.replace("tomorrow", "Friday"),
+    )?;
+    session.wait_screen(&["link-summary: deadline: Friday"], &["deadline: tomorrow"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();

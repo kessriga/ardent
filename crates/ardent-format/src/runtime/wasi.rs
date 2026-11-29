@@ -1,7 +1,9 @@
 //! Scanners receive only deterministic WASI 0.2 values. All other imported functions trap if called.
 
 use wasmtime::component::{Component, ComponentType, Linker, Lower};
-use wasmtime::{Error, StoreContextMut, StoreLimits};
+use wasmtime::{Error, StoreContextMut};
+
+use super::HostState;
 
 #[derive(ComponentType, Lower)]
 #[component(record)]
@@ -10,10 +12,7 @@ struct Datetime {
     nanoseconds: u32,
 }
 
-pub(super) fn link(
-    linker: &mut Linker<StoreLimits>,
-    component: &Component,
-) -> wasmtime::Result<()> {
+pub(super) fn link(linker: &mut Linker<HostState>, component: &Component) -> wasmtime::Result<()> {
     for (name, _) in component.component_type().imports(component.engine()) {
         let Some((interface, _)) = name.split_once("@0.2.") else {
             continue;
@@ -69,7 +68,7 @@ pub(super) fn link(
 }
 
 fn random_bytes(
-    mut store: StoreContextMut<'_, StoreLimits>,
+    mut store: StoreContextMut<'_, HostState>,
     (len,): (u64,),
 ) -> wasmtime::Result<(Vec<u8>,)> {
     if len > 65_536 {

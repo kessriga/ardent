@@ -39,6 +39,7 @@ name = "ardent-core"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "fastrand",
  "indexmap",
  "jiff",
  "rustix",
@@ -616,6 +617,13 @@ name = "test-scanner"
 version = "0.1.0"
 dependencies = [
  "ardent-format-guest",
+]
+
+[[package]]
+name = "test-view"
+version = "0.1.0"
+dependencies = [
+ "ardent-view-guest",
 ]
 
 [[package]]

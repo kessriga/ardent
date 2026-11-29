@@ -172,7 +172,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         StaleStructures::Keep
     };
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
-    for file in walk.files {
+    for file in &walk.files {
         let plugin = &mut plugins[file.format];
         let check = if matches!(mode, Run::Browse { verify: Some(path) } if path == file.path) {
             SourceCheck::Content
@@ -194,10 +194,19 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         let error = outcome
             .err()
             .map(|err| format!("{err} (format {})", plugin.name));
-        for view in &mut views {
-            views::validate_entries(&ardent_dir, &file.path, view, &mut report.errors);
-        }
-        report.files.push((file.path, error));
+        report.files.push((file.path.clone(), error));
+    }
+    let complete =
+        stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
+    if let Err(err) = views::sync(
+        &ardent_dir,
+        &walk.files,
+        &mut views,
+        complete,
+        &mode,
+        &mut report,
+    ) {
+        report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {
         report.browse_formats = plugins;

@@ -42,6 +42,16 @@ pub fn write_atomic(
     relative_path: impl AsRef<Path>,
     contents: &[u8],
 ) -> io::Result<()> {
+    write_atomic_with(ardent_dir, relative_path, contents, |_| Ok(()))
+}
+
+/// Prepare the temporary file's access rules before writing user data and publishing it.
+pub fn write_atomic_with(
+    ardent_dir: &Path,
+    relative_path: impl AsRef<Path>,
+    contents: &[u8],
+    prepare: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let relative_path = checked_relative_path(relative_path.as_ref())?;
     let target = ardent_dir.join(relative_path);
     if !fs::metadata(ardent_dir)?.is_dir() {
@@ -55,6 +65,7 @@ pub fn write_atomic(
         create_real_dirs(ardent_dir, parent)?;
     }
     let mut file = create_temp_file(&tmp_dir)?;
+    prepare(file.path())?;
     file.write_all(contents)?;
     file.as_file().sync_all()?;
     file.persist(&target).map_err(|err| err.error)?;

@@ -130,6 +130,27 @@ fn escape(text: &str, specials: &[char]) -> String {
     escaped
 }
 
+/// Find the parent without treating escaped separators or source directories as ancestors.
+pub fn parent_path(path: &str) -> Option<&str> {
+    let mut in_outline = false;
+    let mut delimiter = None;
+    let mut chars = path.char_indices();
+    while let Some((i, ch)) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '#' => {
+                in_outline = true;
+                delimiter = Some(i);
+            }
+            '/' if in_outline => delimiter = Some(i),
+            _ => {}
+        }
+    }
+    delimiter.map(|i| &path[..i])
+}
+
 /// The fingerprint of the spec `ardent-schemas`: the BLAKE3 hash of the node's text without its label ranges, with each
 /// run of ASCII whitespace replaced by one space and the ends trimmed, cut to 8 bytes as 16 hex digits. A range outside
 /// `source` counts as empty text.

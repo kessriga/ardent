@@ -19,6 +19,7 @@ clap = { version = "4.6.9", features = ["derive"] }
 console = { version = "0.16.6", default-features = false, features = ["std"] }
 ignore = "0.4.34"
 same-file = "1.0.6"
+serde = { version = "1", features = ["derive"] }
 yaml-edit = { version = "0.3.6", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

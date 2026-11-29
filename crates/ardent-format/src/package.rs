@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::str;
+use std::sync::Arc;
 
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
@@ -18,7 +19,7 @@ use thiserror::Error;
 use wasmtime::CacheConfig;
 
 use crate::patterns;
-use crate::runtime::view::{self, ViewRuntime};
+use crate::runtime::view::{self, ViewHost, ViewRuntime};
 use crate::runtime::{INTERFACE, Runtime, RuntimeError};
 
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
@@ -293,6 +294,7 @@ impl<'a> InstalledPackages<'a> {
         Ok(Some(ViewPlugin {
             name: name.to_owned(),
             component_hash,
+            host: Arc::default(),
             runtime,
         }))
     }
@@ -417,14 +419,28 @@ impl FormatPlugin {
 pub struct ViewPlugin {
     pub name: String,
     pub component_hash: String,
+    host: Arc<ViewHost>,
     runtime: Loaded<ViewRuntime>,
 }
 
 impl ViewPlugin {
+    /// Supplies the project snapshot for subsequent stored-view calls.
+    pub fn set_host(&mut self, host: Arc<ViewHost>) {
+        self.host = host;
+    }
+
+    /// Returns the text that identifies this entry when it appears as a backlink.
+    pub fn summary(&mut self, fields: &Fields) -> Result<String, RuntimeError> {
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.summary(&self.host, fields)
+        })
+    }
+
     /// Validates the entry through the component, preserving the normalized field order.
     pub fn check(&mut self, fields: &Fields) -> Result<Fields, RuntimeError> {
-        self.runtime
-            .with_runtime(ViewRuntime::compile, |runtime| runtime.check(fields))
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.check(&self.host, fields)
+        })
     }
 
     /// Evaluates the optional display export with source properties for one resolved anchor.
@@ -435,7 +451,7 @@ impl ViewPlugin {
         source: &[Property],
     ) -> Result<Vec<Property>, RuntimeError> {
         self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
-            runtime.properties(fields, format, source)
+            runtime.properties(&self.host, fields, format, source)
         })
     }
 }
