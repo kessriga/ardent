@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::io;
 
+use crate::keymap::Action;
 use ardent_core::outline::{self, Outline};
-use crossterm::event::KeyCode;
 
 struct Row {
     depth: usize,
@@ -85,33 +85,47 @@ impl Tree {
         (row.depth, marker)
     }
 
-    pub(crate) fn navigate(&mut self, key: KeyCode) {
+    pub(crate) fn navigate(&mut self, action: Action) {
         let i = self.selected;
         let row = &self.rows[i];
         let branch = row.end > i + 1;
-        let next = match key {
-            KeyCode::Tab => {
+        let next = match action {
+            Action::ToggleProperties => {
                 self.rows[i].properties_open = !row.properties_open;
                 None
             }
-            KeyCode::Right if branch && !row.expanded => {
+            Action::Right if branch && !row.expanded => {
                 self.rows[i].expanded = true;
                 None
             }
-            KeyCode::Right if branch => Some(i + 1),
-            KeyCode::Left if branch && row.expanded => {
+            Action::Right if branch => Some(i + 1),
+            Action::Left if branch && row.expanded => {
                 self.rows[i].expanded = false;
                 None
             }
-            KeyCode::Left => row.parent,
-            KeyCode::Down => self.visible().find(|&j| j > i),
-            KeyCode::Up => self.visible().take_while(|&j| j < i).last(),
-            KeyCode::Char(']') => self
+            Action::Left | Action::Parent => row.parent,
+            Action::FirstChild if branch => {
+                self.rows[i].expanded = true;
+                Some(i + 1)
+            }
+            Action::ToggleBranch if branch => {
+                self.rows[i].expanded = !row.expanded;
+                None
+            }
+            Action::CollapseAll => {
+                for row in &mut self.rows {
+                    row.expanded = false;
+                }
+                Some(0)
+            }
+            Action::Next => self.visible().find(|&j| j > i),
+            Action::Previous => self.visible().take_while(|&j| j < i).last(),
+            Action::NextSibling => self
                 .rows
                 .get(row.end)
                 .filter(|s| s.parent == row.parent)
                 .map(|_| row.end),
-            KeyCode::Char('[') => (0..i).rev().find(|&j| self.rows[j].parent == row.parent),
+            Action::PreviousSibling => (0..i).rev().find(|&j| self.rows[j].parent == row.parent),
             _ => None,
         };
         if let Some(next) = next {
@@ -147,7 +161,7 @@ mod tests {
 
     #[test]
     fn nested_navigation_uses_paths_even_for_equal_ranges() -> io::Result<()> {
-        use KeyCode::*;
+        use Action::*;
         let names = [
             r"docs/C\#.md",
             r"docs/C\#.md#a\/b",
@@ -170,24 +184,38 @@ mod tests {
         let mut tree = Tree::new(&outline)?;
         assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
         for (key, expected) in [
-            (Up, 0),
+            (Previous, 0),
             (Right, 1),
             (Right, 1),
             (Right, 2),
-            (Char(']'), 3),
-            (Char(']'), 3),
+            (NextSibling, 3),
+            (NextSibling, 3),
             (Left, 1),
-            (Char(']'), 4),
-            (Char('['), 1),
+            (NextSibling, 4),
+            (PreviousSibling, 1),
             (Left, 1),
-            (Down, 4),
-            (Down, 4),
-            (Up, 1),
+            (Next, 4),
+            (Next, 4),
+            (Previous, 1),
             (Left, 0),
         ] {
             tree.navigate(key);
             assert_eq!(tree.selected, expected, "{key:?}");
         }
+        for (action, expected) in [
+            (CollapseAll, 0),
+            (FirstChild, 1),
+            (FirstChild, 2),
+            (Parent, 1),
+            (ToggleBranch, 1),
+            (NextSibling, 4),
+            (CollapseAll, 0),
+            (ToggleBranch, 0),
+        ] {
+            tree.navigate(action);
+            assert_eq!(tree.selected, expected);
+        }
+        assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
         Ok(())
     }
 }

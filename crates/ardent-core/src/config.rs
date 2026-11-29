@@ -10,6 +10,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::yaml::{self, ReadError};
 
+mod browser;
+pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
+
 /// The schema version of `config.yaml` that this Ardent reads. It also versions the layout of `.ardent/`.
 pub const SCHEMA: u32 = 1;
 /// The name of the configuration file, relative to `.ardent/`.
@@ -36,6 +39,13 @@ pub struct Config<Selector = String> {
     /// Name of the user-installed palette to display in the browser.
     #[serde(default, deserialize_with = "specified")]
     pub theme: Option<Selector>,
+    // The browser reads personal controls separately so a bad shortcut cannot prevent sync.
+    #[serde(default, rename = "browser", deserialize_with = "ignore_preferences")]
+    browser_preferences: (),
+}
+
+fn ignore_preferences<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+    IgnoredAny::deserialize(input).map(|_| ())
 }
 
 // An omitted key inherits, while an explicit value must have the declared type.
@@ -147,6 +157,7 @@ impl Config {
             exclude,
             compilation_cache,
             theme: None,
+            browser_preferences: (),
         })
     }
 }

@@ -1,10 +1,12 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
 use std::cell::{Cell, RefCell};
+use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
+use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -35,9 +37,10 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
     let save_root = root.clone();
-    ardent_tui::run_with_edits(
+    ardent_tui::run_configured(
         initial.files,
         palette,
+        user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
             load(&root, path, &mut plugins.borrow_mut(), |preview| {
                 observed.set(Some(preview))
@@ -67,6 +70,19 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn user_preferences(user_dir: Option<&Path>) -> Result<BrowserPreferences, String> {
+    let Some(dir) = user_dir else {
+        return Ok(BrowserPreferences::default());
+    };
+    let path = dir.join(config::FILE_NAME);
+    match fs::read_to_string(&path) {
+        Ok(text) => BrowserPreferences::from_yaml(&text)
+            .map_err(|error| format!("{}: browser: {error}", path.display())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BrowserPreferences::default()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
 }
 
 /// Read the source and its cached structure as a pair. A failed scan can leave an older structure

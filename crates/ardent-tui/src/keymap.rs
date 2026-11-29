@@ -1,0 +1,492 @@
+//! Compile personal navigation bindings once for both input and key hints.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::fmt;
+
+use ardent_core::config::BrowserPreferences;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum Context {
+    Explorer,
+    Outline,
+    Source,
+    Properties,
+    Editor,
+}
+
+impl Context {
+    const ALL: [Self; 5] = [
+        Self::Explorer,
+        Self::Outline,
+        Self::Source,
+        Self::Properties,
+        Self::Editor,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Explorer => "explorer",
+            Self::Outline => "outline",
+            Self::Source => "source",
+            Self::Properties => "properties",
+            Self::Editor => "editor",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    FocusExplorer,
+    FocusLastRight,
+    FocusSource,
+    FocusOutline,
+    SwitchFocus,
+    Previous,
+    Next,
+    Left,
+    Right,
+    Open,
+    ToggleBranch,
+    CollapseAll,
+    PreviousSibling,
+    NextSibling,
+    Parent,
+    FirstChild,
+    ToggleProperties,
+    Edit,
+    MinimizeNeighbor,
+    HalfPageUp,
+    HalfPageDown,
+    PageUp,
+    PageDown,
+}
+
+use Action::*;
+use KeyCode::{
+    BackTab, Char, Down, Enter, Left as ArrowLeft, PageDown as PgDn, PageUp as PgUp,
+    Right as ArrowRight, Tab, Up,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct Chord(KeyCode, KeyModifiers);
+
+const fn key(code: KeyCode) -> Chord {
+    Chord(code, KeyModifiers::NONE)
+}
+
+const fn ctrl(letter: char) -> Chord {
+    Chord(Char(letter), KeyModifiers::CONTROL)
+}
+
+impl Chord {
+    fn normalize(mut code: KeyCode, mut modifiers: KeyModifiers) -> Self {
+        match code {
+            BackTab => modifiers.remove(KeyModifiers::SHIFT),
+            Tab if modifiers.contains(KeyModifiers::SHIFT) => {
+                code = BackTab;
+                modifiers.remove(KeyModifiers::SHIFT);
+            }
+            Char(letter)
+                if letter.is_ascii_alphabetic() && modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                code = Char(letter.to_ascii_uppercase());
+                modifiers.remove(KeyModifiers::SHIFT);
+            }
+            _ => {}
+        }
+        Self(code, modifiers)
+    }
+
+    fn parse(label: &str) -> Option<Self> {
+        let mut name = label;
+        let mut modifiers = KeyModifiers::NONE;
+        while let Some((prefix, rest)) = name.split_once('+') {
+            if prefix.is_empty() {
+                break;
+            }
+            let modifier = match prefix.to_ascii_lowercase().as_str() {
+                "ctrl" => KeyModifiers::CONTROL,
+                "alt" => KeyModifiers::ALT,
+                "shift" => KeyModifiers::SHIFT,
+                _ => return None,
+            };
+            if modifiers.contains(modifier) {
+                return None;
+            }
+            modifiers.insert(modifier);
+            name = rest;
+        }
+        let mut chars = name.chars();
+        let first = chars.next()?;
+        let code = if chars.next().is_none() {
+            if first.is_control() {
+                return None;
+            }
+            let letter = if modifiers.contains(KeyModifiers::CONTROL)
+                && !modifiers.contains(KeyModifiers::SHIFT)
+            {
+                first.to_ascii_lowercase()
+            } else {
+                first
+            };
+            Char(letter)
+        } else {
+            match name.to_ascii_lowercase().as_str() {
+                "space" => Char(' '),
+                "up" => Up,
+                "down" => Down,
+                "left" => ArrowLeft,
+                "right" => ArrowRight,
+                "enter" => Enter,
+                "escape" | "esc" => KeyCode::Esc,
+                "tab" => Tab,
+                "backtab" => BackTab,
+                "pageup" => PgUp,
+                "pagedown" => PgDn,
+                "backspace" => KeyCode::Backspace,
+                "delete" => KeyCode::Delete,
+                "home" => KeyCode::Home,
+                "end" => KeyCode::End,
+                "insert" => KeyCode::Insert,
+                f if f.starts_with('f') => {
+                    KeyCode::F(f[1..].parse::<u8>().ok().filter(|n| (1..=24).contains(n))?)
+                }
+                _ => return None,
+            }
+        };
+        Some(Self::normalize(code, modifiers))
+    }
+
+    fn reserved(self, context: Context) -> Option<&'static str> {
+        if self == ctrl('c') || (context != Context::Editor && self == key(Char('q'))) {
+            return Some("quit");
+        }
+        if self == key(KeyCode::Esc) {
+            return Some("cancel/close");
+        }
+        if context == Context::Editor && (self.1 - KeyModifiers::SHIFT).is_empty() {
+            return match self.0 {
+                Enter => Some("save"),
+                Char(_) => Some("text entry"),
+                ArrowLeft
+                | ArrowRight
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Delete
+                | KeyCode::Backspace => Some("edit value"),
+                _ => None,
+            };
+        }
+        None
+    }
+}
+
+impl fmt::Display for Chord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (modifier, name) in [
+            (KeyModifiers::CONTROL, "Ctrl+"),
+            (KeyModifiers::ALT, "Alt+"),
+            (KeyModifiers::SHIFT, "Shift+"),
+        ] {
+            if self.1.contains(modifier) {
+                f.write_str(name)?
+            }
+        }
+        match self.0 {
+            Enter => f.write_str("Enter"),
+            BackTab => f.write_str("Shift+Tab"),
+            PgUp => f.write_str("PageUp"),
+            PgDn => f.write_str("PageDown"),
+            KeyCode::Backspace => f.write_str("Backspace"),
+            KeyCode::Delete => f.write_str("Delete"),
+            code => code.fmt(f),
+        }
+    }
+}
+
+struct Command {
+    group: &'static str,
+    name: &'static str,
+    action: Action,
+    defaults: &'static [Chord],
+}
+
+impl Command {
+    fn applies(&self, context: Context) -> bool {
+        match self.action {
+            FocusExplorer => context != Context::Explorer,
+            FocusLastRight => context == Context::Explorer,
+            FocusSource => matches!(
+                context,
+                Context::Outline | Context::Properties | Context::Editor
+            ),
+            FocusOutline => context == Context::Source,
+            SwitchFocus => true,
+            MinimizeNeighbor if self.group == "outline" && context == Context::Properties => true,
+            PageUp | PageDown
+                if self.group == "outline"
+                    && matches!(context, Context::Properties | Context::Editor) =>
+            {
+                true
+            }
+            _ => self.group == context.name(),
+        }
+    }
+}
+
+macro_rules! bindings {
+    ($( $group:literal { $( $id:literal => $action:ident [$($key:expr),+], )+ } )+) => {
+        &[ $( $(Command {group: $group, name: $id, action: $action, defaults: &[$($key),+]},)+ )+ ]
+    }
+}
+
+const COMMANDS: &[Command] = bindings! {
+    "focus" {
+        "explorer" => FocusExplorer [ctrl('h')],
+        "last_right" => FocusLastRight [ctrl('l')],
+        "source" => FocusSource [ctrl('j')],
+        "outline" => FocusOutline [ctrl('k')],
+        "switch" => SwitchFocus [key(BackTab)],
+    }
+    "explorer" {
+        "previous" => Previous [key(Up)],
+        "next" => Next [key(Down)],
+        "left" => Left [key(ArrowLeft)],
+        "right" => Right [key(ArrowRight)],
+        "open" => Open [key(Enter)],
+        "toggle_branch" => ToggleBranch [key(Char(' '))],
+        "collapse_all" => CollapseAll [key(Char('z'))],
+        "page_up" => PageUp [key(PgUp)],
+        "page_down" => PageDown [key(PgDn)],
+    }
+    "outline" {
+        "previous" => Previous [key(Up)],
+        "next" => Next [key(Down)],
+        "left" => Left [key(ArrowLeft)],
+        "right" => Right [key(ArrowRight)],
+        "previous_sibling" => PreviousSibling [key(Char('k')), key(Char('['))],
+        "next_sibling" => NextSibling [key(Char('j')), key(Char(']'))],
+        "parent" => Parent [key(Char('h'))],
+        "first_child" => FirstChild [key(Char('l'))],
+        "toggle_branch" => ToggleBranch [key(Char(' '))],
+        "collapse_all" => CollapseAll [key(Char('z'))],
+        "toggle_properties" => ToggleProperties [key(Tab)],
+        "edit" => Edit [key(Char('e'))],
+        "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
+        "page_up" => PageUp [key(PgUp)],
+        "page_down" => PageDown [key(PgDn)],
+    }
+    "source" {
+        "previous" => Previous [key(Char('k'))],
+        "next" => Next [key(Char('j'))],
+        "left" => Left [key(Char('h'))],
+        "right" => Right [key(Char('l'))],
+        "half_page_up" => HalfPageUp [ctrl('u')],
+        "half_page_down" => HalfPageDown [ctrl('d')],
+        "page_up" => PageUp [key(PgUp)],
+        "page_down" => PageDown [key(PgDn)],
+        "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
+    }
+    "properties" {
+        "previous" => Previous [key(Char('k')), key(Up)],
+        "next" => Next [key(Char('j')), key(Down)],
+        "edit" => Edit [key(Char('e'))],
+    }
+};
+
+#[derive(Clone)]
+struct Binding {
+    command: &'static Command,
+    keys: Vec<Chord>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Keymap {
+    bindings: Vec<Binding>,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self {
+            bindings: COMMANDS
+                .iter()
+                .map(|command| Binding {
+                    command,
+                    keys: command.defaults.to_vec(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Identifies the preference that prevents the browser from installing a personal keymap.
+#[derive(Debug)]
+pub(crate) struct BindingError(String);
+
+impl fmt::Display for BindingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Error for BindingError {}
+
+impl Keymap {
+    pub(crate) fn new(preferences: &BrowserPreferences) -> Result<Self, BindingError> {
+        let mut map = Keymap::default();
+        for (group, overrides) in &preferences.keymap {
+            if !COMMANDS.iter().any(|command| command.group == group) {
+                return Err(BindingError(format!(
+                    "unknown browser.keymap context {group:?}"
+                )));
+            }
+            for (name, keys) in overrides {
+                let Some(binding) = map
+                    .bindings
+                    .iter_mut()
+                    .find(|b| b.command.group == group && b.command.name == name)
+                else {
+                    return Err(BindingError(format!(
+                        "unknown action browser.keymap.{group}.{name}"
+                    )));
+                };
+                binding.keys = keys
+                    .as_slice()
+                    .iter()
+                    .map(|key| {
+                        Chord::parse(key).ok_or_else(|| {
+                            BindingError(format!(
+                                "unknown key {key:?} for browser.keymap.{group}.{name}"
+                            ))
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+        }
+        for context in Context::ALL {
+            map.check_conflicts(context)?
+        }
+        Ok(map)
+    }
+
+    fn check_conflicts(&self, context: Context) -> Result<(), BindingError> {
+        let mut seen = HashMap::<Chord, &Command>::new();
+        for binding in self.active(context) {
+            let command = binding.command;
+            for &key in &binding.keys {
+                if let Some(fixed) = key.reserved(context) {
+                    return Err(BindingError(format!(
+                        "{key} conflicts in {}: {}.{} and {fixed}",
+                        context.name(),
+                        command.group,
+                        command.name
+                    )));
+                }
+                if let Some(other) = seen.insert(key, command)
+                    && command.action != other.action
+                {
+                    return Err(BindingError(format!(
+                        "{key} conflicts in {}: {}.{} and {}.{}",
+                        context.name(),
+                        other.group,
+                        other.name,
+                        command.group,
+                        command.name
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn active(&self, context: Context) -> impl Iterator<Item = &Binding> {
+        self.bindings
+            .iter()
+            .filter(move |b| b.command.applies(context))
+    }
+
+    pub(crate) fn resolve(&self, context: Context, event: KeyEvent) -> Option<Action> {
+        let key = Chord::normalize(event.code, event.modifiers);
+        self.active(context)
+            .find(|binding| binding.keys.contains(&key))
+            .map(|binding| binding.command.action)
+    }
+
+    pub(crate) fn keys(&self, context: Context, action: Action) -> String {
+        self.active(context)
+            .find(|b| b.command.action == action)
+            .map(|b| {
+                b.keys
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::config::BindingKeys;
+
+    fn remap(prefs: &mut BrowserPreferences, group: &str, action: &str, key: &str) {
+        prefs
+            .keymap
+            .entry(group.into())
+            .or_default()
+            .insert(action.into(), BindingKeys::One(key.into()));
+    }
+
+    #[test]
+    fn resolves_modifiers_and_independent_overrides() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "focus", "explorer", "Ctrl+Left");
+        remap(&mut prefs, "source", "next", "x");
+        remap(&mut prefs, "outline", "parent", "x");
+        let map = Keymap::new(&prefs)?;
+        let press = |c| KeyEvent::new(Char(c), KeyModifiers::NONE);
+        assert_eq!(map.resolve(Context::Outline, press('x')), Some(Parent));
+        assert_eq!(map.resolve(Context::Source, press('x')), Some(Next));
+        assert_eq!(map.resolve(Context::Outline, press('j')), Some(NextSibling));
+        assert_eq!(
+            map.resolve(
+                Context::Outline,
+                KeyEvent::new(Char('j'), KeyModifiers::CONTROL)
+            ),
+            Some(FocusSource)
+        );
+        assert_eq!(
+            map.resolve(
+                Context::Source,
+                KeyEvent::new(Char('h'), KeyModifiers::CONTROL)
+            ),
+            None
+        );
+        assert_eq!(map.keys(Context::Source, FocusExplorer), "Ctrl+Left");
+        assert_eq!(
+            map.resolve(Context::Editor, KeyEvent::new(BackTab, KeyModifiers::SHIFT)),
+            Some(SwitchFocus)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn validates_effective_context_after_all_overrides() {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "focus", "source", "Ctrl+H");
+        let message = Keymap::new(&prefs).err().expect("conflict").to_string();
+        for value in ["Ctrl+h", "focus.source", "focus.explorer"] {
+            assert!(message.contains(value))
+        }
+        remap(&mut prefs, "focus", "explorer", "Ctrl+J");
+        assert!(Keymap::new(&prefs).is_ok());
+        remap(&mut prefs, "focus", "explorer", "Enter");
+        assert!(Keymap::new(&prefs).is_err());
+        remap(&mut prefs, "focus", "explorer", "Shift+Tab");
+        assert!(Keymap::new(&prefs).is_err());
+    }
+}

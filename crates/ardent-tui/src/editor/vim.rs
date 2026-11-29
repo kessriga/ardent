@@ -1,0 +1,146 @@
+use crossterm::event::KeyCode;
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::Draft;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Operator {
+    Change,
+    Delete,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Standard,
+    Normal(Option<Operator>),
+    Insert,
+}
+
+#[derive(PartialEq, Eq)]
+enum WordClass {
+    Space,
+    Keyword,
+    Punctuation,
+}
+
+fn class(glyph: &str) -> WordClass {
+    match glyph.chars().next() {
+        Some(c) if c.is_whitespace() => WordClass::Space,
+        Some(c) if c.is_alphanumeric() || c == '_' => WordClass::Keyword,
+        _ => WordClass::Punctuation,
+    }
+}
+
+fn skip_spaces(text: &str) -> usize {
+    text.grapheme_indices(true)
+        .find(|(_, glyph)| class(glyph) != WordClass::Space)
+        .map_or(text.len(), |(offset, _)| offset)
+}
+
+// Return the byte just past this keyword, punctuation or whitespace run.
+fn run_end(text: &str) -> usize {
+    let mut glyphs = text.grapheme_indices(true);
+    let Some((_, first)) = glyphs.next() else {
+        return 0;
+    };
+    let kind = class(first);
+    glyphs
+        .find(|(_, glyph)| class(glyph) != kind)
+        .map_or(text.len(), |(offset, _)| offset)
+}
+
+fn previous_word(text: &str) -> usize {
+    let mut glyphs = text
+        .grapheme_indices(true)
+        .rev()
+        .skip_while(|(_, glyph)| class(glyph) == WordClass::Space);
+    let Some((end, first)) = glyphs.next() else {
+        return 0;
+    };
+    let kind = class(first);
+    glyphs
+        .take_while(|(_, glyph)| class(glyph) == kind)
+        .last()
+        .map_or(end, |(offset, _)| offset)
+}
+
+impl Draft {
+    pub(super) fn edit(&mut self, key: KeyCode) {
+        let Mode::Normal(operator) = self.mode else {
+            self.type_key(key);
+            return;
+        };
+        self.mode = Mode::Normal(None);
+        let KeyCode::Char(command) = key else { return };
+        match command {
+            'w' | 'e' | 'b' => self.word_motion(command, operator),
+            _ if operator.is_some() => {}
+            'i' | 'I' | 'a' | 'A' => {
+                self.caret = match command {
+                    'I' => skip_spaces(&self.text),
+                    'a' => self.next(),
+                    'A' => self.text.len(),
+                    _ => self.caret,
+                };
+                self.mode = Mode::Insert;
+            }
+            'c' => self.mode = Mode::Normal(Some(Operator::Change)),
+            'd' => self.mode = Mode::Normal(Some(Operator::Delete)),
+            _ => {}
+        }
+    }
+
+    // In Insert and operator-pending modes, Escape completes a mode transition.
+    pub(super) fn discard_on_escape(&mut self) -> bool {
+        match self.mode {
+            Mode::Standard | Mode::Normal(None) => return true,
+            Mode::Insert => self.caret = self.previous(),
+            Mode::Normal(Some(_)) => {}
+        }
+        self.mode = Mode::Normal(None);
+        false
+    }
+
+    fn word_motion(&mut self, motion: char, operator: Option<Operator>) {
+        let tail = &self.text[self.caret..];
+        let end = match motion {
+            'b' => previous_word(&self.text[..self.caret]),
+            'w' => {
+                let end = run_end(tail);
+                let on_word = tail
+                    .graphemes(true)
+                    .next()
+                    .is_some_and(|g| class(g) != WordClass::Space);
+                if operator == Some(Operator::Change) && on_word {
+                    self.caret + end
+                } else {
+                    self.caret + end + skip_spaces(&tail[end..])
+                }
+            }
+            // e skips the current character and includes the final character of its target word.
+            _ => {
+                let next = self.next();
+                let start = next + skip_spaces(&self.text[next..]);
+                start + run_end(&self.text[start..])
+            }
+        };
+        if let Some(operator) = operator {
+            let start = end.min(self.caret);
+            self.text.replace_range(start..end.max(self.caret), "");
+            self.caret = start;
+            self.repair_caret();
+            if operator == Operator::Change {
+                self.mode = Mode::Insert;
+                return;
+            }
+        } else {
+            self.caret = end;
+            if motion == 'e' {
+                self.caret = self.previous();
+            }
+        }
+        if self.caret == self.text.len() {
+            self.caret = self.previous();
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crossterm::event::KeyCode;
+use crate::keymap::Action;
 
 #[derive(Clone)]
 pub(super) struct Entry {
@@ -12,11 +12,11 @@ pub(super) struct Entry {
     pub(super) directory: bool,
 }
 
-/// The explorer cursor and collapsed directories belong to the sidebar, independently of the open file.
+/// The explorer cursor and expanded directories belong to the sidebar, independently of the open file.
 #[derive(Default)]
 pub(super) struct Explorer {
     children: HashMap<String, Vec<Entry>>,
-    collapsed: HashSet<String>,
+    expanded: HashSet<String>,
     rows: Vec<Entry>,
     selected: usize,
 }
@@ -41,7 +41,7 @@ impl Explorer {
     }
 
     pub(super) fn is_expanded(&self, directory: &str) -> bool {
-        !self.collapsed.contains(directory)
+        self.expanded.contains(directory)
     }
 
     /// Preserve the selected path across a sync. If it disappeared, prefer a surviving ancestor.
@@ -58,7 +58,7 @@ impl Explorer {
                     .then_with(|| a.path.cmp(&b.path))
             });
         }
-        self.collapsed
+        self.expanded
             .retain(|path| self.children.contains_key(path));
         self.rows = self.visible_children("");
         self.selected = previous
@@ -119,17 +119,18 @@ impl Explorer {
         rows
     }
 
-    pub(super) fn navigate(&mut self, key: KeyCode) {
+    pub(super) fn navigate(&mut self, action: Action) {
         let Some(entry) = self.selected_entry() else {
             return;
         };
         let expanded = entry.directory && self.is_expanded(&entry.path);
-        match key {
-            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down => self.selected = (self.selected + 1).min(self.rows.len() - 1),
-            KeyCode::Left | KeyCode::Enter if expanded => {
+        match action {
+            Action::Previous => self.selected = self.selected.saturating_sub(1),
+            Action::Next => self.selected = (self.selected + 1).min(self.rows.len() - 1),
+            Action::Left | Action::Open | Action::ToggleBranch if expanded => {
                 let depth = entry.depth;
-                self.collapsed.insert(entry.path.clone());
+                let path = entry.path.clone();
+                self.expanded.remove(&path);
                 let start = self.selected + 1;
                 let count = self.rows[start..]
                     .iter()
@@ -137,21 +138,36 @@ impl Explorer {
                     .count();
                 self.rows.drain(start..start + count);
             }
-            KeyCode::Right | KeyCode::Enter if entry.directory && !expanded => {
+            Action::Right | Action::Open | Action::ToggleBranch if entry.directory && !expanded => {
                 let children = self.visible_children(&entry.path);
                 let path = entry.path.clone();
-                self.collapsed.remove(&path);
+                self.expanded.insert(path);
                 let start = self.selected + 1;
                 self.rows.splice(start..start, children);
             }
-            KeyCode::Right if expanded => self.selected += 1,
-            KeyCode::Left => {
+            Action::Right if expanded => self.selected += 1,
+            Action::Left => {
                 if let Some(parent) = self.rows[..self.selected]
                     .iter()
                     .rposition(|row| row.depth < entry.depth)
                 {
                     self.selected = parent;
                 }
+            }
+            Action::CollapseAll => {
+                let root = entry
+                    .path
+                    .split('/')
+                    .next()
+                    .unwrap_or(&entry.path)
+                    .to_owned();
+                self.expanded.clear();
+                self.rows = self.visible_children("");
+                self.selected = self
+                    .rows
+                    .iter()
+                    .position(|entry| entry.path == root)
+                    .unwrap_or(0);
             }
             _ => {}
         }
@@ -161,7 +177,6 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use KeyCode::{Down, Enter, Left, Right, Up};
 
     fn files(paths: &[&str]) -> Vec<(String, Option<String>)> {
         paths
@@ -179,58 +194,39 @@ mod tests {
     }
 
     #[test]
-    fn directories_sort_before_files_and_retain_nested_folds() {
-        let mut explorer = Explorer::new(&files(&[
-            "root.md",
-            "docs/file.md",
-            "docs/sub/file.md",
-            "aa.md",
-        ]));
-        assert_eq!(
-            paths(&explorer),
-            [
-                "docs",
-                "docs/sub",
-                "docs/sub/file.md",
-                "docs/file.md",
-                "aa.md",
-                "root.md"
-            ]
-        );
-        for (key, expected) in [
-            (Right, "docs/sub"),
-            (Enter, "docs/sub"),
-            (Left, "docs"),
-            (Left, "docs"),
-            (Down, "aa.md"),
-            (Up, "docs"),
-            (Right, "docs"),
-            (Right, "docs/sub"),
+    fn directories_start_closed_and_collapse_all_also_folds_hidden_descendants() {
+        let mut explorer = Explorer::new(&files(&["docs/sub/file.md", "docs/file.md", "aa.md"]));
+        assert_eq!(paths(&explorer), ["docs", "aa.md"]);
+        for action in [
+            Action::ToggleBranch,
+            Action::Next,
+            Action::ToggleBranch,
+            Action::Next,
         ] {
-            explorer.navigate(key);
-            assert_eq!(
-                explorer.selected_entry().map(|e| e.path.as_str()),
-                Some(expected)
-            );
+            explorer.navigate(action);
         }
-        assert_eq!(
-            paths(&explorer),
-            ["docs", "docs/sub", "docs/file.md", "aa.md", "root.md"]
-        );
-        explorer.navigate(Right);
-        explorer.navigate(Right);
         assert_eq!(
             explorer.selected_entry().map(|e| e.path.as_str()),
             Some("docs/sub/file.md")
+        );
+        explorer.navigate(Action::CollapseAll);
+        assert_eq!(
+            explorer.selected_entry().map(|e| e.path.as_str()),
+            Some("docs")
+        );
+        explorer.navigate(Action::ToggleBranch);
+        assert_eq!(
+            paths(&explorer),
+            ["docs", "docs/sub", "docs/file.md", "aa.md"]
         );
     }
 
     #[test]
     fn sync_preserves_folds_and_selection_then_recovers_from_removal() {
         let mut explorer = Explorer::new(&files(&["src/α.md", "src/sub/code.rs", "top.md"]));
-        explorer.navigate(Right);
-        explorer.navigate(Enter);
-        explorer.navigate(Down);
+        explorer.navigate(Action::Right);
+        explorer.navigate(Action::Next);
+        explorer.navigate(Action::Next);
         explorer.refresh(&files(&[
             "aardvark/new.md",
             "src/α.md",
@@ -253,7 +249,7 @@ mod tests {
             Some("single.md")
         );
         explorer.refresh(&[]);
-        explorer.navigate(Down);
+        explorer.navigate(Action::Next);
         assert!(explorer.selected_entry().is_none());
     }
 }

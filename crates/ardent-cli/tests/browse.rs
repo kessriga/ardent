@@ -108,8 +108,8 @@ impl Session {
             let document = screen
                 .contents()
                 .lines()
-                .filter_map(|line| line.split_once('│'))
-                .flat_map(|(_, row)| row.split_whitespace())
+                .filter_map(|line| line.split_once("││"))
+                .flat_map(|(_, row)| row.trim_end_matches('│').split_whitespace())
                 .collect::<String>();
             needles.iter().all(|needle| document.contains(needle))
         })?;
@@ -127,9 +127,10 @@ impl Session {
                 .rows(0, screen.size().1.get())
                 .enumerate()
                 .any(|(row, text)| {
-                    text.starts_with(line)
+                    text.strip_prefix('│')
+                        .is_some_and(|inside| inside.starts_with(line))
                         && screen
-                            .cell(row as u16, column)
+                            .cell(row as u16, column + 1)
                             .is_some_and(|cell| cell.fgcolor() == color)
                 })
         })?;
@@ -491,7 +492,9 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(12)?;
     let original = termios::tcgetattr(&slave)?.local_modes;
     let mut session = Session::open(&docs, &slave, master)?;
-    session.wait_screen(&["Explorer", "docs/", "! z.rs", "a.md"], &["skip.md"])?;
+    session.wait_screen(&["Explorer", "docs/", "a.md"], &["! z.rs", "skip.md"])?;
+    session.keys(b" ")?;
+    session.wait_screen(&["docs/", "! z.rs", "a.md"], &["skip.md"])?;
     session.keys(b"\x1b[B\x1b[B\r")?;
     session.wait_for("# Intro")?;
     session.keys(b"\x1b[C\x1b[C\x1b[C")?;
@@ -506,11 +509,11 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     assert!(!edited.contains("source-line-00"));
     session.keys(b"\x1b[D]")?;
     let heading = session.wait_for(">   + Next")?;
-    assert!(!heading.contains("source-line-04"));
+    assert!(!heading.contains("source-line-02"));
     session.keys(b"\x1b[6~")?;
-    session.wait_for("source-line-04")?;
+    session.wait_for("source-line-02")?;
     session.keys(b"\x1b")?;
-    session.wait_screen(&["Explorer"], &["source-line-04"])?;
+    session.wait_screen(&["Explorer"], &["source-line-02"])?;
     session.keys(b"\x1b[A\r")?;
     session.wait_for("syntax error")?;
     fs::write(&rust, "fn healthy() {}\n")?;
@@ -547,21 +550,23 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(18)?;
     let mut session = Session::open(root, &slave, master)?;
 
-    session.wait_screen(&["Explorer", "docs/", "guide/", "alpha.md", "beta.md"], &[])?;
-    session.keys(b"\x1b[D")?;
+    session.wait_screen(&["Explorer", "docs/", "beta.md"], &["guide/", "alpha.md"])?;
+    session.keys(b" \x1b[C ")?;
+    session.wait_screen(&["docs/", "guide/", "alpha.md", "beta.md"], &[])?;
+    session.keys(b"z")?;
     session.wait_screen(&["docs/", "beta.md"], &["guide/", "alpha.md"])?;
-    // Reopen docs/, descend through guide/, then open its file.
-    session.keys(b"\r\x1b[C\x1b[C\r")?;
+    // Both branches start closed again after z.
+    session.keys(b" \x1b[C \x1b[C\r")?;
     let opened = session.wait_screen(
         &[
             "Explorer",
             "Outline",
-            "│────",
+            "Source",
             "docs/guide/alpha.md",
             "# First passage",
             "beta.md",
         ],
-        &["Source"],
+        &[],
     )?;
     assert!(
         opened
@@ -577,14 +582,11 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     session.resize(&slave, 12, 32)?;
     session.wait_screen(&["Explorer", "beta.md"], &["# First passage"])?;
     session.keys(b"\x1b[Z")?;
-    session.wait_screen(
-        &["────", "# First passage"],
-        &["Explorer", "beta.md", "Source"],
-    )?;
+    session.wait_screen(&["Outline", "Source", "# First passage"], &["beta.md"])?;
     session.keys(b"\x1b[Z\r")?;
     session.wait_screen(
-        &["────", "# Second passage"],
-        &["# First passage", "Source"],
+        &["Outline", "Source", "# Second passage"],
+        &["# First passage"],
     )?;
     session.resize(&slave, 18, 80)?;
     session.wait_screen(&["Explorer", "docs/", "Outline", "# Second passage"], &[])?;
@@ -818,9 +820,9 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
                 .all(|s| text.contains(s))
                 && !text.contains("- First step")
                 && !text.contains("- Last step")
-                && text
-                    .lines()
-                    .any(|row| row.contains('>') && row.trim_end().ends_with(" item"))
+                && text.lines().any(|row| {
+                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item")
+                })
         },
     )?;
     session.keys(b"q")?;
@@ -842,6 +844,36 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires an interactive terminal"));
     assert!(!root.join(".ardent/cache").exists());
+    Ok(())
+}
+
+#[test]
+fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(root.join("notes.md"), "# Notes\n")?;
+    let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        "schema: 1\nbrowser: {keymap: {focus: {source: Ctrl+h}}}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(20)?;
+    pty::resize_to(&slave, 20, 50)?;
+    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", user.path());
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_screen(
+        &["Ctrl+h", "focus.explorer", "focus.source", "notes.md"],
+        &[],
+    )?;
+    session.keys(b"\r\x0a")?;
+    session.wait_screen(&["> Source", "# Notes"], &["focus.explorer"])?;
+    session.keys(b"\x08")?;
+    session.wait_screen(&["> Explorer", "Ctrl+h", "notes.md"], &["# Notes"])?;
+    session.keys(b"q")?;
+    assert!(session.child.wait()?.success());
     Ok(())
 }
 
@@ -917,6 +949,59 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     assert!(reopened.child.wait()?.success());
     drop(lock);
     assert_eq!(fs::read(&stored)?, committed);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    Ok(())
+}
+
+#[test]
+fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let notes = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), notes)?;
+    let views = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&views)?;
+    let stored = views.join("markdown-task.yaml");
+    fs::write(
+        &stored,
+        include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml"),
+    )?;
+    let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        "schema: 1\nbrowser:\n  property_editor: vim\n  keymap:\n    properties: {next: n}\n    focus: {explorer: Ctrl+Left}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", user.path());
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[Be")?;
+    session.wait_screen(&["deadline: 2026-12-01", "n next row"], &[])?;
+    session.keys(b"ne")?;
+    session.wait_for("NORMAL")?;
+    session.keys(b"cw2032")?;
+    session.wait_screen(&["INSERT", "2032-12-01"], &[])?;
+    session.keys(b"\x1b[1;5D")?;
+    session.wait_for("> Explorer")?;
+    session.keys(b"\x0c")?;
+    session.wait_screen(&["> Outline", "INSERT", "2032-12-01"], &[])?;
+    session.keys(b"\x1b")?;
+    session.wait_for("NORMAL")?;
+    session.keys(b"\r")?;
+    session.wait_screen(
+        &["deadline: 2032-12-01", "e edit value"],
+        &["NORMAL", "INSERT", "Saving…"],
+    )?;
+    session.keys(b"q")?;
+    assert!(session.child.wait()?.success());
+    assert!(fs::read_to_string(stored)?.contains("2032-12-01"));
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
     Ok(())
 }
@@ -1177,10 +1262,9 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     session.keys(b"\x1b[Z\x1b[B\r\x1b[C")?;
     session.wait_source_color("fn plain() {}", 0, Default)?;
     session.wait_until("select the scanner-only child", |screen| {
-        screen
-            .contents()
-            .lines()
-            .any(|line| line.starts_with('>') && line.trim_end().ends_with(" text"))
+        screen.contents().lines().any(|line| {
+            line.starts_with("│>") && line.trim_end_matches('│').trim_end().ends_with(" text")
+        })
     })?;
     session.keys(b"q")?;
     session.wait_restored()?;

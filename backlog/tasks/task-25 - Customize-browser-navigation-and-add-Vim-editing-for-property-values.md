@@ -5,13 +5,13 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-29 21:14'
+updated_date: '2026-11-29 21:30'
 labels: []
 dependencies: []
 references:
   - openspec/specs/outline-browser/spec.md
   - README.md
-  - openspec/changes/task-25-browser-keymap
+  - openspec/changes/archive/2026-11-30-task-25-browser-keymap
 type: feature
 ordinal: 25000
 ---
@@ -65,29 +65,29 @@ same starting position lets the reader replace `pay` while keeping the space bef
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Expanded panes have labels and full borders when space permits. The focused border has a distinct color.
-- [ ] #2 The focus keys work in wide and narrow layouts. Focus stays put when the target pane is unavailable.
-- [ ] #3 Switching panes preserves the selected file and node, source position, property draft and editing mode.
-- [ ] #4 Source is read-only and keeps character, line and half-page movement within the selected passage.
-- [ ] #5 Outline keys select siblings, parent or first child. If the target is missing, the node stays selected.
-- [ ] #6 Tab and `e` retain their property actions. Read-only rows stay read-only.
-- [ ] #7 Each navigation key can be remapped on its own. Different panes can reuse a key for different actions.
-- [ ] #8 A conflicting binding in one context reports the key and actions. Hints show the active keys.
-- [ ] #9 The guide lists the default keys and shows how to remap one and choose the editing preset.
-- [ ] #10 Standard editing keeps direct entry, save and cancel. Both presets keep rejected drafts and show the reason.
+- [x] #1 Expanded panes have labels and full borders when space permits. The focused border has a distinct color.
+- [x] #2 The focus keys work in wide and narrow layouts. Focus stays put when the target pane is unavailable.
+- [x] #3 Switching panes preserves the selected file and node, source position, property draft and editing mode.
+- [x] #4 Source is read-only and keeps character, line and half-page movement within the selected passage.
+- [x] #5 Outline keys select siblings, parent or first child. If the target is missing, the node stays selected.
+- [x] #6 Tab and `e` retain their property actions. Read-only rows stay read-only.
+- [x] #7 Each navigation key can be remapped on its own. Different panes can reuse a key for different actions.
+- [x] #8 A conflicting binding in one context reports the key and actions. Hints show the active keys.
+- [x] #9 The guide lists the default keys and shows how to remap one and choose the editing preset.
+- [x] #10 Standard editing keeps direct entry, save and cancel. Both presets keep rejected drafts and show the reason.
 
-- [ ] #11 Vim editing shows the active mode and supports the listed motions, insert commands, save and cancel.
-- [ ] #12 Vim change and delete take word motions and give the results shown for `cw` and `dw`.
-- [ ] #13 Explorer starts collapsed. Space toggles one branch and z collapses every branch in the focused tree.
-- [ ] #14 The m key minimizes the neighboring pane. Focusing that pane restores the split.
-- [ ] #15 In Source, j/k move by wrapped screen row. On property rows, j/k select the next or previous row.
+- [x] #11 Vim editing shows the active mode and supports the listed motions, insert commands, save and cancel.
+- [x] #12 Vim change and delete take word motions and give the results shown for `cw` and `dw`.
+- [x] #13 Explorer starts collapsed. Space toggles one branch and z collapses every branch in the focused tree.
+- [x] #14 The m key minimizes the neighboring pane. Focusing that pane restores the split.
+- [x] #15 In Source, j/k move by wrapped screen row. On property rows, j/k select the next or previous row.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Changed Markdown is formatted with rumdl
-- [ ] #2 README and specs match the new behavior
-- [ ] #3 OpenSpec change archived in the same PR when the task has one
+- [x] #1 Changed Markdown is formatted with rumdl
+- [x] #2 README and specs match the new behavior
+- [x] #3 OpenSpec change archived in the same PR when the task has one
 - [ ] #4 Record the maintainer’s final `just check` pass for code changes, or passing docs checks for prose.
 <!-- DOD:END -->
 
@@ -100,3 +100,11 @@ same starting position lets the reader replace `pay` while keeping the space bef
 
 The linked OpenSpec change holds the scenarios and implementation checklist.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented customizable browser navigation, tree folds, a read-only wrapped source cursor, and the standard and Vim
+property editors. The fast gate passed 97 tests (50 core, 42 TUI, 5 CLI sync). The CLI terminal integration cases run in
+the maintainer’s full suite. Full verification remains open pending the maintainer’s final just check.
+<!-- SECTION:NOTES:END -->

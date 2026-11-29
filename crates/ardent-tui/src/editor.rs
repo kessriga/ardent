@@ -1,14 +1,21 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
+#[cfg(test)]
+mod tests;
+mod vim;
+
 use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
+use ardent_core::config::PropertyEditor;
 use ardent_core::properties::EditTarget;
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::keymap::Action;
 use crate::{Browser, Document, Focus, Page, Screen};
+use vim::Mode;
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
@@ -21,16 +28,22 @@ pub(super) struct PropertyCursor {
 pub(super) struct Draft {
     pub text: String,
     pub caret: usize,
+    mode: Mode,
     target: EditTarget,
     lifetime: Arc<()>,
     pending: Option<Receiver<io::Result<()>>>,
 }
 
 impl Draft {
-    fn new(target: &EditTarget) -> Self {
+    fn new(target: &EditTarget, preset: PropertyEditor) -> Self {
+        let (mode, caret) = match preset {
+            PropertyEditor::Standard => (Mode::Standard, target.original.len()),
+            PropertyEditor::Vim => (Mode::Normal(None), 0),
+        };
         Self {
             text: target.original.clone(),
-            caret: target.original.len(),
+            caret,
+            mode,
             target: target.clone(),
             lifetime: Arc::new(()),
             pending: None,
@@ -39,6 +52,25 @@ impl Draft {
 
     pub(super) fn saving(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub(super) fn mode_label(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Normal(_) => Some("NORMAL"),
+            Mode::Insert => Some("INSERT"),
+            Mode::Standard => None,
+        }
+    }
+
+    // Edits can join the graphemes on either side of the insertion point.
+    fn repair_caret(&mut self) {
+        if self.caret != 0 && self.caret < self.text.len() {
+            self.caret = self
+                .text
+                .grapheme_indices(true)
+                .find(|(i, _)| *i >= self.caret)
+                .map_or(self.text.len(), |(i, _)| i);
+        }
     }
 
     fn previous(&self) -> usize {
@@ -65,11 +97,16 @@ impl Draft {
                 let start = self.previous();
                 self.text.replace_range(start..self.caret, "");
                 self.caret = start;
+                self.repair_caret();
             }
-            KeyCode::Delete => self.text.replace_range(self.caret..self.next(), ""),
+            KeyCode::Delete => {
+                self.text.replace_range(self.caret..self.next(), "");
+                self.repair_caret();
+            }
             KeyCode::Char(c) if !c.is_control() => {
                 self.text.insert(self.caret, c);
                 self.caret += c.len_utf8();
+                self.repair_caret();
             }
             _ => {}
         }
@@ -119,13 +156,23 @@ impl Page {
 impl Browser {
     pub(super) fn property_cursor(&self) -> Option<&PropertyCursor> {
         match self.screen()? {
-            Screen::Outline(page) if self.focus == Focus::Document => page.cursor.as_ref(),
+            Screen::Outline(page) if self.focus == Focus::Outline => page.cursor.as_ref(),
             _ => None,
         }
     }
 
     pub(super) fn typing(&self) -> bool {
         self.property_cursor().is_some_and(|c| c.draft.is_some())
+    }
+
+    pub(super) fn cancel_pending_operator(&mut self) {
+        if let Some(file) = &mut self.opened
+            && let Screen::Outline(page) = &mut file.screen
+            && let Some(draft) = page.cursor.as_mut().and_then(|c| c.draft.as_mut())
+            && matches!(draft.mode, Mode::Normal(Some(_)))
+        {
+            draft.mode = Mode::Normal(None);
+        }
     }
 
     pub(super) fn poll_save(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
@@ -169,7 +216,7 @@ impl Browser {
         key: KeyCode,
         submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
     ) -> bool {
-        if self.focus != Focus::Document || key == KeyCode::BackTab {
+        if self.focus != Focus::Outline || key == KeyCode::BackTab {
             return false;
         }
         let Some(file) = &mut self.opened else {
@@ -184,7 +231,7 @@ impl Browser {
                 return false;
             }
             if !page.tree.properties_open(node) {
-                page.tree.navigate(KeyCode::Tab);
+                page.tree.navigate(Action::ToggleProperties);
             }
             page.cursor = Some(PropertyCursor::default());
             return true;
@@ -197,6 +244,9 @@ impl Browser {
             match key {
                 _ if draft.saving() => {}
                 KeyCode::Enter => {
+                    if let Mode::Normal(operator) = &mut draft.mode {
+                        *operator = None;
+                    }
                     match submit(&draft.target, &draft.text, Arc::downgrade(&draft.lifetime)) {
                         Ok(pending) => {
                             draft.pending = Some(pending);
@@ -208,11 +258,12 @@ impl Browser {
                         }
                     }
                 }
-                KeyCode::Esc => {
+                KeyCode::Esc if draft.discard_on_escape() => {
                     cursor.draft = None;
                     cursor.error = None;
                 }
-                key => draft.type_key(key),
+                KeyCode::Esc => {}
+                key => draft.edit(key),
             }
         } else {
             cursor.error = None;
@@ -222,7 +273,11 @@ impl Browser {
                     let last = page.visible_properties(node).count().saturating_sub(1);
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
-                KeyCode::Char('e') => cursor.draft = page.row_target(cursor.row).map(Draft::new),
+                KeyCode::Char('e') => {
+                    cursor.draft = page
+                        .row_target(cursor.row)
+                        .map(|target| Draft::new(target, self.property_editor));
+                }
                 KeyCode::Esc => return true,
                 _ => {}
             }

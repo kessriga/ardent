@@ -3,20 +3,25 @@
 use std::io;
 use std::sync::Arc;
 
+use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::theme::Theme;
+#[cfg(test)]
 use crossterm::event::KeyCode;
 
 mod editor;
 mod explorer;
+mod input;
+mod keymap;
 mod render;
 mod terminal;
 mod tree;
 
 use editor::PropertyCursor;
 use explorer::Explorer;
+use keymap::{Action, Keymap};
 pub use terminal::require_terminal;
 use tree::Tree;
 
@@ -72,6 +77,7 @@ struct Page {
     document: Document,
     tree: Tree,
     cursor: Option<PropertyCursor>,
+    reading: render::source::ReadingCursor,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
 }
@@ -84,6 +90,7 @@ impl Page {
             tree,
             cursor: None,
             scroll: 0,
+            reading: Default::default(),
         })
     }
 
@@ -114,6 +121,7 @@ impl Page {
             && Some(text) == previous.document.bytes.get(old.range.clone())
         {
             self.scroll = previous.scroll;
+            self.reading = previous.reading;
         }
         if node.path == old.path {
             self.restore_cursor(&mut previous);
@@ -188,10 +196,11 @@ impl Screen {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
     Explorer,
-    Document,
+    Outline,
+    Source,
 }
 
 struct Browser {
@@ -201,6 +210,11 @@ struct Browser {
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
     focus: Focus,
+    last_right: Focus,
+    minimized: Option<Focus>,
+    keymap: Keymap,
+    keymap_error: Option<String>,
+    property_editor: PropertyEditor,
     closed_draft_message: Option<String>,
     diagnostic_scroll: usize,
 }
@@ -213,6 +227,11 @@ impl Browser {
             list,
             opened: None,
             focus: Focus::Explorer,
+            last_right: Focus::Outline,
+            minimized: None,
+            keymap: Keymap::default(),
+            keymap_error: None,
+            property_editor: PropertyEditor::Standard,
             closed_draft_message: None,
             diagnostic_scroll: 0,
         }
@@ -228,12 +247,15 @@ impl Browser {
 
     fn close(&mut self) {
         self.opened = None;
+        self.last_right = Focus::Outline;
+        self.minimized = None;
         self.focus = Focus::Explorer;
     }
 
     fn messages(&self) -> impl Iterator<Item = &str> {
         self.closed_draft_message
             .iter()
+            .chain(&self.keymap_error)
             .chain(&self.theme.diagnostic)
             .chain(&self.list.messages)
             .map(String::as_str)
@@ -269,6 +291,13 @@ impl Browser {
             match self.list.file(&file.path) {
                 Some((path, error)) => {
                     file.screen = Screen::load(path, error.as_deref(), load, Some(file.screen));
+                    if matches!(file.screen, Screen::Unavailable { .. }) {
+                        if self.focus == Focus::Source {
+                            self.focus = Focus::Outline;
+                        }
+                        self.last_right = Focus::Outline;
+                        self.minimized = None;
+                    }
                     self.opened = Some(file);
                 }
                 None => {
@@ -297,7 +326,7 @@ impl Browser {
             return;
         };
         if entry.directory {
-            self.explorer.navigate(KeyCode::Enter);
+            self.explorer.navigate(Action::Open);
             return;
         }
         if let Some((path, error)) = self.list.file(&entry.path) {
@@ -306,7 +335,9 @@ impl Browser {
                 path: path.clone(),
                 screen: Screen::load(path, error.as_deref(), load, None),
             });
-            self.focus = Focus::Document;
+            self.focus = Focus::Outline;
+            self.last_right = Focus::Outline;
+            self.minimized = None;
         }
     }
 
@@ -315,69 +346,11 @@ impl Browser {
         if let Some(file) = &mut self.opened {
             match &mut file.screen {
                 Screen::Outline(page) => {
-                    page.scroll = 0;
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;
                     }
                 }
-                Screen::Unavailable {
-                    scroll, previous, ..
-                } => {
-                    *scroll = 0;
-                    if let Some(page) = previous {
-                        page.scroll = 0;
-                    }
-                }
-            }
-        }
-    }
-
-    fn key(
-        &mut self,
-        key: KeyCode,
-        height: usize,
-        more: bool,
-        load: &impl Fn(&str) -> io::Result<Document>,
-    ) {
-        match key {
-            KeyCode::Esc => self.close(),
-            KeyCode::BackTab if self.opened.is_some() => {
-                self.focus = match self.focus {
-                    Focus::Explorer => Focus::Document,
-                    Focus::Document => Focus::Explorer,
-                };
-            }
-            KeyCode::Enter if self.focus == Focus::Explorer => self.enter(load),
-            KeyCode::PageUp | KeyCode::PageDown => {
-                let scroll = match (&mut self.opened, self.focus) {
-                    (Some(file), Focus::Document) => match &mut file.screen {
-                        Screen::Outline(page) => match &mut page.cursor {
-                            Some(cursor) if cursor.error.is_some() => &mut cursor.error_scroll,
-                            _ => &mut page.scroll,
-                        },
-                        Screen::Unavailable { scroll, .. } => scroll,
-                    },
-                    _ => &mut self.diagnostic_scroll,
-                };
-                if key == KeyCode::PageUp {
-                    *scroll = scroll.saturating_sub(height);
-                } else if more {
-                    *scroll = scroll.saturating_add(height);
-                }
-            }
-            key if self.focus == Focus::Explorer => self.explorer.navigate(key),
-            key => {
-                if let Some(OpenFile {
-                    screen: Screen::Outline(page),
-                    ..
-                }) = &mut self.opened
-                {
-                    let old = page.tree.selected;
-                    page.tree.navigate(key);
-                    if old != page.tree.selected {
-                        page.scroll = 0;
-                    }
-                }
+                Screen::Unavailable { scroll, .. } => *scroll = 0,
             }
         }
     }
@@ -420,8 +393,43 @@ pub fn run_with_edits(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
+    run_configured(
+        list,
+        theme,
+        Ok(BrowserPreferences::default()),
+        load,
+        refresh,
+        save,
+    )
+}
+
+/// Opens the browser with personal navigation and editing preferences. Invalid preferences
+/// produce a visible diagnostic and leave the built-in controls available.
+///
+/// # Errors
+///
+/// Returns terminal and refresh errors as in [`run`].
+pub fn run_configured(
+    list: FileList,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    load: impl Fn(&str) -> io::Result<Document>,
+    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<()> {
     let mut browser = Browser::new(list);
     browser.theme = theme;
+    match preferences.and_then(|prefs| {
+        Keymap::new(&prefs)
+            .map(|map| (map, prefs.property_editor))
+            .map_err(|err| err.to_string())
+    }) {
+        Ok((map, preset)) => {
+            browser.keymap = map;
+            browser.property_editor = preset;
+        }
+        Err(error) => browser.keymap_error = Some(error),
+    }
     terminal::run(browser, load, refresh, save)
 }
 
@@ -431,7 +439,7 @@ mod tests {
     use crate::render::snapshot;
     use ardent_core::outline::ScannedNode;
 
-    fn files(error: Option<&str>) -> FileList {
+    pub(super) fn files(error: Option<&str>) -> FileList {
         FileList {
             files: vec![("notes.md".into(), error.map(str::to_owned))],
             messages: Vec::new(),
@@ -457,7 +465,7 @@ mod tests {
         })
     }
 
-    fn editing_document(value: &str) -> io::Result<Document> {
+    pub(super) fn editing_document(value: &str) -> io::Result<Document> {
         let mut doc = document("notes.md")?;
         let props = [
             ("hidden", "", false),
@@ -570,7 +578,7 @@ mod tests {
         let rows = snapshot(&browser, 48, 16).0;
         assert!(
             rows.iter()
-                .any(|row| row.starts_with('>') && row.contains("deadline: 2026-02-21"))
+                .any(|row| row.contains("│>") && row.contains("deadline: 2026-02-21"))
         );
         press(&mut browser, Char('e'));
         press(&mut browser, Home);
@@ -683,7 +691,7 @@ mod tests {
             press(&mut browser, BackTab);
             for width in [48, 80] {
                 let rows = snapshot(&browser, width, 20).0;
-                assert!(rows.iter().any(|line| line.starts_with("> Explorer")));
+                assert!(rows.iter().any(|line| line.contains("> Explorer")));
             }
             press(&mut browser, BackTab);
             let cursor = browser.property_cursor().expect("selected property");
@@ -700,7 +708,7 @@ mod tests {
         use KeyCode::*;
         let load = |_: &str| editing_document("old");
         let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
-        for focus in [Focus::Explorer, Focus::Document] {
+        for focus in [Focus::Explorer, Focus::Outline] {
             for error in [None, Some("source unavailable")] {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
@@ -716,7 +724,7 @@ mod tests {
                 browser.refresh(files(None), &load);
                 let rows = snapshot(&browser, 58, 16).0;
                 assert!(browser.open_path().is_none());
-                assert!(rows.iter().any(|line| line.starts_with("> Explorer")));
+                assert!(rows.iter().any(|line| line.contains("> Explorer")));
                 assert!(rows.iter().any(|line| {
                     line.contains("Draft closed because notes.md is no longer tracked.")
                 }));
@@ -805,7 +813,7 @@ mod tests {
             snapshot(&browser, 48, 18)
                 .0
                 .iter()
-                .any(|line| { line.starts_with('>') && line.contains("Due: oldx") })
+                .any(|line| { line.contains("│>") && line.contains("Due: oldx") })
         );
     }
 
@@ -891,15 +899,18 @@ mod tests {
             snapshot(&browser, 100, 16)
                 .0
                 .iter()
-                .any(|r| r.ends_with("child"))
+                .any(|r| r.trim_end_matches('│').trim_end().ends_with("child"))
         );
         browser.key(Tab, 3, false, &load);
         let rows = snapshot(&browser, 100, 16).0;
         assert!(
             rows.windows(3).any(|r| r[0].contains('>')
-                && r[0].ends_with("passage")
-                && r[1].ends_with("⚬ flag: on")
-                && r[2].ends_with("child")),
+                && r[0].trim_end_matches('│').trim_end().ends_with("passage")
+                && r[1]
+                    .trim_end_matches('│')
+                    .trim_end()
+                    .ends_with("⚬ flag: on")
+                && r[2].trim_end_matches('│').trim_end().ends_with("child")),
             "{rows:?}"
         );
     }
@@ -939,7 +950,11 @@ mod tests {
             browser.key(Tab, 3, false, &load);
             let collapsed = snapshot(&browser, width, 25).0;
             assert!(collapsed.iter().any(|r| r.contains("⚬ flag: outer")));
-            assert!(collapsed.iter().any(|r| r.ends_with("line 3")));
+            assert!(
+                collapsed
+                    .iter()
+                    .any(|r| r.trim_end_matches('│').trim_end().ends_with("line 3"))
+            );
             assert!(
                 !collapsed
                     .iter()
@@ -951,17 +966,23 @@ mod tests {
             assert!(
                 short
                     .iter()
-                    .any(|r| r.contains('>') && r.ends_with("inner")),
+                    .any(|r| r.contains('>')
+                        && r.trim_end_matches('│').trim_end().ends_with("inner")),
                 "{short:?}"
             );
             browser.key(Tab, 3, false, &load);
             let rows = snapshot(&browser, width, 25).0;
             assert!(
-                rows.windows(4).any(|r| r[0].ends_with("passage")
-                    && r[1].ends_with("⚬ flag: outer")
-                    && r[2].contains('>')
-                    && r[2].ends_with("inner")
-                    && r[3].ends_with("⚬ n�: a�b")),
+                rows.windows(4).any(
+                    |r| r[0].trim_end_matches('│').trim_end().ends_with("passage")
+                        && r[1]
+                            .trim_end_matches('│')
+                            .trim_end()
+                            .ends_with("⚬ flag: outer")
+                        && r[2].contains('>')
+                        && r[2].trim_end_matches('│').trim_end().ends_with("inner")
+                        && r[3].trim_end_matches('│').trim_end().ends_with("⚬ n�: a�b")
+                ),
                 "{rows:?}"
             );
             browser.key(PageDown, 3, true, &load);
@@ -987,13 +1008,31 @@ mod tests {
                 Ok(refreshed)
             });
             let rows = snapshot(&browser, width, 25).0;
-            assert!(rows.iter().any(|r| r.contains('>') && r.ends_with("inner")));
-            assert!(rows.iter().any(|r| r.ends_with("⚬ flag: outer")));
-            assert!(rows.iter().any(|r| r.ends_with("⚬ n�: a�b")));
-            assert!(rows.iter().any(|r| r.ends_with("line 3")));
+            assert!(
+                rows.iter()
+                    .any(|r| r.contains('>')
+                        && r.trim_end_matches('│').trim_end().ends_with("inner"))
+            );
+            assert!(rows.iter().any(|r| {
+                r.trim_end_matches('│')
+                    .trim_end()
+                    .ends_with("⚬ flag: outer")
+            }));
+            assert!(
+                rows.iter()
+                    .any(|r| r.trim_end_matches('│').trim_end().ends_with("⚬ n�: a�b"))
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.trim_end_matches('│').trim_end().ends_with("line 3"))
+            );
             browser.key(Tab, 3, false, &load);
             let rows = snapshot(&browser, width, 25).0;
-            assert!(rows.iter().any(|r| r.ends_with("⚬ flag: outer")));
+            assert!(rows.iter().any(|r| {
+                r.trim_end_matches('│')
+                    .trim_end()
+                    .ends_with("⚬ flag: outer")
+            }));
             assert!(!rows.iter().any(|r| r.contains("⚬ n�")));
         }
     }
@@ -1008,19 +1047,19 @@ mod tests {
             "last warning".into(),
         ];
         let (first_rows, first) = snapshot(&browser, 30, 7);
-        assert!(first_rows.iter().any(|row| row == "> notes.md"));
-        assert!(first_rows.iter().any(|row| row == &"a".repeat(30)));
+        assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
+        assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
         assert!(
-            first_rows
+            render::key_hints(&browser, false)
                 .iter()
-                .any(|row| row.contains("PgUp/PgDn messages"))
+                .any(|hint| hint.contains("messages"))
         );
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let (last_rows, last) = snapshot(&browser, 30, 7);
         assert!(!last.more);
-        assert!(last_rows.iter().any(|row| row == "second warning"));
-        assert!(last_rows.iter().any(|row| row == "last warning"));
+        assert!(last_rows.iter().any(|row| row.contains("second warning")));
+        assert!(last_rows.iter().any(|row| row.contains("last warning")));
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
         assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
 
@@ -1032,7 +1071,7 @@ mod tests {
             snapshot(&browser, 30, 7)
                 .0
                 .iter()
-                .any(|row| row == "new warning")
+                .any(|row| row.contains("new warning"))
         );
     }
 
@@ -1042,8 +1081,12 @@ mod tests {
         let message = format!("{}\nline 9, column 7", "x".repeat(44));
         browser.refresh(files(Some(&message)), &document);
         let (first_rows, first) = snapshot(&browser, 22, 5);
-        assert!(first_rows.iter().any(|row| row == &"x".repeat(22)));
-        assert!(first_rows.iter().any(|row| row.contains("PgUp/PgDn error")));
+        assert!(first_rows.iter().any(|row| row.contains(&"x".repeat(20))));
+        assert!(
+            render::key_hints(&browser, false)
+                .iter()
+                .any(|hint| hint.contains("error"))
+        );
         assert!(first.more);
 
         // The number of page presses depends on how many help rows fit on this terminal.
@@ -1061,7 +1104,7 @@ mod tests {
             pages += 1;
         }
         let (last_rows, last) = snapshot(&browser, 22, 5);
-        assert!(last_rows.iter().any(|row| row == "line 9, column 7"));
+        assert!(last_rows.iter().any(|row| row.contains("line 9, column 7")));
         assert!(!last.more);
         browser.refresh(files(Some(&message)), &document);
         assert_eq!(snapshot(&browser, 22, 5).0, last_rows);
@@ -1076,7 +1119,7 @@ mod tests {
             snapshot(&browser, 22, 5)
                 .0
                 .iter()
-                .any(|row| row == "new error")
+                .any(|row| row.contains("new error"))
         );
     }
 
@@ -1084,23 +1127,26 @@ mod tests {
     fn narrow_outline_shows_navigation_and_exit_keys() {
         let browser = reading_passage();
         let rows = snapshot(&browser, 24, 12).0;
+        let hints = render::key_hints(&browser, false);
         for hint in [
-            "Arrows navigate",
-            "[ ] siblings",
-            "PgUp/PgDn source",
+            "Ctrl+j source",
             "Tab properties",
-            "e edit properties",
+            "e edit",
             "Shift+Tab panes",
             "Esc close",
             "q quit",
         ] {
             assert!(
-                rows.iter().any(|row| row.contains(hint)),
-                "{hint:?} missing from {rows:?}"
+                hints.iter().any(|entry| entry == hint),
+                "{hint:?} missing from {hints:?}"
             );
         }
+        assert!(rows.iter().any(|row| row.contains("Shift+Tab")));
         assert!(rows.iter().any(|row| row.contains("passage")));
-        assert!(rows.iter().any(|row| row.trim_end().ends_with("line 5")));
+        assert!(
+            rows.iter()
+                .any(|row| row.trim_end_matches('│').trim_end().ends_with("line 5"))
+        );
         assert_eq!(snapshot(&browser, 1, 1).0, ["q"]);
     }
 
@@ -1108,7 +1154,11 @@ mod tests {
     fn unrelated_refresh_preserves_the_visible_passage() {
         let mut browser = reading_passage();
         let before = snapshot(&browser, 80, 12).0;
-        assert!(before.iter().any(|row| row.trim_end().ends_with("line 5")));
+        assert!(
+            before
+                .iter()
+                .any(|row| row.trim_end_matches('│').trim_end().ends_with("line 5"))
+        );
         browser.refresh(files(None), &document);
         assert_eq!(snapshot(&browser, 80, 12).0, before);
     }
@@ -1122,7 +1172,10 @@ mod tests {
             Ok(changed)
         });
         let rows = snapshot(&browser, 80, 12).0;
-        assert!(rows.iter().any(|row| row.trim_end().ends_with("Line 0")));
+        assert!(
+            rows.iter()
+                .any(|row| row.trim_end_matches('│').trim_end().ends_with("Line 0"))
+        );
         assert!(
             rows.iter()
                 .any(|row| row.contains('>') && row.contains("passage"))
@@ -1136,11 +1189,11 @@ mod tests {
         for _ in 0..2 {
             browser.refresh(files(Some("syntax error")), &document);
             let error = snapshot(&browser, 80, 12).0;
-            assert!(
-                error
-                    .iter()
-                    .any(|row| row.trim_end().ends_with("syntax error"))
-            );
+            assert!(error.iter().any(|row| {
+                row.trim_end_matches('│')
+                    .trim_end()
+                    .ends_with("syntax error")
+            }));
             assert!(!error.iter().any(|row| row.contains("line 5")));
         }
         browser.refresh(files(None), &document);
