@@ -7,4 +7,5 @@ pub mod outline;
 pub mod properties;
 pub mod structure;
 pub mod theme;
+pub mod view;
 pub mod yaml;

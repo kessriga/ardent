@@ -4,11 +4,12 @@ use std::sync::Arc;
 use ardent_core::highlight::Highlight;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
-use ardent_format::FormatPlugin;
+use ardent_format::{FormatPlugin, ViewPlugin};
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
     pub(super) formats: Vec<FormatPlugin>,
+    pub(super) views: Vec<ViewPlugin>,
     cached: Option<Cached>,
 }
 
@@ -30,7 +31,7 @@ impl DocumentPlugins {
     pub(super) fn new(formats: Vec<FormatPlugin>) -> Self {
         Self {
             formats,
-            cached: None,
+            ..Self::default()
         }
     }
 

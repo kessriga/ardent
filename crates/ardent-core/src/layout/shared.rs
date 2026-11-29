@@ -2,6 +2,14 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
+/// Create a temporary file for a recovery record that other project members must be able to read.
+pub fn shared_temp_file(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+    let file = super::create_temp_file(dir)?;
+    #[cfg(unix)]
+    inherit_access(file.path(), file.as_file())?;
+    Ok(file)
+}
+
 /// Create a cache or recovery directory with its parent's sharing policy.
 /// An existing directory returns `AlreadyExists` and retains its permissions.
 #[cfg(not(unix))]

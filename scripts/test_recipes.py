@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
+COMPONENTS = {"markdown": "format.wasm", "rust": "format.wasm", "markdown-task": "view.wasm"}
 
 
 class RecipeTests(unittest.TestCase):
@@ -46,7 +47,7 @@ fn main() {
     }
     let args: Vec<_> = env::args().skip(1).collect();
     assert_eq!(args, ["plugin", "refresh-bundled"]);
-    for name in ["markdown", "rust"] {
+    for (name, file) in [("markdown", "format.wasm"), ("rust", "format.wasm"), ("markdown-task", "view.wasm")] {
         if name == "rust" && let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
             let path = Path::new(&path);
             fs::write(path.with_extension("ready"), "").unwrap();
@@ -56,7 +57,7 @@ fn main() {
         }
         if let Some(user) = env::var_os("OBSERVED_PACKAGES") {
             let binary = env::current_exe().unwrap();
-            let component = binary.parent().unwrap().join("plugins").join(name).join("format.wasm");
+            let component = binary.parent().unwrap().join("plugins").join(name).join(file);
             fs::copy(component, Path::new(&user).join(name)).unwrap();
         }
     }
@@ -74,11 +75,11 @@ fn main() {
         (self.root / ".cargo/config.toml").write_text('[install]\nroot = "local tools/"\n')
         (self.root / "scripts").mkdir()
         shutil.copy(REPO / "scripts/install.sh", self.root / "scripts")
-        for name in ("markdown", "rust"):
+        for name, file in COMPONENTS.items():
             package = self.root / "plugins" / name
             package.mkdir(parents=True)
             (package / "plugin.yaml").write_text("version: 0.1.0")
-            (package / "format.wasm").write_bytes(name.encode())
+            (package / file).write_bytes(name.encode())
         tools = self.root / "tools"
         tools.mkdir()
         for name in ("python", "python3"):
@@ -118,10 +119,10 @@ fn main() {
                     self.assertEqual((bin_dir / "ardent").stat().st_mode & 0o055, mode & 0o055)
                     packages = bin_dir / "plugins"
                     self.assertEqual(packages.stat().st_mode & 0o077, mode & 0o077)
-                    for name in ("markdown", "rust"):
+                    for name, file in COMPONENTS.items():
                         package = packages / name
                         self.assertEqual(package.stat().st_mode & 0o055, mode & 0o055)
-                        self.assertEqual((package / "format.wasm").stat().st_mode & 0o044, mode & 0o044)
+                        self.assertEqual((package / file).stat().st_mode & 0o044, mode & 0o044)
 
     def test_shared_cargo_root_keeps_tracking_files_writable_for_the_next_installer(self):
         self.prepare_install()
@@ -153,8 +154,8 @@ fn main() {
             self.assertEqual(tracker.stat().st_mode & 0o077, 0o060)
             self.assertIn("ardent 0.1.0", tracker.read_text())
         self.assertEqual(subprocess.check_output([root / "bin/ardent", "--identity"], text=True).strip(), "first")
-        for name in ("markdown", "rust"):
-            component = root / "bin/plugins" / name / "format.wasm"
+        for name, file in COMPONENTS.items():
+            component = root / "bin/plugins" / name / file
             self.assertEqual(component.stat().st_gid, group)
             self.assertEqual(component.read_bytes(), name.encode())
 
@@ -186,8 +187,8 @@ fn main() {
         (other / ".cargo").mkdir()
         (other / ".cargo/config.toml").write_text('[install]\nroot = "../local tools/"\n')
         (other / "crates/ardent-cli/identity").write_text("second")
-        for name in ("markdown", "rust"):
-            (other / f"plugins/{name}/format.wasm").write_bytes(b"second")
+        for name, file in COMPONENTS.items():
+            (other / f"plugins/{name}/{file}").write_bytes(b"second")
         home = self.root / "second-account"
         home.mkdir()
         first_packages = self.root / "first-packages"
@@ -257,8 +258,8 @@ exec "$REAL_CARGO" "$@"
         self.assertEqual(first.returncode, 0)
         self.assertFalse((bin_dir / "ardent-install-driver").exists())
         self.assertEqual(subprocess.check_output([bin_dir / "ardent", "--identity"], text=True).strip(), "second")
-        for name in ("markdown", "rust"):
-            self.assertEqual((bin_dir / f"plugins/{name}/format.wasm").read_bytes(), b"second")
+        for name, file in COMPONENTS.items():
+            self.assertEqual((bin_dir / f"plugins/{name}/{file}").read_bytes(), b"second")
             self.assertEqual((first_packages / name).read_bytes(), name.encode())
             self.assertEqual((second_packages / name).read_bytes(), b"second")
 
@@ -269,11 +270,11 @@ exec "$REAL_CARGO" "$@"
             self.assertLess(time.monotonic(), deadline, f"installer never created {path}")
             time.sleep(0.02)
 
-    def test_failed_release_publication_restores_both_bundles(self):
+    def test_failed_release_publication_restores_all_bundles(self):
         calls, install_root = self.prepare_install()
         self.just("install")
-        for name in ("markdown", "rust"):
-            (self.root / f"plugins/{name}/format.wasm").write_bytes(b"new component")
+        for name, file in COMPONENTS.items():
+            (self.root / f"plugins/{name}/{file}").write_bytes(b"new component")
         binary = install_root / "bin/ardent"
         previous_binary = binary.read_bytes()
         (self.root / "crates/ardent-cli/identity").write_text("second")
@@ -287,8 +288,8 @@ exec "$REAL_MV" "$@"
         with self.assertRaises(subprocess.CalledProcessError):
             self.just("install")
         self.assertEqual(binary.read_bytes(), previous_binary)
-        for name in ("markdown", "rust"):
-            installed = install_root / f"bin/plugins/{name}/format.wasm"
+        for name, file in COMPONENTS.items():
+            installed = install_root / f"bin/plugins/{name}/{file}"
             self.assertEqual(installed.read_bytes(), name.encode())
         self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
 
@@ -299,8 +300,8 @@ exec "$REAL_MV" "$@"
         original = binary.read_bytes()
         original_link = self.root / "original-binary"
         os.link(binary, original_link)
-        for name in ("markdown", "rust"):
-            (self.root / f"plugins/{name}/format.wasm").write_bytes(b"replacement")
+        for name, file in COMPONENTS.items():
+            (self.root / f"plugins/{name}/{file}").write_bytes(b"replacement")
         cargo = self.root / "tools/cargo"
         cargo.write_text("""#!/bin/sh
 case " $* " in
@@ -319,9 +320,9 @@ exec "$REAL_CARGO" "$@"
         self.assertEqual(binary.read_bytes(), original)
         self.assertTrue(binary.samefile(original_link))
         self.assertFalse((empty / "bin/ardent").exists())
-        for name in ("markdown", "rust"):
+        for name, file in COMPONENTS.items():
             self.assertFalse((empty / f"bin/plugins/{name}").exists())
-            self.assertEqual((install_root / f"bin/plugins/{name}/format.wasm").read_bytes(), name.encode())
+            self.assertEqual((install_root / f"bin/plugins/{name}/{file}").read_bytes(), name.encode())
         self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
 
     def test_foreign_backup_cleanup_does_not_block_the_committed_release(self):
@@ -336,7 +337,7 @@ exec "$REAL_RM" "$@"
         removal.chmod(0o755)
         move = self.root / "tools/mv"
         move.write_text("""#!/bin/sh
-case "$1" in */plugins/markdown|*/plugins/rust)
+case "$1" in */plugins/markdown|*/plugins/rust|*/plugins/markdown-task)
     test "${1%/*}" = "${2%/*}" || exit 1 ;;
 esac
 exec "$REAL_MV" "$@"
@@ -373,8 +374,8 @@ exec "$REAL_CURL" -fsSL "$SNAPSHOT" -o "$4"
                        cwd=outside, env=self.env, check=True)
         self.assertEqual(list(outside.iterdir()), [])
         self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"])
-        for name in ("markdown", "rust"):
-            component = self.root / f"installed/bin/plugins/{name}/format.wasm"
+        for name, file in COMPONENTS.items():
+            component = self.root / f"installed/bin/plugins/{name}/{file}"
             self.assertEqual(component.read_bytes(), name.encode())
 
     def test_fmt_md_preserves_snapshot_inputs(self):

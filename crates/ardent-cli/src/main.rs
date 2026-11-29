@@ -40,7 +40,7 @@ enum Command {
     },
     /// Bring the structure of each tracked source file in `.ardent/cache/` up to date
     Sync,
-    /// Replace installed release format plugins with the copies bundled with this executable
+    /// Replace installed release plugins with the copies bundled with this executable
     Update,
     /// Browse tracked files, their outlines, and source text in a terminal
     Browse,

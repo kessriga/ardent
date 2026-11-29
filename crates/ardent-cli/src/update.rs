@@ -79,8 +79,8 @@ fn inspect(ardent: &Path, release: &Path) -> Result<Report> {
                 continue;
             }
         }
-        let changed = installed
-            .contains_format(plugin.name)
+        let changed = plugin
+            .installed(&installed)
             .map_err(|e| e.to_string())
             .and_then(|present| {
                 if present {
@@ -243,7 +243,7 @@ pub(crate) fn install(
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if InstalledPackages::discover(root)
-        .and_then(|packages| packages.contains_format(plugin.name))
+        .and_then(|packages| plugin.installed(&packages))
         .map_err(|e| e.to_string())?
     {
         if plugin.differs(release, root).map_err(path_error)? {
@@ -343,16 +343,27 @@ fn stage_candidate(
     stage: &Path,
 ) -> Result<PathBuf> {
     plugin.install(release, root, stage).map_err(path_error)?;
-    let format = InstalledPackages::for_sync(stage, None, None)
-        .and_then(|packages| packages.load_format(plugin.name))
-        .map_err(|e| e.to_string())?
-        .ok_or("missing staged package")?;
-    patterns::compile_defaults(
-        root.parent().unwrap_or(root),
-        &format.default_files,
-        &format.default_prefixes,
-    )
-    .map_err(|e| e.to_string())?;
+    let packages = InstalledPackages::for_sync(stage, None, None).map_err(|e| e.to_string())?;
+    match plugin.kind {
+        release::Kind::View => {
+            packages
+                .load_view(plugin.name)
+                .map_err(|e| e.to_string())?
+                .ok_or("missing staged view")?;
+        }
+        release::Kind::Format => {
+            let format = packages
+                .load_format(plugin.name)
+                .map_err(|e| e.to_string())?
+                .ok_or("missing staged format")?;
+            patterns::compile_defaults(
+                root.parent().unwrap_or(root),
+                &format.default_files,
+                &format.default_prefixes,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     Ok(stage.join("plugins").join(plugin.name))
 }
 

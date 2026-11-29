@@ -87,6 +87,34 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
 }
 
 #[test]
+fn update_refreshes_a_view_package_and_preserves_stored_entries() -> io::Result<()> {
+    let release = stage_release()?;
+    let project = temp_dir()?;
+    let root = project.path();
+    let home = temp_dir()?;
+    create_project(root, &["markdown"])?;
+    let cmd = |args: &[&str]| run(release.executable(), root, home.path(), args);
+    success(cmd(&["plugin", "install", "markdown-task", "--project"])?);
+    let config = root.join(".ardent/config.yaml");
+    let config_bytes = fs::read(&config)?;
+    let view = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&view)?;
+    let stored = view.join("markdown-task.yaml");
+    let entry = include_bytes!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    fs::write(&stored, entry)?;
+    let package = root.join(".ardent/plugins/markdown-task");
+    fs::write(package.join("view.wasm"), b"old component")?;
+    assert!(success(cmd(&["update"])?).contains("markdown-task"));
+    assert_eq!(
+        snapshot(&package)?,
+        snapshot(&release.path().join("plugins/markdown-task"))?
+    );
+    assert_eq!(fs::read(stored)?, entry);
+    assert_eq!(fs::read(config)?, config_bytes);
+    Ok(())
+}
+
+#[test]
 fn manages_copies_independently_and_refreshes_equal_versions() -> io::Result<()> {
     let release = stage_release()?;
     let temp = temp_dir()?;

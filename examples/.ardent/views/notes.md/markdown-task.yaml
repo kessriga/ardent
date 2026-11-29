@@ -1,0 +1,10 @@
+schema: 1
+entries:
+  - id: 4k2m9qx7tb
+    created: 2026-11-29T08:00:00Z
+    anchor:
+      path: notes.md#list.1/item.2
+      fingerprint: 9b9ce72d777f1219
+      status: confirmed
+    fields:
+      deadline: "2026-12-01"

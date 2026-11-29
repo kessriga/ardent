@@ -1,0 +1,276 @@
+//! Reconcile stored view entries against the completed source scan under the project lock.
+
+use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ardent_core::properties::NodeProperties;
+use ardent_core::structure::Structure;
+use ardent_core::view::{self, AnchorIndex, ViewEntry, ViewFile};
+use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+
+use super::{CacheNames, Report, source};
+use crate::tracked::TrackedFile;
+
+mod context;
+mod files;
+
+use context::Context;
+use files::Files;
+
+fn view_path(source: &str, plugin: &str) -> PathBuf {
+    Path::new("views")
+        .join(source)
+        .join(format!("{plugin}.yaml"))
+}
+
+fn plugin_name(path: &Path) -> io::Result<&str> {
+    path.file_stem()
+        .and_then(|p| p.to_str())
+        .ok_or_else(|| io::Error::other(format!("invalid view name {}", path.display())))
+}
+
+struct Candidate {
+    entry: ViewEntry,
+    destination: PathBuf,
+    valid: bool,
+}
+
+type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
+
+mod resolve;
+
+fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
+    if unreadable.is_empty() {
+        return false;
+    }
+    path.ancestors().any(|ancestor| {
+        unreadable.contains(ancestor)
+            || unreadable.iter().any(|pending| {
+                // Discovery can align a directory's spelling while an interrupted move still uses its old name.
+                let mut current = ancestor;
+                let mut pending = pending.as_path();
+                while current.file_name().is_some() && current.file_name() == pending.file_name() {
+                    (current, pending) = (
+                        current.parent().unwrap_or(current),
+                        pending.parent().unwrap_or(pending),
+                    );
+                }
+                same_file::is_same_file(root.join(current), root.join(pending)).unwrap_or(false)
+            })
+    })
+}
+
+pub(super) fn sync(
+    root: &Path,
+    tracked: &[TrackedFile],
+    plugins: &mut [ViewPlugin],
+    complete: bool,
+    mode: &super::Run<'_>,
+    report: &mut Report,
+) -> io::Result<()> {
+    let pending = files::recover(root, &mut report.errors)?;
+    let (mut files, mut unreadable) =
+        files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
+    unreadable.extend(pending);
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut signature = context::signature(report, plugins, complete, &files);
+    let verified = report.errors.is_empty() && context::cached(root, &signature);
+    if verified && matches!(mode, super::Run::Once) {
+        return Ok(());
+    }
+    let context = Context::read(root, &report.files)?;
+    let index = AnchorIndex::new(
+        context
+            .outlines
+            .iter()
+            .map(|(file, outline)| (file.as_str(), outline)),
+    );
+    // A move can change backlink ordering. Recheck against the resulting file layout.
+    for _ in 0..32 {
+        let mut candidates = resolve::entries(
+            root,
+            &files,
+            &context,
+            &index,
+            complete,
+            &mut unreadable,
+            &mut report.errors,
+        )?;
+        if verified {
+            return context::install(&context, &candidates, plugins, &mut report.errors);
+        }
+        resolve::normalize(
+            &context,
+            &index,
+            complete,
+            &mut candidates,
+            plugins,
+            &mut report.errors,
+        )?;
+        reconcile(root, &mut files, &mut unreadable, candidates, report)?;
+        let next = context::signature(report, plugins, complete, &files);
+        if next == signature {
+            if report.errors.is_empty() {
+                context::save(root, &next)?;
+            }
+            return Ok(());
+        }
+        signature = next;
+    }
+    Err(io::Error::other(
+        "stored view fields did not stabilize after moving entries",
+    ))
+}
+
+fn reconcile(
+    root: &Path,
+    files: &mut Files,
+    unreadable: &mut HashSet<PathBuf>,
+    candidates: Candidates,
+    report: &mut Report,
+) -> io::Result<()> {
+    let mut used = files
+        .values()
+        .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
+        .collect::<HashSet<_>>();
+    let mut owners = BTreeMap::<String, PathBuf>::new();
+    let mut moves = Vec::new();
+    let created = view::creation_time();
+    for (path, entries) in candidates {
+        if blocked(root, &path, unreadable) {
+            continue;
+        }
+        let stored = files
+            .get_mut(&path)
+            .ok_or_else(|| io::Error::other("missing source view"))?;
+        let mut next = ViewFile::default();
+        let mut insert = Vec::new();
+        for (old, candidate) in stored.view.entries.iter().zip(entries) {
+            let duplicate = old
+                .id
+                .as_ref()
+                .and_then(|id| match owners.entry(id.clone()) {
+                    Entry::Occupied(first) => Some(first.get().clone()),
+                    Entry::Vacant(slot) => {
+                        slot.insert(path.clone());
+                        None
+                    }
+                });
+            let mut entry = candidate.entry;
+            if !candidate.valid {
+                next.entries.push(old.clone());
+                continue;
+            }
+            let new_id = entry.id.is_none() || duplicate.is_some();
+            if new_id {
+                if let Some(first) = duplicate {
+                    report.warnings.push(format!(
+                        "duplicate entry {} in {} and {}; assigned a new ID in the latter",
+                        entry.id.as_deref().unwrap_or_default(),
+                        root.join(first).display(),
+                        root.join(&path).display()
+                    ));
+                }
+                entry.id = Some(view::fresh_id(&mut used));
+            }
+            entry.created.get_or_insert_with(|| created.clone());
+            if candidate.destination != path && !blocked(root, &candidate.destination, unreadable) {
+                moves.push((path.clone(), candidate.destination, entry.clone()));
+            }
+            if new_id {
+                insert.push(entry);
+            } else {
+                next.entries.push(entry);
+            }
+        }
+        for entry in insert {
+            next.insert_by_id(entry);
+        }
+        if (next != stored.view || next.entries.is_empty())
+            && let Err(err) = stored.save(root, &path, next)
+        {
+            report
+                .errors
+                .push(format!("{}: {err}", root.join(&path).display()));
+            unreadable.insert(path);
+        }
+    }
+    // Persist each destination before removing its source, including when files exchange entries.
+    for (path, destination, entry) in moves {
+        if blocked(root, &path, unreadable) || blocked(root, &destination, unreadable) {
+            continue;
+        }
+        if let Err(err) = files::move_entry(root, files, &path, &destination, &entry) {
+            report.errors.push(format!(
+                "move from {} to {}: {err}",
+                path.display(),
+                destination.display()
+            ));
+            unreadable.extend([path, destination]);
+        }
+    }
+    Ok(())
+}
+
+fn parse(bytes: &[u8]) -> io::Result<ViewFile> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    ViewFile::from_yaml(text).map_err(io::Error::other)
+}
+
+fn read_regular(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
+    // View files can arrive in a clone. Only traverse real directories inside .ardent.
+    let mut path = root.to_owned();
+    for part in relative.parent().into_iter().flat_map(Path::components) {
+        path.push(part);
+        if !path.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is not a directory",
+                path.display()
+            )));
+        }
+    }
+    let path = root.join(relative);
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular view file"));
+    }
+    let file = source::open_regular(&path)?;
+    let size = file.metadata()?.len();
+    source::read(file, size, MAX_SOURCE_BYTES)
+}
+
+pub(crate) fn properties(
+    views: &mut [ViewPlugin],
+    root: &Path,
+    path: &str,
+    structure: &Structure,
+    source: Arc<NodeProperties>,
+) -> Arc<NodeProperties> {
+    let mut combined = Arc::clone(&source);
+    for plugin in views {
+        let Ok(file) =
+            read_regular(root, &view_path(path, &plugin.name)).and_then(|bytes| parse(&bytes))
+        else {
+            continue;
+        };
+        for entry in file.entries {
+            let Some(index) = entry.anchor.target(&structure.outline) else {
+                continue;
+            };
+            let props = source.get(&index).map(Vec::as_slice).unwrap_or_default();
+            if let Ok(fields) = plugin.check(&entry.fields)
+                && let Ok(values) = plugin.properties(&fields, &structure.stamp.format, props)
+                && !values.is_empty()
+            {
+                Arc::make_mut(&mut combined)
+                    .entry(index)
+                    .or_default()
+                    .extend(values);
+            }
+        }
+    }
+    combined
+}

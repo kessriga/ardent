@@ -1,0 +1,561 @@
+//! Stored view entries read from per-source YAML files. The host owns their anchors and the plugin owns their fields.
+
+mod resolve;
+
+use std::collections::HashSet;
+
+use indexmap::IndexMap;
+use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::outline::Outline;
+use crate::yaml::{self, ReadError};
+pub use resolve::AnchorIndex;
+
+/// Field order is part of the view plugin interface.
+pub type Fields = IndexMap<String, FieldValue>;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FieldValue {
+    Text(String),
+    Integer(i64),
+    Unsigned(u64),
+    Number(f64),
+    Flag(bool),
+    Texts(Vec<String>),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewFile {
+    schema: u32,
+    pub entries: Vec<ViewEntry>,
+}
+
+impl Default for ViewFile {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl ViewFile {
+    /// Insert only the new or moved entry, leaving all existing entries in their original order.
+    pub fn insert_by_id(&mut self, entry: ViewEntry) {
+        let at = self
+            .entries
+            .iter()
+            .position(|other| other.id > entry.id)
+            .unwrap_or(self.entries.len());
+        self.entries.insert(at, entry);
+    }
+
+    pub fn from_yaml(text: &str) -> Result<Self, ReadError> {
+        let view: Self = yaml::read(text, 1)?;
+        for entry in &view.entries {
+            entry.validate().map_err(|reason| {
+                ReadError::Invalid(format!(
+                    "entry {}: {reason}",
+                    entry.id.as_deref().unwrap_or("(without id)")
+                ))
+            })?;
+        }
+        Ok(view)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewEntry {
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub created: Option<String>,
+    pub anchor: Anchor,
+    pub fields: Fields,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<Reference>,
+}
+
+impl PartialEq for ViewEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.created == other.created
+            && self.anchor == other.anchor
+            && self.fields.iter().eq(other.fields.iter())
+            && self.refs == other.refs
+    }
+}
+
+impl ViewEntry {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self
+            .id
+            .as_ref()
+            .is_some_and(|id| id.len() != 10 || !id.bytes().all(|b| ALPHABET.contains(&b)))
+        {
+            return Err("invalid id");
+        }
+        if self
+            .created
+            .as_ref()
+            .is_some_and(|created| !created.ends_with('Z') || created.parse::<Timestamp>().is_err())
+        {
+            return Err("invalid created timestamp");
+        }
+        self.anchor.validate()?;
+        for reference in &self.refs {
+            reference.validate()?;
+        }
+        Ok(())
+    }
+}
+
+// A missing key can be repaired. A key with an invalid value must be diagnosed and preserved.
+fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// Allocate and reserve a project-unique ten-character Crockford base32 entry ID.
+pub fn fresh_id(used: &mut HashSet<String>) -> String {
+    loop {
+        let id: String = (0..10)
+            .map(|_| char::from(ALPHABET[fastrand::usize(..ALPHABET.len())]))
+            .collect();
+        if used.insert(id.clone()) {
+            return id;
+        }
+    }
+}
+
+pub fn creation_time() -> String {
+    Timestamp::now().to_string()
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Confirmed,
+    Unconfirmed,
+    Orphan,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub path: String,
+    pub fingerprint: String,
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
+}
+
+impl Reference {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.path.is_empty() {
+            return Err("empty node path");
+        }
+        if self.fingerprint.len() != 16
+            || !self
+                .fingerprint
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err("invalid fingerprint");
+        }
+        if self.was.is_some() != (self.status == Status::Unconfirmed) {
+            return Err("only an unconfirmed link must carry its previous path in was");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    #[serde(flatten)]
+    pub link: Reference,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<String>,
+}
+
+impl Anchor {
+    pub fn has_quote(&self) -> bool {
+        self.quote.is_some()
+    }
+
+    /// Locate the saved text inside the resolved node. Line offsets disambiguate repeated quotes.
+    pub fn resolve_quote(&mut self, node: &[u8], previous_path: &str) {
+        let Some(quote) = self.quote.as_deref() else {
+            return;
+        };
+        let previous_line = self
+            .lines
+            .as_deref()
+            .and_then(|range| range.split_once(".."))
+            .and_then(|(start, _)| start.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut line: usize = 0;
+        let mut nearest: Option<usize> = None;
+        let Some(first) = quote.chars().next() else {
+            return;
+        };
+        for chunk in node.utf8_chunks() {
+            let mut text = chunk.valid();
+            while let Some(offset) = text.find(quote) {
+                line += text.as_bytes()[..offset]
+                    .iter()
+                    .filter(|&&c| c == b'\n')
+                    .count();
+                if nearest
+                    .is_none_or(|best| line.abs_diff(previous_line) < best.abs_diff(previous_line))
+                {
+                    nearest = Some(line);
+                }
+                // Advance one character so overlapping occurrences remain selectable.
+                text = &text[offset + first.len_utf8()..];
+                line += usize::from(first == '\n');
+            }
+            line += text.bytes().filter(|&c| c == b'\n').count();
+        }
+        if let Some(start) = nearest {
+            if self.lines.is_some() {
+                let end = start + quote.lines().count().max(1);
+                self.lines = Some(format!("{start}..{end}"));
+            }
+        } else {
+            self.link.status = Status::Unconfirmed;
+            self.link
+                .was
+                .get_or_insert_with(|| previous_path.to_owned());
+            self.lines = None;
+        }
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        self.link.validate()?;
+        if let Some(lines) = &self.lines {
+            if self.quote.is_none() {
+                return Err("anchor lines require a quote");
+            }
+            let valid_range = lines
+                .split_once("..")
+                .and_then(|(a, b)| Some(a.parse::<usize>().ok()? <= b.parse::<usize>().ok()?));
+            if valid_range != Some(true) {
+                return Err("invalid anchor lines");
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks up the display target in this source file. A surviving path takes precedence over the fingerprint.
+    pub fn target(&self, outline: &Outline) -> Option<usize> {
+        if self.link.status == Status::Orphan {
+            return None;
+        }
+        let root = &outline.nodes.first()?.path;
+        let suffix = self.link.path.strip_prefix(root)?;
+        if !suffix.is_empty() && !suffix.starts_with('#') {
+            return None;
+        }
+        outline
+            .nodes
+            .iter()
+            .position(|node| node.path == self.link.path)
+            .or_else(|| {
+                outline
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, node)| node.fingerprint == self.link.fingerprint)
+                    .max_by_key(|(_, node)| {
+                        node.path
+                            .bytes()
+                            .zip(self.link.path.bytes())
+                            .take_while(|(a, b)| a == b)
+                            .count()
+                    })
+                    .map(|(index, _)| index)
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outline::Node;
+
+    const FIXTURE: &str =
+        include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+
+    fn outline(children: &[(&str, &str)]) -> Outline {
+        let root = ("notes.md", "0123456789abcdef");
+        let nodes = std::iter::once(&root)
+            .chain(children)
+            .map(|(path, fingerprint)| Node {
+                path: (*path).into(),
+                label: String::new(),
+                kind: String::new(),
+                range: 0..0,
+                fingerprint: (*fingerprint).into(),
+            })
+            .collect();
+        Outline { nodes }
+    }
+
+    #[test]
+    fn surviving_path_wins_and_missing_path_falls_back_to_its_fingerprint() -> Result<(), ReadError>
+    {
+        let entry = &ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let print = "9b9ce72d777f1219";
+        let renumbered = ("notes.md#list.1/item.1", print);
+        let original = ("notes.md#list.1/item.2", print);
+        assert_eq!(entry.anchor.target(&outline(&[original])), Some(1));
+        let reused = (original.0, "0123456789abcdef");
+        assert_eq!(
+            entry.anchor.target(&outline(&[renumbered, reused])),
+            Some(2)
+        );
+        assert_eq!(entry.anchor.target(&outline(&[renumbered])), Some(1));
+        assert_eq!(entry.anchor.target(&outline(&[])), None);
+        let orphan = ViewFile::from_yaml(&FIXTURE.replace("confirmed", "orphan"))?;
+        assert_eq!(orphan.entries[0].anchor.target(&outline(&[original])), None);
+        Ok(())
+    }
+
+    #[test]
+    fn fields_preserve_order_and_yaml_types() -> Result<(), ReadError> {
+        let input = FIXTURE.replace(
+            "deadline: \"2026-12-01\"",
+            "z: \"false\"\n      a: 2.5\n      done: false\n      tags: [one, two]",
+        );
+        let view = ViewFile::from_yaml(&input)?;
+        let fields = &view.entries[0].fields;
+        assert_eq!(
+            fields.keys().collect::<Vec<_>>(),
+            ["z", "a", "done", "tags"]
+        );
+        assert_eq!(fields["z"], FieldValue::Text("false".into()));
+        assert_eq!(fields["a"], FieldValue::Number(2.5));
+        assert_eq!(fields["done"], FieldValue::Flag(false));
+        assert_eq!(
+            fields["tags"],
+            FieldValue::Texts(vec!["one".into(), "two".into()])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn missing_metadata_is_repairable_without_coercing_plugin_fields()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let input = FIXTURE
+            .replace("- id: 4k2m9qx7tb\n    created: 2026-11-29T08:00:00Z\n    anchor:", "- anchor:")
+            .replace("deadline: \"2026-12-01\"", "deadline: \"false\"\n      serial: 18446744073709551615\n      quoted: \"00100\"\n      tags: [one, '02']");
+        let mut file = ViewFile::from_yaml(&input)?;
+        let entry = &mut file.entries[0];
+        assert_eq!(entry.id, None);
+        assert_eq!(entry.created, None);
+        let mut used = HashSet::new();
+        let id = fresh_id(&mut used);
+        assert!(used.contains(&id));
+        entry.id = Some(id);
+        entry.created = Some(creation_time());
+        assert_eq!(entry.fields["serial"], FieldValue::Unsigned(u64::MAX));
+        assert_eq!(entry.fields["deadline"], FieldValue::Text("false".into()));
+        assert_eq!(entry.fields["quoted"], FieldValue::Text("00100".into()));
+        let encoded = yaml::to_string(&file)?;
+        assert!(!encoded.contains("refs:"));
+        assert_eq!(ViewFile::from_yaml(&encoded)?, file);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_preserves_existing_order() -> Result<(), ReadError> {
+        let mut file = ViewFile::from_yaml(FIXTURE)?;
+        let mut first = file.entries[0].clone();
+        first.id = Some("3333333333".into());
+        file.entries.push(first.clone());
+        first.id = Some("2222222222".into());
+        file.insert_by_id(first);
+        assert_eq!(
+            file.entries
+                .iter()
+                .filter_map(|e| e.id.as_deref())
+                .collect::<Vec<_>>(),
+            ["2222222222", "4k2m9qx7tb", "3333333333"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn sync_refreshes_a_surviving_paths_fingerprint_and_retries_orphans() -> Result<(), ReadError> {
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let changed = "aaaa1111bbbb2222";
+        let original = entry.anchor.link.path.clone();
+        let initial = outline(&[(&original, changed)]);
+        assert_eq!(
+            AnchorIndex::new([("notes.md", &initial)]).resolve(&mut entry.anchor.link),
+            Some("notes.md")
+        );
+        assert_eq!(entry.anchor.link.fingerprint, changed);
+        assert_eq!(AnchorIndex::new([]).resolve(&mut entry.anchor.link), None);
+        assert_eq!(entry.anchor.link.status, Status::Orphan);
+        let renamed = "plan.md#list.1/item.2";
+        let target = Outline {
+            nodes: vec![
+                Node {
+                    path: "plan.md".into(),
+                    ..initial.nodes[0].clone()
+                },
+                Node {
+                    path: renamed.into(),
+                    ..initial.nodes[1].clone()
+                },
+            ],
+        };
+        assert_eq!(
+            AnchorIndex::new([("plan.md", &target)]).resolve(&mut entry.anchor.link),
+            Some("plan.md")
+        );
+        assert_eq!(entry.anchor.link.path, renamed);
+        assert_eq!(entry.anchor.link.status, Status::Confirmed);
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_rebind_preserves_was_until_user_confirmation() -> Result<(), ReadError> {
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let old = entry.anchor.link.path.clone();
+        let print = entry.anchor.link.fingerprint.as_str();
+        let other = Outline {
+            nodes: vec![
+                Node {
+                    path: "a.md".into(),
+                    ..outline(&[]).nodes[0].clone()
+                },
+                Node {
+                    path: "a.md#item".into(),
+                    ..outline(&[("", print)]).nodes[1].clone()
+                },
+            ],
+        };
+        let local = outline(&[("notes.md#list.1/item.1", print)]);
+        let index = AnchorIndex::new([("a.md", &other), ("notes.md", &local)]);
+        assert_eq!(index.resolve(&mut entry.anchor.link), Some("notes.md"));
+        assert_eq!(entry.anchor.link.status, Status::Unconfirmed);
+        assert_eq!(entry.anchor.link.was.as_deref(), Some(old.as_str()));
+        index.resolve(&mut entry.anchor.link);
+        assert_eq!(entry.anchor.link.status, Status::Unconfirmed);
+        assert_eq!(entry.anchor.link.was.as_deref(), Some(old.as_str()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_scan_refreshes_exact_links_and_leaves_the_rest_intact() -> Result<(), ReadError> {
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let old = entry.anchor.link.clone();
+        let print = old.fingerprint.as_str();
+        let partial = outline(&[("notes.md#new", print)]);
+        let index = AnchorIndex::new([("notes.md", &partial)]);
+        assert_eq!(index.resolve_exact(&mut entry.anchor.link), None);
+        assert_eq!(entry.anchor.link, old);
+        entry.refs.push(old.clone());
+        entry
+            .fields
+            .insert("text".into(), FieldValue::Text(format!("@[{}]", old.path)));
+        let original = entry.clone();
+        index.resolve_exact_refs(entry);
+        assert_eq!(entry, &original);
+
+        let fingerprint = "1234567812345678";
+        let exact = outline(&[(&old.path, fingerprint)]);
+        let index = AnchorIndex::new([("notes.md", &exact)]);
+        index.resolve_exact_refs(entry);
+        assert_eq!(entry.refs[0].fingerprint, fingerprint);
+        assert_eq!(
+            index.resolve_exact(&mut entry.anchor.link),
+            Some("notes.md")
+        );
+        assert_eq!(entry.anchor.link.fingerprint, fingerprint);
+        Ok(())
+    }
+
+    #[test]
+    fn text_references_follow_their_nodes_and_deduplicate_in_field_order() -> Result<(), ReadError>
+    {
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let target = r"notes.md#quoted\]name";
+        let old = "notes.md#old";
+        let print = "aaaa1111bbbb2222";
+        let outline = outline(&[(target, print), ("notes.md#B", "bbbb2222cccc3333")]);
+        entry.refs.push(Reference {
+            path: old.into(),
+            fingerprint: print.into(),
+            status: Status::Confirmed,
+            was: None,
+        });
+        entry.fields.insert(
+            "links".into(),
+            FieldValue::Texts(vec![
+                format!("first @[{old}]"),
+                format!("then @[notes.md#B] and @[{target}]"),
+            ]),
+        );
+        let index = AnchorIndex::new([("notes.md", &outline)]);
+        index.resolve_refs(entry);
+        assert_eq!(
+            entry
+                .refs
+                .iter()
+                .map(|r| r.path.as_str())
+                .collect::<Vec<_>>(),
+            [target, "notes.md#B"]
+        );
+        assert_eq!(
+            entry.fields["links"],
+            FieldValue::Texts(vec![
+                format!("first @[{target}]"),
+                format!("then @[notes.md#B] and @[{target}]")
+            ])
+        );
+        let first = entry.clone();
+        index.resolve_refs(entry);
+        assert_eq!(entry, &first);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_schema_fields_and_anchor_metadata() {
+        for (from, to) in [
+            ("schema: 1", "schema: 2"),
+            ("id: 4k2m9qx7tb", "id: null"),
+            ("created: 2026-11-29T08:00:00Z", "created: null"),
+            ("created: 2026-11-29T08:00:00Z", "created: yesterday"),
+            ("status: confirmed", "status: confirmed\n      bogus: 1"),
+            ("status: confirmed", "status: confirmed\n      lines: 0..2"),
+            ("status: confirmed", "status: unconfirmed"),
+            ("deadline: \"2026-12-01\"", "deadline: {month: 12}"),
+        ] {
+            assert!(
+                ViewFile::from_yaml(&FIXTURE.replace(from, to)).is_err(),
+                "{to}"
+            );
+        }
+    }
+}

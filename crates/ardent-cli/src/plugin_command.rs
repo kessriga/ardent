@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use clap::Subcommand;
@@ -52,11 +52,14 @@ fn manage(cwd: &Path) -> Result<(), String> {
     let scope = picker::scope()?;
     let selection = Selection::capture(cwd, scope)?;
     let installed = &selection.installed;
-    let release: BTreeSet<_> = release::RELEASE.iter().map(|plugin| plugin.name).collect();
+    let release: BTreeMap<_, _> = release::RELEASE
+        .iter()
+        .map(|plugin| (plugin.name, plugin.kind))
+        .collect();
     let names: BTreeSet<_> = installed
         .keys()
         .map(String::as_str)
-        .chain(release.iter().copied())
+        .chain(release.keys().copied())
         .collect();
     let mut rows: Vec<_> = names
         .into_iter()
@@ -75,10 +78,10 @@ fn manage(cwd: &Path) -> Result<(), String> {
     let mut removals = Vec::new();
     for row in &rows {
         if row.checked
-            && release.contains(row.name.as_str())
+            && let Some(kind) = release.get(row.name.as_str())
             && installed
                 .get(&row.name)
-                .is_none_or(|package| package.kind == "format")
+                .is_none_or(|package| package.kind == kind.as_str())
         {
             actions.push(Action::Install(&row.name));
         } else if !row.checked && installed.contains_key(&row.name) {

@@ -1,0 +1,189 @@
+use std::error::Error;
+
+use super::*;
+use crate::tracked::TrackedFile;
+
+mod isolation;
+
+type TestResult = Result<(), Box<dyn Error>>;
+const SOURCE: &str = "views/notes.md/markdown-task.yaml";
+const DESTINATION: &str = "views/plan.md/markdown-task.yaml";
+const ENTRY: &str =
+    include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+
+fn scan(root: &Path) -> io::Result<Files> {
+    let mut errors = Vec::new();
+    let (files, _) = discover(root, CacheNames::default(), &mut errors)?;
+    assert!(errors.is_empty(), "{errors:?}");
+    Ok(files)
+}
+
+/// The destination was installed successfully when an external edit made removing the source fail.
+fn interrupt_move(root: &Path) -> io::Result<()> {
+    interrupt_entry(root, SOURCE, DESTINATION, ENTRY)
+}
+
+fn interrupt_entry(root: &Path, source: &str, destination: &str, yaml: &str) -> io::Result<()> {
+    layout::write_atomic(root, source, yaml.as_bytes())?;
+    let mut files = scan(root)?;
+    let entry = files[Path::new(source)].view.entries[0].clone();
+    fs::write(root.join(source), format!("{yaml}\n# edited during sync\n"))?;
+    assert!(
+        move_entry(
+            root,
+            &mut files,
+            Path::new(source),
+            Path::new(destination),
+            &entry
+        )
+        .is_err()
+    );
+    assert!(root.join(source).is_file());
+    assert!(root.join(destination).is_file());
+    Ok(())
+}
+
+fn receipt(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let entries = fs::read_dir(root.join(".view-moves"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let [path] = entries.as_slice() else {
+        return Err("expected exactly one pending move".into());
+    };
+    Ok(path.clone())
+}
+
+fn recover_clean(root: &Path) -> TestResult {
+    let mut errors = Vec::new();
+    assert!(recover(root, &mut errors)?.is_empty());
+    assert!(errors.is_empty(), "{errors:?}");
+    Ok(())
+}
+
+#[test]
+fn interrupted_move_removes_only_the_confirmed_duplicate_on_retry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    interrupt_move(root)?;
+    let journal = receipt(root)?;
+    let destination = fs::read(root.join(DESTINATION))?;
+    recover_clean(root)?;
+    assert_eq!(fs::read(root.join(DESTINATION))?, destination);
+    assert!(!root.join(SOURCE).exists());
+    assert!(!journal.exists());
+    recover_clean(root)?;
+    assert_eq!(scan(root)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn recovery_preserves_the_source_if_the_destination_changes_after_discovery() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    interrupt_move(root)?;
+    let mut files = scan(root)?;
+    let before = fs::read(root.join(SOURCE))?;
+    let edited = ENTRY.replace("2026-12-01", "2027-01-01");
+    fs::write(root.join(DESTINATION), &edited)?;
+    let movement: Move = yaml::read(&fs::read_to_string(receipt(root)?)?, 1)?;
+    assert!(finish(root, &mut files, &movement).is_err());
+    assert_eq!(fs::read(root.join(SOURCE))?, before);
+    assert_eq!(fs::read_to_string(root.join(DESTINATION))?, edited);
+    Ok(())
+}
+
+#[test]
+fn retry_after_an_unreadable_destination_keeps_the_interrupted_move_recoverable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    interrupt_move(root)?;
+    let journal = receipt(root)?;
+    let destination = fs::read(root.join(DESTINATION))?;
+    fs::write(root.join(DESTINATION), "schema: 99\nentries: []\n")?;
+    let mut errors = Vec::new();
+    let blocked = recover(root, &mut errors)?;
+    assert!(!errors.is_empty());
+    assert!(blocked.contains(Path::new(SOURCE)));
+    assert!(blocked.contains(Path::new(DESTINATION)));
+    assert!(root.join(SOURCE).is_file());
+    assert!(journal.is_file());
+    fs::write(root.join(DESTINATION), &destination)?;
+    recover_clean(root)?;
+    assert!(!root.join(SOURCE).exists());
+    assert_eq!(fs::read(root.join(DESTINATION))?, destination);
+    Ok(())
+}
+
+#[test]
+fn recovery_reads_a_receipt_created_by_an_earlier_version_in_the_cache() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    interrupt_move(root)?;
+    let legacy = root.join("cache/view-move.yaml");
+    fs::create_dir_all(root.join("cache"))?;
+    fs::rename(receipt(root)?, &legacy)?;
+    let original = fs::read(root.join(DESTINATION))?;
+
+    recover_clean(root)?;
+    assert!(!legacy.exists());
+    assert!(!root.join(SOURCE).exists());
+    assert_eq!(fs::read(root.join(DESTINATION))?, original);
+    Ok(())
+}
+
+#[test]
+fn discovery_preserves_entry_bytes_when_a_source_changes_only_case() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    layout::write_atomic(root, SOURCE, ENTRY.as_bytes())?;
+    let alias = Path::new("views/Notes.md/markdown-task.yaml");
+    let case_insensitive = root.join(alias).try_exists()?;
+    let tracked = [TrackedFile {
+        path: "Notes.md".into(),
+        format: 0,
+    }];
+    let mut errors = Vec::new();
+    let (result, _) = discover(root, CacheNames::from_files(&tracked), &mut errors)?;
+    assert!(errors.is_empty());
+    let key = if case_insensitive {
+        alias
+    } else {
+        Path::new(SOURCE)
+    };
+    assert_eq!(result.keys().collect::<Vec<_>>(), [key]);
+    assert_eq!(fs::read_to_string(root.join(key))?, ENTRY);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn rewriting_a_private_view_preserves_its_access_mode() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    layout::write_atomic(root, SOURCE, ENTRY.as_bytes())?;
+    fs::set_permissions(root.join(SOURCE), fs::Permissions::from_mode(0o600))?;
+    let mut files = scan(root)?;
+    let stored = files.get_mut(Path::new(SOURCE)).ok_or("missing view")?;
+    let mut updated = stored.view.clone();
+    updated.entries[0].anchor.link.path = "notes.md#new".into();
+    stored.save(root, Path::new(SOURCE), updated)?;
+    assert_eq!(
+        fs::metadata(root.join(SOURCE))?.permissions().mode() & 0o777,
+        0o600
+    );
+    let entry = stored.view.entries[0].clone();
+    move_entry(
+        root,
+        &mut files,
+        Path::new(SOURCE),
+        Path::new(DESTINATION),
+        &entry,
+    )?;
+    assert_eq!(
+        fs::metadata(root.join(DESTINATION))?.permissions().mode() & 0o777,
+        0o600
+    );
+    Ok(())
+}

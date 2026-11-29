@@ -1,0 +1,3 @@
+- [ ] Inventory supplies
+- [ ] Send the report
+- Keep the receipt

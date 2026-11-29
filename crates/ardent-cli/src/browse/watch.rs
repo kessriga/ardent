@@ -251,7 +251,8 @@ fn relevant(event: &Event, root: &Path, discovery: Option<&Discovery>) -> bool {
             return true;
         }
         if relative.starts_with(ARDENT_DIR) {
-            return project_rules(relative);
+            return project_rules(relative)
+                || relative.starts_with(Path::new(ARDENT_DIR).join("views"));
         }
         let Some(discovery) = discovery else {
             return true;

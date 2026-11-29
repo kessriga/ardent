@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the release format components and the integration-test scanner."""
+"""Build the release components and the integration-test guests."""
 
 import os
 from pathlib import Path

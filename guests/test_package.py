@@ -30,6 +30,7 @@ class PackageTest(unittest.TestCase):
             shutil.copytree(PLUGINS, release)
             for name in ("markdown", "rust"):
                 shutil.copyfile(PLUGINS / name / "format.wasm", build / f"ardent_{name}_component.wasm")
+            shutil.copyfile(PLUGINS / "markdown-task/view.wasm", build / "ardent_markdown_task_component.wasm")
             for file in release.glob("*/*"):
                 file.write_bytes(b"previous release")
             for manifest in release.glob("*/plugin.yaml"):
@@ -53,7 +54,7 @@ class PackageTest(unittest.TestCase):
             package(build, release)
             self.assertEqual(file_hashes(release), file_hashes(PLUGINS))
 
-    def test_both_inputs_must_validate_before_replacing_release_files(self):
+    def test_all_inputs_must_validate_before_replacing_release_files(self):
         with tempfile.TemporaryDirectory() as temp:
             build = Path(temp) / "build"
             build.mkdir()
@@ -80,6 +81,10 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(file_hashes(release), previous)
 
             shutil.copyfile(PLUGINS / "rust" / "format.wasm", rust)
+            with self.assertRaises(FileNotFoundError):
+                package(build, release)
+            self.assertEqual(file_hashes(release), previous)
+            shutil.copyfile(PLUGINS / "markdown-task/view.wasm", build / "ardent_markdown_task_component.wasm")
             package(build, release)
             expected = file_hashes(PLUGINS)
             package(build, fresh)

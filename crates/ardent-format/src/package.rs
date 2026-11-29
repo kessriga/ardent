@@ -4,19 +4,22 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::str;
+use std::sync::Arc;
 
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
 use ardent_core::outline::ScannedNode;
-use ardent_core::properties::NodeProperties;
+use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
+use ardent_core::view::Fields;
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
 use thiserror::Error;
 use wasmtime::CacheConfig;
 
 use crate::patterns;
+use crate::runtime::view::{self, ViewHost, ViewRuntime};
 use crate::runtime::{INTERFACE, Runtime, RuntimeError};
 
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
@@ -142,7 +145,7 @@ impl<'a> InstalledPackages<'a> {
         })
     }
 
-    /// Resolve enabled formats against both installations, keeping verification records in the project.
+    /// Resolve enabled plugins against both installations, keeping verification records in the project.
     pub fn for_sync(
         ardent_dir: &'a Path,
         user_dir: Option<&'a Path>,
@@ -158,11 +161,11 @@ impl<'a> InstalledPackages<'a> {
         Ok(packages)
     }
 
-    /// Enabled formats validate their manifests during loading. Check all remaining installed manifests here.
-    pub fn check_other_manifests(&self, enabled_format: impl Fn(&str) -> bool) -> Vec<PluginError> {
+    /// Enabled plugins validate their manifests during loading. Check the remaining installed manifests here.
+    pub fn check_other_manifests(&self, enabled_plugin: impl Fn(&str) -> bool) -> Vec<PluginError> {
         self.names
             .iter()
-            .filter(|name| !name.to_str().is_some_and(&enabled_format))
+            .filter(|name| !name.to_str().is_some_and(&enabled_plugin))
             .filter_map(|name| self.check_other_manifest(name).err())
             .collect()
     }
@@ -235,22 +238,75 @@ impl<'a> InstalledPackages<'a> {
 
     /// Loads an enabled format under the project's sync lock. A missing directory gives `Ok(None)`.
     pub fn load_format(&self, name: &str) -> Result<Option<FormatPlugin>, PluginError> {
-        let directory = match self.directory(name)? {
-            None if let Some(user_dir) = self.user_dir => {
-                Self::discover(user_dir)?.directory(name)?
-            }
-            project => project,
-        };
-        directory
+        self.selected_directory(name)?
             .map(|dir| {
                 FormatPlugin::load_directory(self.ardent_dir, &dir, name, self.cache.clone())
             })
             .transpose()
     }
 
+    fn selected_directory(&self, name: &str) -> Result<Option<PathBuf>, PluginError> {
+        Ok(match self.directory(name)? {
+            None if let Some(user_dir) = self.user_dir => {
+                Self::discover(user_dir)?.directory(name)?
+            }
+            project => project,
+        })
+    }
+
+    /// Loads the enabled stored view component and checks its reported identity.
+    pub fn load_view(&self, name: &str) -> Result<Option<ViewPlugin>, PluginError> {
+        let Some(dir) = self.selected_directory(name)? else {
+            return Ok(None);
+        };
+        let path = package_file(&dir, Path::new("plugin.yaml"))?;
+        let (manifest, manifest_bytes) = Manifest::read(&path, name)?;
+        let Manifest::View {
+            version, component, ..
+        } = manifest
+        else {
+            return Err(invalid(&path, "expected kind view, found format"));
+        };
+        let component_path = package_file(&dir, Path::new(&component))?;
+        let (component_hash, runtime) = verified_package(
+            self.ardent_dir,
+            name,
+            view::INTERFACES,
+            &manifest_bytes,
+            &component_path,
+            self.cache.clone(),
+            |bytes, cache| {
+                let error = |source| PluginError::Component {
+                    path: component_path.clone(),
+                    source,
+                };
+                let mut runtime = ViewRuntime::compile(bytes, cache).map_err(error)?;
+                let (reported_name, reported_version) = runtime.info().map_err(error)?;
+                if reported_name != name || reported_version != version {
+                    return Err(invalid(
+                        &path,
+                        "name or version differs from component info",
+                    ));
+                }
+                Ok(runtime)
+            },
+        )?;
+        Ok(Some(ViewPlugin {
+            name: name.to_owned(),
+            component_hash,
+            host: Arc::default(),
+            runtime,
+        }))
+    }
+
     /// Reports whether the installed manifest identifies a format with this exact name.
     pub fn contains_format(&self, name: &str) -> Result<bool, PluginError> {
         Ok(matches!(self.manifest(name)?, Some(Manifest::Format(_))))
+    }
+
+    /// Reports whether the installed manifest identifies a view with this exact name.
+    pub fn contains_view(&self, name: &str) -> Result<bool, PluginError> {
+        Ok(matches!(self.manifest(name)?, Some(Manifest::View { .. })))
     }
 
     /// Check the identity of a single installed package before removing its directory.
@@ -280,9 +336,9 @@ impl<'a> InstalledPackages<'a> {
     }
 }
 
-enum Scanner {
+enum Loaded<R> {
     Verified(Vec<u8>, Option<Box<CacheConfig>>),
-    Active(Box<Runtime>),
+    Active(Box<R>),
 }
 
 /// A verified format package. The stamp and the running scanner use the same component bytes.
@@ -292,7 +348,7 @@ pub struct FormatPlugin {
     pub format_hash: String,
     pub default_files: Vec<String>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
-    scanner: Scanner,
+    scanner: Loaded<Runtime>,
 }
 
 impl FormatPlugin {
@@ -312,29 +368,16 @@ impl FormatPlugin {
         let Manifest::Format(manifest) = manifest else {
             return Err(invalid(&path, "expected kind format, found view"));
         };
-        let manifest_hash = structure::content_hash(&manifest_bytes);
         let component_path = package_file(dir, Path::new(&manifest.component))?;
-        let bytes = read_file(&component_path, MAX_COMPONENT_BYTES)?;
-        let format_hash = structure::content_hash(&bytes);
-        let record = format!(
-            "schema: 1\ninterface: {INTERFACE}\nmanifest_hash: {manifest_hash}\ncomponent_hash: {format_hash}\n"
-        );
-        let cache_dir = layout::create_dir(ardent_dir, VERIFIED_DIR)
-            .map_err(|source| io_error(ardent_dir.join(VERIFIED_DIR), source))?;
-        let filename = format!("{name}.yaml");
-        let record_path = cache_dir.join(&filename);
-        let scanner = if record_matches(&record_path, &record)? {
-            Scanner::Verified(bytes, cache.map(Box::new))
-        } else {
-            let runtime = verify_component(&bytes, &manifest, &component_path, &path, cache)?;
-            layout::write_atomic(
-                ardent_dir,
-                format!("{VERIFIED_DIR}/{filename}"),
-                record.as_bytes(),
-            )
-            .map_err(|source| io_error(record_path, source))?;
-            Scanner::Active(Box::new(runtime))
-        };
+        let (format_hash, scanner) = verified_package(
+            ardent_dir,
+            name,
+            INTERFACE,
+            &manifest_bytes,
+            &component_path,
+            cache,
+            |bytes, cache| verify_component(bytes, &manifest, &component_path, &path, cache),
+        )?;
         Ok(Self {
             name: manifest.name,
             version: manifest.version,
@@ -368,16 +411,99 @@ impl FormatPlugin {
         &mut self,
         call: impl FnOnce(&mut Runtime) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {
-        let mut runtime = match &mut self.scanner {
-            Scanner::Active(runtime) => return call(runtime),
-            Scanner::Verified(bytes, cache) => {
-                Runtime::compile_using(bytes, cache.as_deref().cloned())?
-            }
+        self.scanner.with_runtime(Runtime::compile_using, call)
+    }
+}
+
+/// An enabled stored view package. Its field validation and display calls use the verified component bytes.
+pub struct ViewPlugin {
+    pub name: String,
+    pub component_hash: String,
+    host: Arc<ViewHost>,
+    runtime: Loaded<ViewRuntime>,
+}
+
+impl ViewPlugin {
+    /// Supplies the project snapshot for subsequent stored-view calls.
+    pub fn set_host(&mut self, host: Arc<ViewHost>) {
+        self.host = host;
+    }
+
+    /// Returns the text that identifies this entry when it appears as a backlink.
+    pub fn summary(&mut self, fields: &Fields) -> Result<String, RuntimeError> {
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.summary(&self.host, fields)
+        })
+    }
+
+    /// Validates the entry through the component, preserving the normalized field order.
+    pub fn check(&mut self, fields: &Fields) -> Result<Fields, RuntimeError> {
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.check(&self.host, fields)
+        })
+    }
+
+    /// Evaluates the optional display export with source properties for one resolved anchor.
+    pub fn properties(
+        &mut self,
+        fields: &Fields,
+        format: &str,
+        source: &[Property],
+    ) -> Result<Vec<Property>, RuntimeError> {
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.properties(&self.host, fields, format, source)
+        })
+    }
+}
+
+impl<R> Loaded<R> {
+    fn with_runtime<T>(
+        &mut self,
+        compile: impl FnOnce(&[u8], Option<CacheConfig>) -> Result<R, RuntimeError>,
+        call: impl FnOnce(&mut R) -> Result<T, RuntimeError>,
+    ) -> Result<T, RuntimeError> {
+        let mut runtime = match self {
+            Self::Active(runtime) => return call(runtime),
+            Self::Verified(bytes, cache) => compile(bytes, cache.as_deref().cloned())?,
         };
         let result = call(&mut runtime);
-        self.scanner = Scanner::Active(Box::new(runtime));
+        *self = Self::Active(Box::new(runtime));
         result
     }
+}
+
+fn verified_package<R>(
+    ardent_dir: &Path,
+    name: &str,
+    interface: &str,
+    manifest: &[u8],
+    component: &Path,
+    cache: Option<CacheConfig>,
+    verify: impl FnOnce(&[u8], Option<CacheConfig>) -> Result<R, PluginError>,
+) -> Result<(String, Loaded<R>), PluginError> {
+    let bytes = read_file(component, MAX_COMPONENT_BYTES)?;
+    let component_hash = structure::content_hash(&bytes);
+    let manifest_hash = structure::content_hash(manifest);
+    let record = format!(
+        "schema: 1\ninterface: {interface}\nmanifest_hash: {manifest_hash}\ncomponent_hash: {component_hash}\n"
+    );
+    let cache_dir = layout::create_dir(ardent_dir, VERIFIED_DIR)
+        .map_err(|source| io_error(ardent_dir.join(VERIFIED_DIR), source))?;
+    let filename = format!("{name}.yaml");
+    let record_path = cache_dir.join(&filename);
+    let loaded = if record_matches(&record_path, &record)? {
+        Loaded::Verified(bytes, cache.map(Box::new))
+    } else {
+        let runtime = verify(&bytes, cache)?;
+        layout::write_atomic(
+            ardent_dir,
+            format!("{VERIFIED_DIR}/{filename}"),
+            record.as_bytes(),
+        )
+        .map_err(|source| io_error(record_path, source))?;
+        Loaded::Active(Box::new(runtime))
+    };
+    Ok((component_hash, loaded))
 }
 
 fn verify_component(
@@ -735,7 +861,7 @@ mod tests {
         }
         assert!(matches!(
             load_rust(ardent.path())?.scanner,
-            Scanner::Verified(..)
+            Loaded::Verified(..)
         ));
         Ok(())
     }
@@ -813,13 +939,45 @@ mod tests {
     }
 
     #[test]
+    fn unchanged_view_package_waits_for_its_first_call_to_instantiate() -> TestResult {
+        let ardent = tempfile::tempdir()?;
+        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown-task");
+        let installed = ardent.path().join("plugins/markdown-task");
+        fs::create_dir_all(&installed)?;
+        for file in ["plugin.yaml", "view.wasm"] {
+            fs::copy(package.join(file), installed.join(file))?;
+        }
+        let packages = InstalledPackages::discover(ardent.path())?;
+        let load = || -> Result<ViewPlugin, Box<dyn Error>> {
+            packages
+                .load_view("markdown-task")?
+                .ok_or_else(|| "missing Markdown task view".into())
+        };
+        let first = load()?;
+        assert!(matches!(first.runtime, Loaded::Active(_)));
+        let mut cached = load()?;
+        assert!(matches!(cached.runtime, Loaded::Verified(..)));
+        assert_eq!(first.component_hash, cached.component_hash);
+        let component = installed.join("view.wasm");
+        assert_eq!(
+            cached.component_hash,
+            structure::content_hash(&fs::read(&component)?)
+        );
+        fs::write(component, b"broken replacement")?;
+        assert!(cached.check(&Fields::new())?.is_empty());
+        assert!(matches!(cached.runtime, Loaded::Active(_)));
+        assert!(load().is_err());
+        Ok(())
+    }
+
+    #[test]
     fn only_verified_identical_bytes_skip_runtime_startup() -> TestResult {
         let ardent = tempfile::tempdir()?;
         let dir = install_rust(ardent.path())?;
         let first = load_rust(ardent.path())?;
-        assert!(matches!(first.scanner, Scanner::Active(_)));
+        assert!(matches!(first.scanner, Loaded::Active(_)));
         let mut cached = load_rust(ardent.path())?;
-        assert!(matches!(cached.scanner, Scanner::Verified(..)));
+        assert!(matches!(cached.scanner, Loaded::Verified(..)));
 
         let component = dir.join("format.wasm");
         let original = fs::read(&component)?;
@@ -833,7 +991,7 @@ mod tests {
         rebuilt.extend_from_slice(&[0, 1, 0]);
         fs::write(&component, &rebuilt)?;
         let updated = load_rust(ardent.path())?;
-        assert!(matches!(updated.scanner, Scanner::Active(_)));
+        assert!(matches!(updated.scanner, Loaded::Active(_)));
         assert_eq!(updated.version, first.version);
         assert_eq!(updated.format_hash, structure::content_hash(&rebuilt));
 
@@ -844,11 +1002,11 @@ mod tests {
             .write_all(b"\n# repackaged\n")?;
         assert!(matches!(
             load_rust(ardent.path())?.scanner,
-            Scanner::Active(_)
+            Loaded::Active(_)
         ));
         assert!(matches!(
             load_rust(ardent.path())?.scanner,
-            Scanner::Verified(..)
+            Loaded::Verified(..)
         ));
 
         let record = ardent.path().join(VERIFIED_DIR).join("rust.yaml");
@@ -858,12 +1016,12 @@ mod tests {
         )?;
         assert!(matches!(
             load_rust(ardent.path())?.scanner,
-            Scanner::Active(_)
+            Loaded::Active(_)
         ));
         fs::remove_file(record)?;
         assert!(matches!(
             load_rust(ardent.path())?.scanner,
-            Scanner::Active(_)
+            Loaded::Active(_)
         ));
         Ok(())
     }

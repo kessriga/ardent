@@ -1,0 +1,367 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+use ardent_core::outline::Outline;
+use ardent_core::structure::Structure;
+use ardent_core::view::{Status, ViewEntry};
+use ardent_core::{layout, yaml};
+use ardent_format::{Backlink, MAX_SOURCE_BYTES, ViewHost, ViewPlugin};
+use serde::{Deserialize, Serialize};
+
+use super::{Candidates, Files, plugin_name, read_regular};
+use crate::sync::{Report, hash_part, source};
+
+const RECORD: &str = "cache/verified/views/project.yaml";
+
+/// All inputs visible to the component, including other entries whose summaries it can query.
+pub(super) struct Context {
+    pub outlines: Arc<BTreeMap<String, Outline>>,
+    pub source_hashes: BTreeMap<String, String>,
+}
+
+impl Context {
+    pub fn read(root: &Path, sources: &[(String, Option<String>)]) -> io::Result<Self> {
+        let mut outlines = BTreeMap::new();
+        let mut source_hashes = BTreeMap::new();
+        for (path, error) in sources {
+            if error.is_some() {
+                continue;
+            }
+            let file = root.join(layout::structure_path(path));
+            let text = io::read_to_string(source::open_regular(&file)?)?;
+            let structure = Structure::from_yaml(&text).map_err(io::Error::other)?;
+            if !structure.outline.matches_source_path(path) {
+                continue;
+            }
+            source_hashes.insert(path.clone(), structure.stamp.hash);
+            outlines.insert(path.clone(), structure.outline);
+        }
+        Ok(Self {
+            outlines: Arc::new(outlines),
+            source_hashes,
+        })
+    }
+}
+
+pub(super) fn signature(
+    report: &Report,
+    plugins: &[ViewPlugin],
+    complete: bool,
+    files: &Files,
+) -> String {
+    let mut hash = blake3::Hasher::new();
+    hash.update(report.structure_inputs.finalize().as_bytes());
+    hash.update(&[u8::from(complete)]);
+    hash.update(&(plugins.len() as u64).to_le_bytes());
+    for plugin in plugins {
+        hash_part(&mut hash, plugin.name.as_bytes());
+        hash_part(&mut hash, plugin.component_hash.as_bytes());
+    }
+    for (path, file) in files {
+        if let Some(digest) = &file.digest {
+            hash_part(&mut hash, path.as_os_str().as_encoded_bytes());
+            hash_part(&mut hash, digest.as_bytes());
+        }
+    }
+    hash.finalize().to_hex().to_string()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    schema: u32,
+    signature: String,
+}
+
+pub(super) fn cached(root: &Path, signature: &str) -> bool {
+    let read = || {
+        let bytes = read_regular(root, Path::new(RECORD)).ok()?;
+        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, 1).ok()
+    };
+    read().is_some_and(|record| record.signature == signature)
+}
+
+pub(super) fn save(root: &Path, signature: &str) -> io::Result<()> {
+    let record = Record {
+        schema: 1,
+        signature: signature.into(),
+    };
+    layout::write_atomic(root, RECORD, yaml::to_string(&record)?.as_bytes())
+}
+
+struct Incoming<'a> {
+    file: &'a Path,
+    view: &'a str,
+    entry: &'a ViewEntry,
+    targets: Vec<&'a str>,
+    plugin: Option<usize>,
+    summary: String,
+}
+
+impl Incoming<'_> {
+    fn diagnostic(&self, reason: impl std::fmt::Display) -> String {
+        format!(
+            "{}: entry {} summary: {reason}",
+            self.file.display(),
+            self.entry.id.as_deref().unwrap_or("(without id)")
+        )
+    }
+}
+
+fn incoming<'a>(
+    candidates: &'a Candidates,
+    plugins: &[ViewPlugin],
+    errors: &mut Vec<String>,
+) -> io::Result<(Vec<Incoming<'a>>, usize)> {
+    let mut rows = Vec::new();
+    let mut room = MAX_SOURCE_BYTES;
+    for (file, entries) in candidates {
+        let view = plugin_name(file)?;
+        let plugin = plugins.iter().position(|p| p.name == view);
+        for candidate in entries {
+            let entry = &candidate.entry;
+            let mut targets = Vec::new();
+            let mut remaining = room;
+            for link in entry.refs.iter().filter(|r| r.status != Status::Orphan) {
+                let size = size_of::<Backlink>()
+                    + link.path.len()
+                    + entry.anchor.link.path.len()
+                    + view.len();
+                let Some(rest) = remaining.checked_sub(size) else {
+                    errors.push(format!(
+                        "{}: entry {} backlinks exceed the project snapshot limit",
+                        file.display(),
+                        entry.id.as_deref().unwrap_or("(without id)")
+                    ));
+                    targets.clear();
+                    break;
+                };
+                remaining = rest;
+                targets.push(link.path.as_str());
+            }
+            if !targets.is_empty() {
+                room = remaining;
+                rows.push(Incoming {
+                    file,
+                    view,
+                    entry,
+                    targets,
+                    plugin,
+                    summary: String::new(),
+                });
+            }
+        }
+    }
+    Ok((rows, room))
+}
+
+fn set_snapshot(context: &Context, rows: &[Incoming<'_>], plugins: &mut [ViewPlugin]) {
+    let mut backlinks = BTreeMap::<String, Vec<Backlink>>::new();
+    for row in rows {
+        for &target in &row.targets {
+            backlinks
+                .entry(target.to_owned())
+                .or_default()
+                .push(Backlink {
+                    view: row.view.into(),
+                    anchor: row.entry.anchor.link.path.clone(),
+                    summary: row.summary.clone(),
+                });
+        }
+    }
+    let host = Arc::new(ViewHost {
+        outlines: Arc::clone(&context.outlines),
+        backlinks,
+    });
+    for plugin in plugins {
+        plugin.set_host(Arc::clone(&host));
+    }
+}
+
+/// Materialize backlink summaries before validation, using the same project snapshot for all calls in a round.
+pub(super) fn install(
+    context: &Context,
+    candidates: &Candidates,
+    plugins: &mut [ViewPlugin],
+    errors: &mut Vec<String>,
+) -> io::Result<()> {
+    const MAX_ROUNDS: usize = 32;
+    if plugins.is_empty() {
+        return Ok(());
+    }
+    let (mut rows, room) = incoming(candidates, plugins, errors)?;
+    // An acyclic chain of n summaries settles in at most n updates and one comparison.
+    let rounds = (rows.len() + 1).min(MAX_ROUNDS);
+    for _ in 0..2 {
+        for round in 0..rounds {
+            set_snapshot(context, &rows, plugins);
+            let mut remaining = room;
+            let mut changed = false;
+            for row in &mut rows {
+                let Some(index) = row.plugin else { continue };
+                let next = match plugins[index].summary(&row.entry.fields) {
+                    Ok(text) => {
+                        if let Some(rest) =
+                            remaining.checked_sub(text.len().saturating_mul(row.targets.len()))
+                        {
+                            remaining = rest;
+                            text
+                        } else {
+                            errors
+                                .push(row.diagnostic("result exceeds the project snapshot limit"));
+                            row.plugin = None;
+                            String::new()
+                        }
+                    }
+                    Err(err) => {
+                        errors.push(row.diagnostic(err));
+                        row.plugin = None;
+                        String::new()
+                    }
+                };
+                if next != row.summary {
+                    changed = true;
+                    if round + 1 == rounds && row.plugin.is_some() {
+                        errors.push(row.diagnostic("backlink summaries did not converge"));
+                        row.plugin = None;
+                        row.summary.clear();
+                    } else {
+                        row.summary = next;
+                    }
+                }
+            }
+            if !changed {
+                return Ok(());
+            }
+        }
+        // With unstable summaries suppressed, recompute the entries that depended on them.
+    }
+    set_snapshot(context, &rows, plugins);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::super::Candidate;
+    use super::*;
+    use ardent_core::view::{FieldValue, Fields, ViewFile};
+    use ardent_format::InstalledPackages;
+
+    #[test]
+    fn summaries_follow_dependencies_and_isolate_traps_and_cycles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let package = root.join("plugins/test-view");
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("plugin.yaml"),
+            "schema: 1
+name: test-view
+version: 0.1.0
+kind: view
+component: view.wasm
+",
+        )?;
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../ardent-format/tests/components/test-view.wasm"),
+            package.join("view.wasm"),
+        )?;
+        let mut plugins = [InstalledPackages::discover(root)?
+            .load_view("test-view")?
+            .ok_or("missing view")?];
+        let mut entries = Vec::new();
+        let file = PathBuf::from("views/notes.md/test-view.yaml");
+        for (index, (target, fields)) in [
+            ("a", "{text: 'Via ', summary-target: b}"),
+            ("b", "{text: Leaf}"),
+            ("c", "{text: Loop, summary-target: c}"),
+            ("d", "{summary-error: Trap}"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!(
+                "schema: 1
+entries:
+  - id: '{index:010}'
+    anchor: {{path: notes.md, status: confirmed, fingerprint: '0000000000000000'}}
+    fields: {fields}
+    refs:
+      - {{path: {target}, status: confirmed, fingerprint: '0000000000000000'}}
+"
+            );
+            let view = ViewFile::from_yaml(&text)?;
+            for entry in view.entries {
+                entries.push(Candidate {
+                    entry,
+                    destination: file.clone(),
+                    valid: true,
+                });
+            }
+        }
+        let context = Context {
+            outlines: Arc::default(),
+            source_hashes: BTreeMap::new(),
+        };
+        let mut errors = Vec::new();
+        install(
+            &context,
+            &Candidates::from([(file, entries)]),
+            &mut plugins,
+            &mut errors,
+        )?;
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors.iter().any(|message| {
+            message.contains("0000000002 summary: backlink summaries did not converge")
+        }));
+        assert!(
+            errors
+                .iter()
+                .any(|message| message.contains("0000000003 summary: component runtime:"))
+        );
+        for (target, expected) in [("a", "Via Leaf"), ("b", "Leaf"), ("c", ""), ("d", "")] {
+            let checked = plugins[0].check(&Fields::from([(
+                "target".into(),
+                FieldValue::Text(target.into()),
+            )]))?;
+            assert_eq!(
+                checked.get("link-summary"),
+                Some(&FieldValue::Text(expected.into()))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn verification_record_contains_only_its_schema_and_signature() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let plugin_record = Path::new("cache/verified/stored-views.yaml");
+        layout::write_atomic(root.path(), plugin_record, b"package verification")?;
+        save(root.path(), "abc")?;
+        assert_eq!(
+            fs::read(root.path().join(plugin_record))?,
+            b"package verification"
+        );
+        assert!(cached(root.path(), "abc"));
+        assert!(!cached(root.path(), "def"));
+        let path = root.path().join(RECORD);
+        let record = fs::read_to_string(&path)?;
+        assert_eq!(record.lines().count(), 2);
+        fs::write(
+            path,
+            format!(
+                "{record}summaries: {{entry: text}}
+"
+            ),
+        )?;
+        assert!(!cached(root.path(), "abc"));
+        Ok(())
+    }
+}

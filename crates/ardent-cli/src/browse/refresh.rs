@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ardent_format::FormatPlugin;
+use ardent_format::{FormatPlugin, ViewPlugin};
 use ardent_tui::FileList;
 
 use super::watch::{Batch, Changes};
@@ -112,6 +112,7 @@ pub(super) struct Update {
     pub files: FileList,
     pub failed: bool,
     pub formats: Vec<FormatPlugin>,
+    pub views: Vec<ViewPlugin>,
 }
 
 pub(super) struct Refresh {
@@ -255,6 +256,7 @@ fn watch(
                 files: list,
                 failed,
                 formats: report.browse_formats,
+                views: report.views,
             }))
             .is_err()
         {
