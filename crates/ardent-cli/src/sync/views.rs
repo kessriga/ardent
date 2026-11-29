@@ -69,11 +69,17 @@ pub(super) fn sync(
     root: &Path,
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
+    invalid_views: &HashSet<String>,
     complete: bool,
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
-    let pending = files::recover(root, &mut report.errors)?;
+    let preserve = |path: &Path| {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| invalid_views.contains(name))
+    };
+    let pending = files::recover(root, &mut report.errors, preserve)?;
     let (mut files, mut unreadable) =
         files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
     unreadable.extend(pending);
@@ -114,6 +120,8 @@ pub(super) fn sync(
             plugins,
             &mut report.errors,
         )?;
+        // Other plugins can read backlinks from these entries even though sync cannot rewrite their files.
+        candidates.retain(|(path, _)| !preserve(path));
         reconcile(root, &mut files, &mut unreadable, candidates, report)?;
         let next = context::signature(report, plugins, complete, &files);
         if next == signature {

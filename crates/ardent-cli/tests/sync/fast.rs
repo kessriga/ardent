@@ -1,6 +1,53 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() -> TestResult {
+    let project = Project::new()?;
+    let manifest = ".ardent/plugins/tasks/plugin.yaml";
+    let stored = ".ardent/views/README.md/tasks.yaml";
+    let other = ".ardent/views/README.md/notes.yaml";
+    let consumer = ".ardent/views/README.md/test-view.yaml";
+    let base = "schema: 1\nname: tasks\nversion: '1'\nkind: view\ncomponent: view.wasm\n";
+    let entry = "schema: 1\nentries:\n  - anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {deadline: Friday}\n";
+    project.write(
+        manifest,
+        &format!("{base}writable_fields: {{deadline: unknown}}\n"),
+    )?;
+    let referring = entry.replace("Friday", "'See @[README.md#Readme]'");
+    project.write(stored, &referring)?;
+    project.write(other, entry)?;
+    project.write(
+        ".ardent/plugins/test-view/plugin.yaml",
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        project.path(".ardent/plugins/test-view/view.wasm"),
+    )?;
+    project.write(
+        consumer,
+        &entry.replace("deadline: Friday", "target: 'README.md#Readme'"),
+    )?;
+    for views in ["{tasks: {}, test-view: {}}", "{test-view: {}}"] {
+        project.write(
+            ".ardent/config.yaml",
+            &format!("schema: 1\nformats: {{markdown: {{}}}}\nviews: {views}\n"),
+        )?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1));
+        assert!(result.stderr().contains("unknown"), "{}", result.stderr());
+        assert_eq!(std::fs::read_to_string(project.path(stored))?, referring);
+        assert!(std::fs::read_to_string(project.path(other))?.contains("created:"));
+        assert!(std::fs::read_to_string(project.path(consumer))?.contains("link-summary:"));
+    }
+    project.write(manifest, base)?;
+    project.sync()?.assert_success();
+    assert!(std::fs::read_to_string(project.path(stored))?.contains("created:"));
+    Ok(())
+}
+
+#[test]
 fn writes_the_markdown_example_of_the_spec() -> TestResult {
     let project = Project::new()?;
     project.sync()?.assert_success();

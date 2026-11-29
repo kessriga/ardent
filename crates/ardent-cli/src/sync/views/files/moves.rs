@@ -129,6 +129,7 @@ fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
 pub(in crate::sync::views) fn recover(
     root: &Path,
     errors: &mut Vec<String>,
+    preserve: impl Fn(&Path) -> bool,
 ) -> io::Result<HashSet<PathBuf>> {
     match read_regular(root, Path::new(LEGACY)) {
         Ok(bytes) => {
@@ -164,6 +165,10 @@ pub(in crate::sync::views) fn recover(
             continue;
         }
         let movement = Move::read(&read_regular(root, &path)?)?;
+        if preserve(&movement.source) || preserve(&movement.destination) {
+            blocked.extend([movement.source, movement.destination]);
+            continue;
+        }
         let result = recover_one(root, &movement).and_then(|()| remove_receipt(root, &path));
         if let Err(err) = result {
             errors.push(format!(

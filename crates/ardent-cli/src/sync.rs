@@ -149,17 +149,26 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                 return Ok(report);
             }
         };
-    report.errors.extend(
-        packages
-            .check_other_manifests(|name| {
-                config.formats.contains_key(name)
-                    || config.views.contains_key(name)
-                    || blocked.contains(name)
-                    || crate::update::is_internal_entry(&ardent_dir, name)
-            })
-            .into_iter()
-            .map(|err| err.to_string()),
-    );
+    let mut invalid_views = blocked
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<HashSet<_>>();
+    for error in packages.check_other_manifests(|name| {
+        config.formats.contains_key(name)
+            || config.views.contains_key(name)
+            || blocked.contains(name)
+            || crate::update::is_internal_entry(&ardent_dir, name)
+    }) {
+        if let PluginError::Manifest { path, .. } = &error
+            && let Some(name) = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+        {
+            invalid_views.insert(name.to_owned());
+        }
+        report.errors.push(error.to_string());
+    }
     let mut views = Vec::new();
     for name in config
         .views
@@ -171,7 +180,10 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             Ok(None) => report
                 .warnings
                 .push(format!("view plugin {name} is missing")),
-            Err(err) => report.errors.push(format!("view plugin {name}: {err}")),
+            Err(err) => {
+                invalid_views.insert(name.clone());
+                report.errors.push(format!("view plugin {name}: {err}"));
+            }
         }
     }
     let (mut plugins, unavailable) = load_plugins(
@@ -247,6 +259,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         &ardent_dir,
         &walk.files,
         &mut views,
+        &invalid_views,
         complete,
         &mode,
         &mut report,
