@@ -107,6 +107,11 @@ impl<'a> AnchorIndex<'a> {
         self.rebuild_refs(entry, Self::resolve_exact);
     }
 
+    /// Rebuild the list after a field edit, retaining the metadata of references still present.
+    pub fn update_refs_after_edit(&self, entry: &mut ViewEntry) {
+        self.rebuild_refs(entry, |_, _| None);
+    }
+
     fn rebuild_refs(
         &self,
         entry: &mut ViewEntry,

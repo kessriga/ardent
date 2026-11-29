@@ -1,0 +1,151 @@
+//! Save one existing field using the same source and plugin context as the browser.
+
+use std::io;
+use std::path::Path;
+
+use ardent_core::properties::EditTarget;
+use ardent_core::structure;
+use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
+use ardent_format::{FormatPlugin, ViewPlugin};
+
+use super::{Context, Contribution, context, files, read_regular, resolve, view_path};
+use crate::sync::{self, CacheNames, Report, Run};
+
+pub(crate) fn save_edit(project: &Path, target: &EditTarget, value: &str) -> io::Result<()> {
+    sync::run_at(project, Run::Edit { target, value })
+        .map(|_| ())
+        .map_err(|err| io::Error::other(err.to_string()))
+}
+
+fn stale() -> io::Error {
+    io::Error::other(
+        "This property changed or is no longer editable. Reopen it to edit the current value.",
+    )
+}
+
+pub(in crate::sync) fn commit(
+    root: &Path,
+    report: &Report,
+    format: Option<&mut FormatPlugin>,
+    plugins: &mut [ViewPlugin],
+    target: &EditTarget,
+    draft: &str,
+) -> io::Result<()> {
+    let format = format.ok_or_else(stale)?;
+    let context = Context::read(root, &report.files)?;
+    let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
+    let index = AnchorIndex::new(
+        context
+            .outlines
+            .iter()
+            .map(|(path, outline)| (path.as_str(), outline)),
+    );
+    let path = view_path(&target.file, &target.plugin);
+    let mut files = snapshot(root, &context, &index, plugins, &path)?;
+    let mut owners = files
+        .values()
+        .flat_map(|file| &file.view.entries)
+        .filter(|entry| entry.id.as_deref() == Some(&target.entry));
+    // An interrupted move can temporarily leave two copies of an entry on disk.
+    if owners.next().is_none() || owners.next().is_some() {
+        return Err(stale());
+    }
+    let stored = files.get_mut(&path).ok_or_else(stale)?;
+    let mut view = std::mem::take(&mut stored.view);
+    let entry = view
+        .entries
+        .iter_mut()
+        .find(|entry| entry.id.as_deref() == Some(&target.entry))
+        .ok_or_else(stale)?;
+    let node = entry
+        .anchor
+        .target(outline)
+        .filter(|&i| outline.nodes[i].path == target.node)
+        .ok_or_else(stale)?;
+    let plugin = plugins
+        .iter_mut()
+        .find(|plugin| plugin.name == target.plugin)
+        .ok_or_else(stale)?;
+    let project = root.parent().ok_or_else(stale)?;
+    let bytes = read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
+        return Err(stale());
+    }
+    let source = format
+        .properties(&bytes, outline.nodes.len())
+        .map_err(io::Error::other)?;
+    let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
+    let contribution =
+        Contribution::load(plugin, entry, &format.name, properties).map_err(io::Error::other)?;
+    if !contribution
+        .bindings
+        .values()
+        .any(|field| field == &target.field)
+    {
+        return Err(stale());
+    }
+    replace_field(plugin, entry, target, draft, &index)?;
+    stored.save(root, &path, view)
+}
+
+fn snapshot(
+    root: &Path,
+    context: &Context,
+    index: &AnchorIndex<'_>,
+    plugins: &mut [ViewPlugin],
+    path: &Path,
+) -> io::Result<files::Files> {
+    let mut errors = Vec::new();
+    let (files, mut unreadable) = files::discover(root, CacheNames::default(), &mut errors)?;
+    let candidates = resolve::entries(
+        root,
+        &files,
+        context,
+        index,
+        false,
+        &mut unreadable,
+        &mut errors,
+    )?;
+    if super::blocked(root, path, &unreadable) {
+        return Err(stale());
+    }
+    context::install(context, &candidates, plugins, &mut errors)?;
+    Ok(files)
+}
+
+fn replace_field(
+    plugin: &mut ViewPlugin,
+    entry: &mut ViewEntry,
+    target: &EditTarget,
+    draft: &str,
+    index: &AnchorIndex<'_>,
+) -> io::Result<()> {
+    let Some(FieldValue::Text(value)) = entry.fields.get_mut(&target.field) else {
+        return Err(stale());
+    };
+    if *value != target.original {
+        return Err(stale());
+    }
+    *value = plugin
+        .validate_edit(&target.field, draft)
+        .map_err(io::Error::other)?;
+    let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
+    let Some(FieldValue::Text(accepted)) = checked.get(&target.field) else {
+        return Err(stale());
+    };
+    entry
+        .fields
+        .insert(target.field.clone(), FieldValue::Text(accepted.clone()));
+    if !entry.fields.iter().eq(checked.iter()) {
+        return Err(io::Error::other(
+            "Validating this edit would change additional stored data.",
+        ));
+    }
+    if target.original.contains("@[") || accepted.contains("@[") {
+        index.update_refs_after_edit(entry);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

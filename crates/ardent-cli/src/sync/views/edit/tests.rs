@@ -1,0 +1,104 @@
+use std::error::Error;
+use std::fs;
+use std::sync::Arc;
+
+use ardent_core::structure::Structure;
+use ardent_core::view::ViewFile;
+use ardent_core::{layout, yaml};
+
+use super::*;
+use crate::sync::views;
+
+const NOTES: &str = include_str!("../../../../../../examples/notes.md");
+const VIEW: &str =
+    include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+const VIEW_PATH: &str = "views/notes.md/markdown-task.yaml";
+
+#[test]
+fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Result<(), Box<dyn Error>>
+{
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let ardent = root.join(layout::ARDENT_DIR);
+    let view_path = ardent.join(VIEW_PATH);
+    fs::create_dir(&ardent)?;
+    fs::write(root.join("notes.md"), NOTES)?;
+    fs::write(
+        ardent.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for (name, wasm) in [("markdown", "format.wasm"), ("markdown-task", "view.wasm")] {
+        let installed = ardent.join("plugins").join(name);
+        fs::create_dir_all(&installed)?;
+        for file in ["plugin.yaml", wasm] {
+            fs::copy(release.join(name).join(file), installed.join(file))?;
+        }
+    }
+
+    let mut view = ViewFile::from_yaml(VIEW)?;
+    let mut second = view.entries[0].clone();
+    second.id = Some("6k2m9qx7tb".into());
+    second
+        .fields
+        .insert("deadline".into(), FieldValue::Text("next Friday".into()));
+    view.entries.push(second);
+    layout::write_atomic(&ardent, VIEW_PATH, yaml::to_string(&view)?.as_bytes())?;
+    let mut report = sync::run_at(root, Run::Browse { verify: None })
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        ardent.join(layout::structure_path("notes.md")),
+    )?)?;
+    let source =
+        report.browse_formats[0].properties(NOTES.as_bytes(), structure.outline.nodes.len())?;
+    let (rows, edits) = views::properties(
+        &mut report.views,
+        &ardent,
+        "notes.md",
+        &structure,
+        Arc::new(source),
+    );
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == "notes.md#list.1/item.2")
+        .ok_or("missing checkbox")?;
+    assert_eq!(edits.len(), 2);
+    assert_eq!(rows[&node][0].name, "checked");
+    assert!(!edits.contains_key(&(node, 0)));
+    assert_eq!(edits[&(node, 1)].entry, "4k2m9qx7tb");
+    let target = &edits[&(node, 2)];
+    assert_eq!(target.original, "next Friday");
+
+    let mut concurrent = ViewFile::from_yaml(&fs::read_to_string(&view_path)?)?;
+    concurrent.entries[0]
+        .fields
+        .insert("deadline".into(), FieldValue::Text("later".into()));
+    concurrent.entries[1]
+        .fields
+        .insert("note".into(), FieldValue::Text("Keep this".into()));
+    let before = yaml::to_string(&concurrent)?;
+    fs::write(&view_path, &before)?;
+    let reason = save_edit(root, target, "2026-02-29").expect_err("invalid leap day");
+    assert!(reason.to_string().contains("YYYY-MM-DD"), "{reason}");
+    assert_eq!(fs::read_to_string(&view_path)?, before);
+
+    save_edit(root, target, "2028-02-29")?;
+    let bytes = fs::read_to_string(&view_path)?;
+    concurrent.entries[1]
+        .fields
+        .insert("deadline".into(), FieldValue::Text("2028-02-29".into()));
+    assert_eq!(ViewFile::from_yaml(&bytes)?, concurrent);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+    assert!(save_edit(root, target, "2029-01-01").is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, bytes);
+
+    concurrent.entries.remove(1);
+    let removed = yaml::to_string(&concurrent)?;
+    fs::write(&view_path, &removed)?;
+    assert!(save_edit(root, target, "2029-01-01").is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, removed);
+    Ok(())
+}

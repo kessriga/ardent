@@ -830,6 +830,54 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
 }
 
 #[test]
+fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let notes = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), notes)?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let stored = dir.join("markdown-task.yaml");
+    let legacy = include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml")
+        .replace("2026-12-01", "next Friday");
+    fs::write(&stored, &legacy)?;
+
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(30)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.wait_for("Send the report")?;
+        session.keys(b"e")?;
+        Ok(session)
+    };
+    let mut session = open()?;
+    session.wait_for("deadline: next Friday")?;
+    session.keys(b"\x1b[Beq\r")?;
+    session.wait_for("YYYY-MM-DD")?;
+    assert_eq!(fs::read_to_string(&stored)?, legacy);
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["deadline: next Friday"], &["YYYY-MM-DD"])?;
+    session.keys(b"e\x1b[F")?;
+    session.keys(&[0x7f; 11])?;
+    session.keys(b"2028-02-29\r")?;
+    session.wait_for("deadline: 2028-02-29")?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+
+    let mut reopened = open()?;
+    reopened.wait_for("deadline: 2028-02-29")?;
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    Ok(())
+}
+
+#[test]
 fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Result<()> {
     const NOTES: &str = include_str!("../../../examples/notes.md");
     const ENTRY: &str = include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");

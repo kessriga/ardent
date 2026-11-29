@@ -59,6 +59,24 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
 }
 
 fn key_hints(browser: &Browser, has_notice: bool) -> Vec<&'static str> {
+    if let Some(cursor) = browser.property_cursor() {
+        let mut keys = if cursor.draft.is_some() {
+            vec!["Enter save", "Esc cancel"]
+        } else {
+            let mut keys = vec!["Up/Down properties"];
+            if let Some(Screen::Outline(page)) = browser.screen()
+                && page.row_target(cursor.row).is_some()
+            {
+                keys.push("e edit value");
+            }
+            keys.extend(["Esc outline", "q quit"]);
+            keys
+        };
+        if cursor.error.is_some() {
+            keys.push("PgUp/PgDn error");
+        }
+        return keys;
+    }
     let mut keys = match browser.focus {
         Focus::Explorer => vec!["Arrows navigate", "Enter open"],
         Focus::Document => match browser.screen() {
@@ -66,6 +84,7 @@ fn key_hints(browser: &Browser, has_notice: bool) -> Vec<&'static str> {
                 "Arrows navigate",
                 "[ ] siblings",
                 "PgUp/PgDn source",
+                "e edit properties",
                 "Tab properties",
             ],
             Some(Screen::Unavailable { .. }) => vec!["PgUp/PgDn error"],
@@ -197,12 +216,21 @@ fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Pag
         })
     };
     let selected = open.tree.selected;
-    let position = rows().take_while(|(index, _)| *index != selected).count();
+    let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
     let properties = open.visible_properties(selected).count();
     let show_child = properties > 0 && open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
-    let start = position.saturating_sub(height.saturating_sub(block_height));
+    let (position, start) = match &open.cursor {
+        Some(cursor) if properties > 0 => {
+            let position = node_position + 1 + cursor.row;
+            (position, position.saturating_sub(height.saturating_sub(1)))
+        }
+        _ => (
+            node_position,
+            node_position.saturating_sub(height.saturating_sub(block_height)),
+        ),
+    };
     let visible = rows()
         .skip(start)
         .take(height)
@@ -210,13 +238,24 @@ fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Pag
     selected_list(frame, nodes, visible, position - start);
     frame.render_widget(Block::default().borders(Borders::TOP), divider);
 
+    if let Some(cursor) = &open.cursor
+        && let Some(error) = &cursor.error
+    {
+        return page(
+            frame,
+            source,
+            wrapped(error, usize::from(source.width))
+                .skip(cursor.error_scroll)
+                .map(Line::from),
+        );
+    }
     source::draw(frame, source, open, theme)
 }
 
 fn outline_line(
     open: &Page,
     index: usize,
-    property: Option<&Property>,
+    property: Option<(usize, &Property)>,
     width: u16,
     theme: &Theme,
 ) -> Line<'static> {
@@ -228,13 +267,28 @@ fn outline_line(
         .saturating_mul(2)
         .min(width / 2)
         .min(max_indent.saturating_sub(1));
-    if let Some(property) = property {
+    if let Some((row, property)) = property {
         let indent = " ".repeat((node_indent + 2).min(max_indent));
-        return Line::raw(format!(
-            "{indent}⚬ {}: {}",
-            printable(&property.name),
-            printable(&property.value)
-        ));
+        let label = format!("{indent}⚬ {}: ", printable(&property.name));
+        if let Some(cursor) = &open.cursor {
+            let target = open.document.edits.get(&(index, row));
+            if let Some(draft) = &cursor.draft
+                && index == open.tree.selected
+                && open
+                    .visible_properties(index)
+                    .nth(cursor.row)
+                    .is_some_and(|(selected, _)| selected == row)
+            {
+                return draft_line(label, draft, width.saturating_sub(2));
+            }
+            if target.is_none() {
+                return Line::styled(
+                    format!("{label}{}", printable(&property.value)),
+                    Color::DarkGray,
+                );
+            }
+        }
+        return Line::raw(format!("{label}{}", printable(&property.value)));
     }
     let node = &open.document.outline.nodes[index];
     let indent = " ".repeat(node_indent);
@@ -247,6 +301,29 @@ fn outline_line(
                 .get(&node.kind)
                 .map_or_else(|| kind_color(&node.kind), rgb),
         ),
+    ])
+}
+
+/// Scroll the editable row horizontally so the cell under the caret stays in the pane.
+fn draft_line(label: String, draft: &crate::editor::Draft, width: usize) -> Line<'static> {
+    let before = label + &printable(&draft.text[..draft.caret]);
+    let after = printable(&draft.text[draft.caret..]);
+    let mut tail = after.graphemes(true);
+    let caret = tail.next().unwrap_or(" ");
+    let mut available = width.saturating_sub(usize::from(caret.cell_width()).max(1));
+    let mut start = before.len();
+    for (index, glyph) in before.grapheme_indices(true).rev() {
+        let cells = usize::from(glyph.cell_width());
+        if cells > available {
+            break;
+        }
+        available -= cells;
+        start = index;
+    }
+    Line::from(vec![
+        Span::raw(before[start..].to_owned()),
+        Span::styled(caret.to_owned(), Modifier::REVERSED),
+        Span::raw(tail.as_str().to_owned()),
     ])
 }
 
@@ -446,6 +523,7 @@ mod tests {
         }
         let page = Page::new(Document {
             outline: Outline::build("a", b"a", &children),
+            edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
             bytes: b"a".to_vec(),
@@ -458,7 +536,7 @@ mod tests {
         let theme = Theme::default();
         for (width, extra_indent) in [(40, 2), (7, 1)] {
             let branch = outline_line(&page, 10, None, width, &theme).to_string();
-            let row = outline_line(&page, 10, Some(&property), width, &theme).to_string();
+            let row = outline_line(&page, 10, Some((0, &property)), width, &theme).to_string();
             let marker = branch.find('+').expect("collapsed branch");
             let bullet = row.find('⚬').expect("property marker");
             assert_eq!(bullet, marker + extra_indent);
@@ -482,6 +560,7 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
                 outline: Outline::build(path, &bytes, &[]),
@@ -516,6 +595,7 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
                 outline: Outline::build(path, text.as_bytes(), &[]),
@@ -549,6 +629,7 @@ mod tests {
         };
         let mut open = Page::new(crate::Document {
             outline: Outline::build("a", &bytes, &[child]),
+            edits: Default::default(),
             properties: Default::default(),
             highlights: [Highlight {
                 range: start..start + "界e\u{301}x".len(),

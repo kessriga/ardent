@@ -5,15 +5,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ardent_core::properties::NodeProperties;
+use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, AnchorIndex, ViewEntry, ViewFile};
-use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+use ardent_core::view::{self, AnchorIndex, FieldValue, ViewEntry, ViewFile};
+use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
 
 use super::{CacheNames, Report, source};
 use crate::tracked::TrackedFile;
 
 mod context;
+mod edit;
+pub(super) use edit::commit;
+pub(crate) use edit::save_edit;
 mod files;
 
 use context::Context;
@@ -242,14 +245,40 @@ fn read_regular(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
     source::read(file, size, MAX_SOURCE_BYTES)
 }
 
+struct Contribution {
+    rows: Vec<Property>,
+    bindings: BTreeMap<usize, String>,
+}
+
+impl Contribution {
+    fn load(
+        plugin: &mut ViewPlugin,
+        entry: &ViewEntry,
+        format: &str,
+        source: &[Property],
+    ) -> Result<Self, RuntimeError> {
+        let checked = plugin.check(&entry.fields)?;
+        let rows = plugin.properties(&checked, format, source)?;
+        let bindings = if rows.is_empty() {
+            BTreeMap::new()
+        } else {
+            plugin
+                .edit_bindings(&checked, format, source, &rows)
+                .unwrap_or_default()
+        };
+        Ok(Self { rows, bindings })
+    }
+}
+
 pub(crate) fn properties(
     views: &mut [ViewPlugin],
     root: &Path,
     path: &str,
     structure: &Structure,
     source: Arc<NodeProperties>,
-) -> Arc<NodeProperties> {
+) -> (Arc<NodeProperties>, EditTargets) {
     let mut combined = Arc::clone(&source);
+    let mut edits = EditTargets::new();
     for plugin in views {
         let Ok(file) =
             read_regular(root, &view_path(path, &plugin.name)).and_then(|bytes| parse(&bytes))
@@ -261,16 +290,34 @@ pub(crate) fn properties(
                 continue;
             };
             let props = source.get(&index).map(Vec::as_slice).unwrap_or_default();
-            if let Ok(fields) = plugin.check(&entry.fields)
-                && let Ok(values) = plugin.properties(&fields, &structure.stamp.format, props)
-                && !values.is_empty()
-            {
-                Arc::make_mut(&mut combined)
-                    .entry(index)
-                    .or_default()
-                    .extend(values);
+            let Ok(contribution) =
+                Contribution::load(plugin, &entry, &structure.stamp.format, props)
+            else {
+                continue;
+            };
+            if contribution.rows.is_empty() {
+                continue;
             }
+            let values = Arc::make_mut(&mut combined).entry(index).or_default();
+            for (position, field) in contribution.bindings {
+                if let Some(id) = &entry.id
+                    && let Some(FieldValue::Text(original)) = entry.fields.get(&field)
+                {
+                    edits.insert(
+                        (index, values.len() + position),
+                        EditTarget {
+                            file: path.to_owned(),
+                            node: structure.outline.nodes[index].path.clone(),
+                            plugin: plugin.name.clone(),
+                            entry: id.clone(),
+                            field,
+                            original: original.clone(),
+                        },
+                    );
+                }
+            }
+            values.extend(contribution.rows);
         }
     }
-    combined
+    (combined, edits)
 }

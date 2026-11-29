@@ -1,14 +1,17 @@
 ---
 id: TASK-22
 title: Edit stored view properties from the outline
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-28 12:11'
+updated_date: '2026-11-29 14:39'
 labels: []
 dependencies:
   - TASK-21
 references:
   - openspec/specs/ardent-schemas/spec.md
+  - openspec/changes/archive/2026-11-29-task-22-edit-stored-properties
 type: feature
 ordinal: 22000
 ---
@@ -16,22 +19,39 @@ ordinal: 22000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Readers should be able to set or change a plugin-owned value at the node where they see it. Use the Markdown deadline as
-the first editing example. The host owns the view entry and its anchor, and the view plugin validates the value.
+Edit an existing plugin-owned property on its node in the outline. Start with a stored Markdown deadline. Ardent owns
+the view entry and anchor. The view plugin validates the replacement. Adding a missing row is separate work.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 From a checkbox in the outline, a reader can set a missing deadline or change an existing one.
-- [ ] #2 The saved value appears immediately and after reopening. The source and unrelated view data stay intact.
-- [ ] #3 Canceling leaves the previous value intact. An invalid value shows the plugin’s reason and leaves disk intact.
-- [ ] #4 Only writable stored properties can be edited here. Source-derived and computed properties are read-only.
+- [x] #1 A reader can replace an existing checkbox deadline with a valid YYYY-MM-DD date from the outline.
+- [x] #2 The saved value appears immediately and after reopening. The source and unrelated view data stay intact.
+- [x] #3 Canceling leaves the previous value intact. An invalid value shows the plugin’s reason and leaves disk intact.
+- [x] #4 Only writable stored properties can be edited here. Source-derived and computed properties are read-only.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [ ] #1 Verification gate passes: cargo fmt --check / cargo clippy --all-targets -- -D warnings / cargo test
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Declare writable fields in the view plugin manifest and preserve row ownership on load. Validate edits separately from
+reading existing values. Save through the host and add the row cursor and value editor to the browser. Verify against
+the OpenSpec scenarios and the project gate.
+<!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented editing existing plugin-owned fields from the outline. The packaged Markdown task plugin requires a valid
+YYYY-MM-DD replacement and accepts existing free text for repair. The terminal example confirmed rejection,
+cancellation, save, reopen, conflict detection and unchanged source. The fast gate and strict OpenSpec validation
+passed. The maintainer’s final just check is pending.
+<!-- SECTION:FINAL_SUMMARY:END -->

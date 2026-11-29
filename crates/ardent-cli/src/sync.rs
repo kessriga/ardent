@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::outline::Outline;
+use ardent_core::properties::EditTarget;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
@@ -99,17 +100,27 @@ pub fn run(working_dir: &Path) -> Result<Report, SyncError> {
 
 pub(crate) enum Run<'a> {
     Once,
-    Browse { verify: Option<&'a str> },
+    Browse {
+        verify: Option<&'a str>,
+    },
+    Edit {
+        target: &'a EditTarget,
+        value: &'a str,
+    },
 }
 
 /// Sync this project even if an enclosing directory is also a project. A browser can request a
 /// content check for one source when its open preview has evidence that the stamp is stale.
 pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     let ardent_dir = root.join(ARDENT_DIR);
+    // Saving rechecks ownership and enablement after any competing project write.
+    let edit_lock = matches!(mode, Run::Edit { .. })
+        .then(|| lock(&ardent_dir))
+        .transpose()?;
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => Config::from_yaml,
-        Run::Browse { .. } => Config::browse_settings,
+        Run::Browse { .. } | Run::Edit { .. } => Config::browse_settings,
     };
     let config = settings::load(root, user_dir.as_deref(), parse)?;
     let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
@@ -118,12 +129,21 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             path: ardent_dir.join(config::FILE_NAME),
             source,
         })?;
-    let _lock = lock(&ardent_dir)?;
+    let _lock = match edit_lock {
+        Some(lock) => lock,
+        None => lock(&ardent_dir)?,
+    };
     let mut report = Report::default();
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let packages =
         match InstalledPackages::for_sync(&ardent_dir, user_dir.as_deref(), cache_dir.as_deref()) {
             Ok(packages) => packages,
+            Err(err) if matches!(mode, Run::Edit { .. }) => {
+                return Err(SyncError::Io {
+                    path: ardent_dir,
+                    source: io::Error::other(err),
+                });
+            }
             Err(err) => {
                 report.errors.push(err.to_string());
                 return Ok(report);
@@ -180,7 +200,12 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
-        let check = if matches!(mode, Run::Browse { verify: Some(path) } if path == file.path) {
+        let verify = match mode {
+            Run::Browse { verify } => verify,
+            Run::Edit { target, .. } => Some(target.file.as_str()),
+            Run::Once => None,
+        };
+        let check = if verify == Some(file.path.as_str()) {
             SourceCheck::Content
         } else {
             SourceCheck::Stamp
@@ -207,6 +232,17 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     }
     let complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
+    if let Run::Edit { target, value } = mode {
+        let tracked = walk.files.iter().find(|file| file.path == target.file);
+        let format = tracked.and_then(|file| plugins.get_mut(file.format));
+        views::commit(&ardent_dir, &report, format, &mut views, target, value).map_err(
+            |source| SyncError::Io {
+                path: ardent_dir,
+                source,
+            },
+        )?;
+        return Ok(report);
+    }
     if let Err(err) = views::sync(
         &ardent_dir,
         &walk.files,

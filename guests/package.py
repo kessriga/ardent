@@ -43,6 +43,8 @@ def manifest(metadata, kind):
     if kind == "format" and metadata.files:
         lines.append("files:")
         lines.extend(f"  - {json.dumps(pattern)}" for pattern in metadata.files)
+    if kind == "view" and metadata.name == "markdown-task":
+        lines.extend(["writable_fields:", "  deadline: date"])
     if kind == "format" and metadata.prefixes:
         lines.append("prefixes:")
         for prefix in metadata.prefixes:

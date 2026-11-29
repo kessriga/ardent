@@ -149,8 +149,8 @@ impl Stored {
         source: &Path,
         text: &str,
     ) -> io::Result<()> {
-        self.check_revision(root, path)?;
         if view.entries.is_empty() {
+            self.check_revision(root, path)?;
             if self.digest.is_some() {
                 fs::remove_file(root.join(path))?;
                 let mut parent = path.parent();
@@ -168,11 +168,18 @@ impl Stored {
         } else {
             let reference = root.join(if self.digest.is_some() { path } else { source });
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
-            layout::write_atomic_with(root, path, text.as_bytes(), |_| {
-                let file = tempfile::NamedTempFile::new_in(stage.path())?;
-                crate::update::prepare_access(file.path(), &reference).map_err(io::Error::other)?;
-                Ok(file)
-            })?;
+            layout::write_atomic_checked(
+                root,
+                path,
+                text.as_bytes(),
+                |_| {
+                    let file = tempfile::NamedTempFile::new_in(stage.path())?;
+                    crate::update::prepare_access(file.path(), &reference)
+                        .map_err(io::Error::other)?;
+                    Ok(file)
+                },
+                || self.check_revision(root, path),
+            )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));
         }
         self.view = view;

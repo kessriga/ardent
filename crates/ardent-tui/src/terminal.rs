@@ -3,6 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::time::Duration;
 
+use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -32,6 +33,7 @@ pub(super) fn run(
     browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str) -> io::Result<()>,
 ) -> io::Result<()> {
     require_terminal()?;
     #[cfg(unix)]
@@ -44,7 +46,7 @@ pub(super) fn run(
     let result: io::Result<Option<i32>> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
-        event_loop(&mut terminal, browser, load, refresh, || {
+        event_loop(&mut terminal, browser, load, refresh, save, || {
             #[cfg(unix)]
             {
                 signals.pending().next()
@@ -74,6 +76,7 @@ fn event_loop(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str) -> io::Result<()>,
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
     let mut frame = paint(terminal, &browser)?;
@@ -90,13 +93,15 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if key.code == KeyCode::Char('q')
+                if (key.code == KeyCode::Char('q') && !browser.typing())
                     || (key.code == KeyCode::Char('c')
                         && key.modifiers.contains(KeyModifiers::CONTROL))
                 {
                     return Ok(None::<i32>);
                 }
-                browser.key(key.code, frame.page_height, frame.more, &load);
+                if !browser.edit_key(key.code, &load, &save) {
+                    browser.key(key.code, frame.page_height, frame.more, &load);
+                }
                 frame = paint(terminal, &browser)?;
             }
             Event::Resize(_, _) => {

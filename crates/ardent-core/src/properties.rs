@@ -12,3 +12,17 @@ pub struct Property {
 
 /// Properties in display order, keyed by node index in the outline (including the file root).
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
+
+/// Identifies a writable field and the value the reader saw before starting an edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditTarget {
+    pub file: String,
+    pub node: String,
+    pub plugin: String,
+    pub entry: String,
+    pub field: String,
+    pub original: String,
+}
+
+/// Writable rows in one document revision, keyed by node index and unfiltered property index.
+pub type EditTargets = BTreeMap<(usize, usize), EditTarget>;
