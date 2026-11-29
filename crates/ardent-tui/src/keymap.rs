@@ -88,10 +88,15 @@ impl Chord {
                 code = BackTab;
                 modifiers.remove(KeyModifiers::SHIFT);
             }
-            Char(letter)
-                if letter.is_ascii_alphabetic() && modifiers.contains(KeyModifiers::SHIFT) =>
-            {
-                code = Char(letter.to_ascii_uppercase());
+            Char('i') if modifiers == KeyModifiers::CONTROL => return key(Tab),
+            Char('m') if modifiers == KeyModifiers::CONTROL => return key(Enter),
+            Char(letter) if modifiers.contains(KeyModifiers::SHIFT) && letter.is_alphabetic() => {
+                let mut uppercase = letter.to_uppercase();
+                if let Some(first) = uppercase.next()
+                    && uppercase.next().is_none()
+                {
+                    code = Char(first);
+                }
                 modifiers.remove(KeyModifiers::SHIFT);
             }
             _ => {}
@@ -157,6 +162,16 @@ impl Chord {
             }
         };
         Some(Self::normalize(code, modifiers))
+    }
+
+    fn diagnostic_name(self) -> String {
+        if self == key(Tab) {
+            "Tab (Ctrl+i)".into()
+        } else if self == key(Enter) {
+            "Enter (Ctrl+m)".into()
+        } else {
+            self.to_string()
+        }
     }
 
     fn reserved(self, context: Context) -> Option<&'static str> {
@@ -378,7 +393,8 @@ impl Keymap {
             for &key in &binding.keys {
                 if let Some(fixed) = key.reserved(context) {
                     return Err(BindingError(format!(
-                        "{key} conflicts in {}: {}.{} and {fixed}",
+                        "{} conflicts in {}: {}.{} and {fixed}",
+                        key.diagnostic_name(),
                         context.name(),
                         command.group,
                         command.name
@@ -388,7 +404,8 @@ impl Keymap {
                     && command.action != other.action
                 {
                     return Err(BindingError(format!(
-                        "{key} conflicts in {}: {}.{} and {}.{}",
+                        "{} conflicts in {}: {}.{} and {}.{}",
+                        key.diagnostic_name(),
                         context.name(),
                         other.group,
                         other.name,
@@ -471,6 +488,52 @@ mod tests {
             map.resolve(Context::Editor, KeyEvent::new(BackTab, KeyModifiers::SHIFT)),
             Some(SwitchFocus)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn control_aliases_share_bindings_and_conflicts_with_terminal_keys() -> Result<(), BindingError>
+    {
+        for (alias, action) in [("Ctrl+i", "outline.toggle_properties"), ("Ctrl+m", "save")] {
+            let mut prefs = BrowserPreferences::default();
+            remap(&mut prefs, "focus", "source", alias);
+            let error = Keymap::new(&prefs)
+                .err()
+                .expect("overlapping actions")
+                .to_string();
+            for expected in [alias, "focus.source", action] {
+                assert!(error.contains(expected), "{error}");
+            }
+        }
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "source", "next", "Ctrl+i");
+        let map = Keymap::new(&prefs)?;
+        for event in [
+            KeyEvent::from(Tab),
+            KeyEvent::new(Char('i'), KeyModifiers::CONTROL),
+        ] {
+            assert_eq!(map.resolve(Context::Source, event), Some(Next));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn matches_uppercase_unicode_with_or_without_shift() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        for letter in ['É', 'ῼ'] {
+            remap(&mut prefs, "source", "next", &letter.to_string());
+            let map = Keymap::new(&prefs)?;
+            for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+                assert_eq!(
+                    map.resolve(Context::Source, KeyEvent::new(Char(letter), modifiers)),
+                    Some(Next)
+                );
+            }
+            assert_eq!(
+                map.resolve(Context::Source, KeyEvent::from(Char('é'))),
+                None
+            );
+        }
         Ok(())
     }
 

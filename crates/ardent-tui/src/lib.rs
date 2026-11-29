@@ -1052,7 +1052,7 @@ mod tests {
         assert!(
             render::key_hints(&browser, false)
                 .iter()
-                .any(|hint| hint.contains("messages"))
+                .any(|hint| hint.to_string().contains("messages"))
         );
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
@@ -1085,7 +1085,7 @@ mod tests {
         assert!(
             render::key_hints(&browser, false)
                 .iter()
-                .any(|hint| hint.contains("error"))
+                .any(|hint| hint.to_string().contains("error"))
         );
         assert!(first.more);
 
@@ -1137,7 +1137,7 @@ mod tests {
             "q quit",
         ] {
             assert!(
-                hints.iter().any(|entry| entry == hint),
+                hints.iter().any(|entry| entry.to_string() == hint),
                 "{hint:?} missing from {hints:?}"
             );
         }

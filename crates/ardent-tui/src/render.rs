@@ -34,11 +34,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         notice => (None, notice),
     };
     let hints = key_hints(browser, diagnostic.is_some());
-    let mut footer = footer(
-        &hints.iter().map(String::as_str).collect::<Vec<_>>(),
-        area.width.into(),
-        area.height.into(),
-    );
+    let mut footer = footer(&hints, area.width.into(), area.height.into());
     if let Some(text) = status {
         footer.insert(0, text.to_owned());
     }
@@ -63,14 +59,29 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
 }
 
-pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<String> {
+#[derive(Debug)]
+pub(super) enum Hint {
+    Shortcut(String, &'static str),
+    Status(&'static str),
+}
+
+impl std::fmt::Display for Hint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shortcut(keys, label) => write!(f, "{keys} {label}"),
+            Self::Status(text) => f.write_str(text),
+        }
+    }
+}
+
+pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
     use Action::*;
     let context = browser.context();
     let mut keys = Vec::new();
     let mut hint = |action, label| {
         let binding = browser.keymap.keys(context, action);
         if !binding.is_empty() {
-            keys.push(format!("{binding} {label}"));
+            keys.push(Hint::Shortcut(binding, label));
         }
     };
     match context {
@@ -139,16 +150,16 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<String> {
                     None => "Esc cancel",
                 }
             };
-            keys.insert(0, status.to_owned());
-            keys.push("Enter save".to_owned());
-            keys.push("Ctrl-C quit".to_owned());
+            keys.insert(0, Hint::Status(status));
+            keys.push(Hint::Shortcut("Enter".into(), "save"));
+            keys.push(Hint::Shortcut("Ctrl-C".into(), "quit"));
             return keys;
         }
-        keys.push("Esc outline".to_owned());
+        keys.push(Hint::Shortcut("Esc".into(), "outline"));
     } else if browser.opened.is_some() {
-        keys.push("Esc close".to_owned());
+        keys.push(Hint::Shortcut("Esc".into(), "close"));
     }
-    keys.push("q quit".to_owned());
+    keys.push(Hint::Shortcut("q".into(), "quit"));
     keys
 }
 
@@ -264,7 +275,13 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             );
         }
         if !browser.list.files.is_empty() {
-            frame.render_widget("Select a file and press Enter", body);
+            let keys = browser.keymap.keys(Context::Explorer, Action::Open);
+            let prompt = if keys.is_empty() {
+                "Opening files has no key binding".to_owned()
+            } else {
+                format!("Select a file and press {keys}")
+            };
+            frame.render_widget(prompt, body);
         }
         return Paging::default();
     };
@@ -507,42 +524,47 @@ pub(super) fn snapshot(browser: &Browser, width: u16, height: u16) -> (Vec<Strin
 }
 
 /// Keep key/action pairs together where they fit and leave room for the selected content.
-fn footer(keys: &[&str], width: usize, height: usize) -> Vec<String> {
+fn footer(keys: &[Hint], width: usize, height: usize) -> Vec<String> {
     // A short terminal still needs a heading, a selected node and a source row.
     let max_rows = (height / 5).clamp(1, 3).min(height);
     if max_rows == 1
-        && keys.first().is_some_and(|hint| {
-            hint.starts_with("NORMAL") || hint.starts_with("INSERT") || hint.starts_with("Saving")
-        })
+        && let Some(Hint::Status(text)) = keys.first()
     {
-        return wrapped(keys[0], width).take(1).collect();
+        return wrapped(text, width).take(1).collect();
     }
     let mut rows = Vec::new();
     let mut row = String::new();
-    for &key in keys {
-        if !row.is_empty() && row.len() + 3 + key.len() > width {
+    for hint in keys {
+        let key = hint.to_string();
+        if !row.is_empty()
+            && usize::from(row.cell_width()) + 3 + usize::from(key.cell_width()) > width
+        {
             rows.extend(wrapped(&row, width));
             row.clear();
         }
         if !row.is_empty() {
             row.push_str("   ");
         }
-        row.push_str(key);
+        row.push_str(&key);
     }
     rows.extend(wrapped(&row, width));
     if rows.len() > max_rows {
         let (full, short) = if let Some((first, rest)) = keys.split_first()
             && max_rows > 1
-            && first.len() <= width
+            && let text = first.to_string()
+            && usize::from(text.cell_width()) <= width
         {
-            (Some(first.to_string()), rest)
+            (Some(text), rest)
         } else {
             (None, keys)
         };
         let compact = short
             .iter()
             .rev()
-            .filter_map(|hint| hint.rsplit_once(' ').map(|(keys, _)| keys))
+            .filter_map(|hint| match hint {
+                Hint::Shortcut(keys, _) => Some(keys.as_str()),
+                Hint::Status(_) => None,
+            })
             .collect::<Vec<_>>()
             .join(" ");
         return full
@@ -571,6 +593,34 @@ fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use super::*;
     use ardent_core::highlight::{Category, Highlight};
+
+    #[test]
+    fn compact_footer_shows_only_bound_keys_for_multiword_actions() {
+        let hints = [
+            Hint::Shortcut("z".into(), "fold all"),
+            Hint::Shortcut("Ctrl+d".into(), "half page"),
+        ];
+        assert_eq!(footer(&hints, 12, 4), ["Ctrl+d z"]);
+    }
+
+    #[test]
+    fn opening_prompt_follows_the_explorer_binding() {
+        use crate::keymap::Keymap;
+        use ardent_core::config::BrowserPreferences;
+        let mut browser = Browser::new(crate::tests::files(None));
+        for (yaml, prompt) in [
+            ("o", "Select a file and press o"),
+            ("[]", "Opening files has no key binding"),
+        ] {
+            let prefs = BrowserPreferences::from_yaml(&format!(
+                "schema: 1\nbrowser: {{keymap: {{explorer: {{open: {yaml}}}}}}}"
+            ))
+            .expect("browser preferences");
+            browser.keymap = Keymap::new(&prefs).expect("valid binding");
+            let (rows, _) = snapshot(&browser, 90, 20);
+            assert!(rows.iter().any(|row| row.contains(prompt)), "{rows:?}");
+        }
+    }
 
     #[test]
     fn properties_stay_indented_when_the_node_depth_reaches_the_width_limit() -> std::io::Result<()>

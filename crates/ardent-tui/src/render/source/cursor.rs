@@ -50,7 +50,7 @@ impl ReadingCursor {
             offset: rows::rows(text, width)
                 .take(index.saturating_add(1))
                 .last()
-                .map(|row| row.start),
+                .map(|row| row.at_column(0)),
             preferred_column: None,
         }
     }
@@ -92,7 +92,7 @@ impl ReadingCursor {
         let Some((index, current)) = self.locate(text, width, *scroll) else {
             return;
         };
-        let offset = self.offset.unwrap_or(current.start);
+        let offset = self.offset.unwrap_or_else(|| current.at_column(0));
         let mut start = visible_start(*scroll, index, height);
         let (new_offset, new_index) = if let Some(target) = motion.row_from(index, height) {
             let mut layout = rows::rows(text, width).enumerate();
@@ -219,6 +219,16 @@ mod tests {
         assert_eq!(cursor.view(text, 4, 3, scroll), Some((1, 1, 2)));
         cursor.step(text, 4, 3, &mut scroll, Motion::Down);
         assert_eq!(cursor.offset, Some(17));
+    }
+
+    #[test]
+    fn first_motion_starts_on_the_first_visible_grapheme() {
+        let text = "\u{200b}AB";
+        for mut cursor in [ReadingCursor::default(), ReadingCursor::at_row(text, 4, 0)] {
+            let mut scroll = 0;
+            cursor.step(text, 4, 2, &mut scroll, Motion::Right);
+            assert_eq!(cursor.view(text, 4, 2, scroll), Some((0, 1, 0)));
+        }
     }
 
     #[test]

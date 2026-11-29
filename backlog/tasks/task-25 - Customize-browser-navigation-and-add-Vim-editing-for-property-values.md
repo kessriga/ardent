@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-29 21:30'
+updated_date: '2026-11-29 21:53'
 labels: []
 dependencies: []
 references:
@@ -99,6 +99,9 @@ same starting position lets the reader replace `pay` while keeping the space bef
 3. Add the Vim preset to the existing draft. Verify both presets and document the defaults.
 
 The linked OpenSpec change holds the scenarios and implementation checklist.
+
+4. Fix terminal key aliases, uppercase Unicode bindings, the opening prompt, compact hints and the initial Source cursor
+   position. Cover each review finding with a regression test.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -107,4 +110,7 @@ The linked OpenSpec change holds the scenarios and implementation checklist.
 Implemented customizable browser navigation, tree folds, a read-only wrapped source cursor, and the standard and Vim
 property editors. The fast gate passed 97 tests (50 core, 42 TUI, 5 CLI sync). The CLI terminal integration cases run in
 the maintainer’s full suite. Full verification remains open pending the maintainer’s final just check.
+
+Fixed all five review findings. The fast gate passed 102 tests, including five new regression tests for terminal key
+aliases, Unicode shortcuts, the opening prompt, compact hints and cursor movement past a zero-width prefix.
 <!-- SECTION:NOTES:END -->

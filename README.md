@@ -259,8 +259,9 @@ browser:
 
 This maps Ctrl+Left to Explorer, gives the next sibling two keys, and moves down one wrapped row with `n` in Source.
 Each entry replaces all default keys for that action. Omitted actions retain their defaults. Keys can be printable
-characters, named keys such as Space or PageDown, or chords such as Ctrl+Left and Shift+Tab. If your terminal sends
-Backspace or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or `focus.source`.
+characters, named keys such as Space or PageDown, or chords such as Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab
+and Ctrl+m as Enter when matching shortcuts and checking for conflicts. If your terminal sends Backspace or Enter for
+Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or `focus.source`.
 
 | Context | Action names |
 | --- | --- |
