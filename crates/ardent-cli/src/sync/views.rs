@@ -120,9 +120,14 @@ pub(super) fn sync(
             plugins,
             &mut report.errors,
         )?;
-        // Other plugins can read backlinks from these entries even though sync cannot rewrite their files.
-        candidates.retain(|(path, _)| !preserve(path));
-        reconcile(root, &mut files, &mut unreadable, candidates, report)?;
+        reconcile(
+            root,
+            &mut files,
+            &mut unreadable,
+            candidates,
+            preserve,
+            report,
+        )?;
         let next = context::signature(report, plugins, complete, &files);
         if next == signature {
             if report.errors.is_empty() {
@@ -142,17 +147,29 @@ fn reconcile(
     files: &mut Files,
     unreadable: &mut HashSet<PathBuf>,
     candidates: Candidates,
+    preserve: impl Fn(&Path) -> bool,
     report: &mut Report,
 ) -> io::Result<()> {
     let mut used = files
         .values()
         .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
         .collect::<HashSet<_>>();
-    let mut owners = BTreeMap::<String, PathBuf>::new();
+    // A preserved file cannot relinquish a duplicate ID, even if its path sorts last.
+    let mut owners = BTreeMap::new();
+    for (path, file) in files.iter().filter(|(path, _)| preserve(path)) {
+        for id in file
+            .view
+            .entries
+            .iter()
+            .filter_map(|entry| entry.id.as_ref())
+        {
+            owners.entry(id.clone()).or_insert_with(|| path.clone());
+        }
+    }
     let mut moves = Vec::new();
     let created = view::creation_time();
     for (path, entries) in candidates {
-        if blocked(root, &path, unreadable) {
+        if preserve(&path) || blocked(root, &path, unreadable) {
             continue;
         }
         let stored = files

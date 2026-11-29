@@ -37,7 +37,8 @@ None.
 - `stored-view-properties` identifies which displayed rows correspond to writable fields and how Ardent saves an edit to
   the owning view entry.
 - `ardent-layout` lets a view plugin declare writable fields and their types in its package manifest, `plugin.yaml`.
-  Existing manifests without these declarations continue to supply read-only rows.
+- `ardent-schemas` specifies which entry keeps its ID when an invalid plugin manifest prevents sync from changing one of
+  the files. Existing manifests without these declarations continue to supply read-only rows.
 - `markdown-task` declares the existing `deadline` field as an editable date and validates replacement values.
 
 ## Impact

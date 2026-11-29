@@ -5,7 +5,8 @@ fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() 
     let project = Project::new()?;
     let manifest = ".ardent/plugins/tasks/plugin.yaml";
     let stored = ".ardent/views/README.md/tasks.yaml";
-    let other = ".ardent/views/README.md/notes.yaml";
+    let before = ".ardent/views/README.md/notes.yaml";
+    let after = ".ardent/views/README.md/todo.yaml";
     let consumer = ".ardent/views/README.md/test-view.yaml";
     let base = "schema: 1\nname: tasks\nversion: '1'\nkind: view\ncomponent: view.wasm\n";
     let entry = "schema: 1\nentries:\n  - anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {deadline: Friday}\n";
@@ -13,9 +14,9 @@ fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() 
         manifest,
         &format!("{base}writable_fields: {{deadline: unknown}}\n"),
     )?;
-    let referring = entry.replace("Friday", "'See @[README.md#Readme]'");
+    let duplicate = entry.replace("- anchor:", "- id: 4k2m9qx7tb\n    anchor:");
+    let referring = duplicate.replace("Friday", "'See @[README.md#Readme]'");
     project.write(stored, &referring)?;
-    project.write(other, entry)?;
     project.write(
         ".ardent/plugins/test-view/plugin.yaml",
         "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
@@ -29,16 +30,29 @@ fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() 
         consumer,
         &entry.replace("deadline: Friday", "target: 'README.md#Readme'"),
     )?;
-    for views in ["{tasks: {}, test-view: {}}", "{test-view: {}}"] {
+    for (formats, views) in [
+        ("{markdown: {}, tasks: {}}", "{test-view: {}}"),
+        ("{markdown: {}}", "{tasks: {}, test-view: {}}"),
+        ("{markdown: {}}", "{test-view: {}}"),
+    ] {
+        project.write(before, &duplicate)?;
+        project.write(after, &duplicate)?;
         project.write(
             ".ardent/config.yaml",
-            &format!("schema: 1\nformats: {{markdown: {{}}}}\nviews: {views}\n"),
+            &format!("schema: 1\nformats: {formats}\nviews: {views}\n"),
         )?;
         let result = project.sync()?;
         assert_eq!(result.code(), Some(1));
         assert!(result.stderr().contains("unknown"), "{}", result.stderr());
         assert_eq!(std::fs::read_to_string(project.path(stored))?, referring);
-        assert!(std::fs::read_to_string(project.path(other))?.contains("created:"));
+        for repaired in [before, after] {
+            assert!(result.stderr().contains(repaired), "{}", result.stderr());
+            let text = std::fs::read_to_string(project.path(repaired))?;
+            let view = ardent_core::view::ViewFile::from_yaml(&text)?;
+            assert!(view.entries[0].created.is_some());
+            let id = view.entries[0].id.as_ref().ok_or("missing repaired ID")?;
+            assert_ne!(id, "4k2m9qx7tb");
+        }
         assert!(std::fs::read_to_string(project.path(consumer))?.contains("link-summary:"));
     }
     project.write(manifest, base)?;

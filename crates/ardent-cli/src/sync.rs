@@ -177,7 +177,9 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         .keys()
         .filter(|name| !blocked.contains(name.as_str()))
     {
-        match read_package(root, user_dir.as_deref(), name, || packages.load_view(name)) {
+        match read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
+            packages.load_view(name)
+        }) {
             Ok(Some(plugin)) => views.push(plugin),
             Ok(None) => report
                 .warnings
@@ -190,12 +192,15 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     }
     let (mut plugins, unavailable) = load_plugins(
         root,
-        &packages,
-        user_dir.as_deref(),
         overrides,
         &mut patterns,
         &mut report,
         blocked,
+        |name| {
+            read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
+                packages.load_format(name)
+            })
+        },
     );
     let files_dir = create_dir(&ardent_dir, FILES_DIR)?;
     let walk = tracked::walk(root, &patterns);
@@ -350,34 +355,38 @@ fn read_package<T>(
     root: &Path,
     user_dir: Option<&Path>,
     name: &str,
+    invalid_manifests: &mut HashSet<String>,
     load: impl Fn() -> Result<Option<T>, PluginError>,
 ) -> Result<Option<T>, String> {
-    let read = || load().map_err(|err| err.to_string());
     let local = root.join(ARDENT_DIR).join("plugins").join(name);
-    match user_dir {
+    let package = match user_dir {
         Some(user) if matches!(local.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) => {
-            crate::plugin::read_user(user, name, read)
+            crate::plugin::read_user(user, name, || Ok(load()))?
         }
-        _ => read(),
-    }
+        _ => load(),
+    };
+    package.map_err(|err| {
+        if matches!(err, PluginError::Manifest { .. }) {
+            invalid_manifests.insert(name.to_owned());
+        }
+        err.to_string()
+    })
 }
 
 fn load_plugins<'a>(
     root: &Path,
-    packages: &InstalledPackages<'_>,
-    user_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
     patterns: &mut Patterns<'a>,
     report: &mut Report,
     mut unavailable: HashSet<&'a str>,
+    mut load: impl FnMut(&str) -> Result<Option<FormatPlugin>, String>,
 ) -> (Vec<FormatPlugin>, HashSet<&'a str>) {
     let mut plugins = Vec::new();
     for ConfiguredFormat { name, files } in overrides {
         if unavailable.contains(name) {
             continue;
         }
-        let loaded = read_package(root, user_dir, name, || packages.load_format(name));
-        let plugin = match loaded {
+        let plugin = match load(name) {
             Ok(Some(plugin)) => plugin,
             Ok(None) => {
                 report.warnings.push(format!(
