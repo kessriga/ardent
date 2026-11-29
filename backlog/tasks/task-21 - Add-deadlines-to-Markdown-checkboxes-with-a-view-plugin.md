@@ -1,16 +1,18 @@
 ---
 id: TASK-21
 title: Treat Markdown checkboxes as tasks with the markdown-task view plugin
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-28 12:33'
+updated_date: '2026-11-29 07:54'
 labels: []
 dependencies:
   - TASK-20
 references:
   - openspec/specs/ardent-layout/spec.md
   - openspec/specs/ardent-schemas/spec.md
+  - openspec/changes/task-21-markdown-task
 type: feature
 ordinal: 21000
 ---
