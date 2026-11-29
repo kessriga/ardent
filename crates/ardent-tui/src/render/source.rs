@@ -20,7 +20,8 @@ pub(super) use rows::styled_rows;
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
     let node = &open.document.outline.nodes[open.tree.selected];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
-        open.reading = ReadingCursor::at_row(&String::from_utf8_lossy(bytes), width, open.scroll);
+        open.reading
+            .seek_row(&String::from_utf8_lossy(bytes), width, open.scroll);
     }
 }
 
@@ -79,8 +80,8 @@ pub(super) fn draw(
     let mut paging = page(
         frame,
         area,
-        rows::rows(&text, width)
-            .skip(scroll)
+        open.reading
+            .visible_rows(&text, width, scroll)
             .map(|row| row.styled(&mut style_at)),
     );
     paging.source_top = Some(scroll);
@@ -110,11 +111,8 @@ fn source_style<'a>(
             extra += growth;
         }
         let offset = start + (decoded - extra);
-        while let Some((first, rest)) = spans.split_first() {
-            if first.range.end > offset {
-                break;
-            }
-            spans = rest;
+        if spans.first().is_some_and(|span| span.range.end <= offset) {
+            spans = &spans[spans.partition_point(|span| span.range.end <= offset)..];
         }
         let Some(span) = spans.first().filter(|span| span.range.contains(&offset)) else {
             return Style::default();

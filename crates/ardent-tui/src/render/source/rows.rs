@@ -1,5 +1,7 @@
 //! Wrap and measure the same graphemes that Ratatui draws.
 
+use std::cell::RefCell;
+
 use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -100,10 +102,94 @@ pub(super) fn rows(text: &str, width: usize) -> impl Iterator<Item = Row<'_>> {
     })
 }
 
+// A checkpoint every 64 wrapped rows bounds both the rescan and index memory on narrow terminals.
+const ROW_INTERVAL: usize = 64;
+
+#[derive(Default)]
+pub(super) struct RowIndex {
+    width: usize,
+    checkpoints: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Position {
+    Row(usize),
+    Byte(usize),
+}
+
+impl RowIndex {
+    fn checkpoint(&mut self, width: usize, position: Position) -> (usize, usize) {
+        if self.width != width {
+            self.checkpoints.clear();
+            self.width = width;
+        }
+        let block = match position {
+            Position::Row(row) => (row / ROW_INTERVAL).min(self.checkpoints.len()),
+            Position::Byte(byte) => self.checkpoints.partition_point(|&start| start <= byte),
+        };
+        let offset = block.checked_sub(1).map_or(0, |i| self.checkpoints[i]);
+        (block * ROW_INTERVAL, offset)
+    }
+}
+
+pub(super) fn indexed_rows<'a>(
+    index: &RefCell<RowIndex>,
+    text: &'a str,
+    width: usize,
+    position: Position,
+) -> impl Iterator<Item = (usize, Row<'a>)> {
+    let (first, offset) = index.borrow_mut().checkpoint(width, position);
+    rows(&text[offset..], width)
+        .enumerate()
+        .map(move |(i, mut row)| {
+            row.start += offset;
+            let number = first + i;
+            if number != 0 && number.is_multiple_of(ROW_INTERVAL) {
+                let mut index = index.borrow_mut();
+                if number / ROW_INTERVAL == index.checkpoints.len() + 1 {
+                    index.checkpoints.push(row.start);
+                }
+            }
+            (number, row)
+        })
+}
+
 pub(in crate::render) fn styled_rows<'a>(
     text: &'a str,
     width: usize,
     mut style_at: impl FnMut(usize) -> Style + 'a,
 ) -> impl Iterator<Item = Line<'static>> + 'a {
     rows(text, width).map(move |row| row.styled(&mut style_at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeks_by_row_or_byte_from_nearby_checkpoints_and_reflows_on_resize() {
+        let text = "abc界def\n".repeat(500);
+        let width = 4;
+        let all: Vec<_> = rows(&text, width).map(|row| row.start).collect();
+        let index = RefCell::new(RowIndex::default());
+        assert_eq!(
+            indexed_rows(&index, &text, width, Position::Row(0)).count(),
+            all.len()
+        );
+        for row in [1, 64, 111, 900] {
+            for position in [Position::Row(row), Position::Byte(all[row])] {
+                let (first, start) = index.borrow_mut().checkpoint(width, position);
+                assert!(first <= row && row - first < ROW_INTERVAL);
+                assert_eq!(start, all[first]);
+                let (_, actual) = indexed_rows(&index, &text, width, position)
+                    .nth(row - first)
+                    .expect("target row");
+                assert_eq!(actual.start, all[row]);
+            }
+        }
+        assert_eq!(
+            index.borrow_mut().checkpoint(14, Position::Row(400)),
+            (0, 0)
+        );
+    }
 }

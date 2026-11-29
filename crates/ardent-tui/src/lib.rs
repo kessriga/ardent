@@ -121,7 +121,7 @@ impl Page {
             && Some(text) == previous.document.bytes.get(old.range.clone())
         {
             self.scroll = previous.scroll;
-            self.reading = previous.reading;
+            self.reading = std::mem::take(&mut previous.reading);
         }
         if node.path == old.path {
             self.restore_cursor(&mut previous);

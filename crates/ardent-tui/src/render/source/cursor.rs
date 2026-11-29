@@ -1,9 +1,12 @@
+use std::cell::RefCell;
+
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::rows::{self, Row};
+use super::rows::{self, Position, Row, RowIndex};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(crate) struct ReadingCursor {
+    index: RefCell<RowIndex>,
     /// Byte offset in the decoded passage, independent of terminal width.
     offset: Option<usize>,
     /// Preserve the goal across short rows at this wrap width.
@@ -45,39 +48,56 @@ impl Motion {
 }
 
 impl ReadingCursor {
-    pub(super) fn at_row(text: &str, width: usize, index: usize) -> Self {
-        Self {
-            offset: rows::rows(text, width)
-                .take(index.saturating_add(1))
-                .last()
-                .map(|row| row.at_column(0)),
-            preferred_column: None,
-        }
+    pub(super) fn seek_row(&mut self, text: &str, width: usize, row: usize) {
+        self.offset = self
+            .locate(text, width, Position::Row(row))
+            .map(|(_, row)| row.at_column(0));
+        self.preferred_column = None;
     }
 
-    fn locate<'a>(self, text: &'a str, width: usize, scroll: usize) -> Option<(usize, Row<'a>)> {
-        let candidates = rows::rows(text, width).enumerate();
-        if let Some(offset) = self.offset {
-            candidates.take_while(|(_, row)| row.start <= offset).last()
-        } else {
-            candidates.take(scroll.saturating_add(1)).last()
-        }
+    fn locate<'a>(
+        &self,
+        text: &'a str,
+        width: usize,
+        position: Position,
+    ) -> Option<(usize, Row<'a>)> {
+        rows::indexed_rows(&self.index, text, width, position)
+            .take_while(|(i, row)| match position {
+                Position::Byte(byte) => row.start <= byte,
+                Position::Row(number) => *i <= number,
+            })
+            .last()
+    }
+
+    pub(super) fn visible_rows<'a>(
+        &'a self,
+        text: &'a str,
+        width: usize,
+        start: usize,
+    ) -> impl Iterator<Item = Row<'a>> {
+        rows::indexed_rows(&self.index, text, width, Position::Row(start))
+            .skip_while(move |(i, _)| *i < start)
+            .map(|(_, row)| row)
     }
 
     pub(super) fn view(
-        self,
+        &self,
         text: &str,
         width: usize,
         height: usize,
         scroll: usize,
     ) -> Option<(usize, usize, usize)> {
-        let (index, row) = self.locate(text, width, scroll)?;
+        let (index, row) = self.locate(
+            text,
+            width,
+            self.offset.map_or(Position::Row(scroll), Position::Byte),
+        )?;
         let start = visible_start(scroll, index, height);
         let column = row.column(self.offset.unwrap_or(row.start));
         Some((start, column, index - start))
     }
 
-    pub(super) fn has_position(self) -> bool {
+    pub(super) fn has_position(&self) -> bool {
         self.offset.is_some()
     }
 
@@ -89,18 +109,23 @@ impl ReadingCursor {
         scroll: &mut usize,
         motion: Motion,
     ) {
-        let Some((index, current)) = self.locate(text, width, *scroll) else {
+        let Some((index, current)) = self.locate(
+            text,
+            width,
+            self.offset.map_or(Position::Row(*scroll), Position::Byte),
+        ) else {
             return;
         };
         let offset = self.offset.unwrap_or_else(|| current.at_column(0));
         let mut start = visible_start(*scroll, index, height);
         let (new_offset, new_index) = if let Some(target) = motion.row_from(index, height) {
-            let mut layout = rows::rows(text, width).enumerate();
-            let (target_index, row) = layout
-                .by_ref()
-                .take(target.saturating_add(1))
-                .last()
-                .unwrap_or((index, current));
+            let mut layout =
+                rows::indexed_rows(&self.index, text, width, Position::Row(target)).peekable();
+            let mut destination = (index, current);
+            while let Some(row) = layout.next_if(|(i, _)| *i <= target) {
+                destination = row;
+            }
+            let (target_index, row) = destination;
             let column = match self.preferred_column {
                 Some((previous_width, column)) if previous_width == width => column,
                 _ => current.column(offset),
@@ -224,7 +249,9 @@ mod tests {
     #[test]
     fn first_motion_starts_on_the_first_visible_grapheme() {
         let text = "\u{200b}AB";
-        for mut cursor in [ReadingCursor::default(), ReadingCursor::at_row(text, 4, 0)] {
+        let mut restored = ReadingCursor::default();
+        restored.seek_row(text, 4, 0);
+        for mut cursor in [ReadingCursor::default(), restored] {
             let mut scroll = 0;
             cursor.step(text, 4, 2, &mut scroll, Motion::Right);
             assert_eq!(cursor.view(text, 4, 2, scroll), Some((0, 1, 0)));
