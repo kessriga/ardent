@@ -1,0 +1,80 @@
+---
+id: TASK-25
+title: Customize browser navigation and add Vim editing for property values
+status: To Do
+assignee: []
+created_date: '2026-11-29 20:49'
+updated_date: '2026-11-29 20:50'
+labels: []
+dependencies: []
+references:
+  - openspec/specs/outline-browser/spec.md
+  - README.md
+type: feature
+ordinal: 25000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A Neovim user should be able to follow a node into its source, read the passage, then return to the same node or
+unfinished property edit by keyboard. Readers can remap pane focus, outline navigation and source navigation
+independently in their user configuration. Property values use one setting with two fixed presets, `standard` and `vim`.
+
+### Default navigation
+
+| Focus | Key | Action |
+| --- | --- | --- |
+| Outline or Source | Ctrl+Left | Focus Explorer. |
+| Explorer | Ctrl+Right | Restore the last focused right pane. Start with Outline for a newly opened file. |
+| Outline | Ctrl+Down | Focus Source. |
+| Source | Ctrl+Up | Focus Outline. |
+| Outline | `j` / `k` | Select the next / previous sibling under the same parent. Skip descendants and property rows. |
+| Outline | `h` / `l` | Select the parent / first child. Expand the branch if needed to reach the child. |
+| Outline | Tab | Show or hide the selected node’s inline properties. |
+| Outline | `e` | Select the first property row if present. Press again on a writable row to edit its current value. |
+| Source | `h` / `l`, `j` / `k` | Move one character left / right or one line down / up within the selected node’s passage. |
+| Source | Ctrl+U / Ctrl+D | Move up / down by half the visible height of the source pane. |
+
+### Editing a property value
+
+The default `standard` preset keeps direct text entry, Enter to submit and Esc to discard. The `vim` preset opens in
+Normal mode. Enter submits from either mode. Esc in Insert mode keeps the draft and returns to Normal. Esc in Normal
+mode discards the draft and returns to the property row.
+
+| Normal mode key | Action |
+| --- | --- |
+| `w` / `e` / `b` | Move to the next word start / word end / previous word start. |
+| `i` / `I` | Enter Insert mode at the cursor / first nonblank character. |
+| `a` / `A` | Enter Insert mode after the cursor / at the end of the value. |
+| `d` + word motion | Delete the affected text and stay in Normal mode. |
+| `c` + word motion | Delete the affected text and enter Insert mode. |
+
+For example, place the cursor on the `p` in `pay bill`. Typing `dw` leaves `bill` in Normal mode. Typing `cw` from the
+same starting position lets the reader replace `pay` while keeping the space before `bill`.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each pane has its own label and a border on all four sides. The focused pane has a distinct border color.
+- [ ] #2 The focus keys work in wide and narrow layouts. Focus stays put when the target pane is unavailable.
+- [ ] #3 Switching panes preserves the selected file and node, source position, property draft and editing mode.
+- [ ] #4 Source is read-only and keeps character, line and half-page movement within the selected passage.
+- [ ] #5 Outline keys select siblings, parent or first child. If the target is missing, the node stays selected.
+- [ ] #6 Tab and `e` retain their property actions. Read-only rows stay read-only.
+- [ ] #7 Each navigation key can be remapped on its own. Different panes can reuse a key for different actions.
+- [ ] #8 A conflicting binding in one context reports the key and actions. Hints show the active keys.
+- [ ] #9 The guide lists the default keys and shows how to remap one and choose the editing preset.
+- [ ] #10 Standard editing keeps direct entry, save and cancel. Both presets keep rejected drafts and show the reason.
+
+- [ ] #11 Vim editing shows the active mode and supports the listed motions, insert commands, save and cancel.
+- [ ] #12 Vim change and delete take word motions and give the results shown for `cw` and `dw`.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Changed Markdown is formatted with rumdl
+- [ ] #2 README and specs match the new behavior
+- [ ] #3 OpenSpec change archived in the same PR when the task has one
+- [ ] #4 Record the maintainer’s final `just check` pass for code changes, or passing docs checks for prose.
+<!-- DOD:END -->
