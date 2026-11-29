@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 
 use ardent_core::outline::ScannedNode;
 use thiserror::Error;
-use wasmtime::component::{Component, Linker, TypedFunc};
+use wasmtime::component::{Component, InstancePre, Linker, TypedFunc};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
 mod diagnostic;
 mod highlight;
 mod nodes;
 mod properties;
+pub(crate) mod view;
 mod wasi;
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "format-plugin" });
@@ -30,6 +31,8 @@ pub enum RuntimeError {
     Syntax { line: u32, column: u32 },
     #[error("component scan failed: {0}")]
     Failure(String),
+    #[error("view rejected fields: {0}")]
+    ViewFields(String),
     #[error("invalid component result: {0}")]
     Invalid(&'static str),
 }
@@ -59,6 +62,48 @@ struct Instance {
     prepare_query: Option<TypedFunc<(), ()>>,
 }
 
+fn compile_component(
+    bytes: &[u8],
+    cache: Option<CacheConfig>,
+) -> wasmtime::Result<InstancePre<StoreLimits>> {
+    let mut config = Config::new();
+    config
+        .consume_fuel(true)
+        .relaxed_simd_deterministic(true)
+        .cranelift_nan_canonicalization(true);
+    // A read-only home can still run portable components without a compilation cache.
+    config.cache(cache.and_then(|settings| Cache::new(settings).ok()));
+    let engine = Engine::new(&config)?;
+    let component = Component::from_binary(&engine, bytes)?;
+    let mut linker = Linker::new(&engine);
+    wasi::link(&mut linker, &component)?;
+    linker.instantiate_pre(&component)
+}
+
+fn exports_interface(compiled: &InstancePre<StoreLimits>, interface: &str) -> bool {
+    compiled
+        .component()
+        .component_type()
+        .exports(compiled.engine())
+        .any(|(name, _)| name == interface)
+}
+
+fn limited_store(engine: &Engine) -> wasmtime::Result<Store<StoreLimits>> {
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(MEMORY_BYTES)
+        .memories(4)
+        .instances(16)
+        .tables(16)
+        .table_elements(65_536)
+        .trap_on_grow_failure(true)
+        .build();
+    let mut store = Store::new(engine, limits);
+    store.limiter(|limits| limits);
+    store.set_hostcall_fuel(MEMORY_BYTES);
+    store.set_fuel(CALL_FUEL)?;
+    Ok(store)
+}
+
 impl Runtime {
     #[cfg(test)]
     pub fn compile(bytes: &[u8]) -> Result<Self, RuntimeError> {
@@ -66,27 +111,13 @@ impl Runtime {
     }
 
     pub fn compile_using(bytes: &[u8], cache: Option<CacheConfig>) -> Result<Self, RuntimeError> {
-        let mut config = Config::new();
-        config
-            .consume_fuel(true)
-            .relaxed_simd_deterministic(true)
-            .cranelift_nan_canonicalization(true);
-        // A read-only home can still run portable components without a compilation cache.
-        config.cache(cache.and_then(|settings| Cache::new(settings).ok()));
-        let engine = Engine::new(&config)?;
-        let component = Component::from_binary(&engine, bytes)?;
-        if !component
-            .component_type()
-            .exports(&engine)
-            .any(|(name, _)| name == INTERFACE)
-        {
+        let compiled = compile_component(bytes, cache)?;
+        if !exports_interface(&compiled, INTERFACE) {
             return Err(RuntimeError::Invalid(
                 "missing ardent:format/scanner@0.1.0 export",
             ));
         }
-        let mut linker = Linker::new(&engine);
-        wasi::link(&mut linker, &component)?;
-        let compiled = FormatPluginPre::new(linker.instantiate_pre(&component)?)?;
+        let compiled = FormatPluginPre::new(compiled)?;
         Ok(Self {
             compiled,
             active: None,
@@ -170,18 +201,7 @@ impl Instance {
     }
 
     fn new(compiled: &FormatPluginPre<StoreLimits>) -> wasmtime::Result<Self> {
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(MEMORY_BYTES)
-            .memories(4)
-            .instances(16)
-            .tables(16)
-            .table_elements(65_536)
-            .trap_on_grow_failure(true)
-            .build();
-        let mut store = Store::new(compiled.engine(), limits);
-        store.limiter(|limits| limits);
-        store.set_hostcall_fuel(MEMORY_BYTES);
-        store.set_fuel(CALL_FUEL)?;
+        let mut store = limited_store(compiled.engine())?;
         let instance = compiled.instance_pre().instantiate(&mut store)?;
         let bindings = FormatPlugin::new(&mut store, &instance)?;
         let prepare_query = instance

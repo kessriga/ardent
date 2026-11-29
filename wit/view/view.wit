@@ -1,0 +1,95 @@
+package ardent:plugin@0.1.0;
+
+interface types {
+  /// Byte offsets into a source file. `end` is exclusive.
+  record span {
+    start: u32,
+    end: u32,
+  }
+
+  /// A node path as decision-1 defines it.
+  type node-path = string;
+
+  /// `parent` is an index into `outline.nodes`. The root has no parent.
+  record node {
+    path: node-path,
+    kind: string,
+    label: string,
+    range: span,
+    parent: option<u32>,
+  }
+
+  /// The nodes of one source file in document order, root first.
+  record outline {
+    file: string,
+    nodes: list<node>,
+  }
+
+  variant value {
+    text(string),
+    number(f64),
+    flag(bool),
+    texts(list<string>),
+  }
+
+  record field {
+    name: string,
+    value: value,
+  }
+
+  /// A stored entry with a reference to the target node.
+  record backlink {
+    view: string,
+    anchor: node-path,
+    summary: string,
+  }
+
+  record plugin-info {
+    name: string,
+    version: string,
+  }
+}
+
+interface host {
+  use types.{node-path, outline, backlink};
+
+  /// The current outline of a tracked file.
+  outline-of: func(file: string) -> option<outline>;
+
+  /// The stored entries, in every view of every file, with a reference to `target`.
+  backlinks: func(target: node-path) -> list<backlink>;
+}
+
+interface stored {
+  use types.{field, plugin-info};
+
+  info: func() -> plugin-info;
+
+  /// Validates and normalizes the fields of a new or changed entry.
+  check: func(fields: list<field>) -> result<list<field>, string>;
+
+  /// The line that the outline shows for the entry. It can contain references.
+  summary: func(fields: list<field>) -> string;
+}
+
+world stored-view {
+  import host;
+  export stored;
+}
+
+interface inline-properties {
+  use types.{field};
+
+  record property {
+    name: string,
+    value: string,
+    inline: bool,
+  }
+
+  properties: func(fields: list<field>, format: string, source: list<property>) -> list<property>;
+}
+
+world stored-view-properties {
+  include stored-view;
+  export inline-properties;
+}

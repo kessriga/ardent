@@ -33,7 +33,7 @@ check-fast: fmt-check
 # Run the full workspace and recipe checks after the last fix.
 check: fmt-check lint test build test-recipes
 
-# Install the release binary and its bundled format plugins.
+# Install the release binary and its bundled plugins.
 [positional-arguments]
 install root="":
     sh scripts/install.sh --checkout "$1"

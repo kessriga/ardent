@@ -1,4 +1,4 @@
-# Building the format plugins
+# Building the plugins
 
 Run the commands below from the repository root. The release components use Rust 1.96.0 and WASI SDK 34. Set
 `WASI_SDK_PATH` to the unpacked SDK. Its C compiler builds tree-sitter and the two grammars.
@@ -11,9 +11,10 @@ python3 guests/build.py
 For a byte-for-byte rebuild, use the same checkout, registry and toolchain paths. Cargo includes paths in crate hashes,
 so builds in different directories can produce different component bytes.
 
-Use a Python environment with `wasmtime==51.0.0` to package the components. This command reads the metadata from each
-component's `describe` export and stages both packages before updating `plugins/`. The Rust package includes the
-parser-limit documentation from `guests/rust/README.md`.
+Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown and Rust
+format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. It stages all three
+packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
+`guests/rust/README.md`.
 
 ```sh
 python guests/package.py target/guests/wasm32-wasip2/release plugins
@@ -26,13 +27,21 @@ scanner changes, copy its rebuilt component to the fixture directory.
 cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-scanner.wasm
 ```
 
-Run the native query and grammar tests with Cargo. Run the packaging tests in the same Python environment used to build
-the packages.
+Run the native guest tests with Cargo. Run the packaging tests in the same Python environment used to build the
+packages.
 
 ```sh
 cargo test --locked --workspace --manifest-path guests/Cargo.toml --target-dir target/guests
 python -B -m unittest guests.test_package
 ```
+
+## Stored view properties
+
+The `markdown-task` component uses the `stored-view-properties` world in `wit/view/view.wit`. Its base `stored`
+interface reports package metadata, checks fields, and provides a summary. The optional `inline-properties` export
+receives the checked fields, the format plugin name, and the source properties of the anchored node. For a Markdown
+checkbox with a stored deadline it returns a `deadline` display value with `inline` set to true. This host supplies node
+context through that call. Calling the reserved `outline-of` or `backlinks` host imports currently traps.
 
 ## Selecting the scanner world
 

@@ -39,6 +39,7 @@ name = "ardent-core"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "indexmap",
  "jiff",
  "rustix",
  "serde",
@@ -68,6 +69,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardent-markdown-task-component"
+version = "0.1.0"
+dependencies = [
+ "ardent-view-guest",
+]
+
+[[package]]
 name = "ardent-rust-component"
 version = "0.1.0"
 dependencies = [
@@ -75,6 +83,13 @@ dependencies = [
  "ardent-format-guest",
  "tree-sitter",
  "tree-sitter-rust",
+]
+
+[[package]]
+name = "ardent-view-guest"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
 ]
 
 [[package]]

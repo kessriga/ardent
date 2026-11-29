@@ -44,6 +44,10 @@ resolution rules to identify the node. An entry’s node path and fingerprint pe
 `NodeProperties` is valid only in the current outline. Leave unresolved entries available for the host’s orphan
 handling.
 
+An unchanged sync can reuse a successful package check and a successful view file check. Key the first by the manifest,
+component and interface. Key the second by the view file bytes, component and field-validation interface. Store these
+disposable records under `cache/verified/`. A document load still obtains normalized fields from the component.
+
 ### Combine properties when loading the open document
 
 Obtain the source properties first. For each resolved entry, pass only that node’s source properties to the view plugin.
@@ -53,8 +57,8 @@ existing document interface.
 
 ## Risks / Trade-offs
 
-- A list insertion can change which item occupies `item.2`. Resolve the anchor against the current outline before
-  selecting the display row. Test distinct siblings with the same checkbox state.
+- A list insertion can change which item occupies `item.2`. Use the accepted path-first rule. If the path still exists,
+  the item at that path receives the deadline. If the path disappears, look for the fingerprint in the outline.
 - A view file can change while the Markdown bytes stay identical. Read the current view data on document load and after
   a sync that changes it. Preserve both the source property cache and the original entry on a validation error, and
   report the error as decision-3 requires.

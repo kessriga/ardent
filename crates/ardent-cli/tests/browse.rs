@@ -830,6 +830,99 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
 }
 
 #[test]
+fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Result<()> {
+    const NOTES: &str = include_str!("../../../examples/notes.md");
+    const ENTRY: &str = include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    let command = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(root)
+            .args(args)
+            .output()
+    };
+    let install = command(&["plugin", "install", "markdown-task", "--project"])?;
+    assert!(
+        install.status.success(),
+        "{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    let config = root.join(".ardent/config.yaml");
+    let disabled = fs::read_to_string(&config)?;
+    let enabled = disabled.replace("views: {}", "views: {markdown-task: {}}");
+    fs::write(&config, &enabled)?;
+    fs::write(root.join("notes.md"), NOTES)?;
+    let entries = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&entries)?;
+    let stored = entries.join("markdown-task.yaml");
+    fs::write(&stored, ENTRY)?;
+
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(30)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.keys(b"\r\x1b[C\x1b[C\x1b[C\t")?;
+        session.wait_screen(&["checked: false", "Inventory supplies"], &["deadline:"])?;
+        session.keys(b"\x1b[B\t")?;
+        Ok(session)
+    };
+    let close = |mut session: Session| -> io::Result<()> {
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+        Ok(())
+    };
+
+    let mut session = open()?;
+    let screen = session.wait_for("deadline: 2026-12-01")?;
+    assert_eq!(screen.matches("checked: false").count(), 2);
+    assert_eq!(screen.matches("deadline:").count(), 1);
+    session.keys(b"\x1b[B\t")?;
+    let screen = session.wait_for("Keep the receipt")?;
+    assert_eq!(screen.matches("deadline:").count(), 1);
+    let edited = ENTRY.replace("2026-12-01", "2026-12-02");
+    fs::write(&stored, &edited)?;
+    session.wait_screen(&["deadline: 2026-12-02"], &["deadline: 2026-12-01"])?;
+    close(session)?;
+
+    fs::remove_dir_all(root.join(".ardent/cache"))?;
+    let mut session = open()?;
+    session.wait_for("deadline: 2026-12-02")?;
+    close(session)?;
+    assert_eq!(fs::read(&stored)?, edited.as_bytes());
+    assert_eq!(fs::read(root.join("notes.md"))?, NOTES.as_bytes());
+
+    let invalid = edited.replace("\"2026-12-02\"", "false");
+    fs::write(&stored, &invalid)?;
+    let sync = command(&["sync"])?;
+    assert!(!sync.status.success());
+    let diagnostic = String::from_utf8_lossy(&sync.stderr);
+    assert!(
+        diagnostic.contains("4k2m9qx7tb") && diagnostic.contains("deadline must be text"),
+        "{diagnostic}"
+    );
+    assert_eq!(fs::read(&stored)?, invalid.as_bytes());
+    fs::write(&stored, &edited)?;
+
+    fs::write(&config, disabled)?;
+    let mut session = open()?;
+    session.wait_screen(&["Send the report", "checked: false"], &["deadline:"])?;
+    close(session)?;
+    fs::write(&config, enabled)?;
+    assert!(
+        command(&["plugin", "remove", "markdown-task", "--project"])?
+            .status
+            .success()
+    );
+    let mut session = open()?;
+    session.wait_screen(&["Send the report", "checked: false"], &["deadline:"])?;
+    close(session)?;
+    assert_eq!(fs::read(&stored)?, edited.as_bytes());
+    Ok(())
+}
+
+#[test]
 fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -936,8 +1029,16 @@ fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> 
             &["[ ] markdown"],
         )?;
         session.keys(b"\r")?;
-        session.wait_screen(&["User plugins", "[ ] markdown", "[x] rust"], &[])?;
-        session.keys(b" j ")?;
+        session.wait_screen(
+            &[
+                "User plugins",
+                "[ ] markdown",
+                "[ ] markdown-task",
+                "[x] rust",
+            ],
+            &[],
+        )?;
+        session.keys(b" jj ")?;
         session.wait_screen(&["[x] markdown", "[ ] rust Remove"], &[])?;
         assert!(packages.join("rust/plugin.yaml").is_file());
         assert!(!packages.join("markdown").exists());
@@ -971,8 +1072,8 @@ fn failed_picker_install_preserves_a_third_party_package_marked_for_removal() ->
     let mut session = Session::open_command(command, project.path(), &slave, master)?;
     session.wait_for("For my user account")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["[x] comments", "[ ] markdown", "[ ] rust"], &[])?;
-    session.keys(b" jj ")?;
+    session.wait_screen(&["[x] comments", "[ ] markdown-task", "[ ] rust"], &[])?;
+    session.keys(b" jjj ")?;
     session.wait_screen(&["[ ] comments Remove", "[ ] markdown", "[x] rust"], &[])?;
     session.keys(b"\r")?;
     session.wait_for("cannot install rust")?;

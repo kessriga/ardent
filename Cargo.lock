@@ -135,6 +135,7 @@ name = "ardent-core"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "indexmap",
  "jiff",
  "rustix",
  "serde",

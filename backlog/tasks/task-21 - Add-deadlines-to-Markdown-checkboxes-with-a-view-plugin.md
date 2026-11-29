@@ -1,18 +1,18 @@
 ---
 id: TASK-21
 title: Treat Markdown checkboxes as tasks with the markdown-task view plugin
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 07:54'
+updated_date: '2026-11-29 08:39'
 labels: []
 dependencies:
   - TASK-20
 references:
   - openspec/specs/ardent-layout/spec.md
   - openspec/specs/ardent-schemas/spec.md
-  - openspec/changes/task-21-markdown-task
+  - openspec/changes/archive/2026-11-29-task-21-markdown-task
 type: feature
 ordinal: 21000
 ---
@@ -27,17 +27,33 @@ checkbox. A fixture with a stored deadline demonstrates the feature before the p
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With `markdown-task` enabled, the checkbox shows its stored `deadline: 2026-12-01` beside `checked`.
-- [ ] #2 Only the checkbox named by the entry’s anchor shows that deadline. Plain list items have no deadline.
-- [ ] #3 For `notes.md`, `markdown-task` stores the `deadline` field in `.ardent/views/notes.md/markdown-task.yaml`.
-- [ ] #4 After a cache rebuild and reopen, the same checkbox shows its deadline and the Markdown source is unchanged.
-- [ ] #5 With `markdown-task` absent, the checkbox shows `checked` and omits `deadline`.
+- [x] #1 With `markdown-task` enabled, the checkbox shows its stored `deadline: 2026-12-01` beside `checked`.
+- [x] #2 Only the checkbox named by the entry’s anchor shows that deadline. Plain list items have no deadline.
+- [x] #3 For `notes.md`, `markdown-task` stores the `deadline` field in `.ardent/views/notes.md/markdown-task.yaml`.
+- [x] #4 After a cache rebuild and reopen, the same checkbox shows its deadline and the Markdown source is unchanged.
+- [x] #5 With `markdown-task` absent, the checkbox shows `checked` and omits `deadline`.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Verification gate passes: cargo fmt --check / cargo clippy --all-targets -- -D warnings / cargo test
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #1 Verification gate passes: cargo fmt --check / cargo clippy --all-targets -- -D warnings / cargo test
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow the linked OpenSpec checklist to bind stored views, ship markdown-task, and verify inline deadlines with the
+packaged guest and the examples project. Use the accepted path-first rule when a sibling occupies an existing node path.
+<!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The bundled markdown-task view plugin displays a stored deadline beneath the anchored Markdown checkbox. The terminal
+integration test covers sibling selection, live edits, cache rebuild, reopen, and disabled or missing packages.
+Rebuilding preserves the Markdown and valid view file byte for byte. Anchors follow the path-first rule from decisions 1
+and 2.
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -358,7 +358,7 @@ pub(crate) fn run(cwd: &Path, scope: Scope, action: Action<'_>) -> Result<()> {
     action.apply(&root, &release_path(&root)?, scope)
 }
 
-/// Keep both user copies on the same release when different Cargo roots install concurrently.
+/// Keep bundled user packages on the same release when different Cargo roots install concurrently.
 pub(crate) fn refresh_bundled(cwd: &Path) -> Result<()> {
     let root = scope_root(cwd, Scope::User)?;
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;

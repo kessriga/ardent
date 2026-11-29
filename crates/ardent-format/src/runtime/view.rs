@@ -1,0 +1,242 @@
+//! Bind the required stored view interface and its optional inline properties on the same instance.
+
+use std::collections::HashSet;
+
+use ardent_core::properties::Property;
+use ardent_core::view::{FieldValue, Fields};
+use wasmtime::component::InstancePre;
+use wasmtime::{CacheConfig, Store, StoreLimits};
+
+use super::{
+    CALL_FUEL, RuntimeError, compile_component, diagnostic, exports_interface, limited_store,
+};
+
+wasmtime::component::bindgen!({ path: "../../wit/view", world: "stored-view-properties" });
+use ardent::plugin::types::{Field, Value};
+use exports::ardent::plugin::{inline_properties, stored};
+
+pub(crate) const INTERFACES: &str =
+    "ardent:plugin/stored@0.1.0+ardent:plugin/inline-properties@0.1.0";
+const INLINE_PROPERTIES: &str = "ardent:plugin/inline-properties@0.1.0";
+
+/// A stored view that validates entry fields and may contribute properties to the open outline.
+pub(crate) struct ViewRuntime {
+    compiled: InstancePre<StoreLimits>,
+    active: Option<Instance>,
+}
+
+struct Instance {
+    store: Store<StoreLimits>,
+    stored: stored::Guest,
+    properties: Option<inline_properties::Guest>,
+}
+
+impl Instance {
+    fn new(compiled: &InstancePre<StoreLimits>) -> wasmtime::Result<Self> {
+        let mut store = limited_store(compiled.engine())?;
+        let instance = compiled.instantiate(&mut store)?;
+        let stored = stored::GuestIndices::new(compiled)?.load(&mut store, &instance)?;
+        let properties = if exports_interface(compiled, INLINE_PROPERTIES) {
+            Some(inline_properties::GuestIndices::new(compiled)?.load(&mut store, &instance)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            store,
+            stored,
+            properties,
+        })
+    }
+}
+
+impl ViewRuntime {
+    pub(crate) fn compile(bytes: &[u8], cache: Option<CacheConfig>) -> Result<Self, RuntimeError> {
+        let compiled = compile_component(bytes, cache)?;
+        if !exports_interface(&compiled, "ardent:plugin/stored@0.1.0") {
+            return Err(RuntimeError::Invalid(
+                "missing ardent:plugin/stored@0.1.0 export",
+            ));
+        }
+        Ok(Self {
+            compiled,
+            active: None,
+        })
+    }
+
+    pub(crate) fn info(&mut self) -> Result<(String, String), RuntimeError> {
+        let info = self.call(|i| i.stored.call_info(&mut i.store))?;
+        Ok((info.name, info.version))
+    }
+
+    fn call<T>(
+        &mut self,
+        run: impl FnOnce(&mut Instance) -> wasmtime::Result<T>,
+    ) -> Result<T, RuntimeError> {
+        let mut instance = match self.active.take() {
+            Some(instance) => instance,
+            None => Instance::new(&self.compiled)?,
+        };
+        instance.store.set_fuel(CALL_FUEL)?;
+        let result = run(&mut instance)?;
+        self.active = Some(instance);
+        Ok(result)
+    }
+
+    /// Validates the entry through the component, preserving the normalized field order.
+    pub fn check(&mut self, fields: &Fields) -> Result<Fields, RuntimeError> {
+        let fields = guest_fields(fields);
+        let result = self
+            .call(|i| i.stored.call_check(&mut i.store, &fields))?
+            .map_err(|error| RuntimeError::ViewFields(diagnostic::summary(error)))?;
+        let mut checked = Fields::new();
+        for field in result {
+            let value = match field.value {
+                Value::Text(text) => FieldValue::Text(text),
+                Value::Number(number) if number.is_finite() => FieldValue::Number(number),
+                Value::Number(_) => return Err(RuntimeError::Invalid("non-finite numeric field")),
+                Value::Flag(flag) => FieldValue::Flag(flag),
+                Value::Texts(texts) => FieldValue::Texts(texts),
+            };
+            if field.name.is_empty() || checked.insert(field.name, value).is_some() {
+                return Err(RuntimeError::Invalid("empty or duplicate field name"));
+            }
+        }
+        Ok(checked)
+    }
+
+    /// Requests display values from already checked fields and the target node’s source properties.
+    pub fn properties(
+        &mut self,
+        fields: &Fields,
+        format: &str,
+        source: &[Property],
+    ) -> Result<Vec<Property>, RuntimeError> {
+        let result = self.call(|i| {
+            let Some(bindings) = &i.properties else {
+                return Ok(Vec::new());
+            };
+            let properties = source
+                .iter()
+                .map(|property| inline_properties::Property {
+                    name: property.name.clone(),
+                    value: property.value.clone(),
+                    inline: property.inline,
+                })
+                .collect::<Vec<_>>();
+            bindings.call_properties(&mut i.store, &guest_fields(fields), format, &properties)
+        })?;
+        let mut names = HashSet::new();
+        for property in &result {
+            if property.name.trim().is_empty() || !names.insert(property.name.as_str()) {
+                return Err(RuntimeError::Invalid("empty or duplicate property name"));
+            }
+        }
+        Ok(result
+            .into_iter()
+            .map(|p| Property {
+                name: p.name,
+                value: p.value,
+                inline: p.inline,
+            })
+            .collect())
+    }
+}
+
+fn guest_fields(fields: &Fields) -> Vec<Field> {
+    fields
+        .iter()
+        .map(|(name, value)| Field {
+            name: name.clone(),
+            value: match value {
+                FieldValue::Text(text) => Value::Text(text.clone()),
+                FieldValue::Number(number) => Value::Number(*number),
+                FieldValue::Flag(flag) => Value::Flag(*flag),
+                FieldValue::Texts(texts) => Value::Texts(texts.clone()),
+            },
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::InstalledPackages;
+
+    fn release() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown-task")
+    }
+
+    #[test]
+    fn checks_typed_fields_and_receives_the_target_format_and_source_values()
+    -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        let installed = dir.path().join("plugins/markdown-task");
+        fs::create_dir_all(&installed)?;
+        for file in ["plugin.yaml", "view.wasm"] {
+            fs::copy(release().join(file), installed.join(file))?;
+        }
+        let packages = InstalledPackages::discover(dir.path())?;
+        let mut view = packages.load_view("markdown-task")?.ok_or("missing view")?;
+        assert_eq!(view.name, "markdown-task");
+        let mut fields = Fields::from([
+            (
+                "tags".into(),
+                FieldValue::Texts(vec!["p1".into(), "home".into()]),
+            ),
+            ("deadline".into(), FieldValue::Text("2026-12-01".into())),
+            ("urgent".into(), FieldValue::Flag(false)),
+            ("priority".into(), FieldValue::Number(2.0)),
+        ]);
+        let checked = view.check(&fields)?;
+        assert!(checked.iter().eq(fields.iter()));
+        let source = [Property {
+            name: "checked".into(),
+            value: "false".into(),
+            inline: true,
+        }];
+        assert!(view.properties(&checked, "rust", &source)?.is_empty());
+        assert!(view.properties(&checked, "markdown", &[])?.is_empty());
+        let rows = view.properties(&checked, "markdown", &source)?;
+        assert_eq!(
+            rows,
+            [Property {
+                name: "deadline".into(),
+                value: "2026-12-01".into(),
+                inline: true
+            }]
+        );
+        fields.insert("deadline".into(), FieldValue::Flag(true));
+        assert!(matches!(
+            view.check(&fields),
+            Err(RuntimeError::ViewFields(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn base_interface_still_validates_entries_without_inline_properties()
+    -> Result<(), Box<dyn Error>> {
+        let mut bytes = fs::read(release().join("view.wasm"))?;
+        // Rename the optional interface to model an unrelated export on a base-only view.
+        for offset in 0..bytes.len() {
+            if bytes[offset..].starts_with(INLINE_PROPERTIES.as_bytes()) {
+                bytes[offset + "ardent:plugin/".len()] = b'x';
+            }
+        }
+        let mut view = ViewRuntime::compile(&bytes, None)?;
+        let fields = Fields::from([("deadline".into(), FieldValue::Text("2026-12-01".into()))]);
+        let checked = view.check(&fields)?;
+        assert_eq!(fields, checked);
+        let source = [Property {
+            name: "checked".into(),
+            value: "false".into(),
+            inline: true,
+        }];
+        assert!(view.properties(&checked, "markdown", &source)?.is_empty());
+        Ok(())
+    }
+}

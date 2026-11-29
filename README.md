@@ -4,7 +4,8 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust ship as separate WebAssembly components. Run `backlog milestone list` for milestone progress.
+> Rust supply outlines. The markdown-task view plugin shows stored deadlines on checkbox items. Run
+> `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -31,15 +32,15 @@ curl -fsSL https://raw.githubusercontent.com/kessriga/ardent/main/scripts/instal
 ```
 
 The installer builds Ardent from source. Add Cargo's install `bin` directory to your `PATH` (usually `~/.cargo/bin`). It
-installs Markdown and Rust under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and keeps release copies beside the
-executable. Reinstalling refreshes the user packages even when a component changes at the same version. Other named
-plugins and project copies keep their files.
+installs Markdown, Rust, and markdown-task under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and keeps release
+copies beside the executable. Reinstalling refreshes the user packages even when a component changes at the same
+version. Other named plugins and project copies keep their files.
 
 Installers that share a Cargo destination take turns publishing the release. Installers that target the same user
-refresh Markdown and Rust together, even when the executables are in different Cargo roots. The executable inherits read
-and execute access from `bin`. Bundled packages inherit read access from `bin/plugins`, even when the installer uses a
-restrictive umask. To set up a new group-writable Cargo root, pass the path to `just install /path/to/root` or set
-`CARGO_INSTALL_ROOT`. If you use only Cargo's `install.root` setting, create the shared `bin` directory with the
+refresh the bundled plugins together, even when the executables are in different Cargo roots. The executable inherits
+read and execute access from `bin`. Bundled packages inherit read access from `bin/plugins`, even when the installer
+uses a restrictive umask. To set up a new group-writable Cargo root, pass the path to `just install /path/to/root` or
+set `CARGO_INSTALL_ROOT`. If you use only Cargo's `install.root` setting, create the shared `bin` directory with the
 intended permissions first. Keep `bin/.ardent-release.lock` in place.
 
 If a command reports an interrupted installation, check that no installer is running. Move
@@ -82,10 +83,10 @@ ardent plugin remove rust --project
 ```
 
 The browser names project-installed plugins that differ from the running release. The notice clears after you update
-them. Run `ardent update` from anywhere in a project to replace installed Markdown and Rust format plugins with the
-copies bundled with the running executable. This includes disabled plugins. The command replaces the whole package,
-including local edits and extra files in a fork installed under the same name. A separately named fork keeps its files.
-Project settings and the selection of installed plugins stay as they are.
+them. Run `ardent update` from anywhere in a project to replace installed release plugins with the copies bundled with
+the running executable. This includes disabled plugins. The command replaces the whole package, including local edits
+and extra files in a fork installed under the same name. A separately named fork keeps its files. Project settings and
+the selection of installed plugins stay as they are.
 
 In a shared project, Ardent preserves access rules for existing package files and directories. On Unix, an update that
 cannot retain an existing owner leaves that plugin in place. Run the update with an account that can preserve ownership
@@ -171,6 +172,12 @@ them. You can keep several nodes’ properties open while you read. For example,
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
 visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
 and preview that part of its signature.
+
+To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
+enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
+“Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
+its own state. The deadline lives in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. To change it,
+edit the quoted text in that file. The Markdown source keeps the checkbox and its text.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with
@@ -272,9 +279,9 @@ Run `backlog decision list` to find the design decisions.
   The structure is a local cache; only stored views, the project configuration, and project plugins go into git.
 - Decided in decision-4: the layout of `.ardent/` and the YAML schema of each file in it. Each YAML data file starts
   with a `schema` version. The specs `ardent-layout` and `ardent-schemas` in `openspec/specs/` give the details.
-- Decision-3 defines view plugins. Ardent finds and rewrites references in their data. Decision-8 defines format plugins
-  as WebAssembly components. A sync starts Wasmtime only to verify a changed or previously unverified plugin package or
-  to scan a file.
+- Decision-3 defines view plugins and assigns reference resolution to the host. Decision-8 defines format plugins as
+  WebAssembly components. A sync uses the format components for scanning and the enabled stored view components to
+  validate view entries.
 - Decided in decision-5, during M1: an outline query can give a node a `level`, and the node then contains the siblings
   after it up to the next one with the same or a smaller level. Markdown headings nest this way.
 - [Decision-9](backlog/decisions/decision-9%20-%20View-plugins-contribute-read-only-dashboards-that-Ardent-draws.md)
@@ -311,10 +318,9 @@ After the last fix, manually run `just check`. It checks formatting, runs Clippy
 binary, and tests the install and format recipes. Record the passing result in the task's final summary. Run `just` to
 list all development commands.
 
-Run `just install` to install the release binary and bundled format plugins. Cargo chooses the install root using its
-normal configuration, including `CARGO_INSTALL_ROOT` and `install.root`. To override it, run
-`just install /path/to/root`. Add the root’s `bin` directory to your `PATH`. Reinstalling replaces the bundled Markdown
-and Rust packages.
+Run `just install` to install the release binary and bundled plugins. Cargo chooses the install root using its normal
+configuration, including `CARGO_INSTALL_ROOT` and `install.root`. To override it, run `just install /path/to/root`. Add
+the root’s `bin` directory to your `PATH`. Reinstalling refreshes the bundled packages.
 
 To build and run directly with Cargo:
 
@@ -325,5 +331,5 @@ cargo run -p ardent-cli   # the `ardent` binary
 
 The host workspace has four crates. `ardent-core` holds the document model, structure files and configuration.
 `ardent-format` verifies packages and runs components in Wasmtime. `ardent-cli` builds the `ardent` binary. `ardent-tui`
-handles keyboard navigation and draws the browser. A separate guest workspace builds the two release packages. See the
+handles keyboard navigation and draws the browser. A separate guest workspace builds the release packages. See the
 [guest build instructions](guests/README.md).

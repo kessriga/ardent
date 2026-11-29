@@ -1,5 +1,5 @@
 //! `ardent sync`: brings the structure files in `.ardent/cache/` up to date with the tracked source files (spec `sync`,
-//! decision-2). M1 has no views, so a sync has no links to re-resolve.
+//! decision-2). Enabled stored views validate their entries under the same project lock.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -14,12 +14,13 @@ use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STR
 use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::patterns::{self, PatternError};
-use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES};
+use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
 use ignore::gitignore::Gitignore;
 
 mod cache_names;
 mod settings;
 pub(crate) mod source;
+pub(crate) mod views;
 use cache_names::CacheNames;
 
 use crate::project_root;
@@ -72,6 +73,7 @@ pub struct Report {
     pub read_denied: Vec<String>,
     /// Verified formats available to highlight documents from this browser sync.
     pub browse_formats: Vec<FormatPlugin>,
+    pub(crate) views: Vec<ViewPlugin>,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -125,12 +127,27 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         packages
             .check_other_manifests(|name| {
                 config.formats.contains_key(name)
+                    || config.views.contains_key(name)
                     || blocked.contains(name)
                     || crate::update::is_internal_entry(&ardent_dir, name)
             })
             .into_iter()
             .map(|err| err.to_string()),
     );
+    let mut views = Vec::new();
+    for name in config
+        .views
+        .keys()
+        .filter(|name| !blocked.contains(name.as_str()))
+    {
+        match read_package(root, user_dir.as_deref(), name, || packages.load_view(name)) {
+            Ok(Some(plugin)) => views.push(plugin),
+            Ok(None) => report
+                .warnings
+                .push(format!("view plugin {name} is missing")),
+            Err(err) => report.errors.push(format!("view plugin {name}: {err}")),
+        }
+    }
     let (mut plugins, unavailable) = load_plugins(
         root,
         &packages,
@@ -177,10 +194,14 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         let error = outcome
             .err()
             .map(|err| format!("{err} (format {})", plugin.name));
+        for view in &mut views {
+            views::validate_entries(&ardent_dir, &file.path, view, &mut report.errors);
+        }
         report.files.push((file.path, error));
     }
     if matches!(mode, Run::Browse { .. }) {
         report.browse_formats = plugins;
+        report.views = views;
     }
     Ok(report)
 }
@@ -244,6 +265,22 @@ fn configured_patterns<'a>(
     Ok(overrides)
 }
 
+fn read_package<T>(
+    root: &Path,
+    user_dir: Option<&Path>,
+    name: &str,
+    load: impl Fn() -> Result<Option<T>, PluginError>,
+) -> Result<Option<T>, String> {
+    let read = || load().map_err(|err| err.to_string());
+    let local = root.join(ARDENT_DIR).join("plugins").join(name);
+    match user_dir {
+        Some(user) if matches!(local.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) => {
+            crate::plugin::read_user(user, name, read)
+        }
+        _ => read(),
+    }
+}
+
 fn load_plugins<'a>(
     root: &Path,
     packages: &InstalledPackages<'_>,
@@ -258,14 +295,7 @@ fn load_plugins<'a>(
         if unavailable.contains(name) {
             continue;
         }
-        let read = || packages.load_format(name).map_err(|e| e.to_string());
-        let local_package = root.join(ARDENT_DIR).join("plugins").join(name);
-        let loaded = match user_dir {
-            Some(user) if matches!(local_package.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) => {
-                crate::plugin::read_user(user, name, read)
-            }
-            _ => read(),
-        };
+        let loaded = read_package(root, user_dir, name, || packages.load_format(name));
         let plugin = match loaded {
             Ok(Some(plugin)) => plugin,
             Ok(None) => {

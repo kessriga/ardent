@@ -23,6 +23,8 @@ The outline already shows the checkbox state. A stored view entry gives the dead
 
 ### Modified Capabilities
 
+- `ardent-layout` includes the stored view package in release installation and updates.
+
 ## Impact
 
 The change adds a WebAssembly component, its package, and a host call. The CLI joins stored entries to the current

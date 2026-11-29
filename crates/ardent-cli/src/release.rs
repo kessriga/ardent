@@ -5,19 +5,43 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::layout;
+use ardent_format::{InstalledPackages, PluginError};
 
 pub(super) struct ReleasePlugin {
     pub(super) name: &'static str,
+    pub(super) kind: Kind,
     required_files: &'static [&'static str],
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    Format,
+    View,
+}
+
+impl Kind {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Format => "format",
+            Self::View => "view",
+        }
+    }
 }
 
 pub(super) const RELEASE: &[ReleasePlugin] = &[
     ReleasePlugin {
         name: "markdown",
+        kind: Kind::Format,
         required_files: &["plugin.yaml", "format.wasm"],
     },
     ReleasePlugin {
+        name: "markdown-task",
+        kind: Kind::View,
+        required_files: &["plugin.yaml", "view.wasm"],
+    },
+    ReleasePlugin {
         name: "rust",
+        kind: Kind::Format,
         required_files: &["plugin.yaml", "format.wasm", "README.md"],
     },
 ];
@@ -44,6 +68,13 @@ pub(super) fn release_dir() -> Result<PathBuf, (PathBuf, io::Error)> {
 }
 
 impl ReleasePlugin {
+    pub(super) fn installed(&self, packages: &InstalledPackages<'_>) -> Result<bool, PluginError> {
+        match self.kind {
+            Kind::Format => packages.contains_format(self.name),
+            Kind::View => packages.contains_view(self.name),
+        }
+    }
+
     pub(super) fn install(
         &self,
         source: &Path,

@@ -30,7 +30,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let initial = refresh.initial()?;
     let mut invalid_selector = false;
     let mut failed = initial.failed;
-    let plugins = RefCell::new(DocumentPlugins::new(initial.formats));
+    let mut plugins = DocumentPlugins::new(initial.formats);
+    plugins.views = initial.views;
+    let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
     ardent_tui::run(
         initial.files,
@@ -50,7 +52,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }
             Ok(refresh.ready(open_path, observed.take())?.map(|update| {
                 failed = update.failed;
-                plugins.borrow_mut().formats = update.formats;
+                let mut plugins = plugins.borrow_mut();
+                plugins.formats = update.formats;
+                plugins.views = update.views;
                 themes.recheck();
                 BrowserUpdate::Files(update.files)
             }))
@@ -108,9 +112,16 @@ fn load(
         Revision::from_source(&metadata, hash),
     ));
     let details = plugins.details(&structure.stamp, &bytes, structure.outline.nodes.len());
+    let properties = sync::views::properties(
+        &mut plugins.views,
+        &root.join(ARDENT_DIR),
+        path,
+        &structure,
+        details.properties,
+    );
     Ok(Document {
         highlights: details.highlights,
-        properties: details.properties,
+        properties,
         outline: structure.outline,
         bytes,
     })

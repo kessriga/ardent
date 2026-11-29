@@ -1,4 +1,4 @@
-"""Package the two release components from a wasm32-wasip2 build directory."""
+"""Package the release components from a wasm32-wasip2 build directory."""
 
 import argparse
 import json
@@ -12,34 +12,38 @@ from wasmtime import Engine, Store, WasiConfig
 from wasmtime.component import Component, Linker
 
 
-def describe(engine, linker, component_bytes):
+def describe(engine, linker, component_bytes, kind):
+    if kind == "view":
+        interface_name, function_name = "ardent:plugin/stored@0.1.0", "info"
+    else:
+        interface_name, function_name = "ardent:format/scanner@0.1.0", "describe"
     store = Store(engine)
     store.set_wasi(WasiConfig())
     component = Component(engine, component_bytes)
     instance = linker.instantiate(store, component)
-    interface = instance.get_export_index(store, "ardent:format/scanner@0.1.0")
+    interface = instance.get_export_index(store, interface_name)
     if interface is None:
-        raise ValueError("component has no ardent:format/scanner@0.1.0 export")
-    index = instance.get_export_index(store, "describe", interface)
+        raise ValueError(f"component has no {interface_name} export")
+    index = instance.get_export_index(store, function_name, interface)
     if index is None or (function := instance.get_func(store, index)) is None:
-        raise ValueError("scanner has no describe function")
+        raise ValueError(f"{interface_name} has no {function_name} function")
     metadata = function(store)
     function.post_return(store)
     return metadata
 
 
-def manifest(metadata):
+def manifest(metadata, kind):
     lines = [
         "schema: 1",
         f"name: {json.dumps(metadata.name)}",
         f"version: {json.dumps(metadata.version)}",
-        "kind: format",
-        "component: format.wasm",
+        f"kind: {kind}",
+        f"component: {kind}.wasm",
     ]
-    if metadata.files:
+    if kind == "format" and metadata.files:
         lines.append("files:")
         lines.extend(f"  - {json.dumps(pattern)}" for pattern in metadata.files)
-    if metadata.prefixes:
+    if kind == "format" and metadata.prefixes:
         lines.append("prefixes:")
         for prefix in metadata.prefixes:
             key = json.dumps(prefix.name)
@@ -52,9 +56,10 @@ def stage_packages(build_directory, staging):
     engine = Engine()
     linker = Linker(engine)
     linker.add_wasip2()
-    for name in ("markdown", "rust"):
-        component_bytes = (build_directory / f"ardent_{name}_component.wasm").read_bytes()
-        metadata = describe(engine, linker, component_bytes)
+    for name, kind in (("markdown", "format"), ("rust", "format"), ("markdown-task", "view")):
+        artifact = f"ardent_{name.replace('-', '_')}_component.wasm"
+        component_bytes = (build_directory / artifact).read_bytes()
+        metadata = describe(engine, linker, component_bytes, kind)
         if metadata.name != name:
             raise ValueError(f"{name} component declared its name as {metadata.name!r}")
         directory = staging / name
@@ -62,8 +67,8 @@ def stage_packages(build_directory, staging):
         if name == "rust":
             readme = Path(__file__).resolve().parent / "rust" / "README.md"
             shutil.copyfile(readme, directory / "README.md")
-        (directory / "format.wasm").write_bytes(component_bytes)
-        (directory / "plugin.yaml").write_text(manifest(metadata), encoding="utf-8")
+        (directory / f"{kind}.wasm").write_bytes(component_bytes)
+        (directory / "plugin.yaml").write_text(manifest(metadata, kind), encoding="utf-8")
 
 
 def install(staging, destination, backups):
