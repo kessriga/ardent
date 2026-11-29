@@ -5,12 +5,13 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-29 20:53'
+updated_date: '2026-11-29 21:14'
 labels: []
 dependencies: []
 references:
   - openspec/specs/outline-browser/spec.md
   - README.md
+  - openspec/changes/task-25-browser-keymap
 type: feature
 ordinal: 25000
 ---
@@ -26,16 +27,23 @@ independently in their user configuration. Property values use one setting with 
 
 | Focus | Key | Action |
 | --- | --- | --- |
-| Outline or Source | Ctrl+Left | Focus Explorer. |
-| Explorer | Ctrl+Right | Restore the last focused right pane. Start with Outline for a newly opened file. |
-| Outline | Ctrl+Down | Focus Source. |
-| Source | Ctrl+Up | Focus Outline. |
+| Outline or Source | Ctrl+h | Focus Explorer. |
+| Explorer | Ctrl+l | Restore the last focused right pane. Start with Outline for a newly opened file. |
+| Outline | Ctrl+j | Focus Source. |
+| Source | Ctrl+k | Focus Outline. |
 | Outline | `j` / `k` | Select the next / previous sibling under the same parent. Skip descendants and property rows. |
 | Outline | `h` / `l` | Select the parent / first child. Expand the branch if needed to reach the child. |
 | Outline | Tab | Show or hide the selected node’s inline properties. |
 | Outline | `e` | Select the first property row if present. Press again on a writable row to edit its current value. |
-| Source | `h` / `l`, `j` / `k` | Move one character left / right or one line down / up within the selected node’s passage. |
+| Source | `h` / `l`, `j` / `k` | Move one character left / right or one wrapped display row down / up within the selected node’s passage. |
+| Explorer or Outline | Space | Toggle the selected branch in place. On a file or leaf, do nothing. |
+| Explorer or Outline | `z` | Collapse all branches, including hidden descendants. Select the nearest visible ancestor if needed. |
+| Property rows | `j` / `k` | Select the next / previous property row, including read-only rows. |
+| Outline or Source navigation | `m` | Reduce the neighboring pane to one labeled row. Press again to restore the split. |
 | Source | Ctrl+U / Ctrl+D | Move up / down by half the visible height of the source pane. |
+
+Directories start collapsed. Folding Explorer leaves the open document intact. Focusing a minimized pane restores the
+split. Visiting Explorer preserves the right-side layout, including below 60 columns.
 
 ### Editing a property value
 
@@ -57,7 +65,7 @@ same starting position lets the reader replace `pay` while keeping the space bef
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each pane has its own label and a border on all four sides. The focused pane has a distinct border color.
+- [ ] #1 Expanded panes have labels and full borders when space permits. The focused border has a distinct color.
 - [ ] #2 The focus keys work in wide and narrow layouts. Focus stays put when the target pane is unavailable.
 - [ ] #3 Switching panes preserves the selected file and node, source position, property draft and editing mode.
 - [ ] #4 Source is read-only and keeps character, line and half-page movement within the selected passage.
@@ -70,6 +78,9 @@ same starting position lets the reader replace `pay` while keeping the space bef
 
 - [ ] #11 Vim editing shows the active mode and supports the listed motions, insert commands, save and cancel.
 - [ ] #12 Vim change and delete take word motions and give the results shown for `cw` and `dw`.
+- [ ] #13 Explorer starts collapsed. Space toggles one branch and z collapses every branch in the focused tree.
+- [ ] #14 The m key minimizes the neighboring pane. Focusing that pane restores the split.
+- [ ] #15 In Source, j/k move by wrapped screen row. On property rows, j/k select the next or previous row.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -79,3 +90,13 @@ same starting position lets the reader replace `pay` while keeping the space bef
 - [ ] #3 OpenSpec change archived in the same PR when the task has one
 - [ ] #4 Record the maintainer’s final `just check` pass for code changes, or passing docs checks for prose.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Resolve navigation bindings and preserve modifiers.
+2. Separate pane focus and layout. Implement tree folds and wrapped source movement.
+3. Add the Vim preset to the existing draft. Verify both presets and document the defaults.
+
+The linked OpenSpec change holds the scenarios and implementation checklist.
+<!-- SECTION:PLAN:END -->
