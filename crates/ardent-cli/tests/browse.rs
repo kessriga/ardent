@@ -100,6 +100,22 @@ impl Session {
         })
     }
 
+    // Diagnostics can wrap in the middle of a word after the absolute project path.
+    fn wait_document_text(&mut self, expected: &[&str]) -> io::Result<()> {
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        let needles: Vec<_> = expected.iter().map(|s| compact(s)).collect();
+        self.wait_until(&format!("show {expected:?} in the document"), |screen| {
+            let document = screen
+                .contents()
+                .lines()
+                .filter_map(|line| line.split_once('│'))
+                .flat_map(|(_, row)| row.split_whitespace())
+                .collect::<String>();
+            needles.iter().all(|needle| document.contains(needle))
+        })?;
+        Ok(())
+    }
+
     fn wait_source_color(
         &mut self,
         line: &str,
@@ -859,10 +875,10 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut session = open()?;
     session.wait_for("deadline: next Friday")?;
     session.keys(b"\x1b[Beq\r")?;
-    session.wait_for("YYYY-MM-DD")?;
+    session.wait_document_text(&["Enter a valid date in YYYY-MM-DD format."])?;
     assert_eq!(fs::read_to_string(&stored)?, legacy);
     session.keys(b"\x1b")?;
-    session.wait_screen(&["deadline: next Friday"], &["YYYY-MM-DD"])?;
+    session.wait_screen(&["deadline: next Friday", "e edit value"], &["YYYY-MM-DD"])?;
     session.keys(b"e\x1b[F")?;
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
@@ -882,7 +898,10 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     other.wait_screen(&["deadline: 2028-02-27", "e edit value"], &["Saving…"])?;
     let committed = fs::read(&stored)?;
     reopened.keys(b"\r")?;
-    reopened.wait_screen(&["This property changed", "deadline: 2028-02-28"], &[])?;
+    reopened.wait_document_text(&[
+        "This property changed or is no longer editable.",
+        "deadline: 2028-02-28",
+    ])?;
     assert_eq!(fs::read(&stored)?, committed);
     other.keys(b"q")?;
     other.wait_restored()?;

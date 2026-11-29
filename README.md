@@ -183,8 +183,8 @@ first row. Move Down from the gray, read-only `checked` row to `deadline` and pr
 calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the
 plugin’s reason. Press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
 also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
-command, Ctrl-C still closes the browser. If a refresh removes the node while you type, the browser tells you why the
-draft closed.
+command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
+removes the node or its file while you type, the browser tells you why the draft closed.
 
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.
@@ -198,7 +198,8 @@ Sync keeps the deadline at its node path while that path exists. If a heading or
 looks for the checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry
 moves to that file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it
 reads an otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to
-finish it, even after you clear `.ardent/cache/`.
+finish it, even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the
+move.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with

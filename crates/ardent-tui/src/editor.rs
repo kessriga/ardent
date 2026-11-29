@@ -169,7 +169,7 @@ impl Browser {
         key: KeyCode,
         submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
     ) -> bool {
-        if self.focus != Focus::Document {
+        if self.focus != Focus::Document || key == KeyCode::BackTab {
             return false;
         }
         let Some(file) = &mut self.opened else {

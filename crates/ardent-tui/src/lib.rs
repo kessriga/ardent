@@ -201,6 +201,7 @@ struct Browser {
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
     focus: Focus,
+    closed_draft_message: Option<String>,
     diagnostic_scroll: usize,
 }
 
@@ -212,6 +213,7 @@ impl Browser {
             list,
             opened: None,
             focus: Focus::Explorer,
+            closed_draft_message: None,
             diagnostic_scroll: 0,
         }
     }
@@ -230,9 +232,9 @@ impl Browser {
     }
 
     fn messages(&self) -> impl Iterator<Item = &str> {
-        self.theme
-            .diagnostic
+        self.closed_draft_message
             .iter()
+            .chain(&self.theme.diagnostic)
             .chain(&self.list.messages)
             .map(String::as_str)
     }
@@ -269,7 +271,23 @@ impl Browser {
                     file.screen = Screen::load(path, error.as_deref(), load, Some(file.screen));
                     self.opened = Some(file);
                 }
-                None => self.close(),
+                None => {
+                    let page = match file.screen {
+                        Screen::Outline(page) => Some(page),
+                        Screen::Unavailable { previous, .. } => previous,
+                    };
+                    if page
+                        .and_then(|p| p.cursor)
+                        .is_some_and(|c| c.draft.is_some())
+                    {
+                        self.closed_draft_message = Some(format!(
+                            "Draft closed because {} is no longer tracked.",
+                            file.path
+                        ));
+                        self.diagnostic_scroll = 0;
+                    }
+                    self.close();
+                }
             }
         }
     }
@@ -283,6 +301,7 @@ impl Browser {
             return;
         }
         if let Some((path, error)) = self.list.file(&entry.path) {
+            self.closed_draft_message = None;
             self.opened = Some(OpenFile {
                 path: path.clone(),
                 screen: Screen::load(path, error.as_deref(), load, None),
@@ -638,6 +657,73 @@ mod tests {
         assert_eq!(saves.get(), 0);
         assert!(edit_key(&mut browser, Esc, &load, &save));
         assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn switching_panes_preserves_the_property_cursor_and_draft() {
+        use KeyCode::*;
+        let load = |_: &str| editing_document("old");
+        let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |browser: &mut Browser, key| {
+            if !edit_key(browser, key, &load, &save) {
+                browser.key(key, 4, false, &load);
+            }
+        };
+        for key in [Down, Char('e'), Down] {
+            press(&mut browser, key);
+        }
+        for typing in [false, true] {
+            if typing {
+                press(&mut browser, Char('e'));
+                press(&mut browser, Char('x'));
+                press(&mut browser, Left);
+            }
+            press(&mut browser, BackTab);
+            for width in [48, 80] {
+                let rows = snapshot(&browser, width, 20).0;
+                assert!(rows.iter().any(|line| line.starts_with("> Explorer")));
+            }
+            press(&mut browser, BackTab);
+            let cursor = browser.property_cursor().expect("selected property");
+            assert_eq!(cursor.row, 1);
+            assert_eq!(
+                cursor.draft.as_ref().map(|d| (d.text.as_str(), d.caret)),
+                typing.then_some(("oldx", 3))
+            );
+        }
+    }
+
+    #[test]
+    fn removing_a_file_with_a_draft_explains_its_closure_in_the_explorer() {
+        use KeyCode::*;
+        let load = |_: &str| editing_document("old");
+        let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
+        for focus in [Focus::Explorer, Focus::Document] {
+            for error in [None, Some("source unavailable")] {
+                let mut browser = Browser::new(files(None));
+                browser.enter(&load);
+                browser.key(Down, 4, false, &load);
+                for key in [Char('e'), Down, Char('e')] {
+                    assert!(edit_key(&mut browser, key, &load, &save));
+                }
+                browser.focus = focus;
+                browser.refresh(files(error), &load);
+                let mut removed = files(None);
+                removed.files.clear();
+                browser.refresh(removed, &load);
+                browser.refresh(files(None), &load);
+                let rows = snapshot(&browser, 58, 16).0;
+                assert!(browser.open_path().is_none());
+                assert!(rows.iter().any(|line| line.starts_with("> Explorer")));
+                assert!(rows.iter().any(|line| {
+                    line.contains("Draft closed because notes.md is no longer tracked.")
+                }));
+                browser.enter(&load);
+                assert!(browser.messages().next().is_none());
+            }
+        }
     }
 
     #[test]

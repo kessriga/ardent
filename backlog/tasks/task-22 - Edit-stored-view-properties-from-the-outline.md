@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 18:45'
+updated_date: '2026-11-29 19:21'
 labels: []
 dependencies:
   - TASK-21
@@ -48,6 +48,9 @@ the OpenSpec scenarios and the project gate.
 
 Address review findings in cursor restoration, interruption while saving, concurrent view writes and invalid
 writable-field declarations. Reproduce interrupted and stale edits and run the project fast gate.
+
+Fix the second review findings in move recovery, duplicate entry IDs, package-loading errors, pane switching,
+removed-file diagnostics and the terminal conflict test. Verify with the fast gate and terminal reproductions.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -68,4 +71,8 @@ passed. The maintainer’s final just check is pending.
 
 Verified two simultaneous browser drafts: the first saved and the second retained its draft and reported the conflict.
 Ctrl-C during lock contention exited with the original view bytes intact.
+
+Verified that a save leaves both ends of a pending move intact, repair recovers one entry, and a healthy deadline stays
+editable when an invalid package owns a duplicate ID. Terminal checks covered Shift+Tab with a draft, file removal while
+the explorer has focus, and a conflict diagnostic wrapped mid-word. The fast gate passed 82 tests.
 <!-- SECTION:FINAL_SUMMARY:END -->
