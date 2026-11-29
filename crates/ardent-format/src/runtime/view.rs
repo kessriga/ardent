@@ -94,15 +94,23 @@ impl ViewRuntime {
 
     /// Validates the entry through the component, preserving the normalized field order.
     pub fn check(&mut self, host: &Arc<ViewHost>, fields: &Fields) -> Result<Fields, RuntimeError> {
-        let fields = guest_fields(fields);
+        let input = guest_fields(fields);
         let result = self
-            .call(host, |i| i.stored.call_check(&mut i.store, &fields))?
+            .call(host, |i| i.stored.call_check(&mut i.store, &input))?
             .map_err(|error| RuntimeError::ViewFields(diagnostic::summary(error)))?;
         let mut checked = Fields::new();
         for field in result {
             let value = match field.value {
                 Value::Text(text) => FieldValue::Text(text),
-                Value::Number(number) if number.is_finite() => FieldValue::Number(number),
+                Value::Number(number) if number.is_finite() => match fields.get(&field.name) {
+                    Some(original @ FieldValue::Integer(n)) if *n as f64 == number => {
+                        original.clone()
+                    }
+                    Some(original @ FieldValue::Unsigned(n)) if *n as f64 == number => {
+                        original.clone()
+                    }
+                    _ => FieldValue::Number(number),
+                },
                 Value::Number(_) => return Err(RuntimeError::Invalid("non-finite numeric field")),
                 Value::Flag(flag) => FieldValue::Flag(flag),
                 Value::Texts(texts) => FieldValue::Texts(texts),

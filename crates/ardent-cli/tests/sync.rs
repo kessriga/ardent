@@ -2,6 +2,8 @@
 //! `ardent-layout`).
 
 mod common;
+#[path = "sync/view_semantics.rs"]
+mod view_semantics;
 #[path = "sync/views.rs"]
 mod views;
 #[path = "sync/xdg.rs"]

@@ -34,44 +34,32 @@ fn plugin_name(path: &Path) -> io::Result<&str> {
 struct Candidate {
     entry: ViewEntry,
     destination: PathBuf,
+    valid: bool,
 }
 
-type Candidates = BTreeMap<PathBuf, Vec<Candidate>>;
+type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
 
-fn resolve(files: &Files, context: &Context, complete: bool) -> io::Result<Candidates> {
-    let index = AnchorIndex::new(
-        context
-            .outlines
-            .iter()
-            .map(|(path, outline)| (path.as_str(), outline)),
-    );
-    files
-        .iter()
-        .map(|(path, file)| {
-            let plugin = plugin_name(path)?;
-            let entries = file
-                .view
-                .entries
-                .iter()
-                .cloned()
-                .map(|mut entry| {
-                    let mut destination = path.clone();
-                    let source = if complete {
-                        index.resolve_refs(&mut entry);
-                        index.resolve(&mut entry.anchor.link)
-                    } else {
-                        index.resolve_exact_refs(&mut entry);
-                        index.resolve_exact(&mut entry.anchor.link)
-                    };
-                    if let Some(source) = source {
-                        destination = view_path(source, plugin);
-                    }
-                    Candidate { entry, destination }
-                })
-                .collect();
-            Ok((path.clone(), entries))
-        })
-        .collect()
+mod resolve;
+
+fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
+    if unreadable.is_empty() {
+        return false;
+    }
+    path.ancestors().any(|ancestor| {
+        unreadable.contains(ancestor)
+            || unreadable.iter().any(|pending| {
+                // Discovery can align a directory's spelling while an interrupted move still uses its old name.
+                let mut current = ancestor;
+                let mut pending = pending.as_path();
+                while current.file_name().is_some() && current.file_name() == pending.file_name() {
+                    (current, pending) = (
+                        current.parent().unwrap_or(current),
+                        pending.parent().unwrap_or(pending),
+                    );
+                }
+                same_file::is_same_file(root.join(current), root.join(pending)).unwrap_or(false)
+            })
+    })
 }
 
 pub(super) fn sync(
@@ -82,75 +70,67 @@ pub(super) fn sync(
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
-    files::recover(root)?;
-    let (mut files, unreadable) =
+    let pending = files::recover(root, &mut report.errors)?;
+    let (mut files, mut unreadable) =
         files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
+    unreadable.extend(pending);
     if files.is_empty() {
         return Ok(());
     }
-    let context = Context::read(root, &report.files, plugins, complete)?;
-    let signature = context.signature(&files);
-    let verified = context::cached(root, &signature);
+    let mut signature = context::signature(report, plugins, complete, &files);
+    let verified = report.errors.is_empty() && context::cached(root, &signature);
     if verified && matches!(mode, super::Run::Once) {
         return Ok(());
     }
-    let candidates = resolve(&files, &context, complete)?;
-    context::install(&context, &candidates, plugins, &mut report.errors)?;
-    if verified {
-        return Ok(());
-    }
-    reconcile(root, &mut files, &unreadable, candidates, plugins, report)?;
-    let current = context.signature(&files);
-    if current != signature {
-        // Moving or inserting an entry can change the order of a backlink query.
-        let candidates = resolve(&files, &context, complete)?;
-        context::install(&context, &candidates, plugins, &mut report.errors)?;
-        for (path, entries) in candidates {
-            if let Some(plugin) = plugins
-                .iter_mut()
-                .find(|p| path.file_stem().is_some_and(|s| s == p.name.as_str()))
-            {
-                for candidate in entries {
-                    check_entry(root, &path, &candidate.entry, plugin, &mut report.errors);
-                }
-            }
+    let context = Context::read(root, &report.files)?;
+    let index = AnchorIndex::new(
+        context
+            .outlines
+            .iter()
+            .map(|(file, outline)| (file.as_str(), outline)),
+    );
+    // A move can change backlink ordering. Recheck against the resulting file layout.
+    for _ in 0..32 {
+        let mut candidates = resolve::entries(
+            root,
+            &files,
+            &context,
+            &index,
+            complete,
+            &mut unreadable,
+            &mut report.errors,
+        )?;
+        if verified {
+            return context::install(&context, &candidates, plugins, &mut report.errors);
         }
-    }
-    if report.errors.is_empty() {
-        context::save(root, &current)?;
-    }
-    Ok(())
-}
-
-fn check_entry(
-    root: &Path,
-    path: &Path,
-    entry: &ViewEntry,
-    plugin: &mut ViewPlugin,
-    errors: &mut Vec<String>,
-) -> bool {
-    match plugin.check(&entry.fields) {
-        Ok(_) => true,
-        Err(err) => {
-            let message = format!(
-                "{}: entry {}: {err}",
-                root.join(path).display(),
-                entry.id.as_deref().unwrap_or("(without id)")
-            );
-            if !errors.contains(&message) {
-                errors.push(message);
+        resolve::normalize(
+            &context,
+            &index,
+            complete,
+            &mut candidates,
+            plugins,
+            &mut report.errors,
+        )?;
+        reconcile(root, &mut files, &mut unreadable, candidates, report)?;
+        let next = context::signature(report, plugins, complete, &files);
+        if next == signature {
+            if report.errors.is_empty() {
+                context::save(root, &next)?;
             }
-            false
+            return Ok(());
         }
+        signature = next;
     }
+    Err(io::Error::other(
+        "stored view fields did not stabilize after moving entries",
+    ))
 }
 
 fn reconcile(
     root: &Path,
     files: &mut Files,
-    unreadable: &HashSet<PathBuf>,
+    unreadable: &mut HashSet<PathBuf>,
     candidates: Candidates,
-    plugins: &mut [ViewPlugin],
     report: &mut Report,
 ) -> io::Result<()> {
     let mut used = files
@@ -161,9 +141,9 @@ fn reconcile(
     let mut moves = Vec::new();
     let created = view::creation_time();
     for (path, entries) in candidates {
-        let mut plugin = plugins
-            .iter_mut()
-            .find(|p| path.file_stem().is_some_and(|s| s == p.name.as_str()));
+        if blocked(root, &path, unreadable) {
+            continue;
+        }
         let stored = files
             .get_mut(&path)
             .ok_or_else(|| io::Error::other("missing source view"))?;
@@ -181,9 +161,7 @@ fn reconcile(
                     }
                 });
             let mut entry = candidate.entry;
-            if let Some(plugin) = plugin.as_deref_mut()
-                && !check_entry(root, &path, &entry, plugin, &mut report.errors)
-            {
+            if !candidate.valid {
                 next.entries.push(old.clone());
                 continue;
             }
@@ -200,7 +178,7 @@ fn reconcile(
                 entry.id = Some(view::fresh_id(&mut used));
             }
             entry.created.get_or_insert_with(|| created.clone());
-            if candidate.destination != path && !unreadable.contains(&candidate.destination) {
+            if candidate.destination != path && !blocked(root, &candidate.destination, unreadable) {
                 moves.push((path.clone(), candidate.destination, entry.clone()));
             }
             if new_id {
@@ -212,13 +190,28 @@ fn reconcile(
         for entry in insert {
             next.insert_by_id(entry);
         }
-        if next != stored.view || next.entries.is_empty() {
-            stored.save(root, &path, next)?;
+        if (next != stored.view || next.entries.is_empty())
+            && let Err(err) = stored.save(root, &path, next)
+        {
+            report
+                .errors
+                .push(format!("{}: {err}", root.join(&path).display()));
+            unreadable.insert(path);
         }
     }
     // Persist each destination before removing its source, including when files exchange entries.
     for (path, destination, entry) in moves {
-        files::move_entry(root, files, &path, &destination, &entry)?;
+        if blocked(root, &path, unreadable) || blocked(root, &destination, unreadable) {
+            continue;
+        }
+        if let Err(err) = files::move_entry(root, files, &path, &destination, &entry) {
+            report.errors.push(format!(
+                "move from {} to {}: {err}",
+                path.display(),
+                destination.display()
+            ));
+            unreadable.extend([path, destination]);
+        }
     }
     Ok(())
 }

@@ -182,7 +182,8 @@ edit the quoted text in that file. The Markdown source keeps the checkbox and it
 Sync keeps the deadline at its node path while that path exists. If a heading or file rename removes the path, sync
 looks for the checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry
 moves to that file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it
-reads an otherwise valid entry.
+reads an otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to
+finish it, even after you clear `.ardent/cache/`.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with

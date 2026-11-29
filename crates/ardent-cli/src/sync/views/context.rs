@@ -11,35 +11,20 @@ use ardent_format::{Backlink, MAX_SOURCE_BYTES, ViewHost, ViewPlugin};
 use serde::{Deserialize, Serialize};
 
 use super::{Candidates, Files, plugin_name, read_regular};
-use crate::sync::source;
+use crate::sync::{Report, hash_part, source};
 
-const RECORD: &str = "cache/verified/stored-views.yaml";
+const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
 pub(super) struct Context {
     pub outlines: Arc<BTreeMap<String, Outline>>,
-    inputs: blake3::Hasher,
-}
-
-fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
-    hash.update(&(bytes.len() as u64).to_le_bytes());
-    hash.update(bytes);
+    pub source_hashes: BTreeMap<String, String>,
 }
 
 impl Context {
-    pub fn read(
-        root: &Path,
-        sources: &[(String, Option<String>)],
-        plugins: &[ViewPlugin],
-        complete: bool,
-    ) -> io::Result<Self> {
-        let mut inputs = blake3::Hasher::new();
-        inputs.update(&[u8::from(complete)]);
-        for plugin in plugins {
-            hash_part(&mut inputs, plugin.name.as_bytes());
-            hash_part(&mut inputs, plugin.component_hash.as_bytes());
-        }
+    pub fn read(root: &Path, sources: &[(String, Option<String>)]) -> io::Result<Self> {
         let mut outlines = BTreeMap::new();
+        let mut source_hashes = BTreeMap::new();
         for (path, error) in sources {
             if error.is_some() {
                 continue;
@@ -50,26 +35,37 @@ impl Context {
             if !structure.outline.matches_source_path(path) {
                 continue;
             }
-            hash_part(&mut inputs, path.as_bytes());
-            hash_part(&mut inputs, text.as_bytes());
+            source_hashes.insert(path.clone(), structure.stamp.hash);
             outlines.insert(path.clone(), structure.outline);
         }
         Ok(Self {
             outlines: Arc::new(outlines),
-            inputs,
+            source_hashes,
         })
     }
+}
 
-    pub fn signature(&self, files: &Files) -> String {
-        let mut hash = self.inputs.clone();
-        for (path, file) in files {
-            if let Some(digest) = &file.digest {
-                hash_part(&mut hash, path.as_os_str().as_encoded_bytes());
-                hash_part(&mut hash, digest.as_bytes());
-            }
-        }
-        hash.finalize().to_hex().to_string()
+pub(super) fn signature(
+    report: &Report,
+    plugins: &[ViewPlugin],
+    complete: bool,
+    files: &Files,
+) -> String {
+    let mut hash = blake3::Hasher::new();
+    hash.update(report.structure_inputs.finalize().as_bytes());
+    hash.update(&[u8::from(complete)]);
+    hash.update(&(plugins.len() as u64).to_le_bytes());
+    for plugin in plugins {
+        hash_part(&mut hash, plugin.name.as_bytes());
+        hash_part(&mut hash, plugin.component_hash.as_bytes());
     }
+    for (path, file) in files {
+        if let Some(digest) = &file.digest {
+            hash_part(&mut hash, path.as_os_str().as_encoded_bytes());
+            hash_part(&mut hash, digest.as_bytes());
+        }
+    }
+    hash.finalize().to_hex().to_string()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -306,12 +302,13 @@ entries:
                 entries.push(Candidate {
                     entry,
                     destination: file.clone(),
+                    valid: true,
                 });
             }
         }
         let context = Context {
             outlines: Arc::default(),
-            inputs: blake3::Hasher::new(),
+            source_hashes: BTreeMap::new(),
         };
         let mut errors = Vec::new();
         install(
@@ -345,7 +342,13 @@ entries:
     #[test]
     fn verification_record_contains_only_its_schema_and_signature() -> io::Result<()> {
         let root = tempfile::tempdir()?;
+        let plugin_record = Path::new("cache/verified/stored-views.yaml");
+        layout::write_atomic(root.path(), plugin_record, b"package verification")?;
         save(root.path(), "abc")?;
+        assert_eq!(
+            fs::read(root.path().join(plugin_record))?,
+            b"package verification"
+        );
         assert!(cached(root.path(), "abc"));
         assert!(!cached(root.path(), "def"));
         let path = root.path().join(RECORD);

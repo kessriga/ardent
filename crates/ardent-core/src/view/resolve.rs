@@ -47,6 +47,11 @@ impl<'a> AnchorIndex<'a> {
         }
     }
 
+    /// The source byte range for an already resolved node path.
+    pub fn node_range(&self, path: &str) -> Option<std::ops::Range<usize>> {
+        self.paths.get(path).map(|target| target.node.range.clone())
+    }
+
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
         let target = self.paths.get(link.path.as_str())?;

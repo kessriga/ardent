@@ -67,7 +67,7 @@ impl ViewFile {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewEntry {
     #[serde(
@@ -86,6 +86,16 @@ pub struct ViewEntry {
     pub fields: Fields,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Reference>,
+}
+
+impl PartialEq for ViewEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.created == other.created
+            && self.anchor == other.anchor
+            && self.fields.iter().eq(other.fields.iter())
+            && self.refs == other.refs
+    }
 }
 
 impl ViewEntry {
@@ -185,6 +195,58 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    pub fn has_quote(&self) -> bool {
+        self.quote.is_some()
+    }
+
+    /// Locate the saved text inside the resolved node. Line offsets disambiguate repeated quotes.
+    pub fn resolve_quote(&mut self, node: &[u8], previous_path: &str) {
+        let Some(quote) = self.quote.as_deref() else {
+            return;
+        };
+        let previous_line = self
+            .lines
+            .as_deref()
+            .and_then(|range| range.split_once(".."))
+            .and_then(|(start, _)| start.parse::<usize>().ok())
+            .unwrap_or(0);
+        let mut line: usize = 0;
+        let mut nearest: Option<usize> = None;
+        let Some(first) = quote.chars().next() else {
+            return;
+        };
+        for chunk in node.utf8_chunks() {
+            let mut text = chunk.valid();
+            while let Some(offset) = text.find(quote) {
+                line += text.as_bytes()[..offset]
+                    .iter()
+                    .filter(|&&c| c == b'\n')
+                    .count();
+                if nearest
+                    .is_none_or(|best| line.abs_diff(previous_line) < best.abs_diff(previous_line))
+                {
+                    nearest = Some(line);
+                }
+                // Advance one character so overlapping occurrences remain selectable.
+                text = &text[offset + first.len_utf8()..];
+                line += usize::from(first == '\n');
+            }
+            line += text.bytes().filter(|&c| c == b'\n').count();
+        }
+        if let Some(start) = nearest {
+            if self.lines.is_some() {
+                let end = start + quote.lines().count().max(1);
+                self.lines = Some(format!("{start}..{end}"));
+            }
+        } else {
+            self.link.status = Status::Unconfirmed;
+            self.link
+                .was
+                .get_or_insert_with(|| previous_path.to_owned());
+            self.lines = None;
+        }
+    }
+
     fn validate(&self) -> Result<(), &'static str> {
         self.link.validate()?;
         if let Some(lines) = &self.lines {

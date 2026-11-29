@@ -9,7 +9,7 @@ use tempfile::NamedTempFile;
 mod shared;
 #[cfg(unix)]
 pub use shared::inherit_directory_access;
-pub use shared::{create_shared_dir, open_lock, publish_directory};
+pub use shared::{create_shared_dir, open_lock, publish_directory, shared_temp_file};
 
 /// Name of the directory that marks a project root and holds all Ardent data.
 pub const ARDENT_DIR: &str = ".ardent";
@@ -42,15 +42,15 @@ pub fn write_atomic(
     relative_path: impl AsRef<Path>,
     contents: &[u8],
 ) -> io::Result<()> {
-    write_atomic_with(ardent_dir, relative_path, contents, |_| Ok(()))
+    write_atomic_with(ardent_dir, relative_path, contents, create_temp_file)
 }
 
-/// Prepare the temporary file's access rules before writing user data and publishing it.
+/// Obtain a staged file under the supplied temporary directory before writing and publishing its contents.
 pub fn write_atomic_with(
     ardent_dir: &Path,
     relative_path: impl AsRef<Path>,
     contents: &[u8],
-    prepare: impl FnOnce(&Path) -> io::Result<()>,
+    stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
 ) -> io::Result<()> {
     let relative_path = checked_relative_path(relative_path.as_ref())?;
     let target = ardent_dir.join(relative_path);
@@ -64,8 +64,7 @@ pub fn write_atomic_with(
     if let Some(parent) = relative_path.parent() {
         create_real_dirs(ardent_dir, parent)?;
     }
-    let mut file = create_temp_file(&tmp_dir)?;
-    prepare(file.path())?;
+    let mut file = stage(&tmp_dir)?;
     file.write_all(contents)?;
     file.as_file().sync_all()?;
     file.persist(&target).map_err(|err| err.error)?;
@@ -102,10 +101,14 @@ fn create_real_dirs(ardent_dir: &Path, relative_path: &Path) -> io::Result<PathB
         } else {
             fs::create_dir(&dir)
         };
-        if let Err(err) = created
-            && err.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(at(&dir, err));
+        match created {
+            Ok(()) => {
+                if let Some(parent) = dir.parent() {
+                    sync_dir(parent)?;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(at(&dir, err)),
         }
         if !fs::symlink_metadata(&dir)
             .map_err(|err| at(&dir, err))?
@@ -160,13 +163,13 @@ fn create_temp_file(tmp_dir: &Path) -> io::Result<NamedTempFile> {
 
 /// Makes a rename or removal in `dir` survive a power loss.
 #[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
 /// Windows cannot open a directory with `File::open`, and std has no other way to flush one.
 #[cfg(not(unix))]
-fn sync_dir(_dir: &Path) -> io::Result<()> {
+pub fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 

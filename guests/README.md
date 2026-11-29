@@ -52,7 +52,9 @@ checkbox with a stored deadline it returns a `deadline` display value with `inli
 anchor and summary of each stored entry that references that node path. Each query shares the calling guest’s fuel
 budget and accepts a result of up to 64 MiB. Keep a summary independent of its own backlinks. Ardent computes summaries
 in memory and reports any that still change after 32 rounds. A failed summary appears as empty text. The project
-backlink snapshot has a 64 MiB budget for rows and expanded summaries.
+backlink snapshot has a 64 MiB budget for rows and expanded summaries. Sync saves the fields returned by `check` in
+their returned order and rebuilds references from those fields. A normalizer must produce stable fields when called
+again on its own output.
 
 ## Selecting the scanner world
 

@@ -1,0 +1,225 @@
+//! A receipt survives cache deletion between destination publication and source removal.
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use ardent_core::view::ViewEntry;
+use ardent_core::{layout, structure, yaml};
+use ardent_format::MAX_SOURCE_BYTES;
+use serde::{Deserialize, Serialize};
+
+use super::{Files, Stored, parse, read_regular, serialize};
+
+const RECEIPTS: &str = ".view-moves";
+const LEGACY: &str = "cache/view-move.yaml";
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct Move {
+    schema: u32,
+    source: PathBuf,
+    destination: PathBuf,
+    entry: String,
+}
+
+impl Move {
+    fn read(bytes: &[u8]) -> io::Result<Self> {
+        let movement: Self = yaml::read(std::str::from_utf8(bytes).map_err(io::Error::other)?, 1)
+            .map_err(io::Error::other)?;
+        for path in [&movement.source, &movement.destination] {
+            if !path.starts_with("views")
+                || path.components().count() < 3
+                || path
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
+                || path.extension().is_none_or(|ext| ext != "yaml")
+            {
+                return Err(io::Error::other("invalid stored view path in pending move"));
+            }
+        }
+        Ok(movement)
+    }
+
+    fn record(&self, root: &Path) -> io::Result<PathBuf> {
+        let text = yaml::to_string(self)?;
+        let digest = structure::content_hash(text.as_bytes());
+        let path = Path::new(RECEIPTS).join(format!("{digest}.yaml"));
+        match layout::create_shared_dir(&root.join(RECEIPTS)) {
+            Ok(()) => layout::sync_dir(root)?,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+        match read_regular(root, &path) {
+            Ok(bytes) if bytes == text.as_bytes() => return Ok(path),
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "move receipt {} changed",
+                    path.display()
+                )));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        layout::write_atomic_with(root, &path, text.as_bytes(), layout::shared_temp_file)?;
+        Ok(path)
+    }
+}
+
+pub(in crate::sync::views) fn move_entry(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    destination: &Path,
+    entry: &ViewEntry,
+) -> io::Result<()> {
+    move_with_limit(root, files, source, destination, entry, MAX_SOURCE_BYTES)
+}
+
+pub(super) fn move_with_limit(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    destination: &Path,
+    entry: &ViewEntry,
+    limit: usize,
+) -> io::Result<()> {
+    let movement = Move {
+        schema: 1,
+        source: source.to_owned(),
+        destination: destination.to_owned(),
+        entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+    };
+    let target = files.entry(destination.to_owned()).or_default();
+    let mut view = target.view.clone();
+    view.insert_by_id(entry.clone());
+    let text = serialize(&view, limit)?;
+    target.check_revision(root, destination)?;
+    let receipt = movement.record(root)?;
+    target.publish(root, destination, view, source, &text)?;
+    target.check_revision(root, destination)?;
+    remove_entry(root, files, source, entry)?;
+    remove_receipt(root, &receipt)
+}
+
+fn remove_entry(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    entry: &ViewEntry,
+) -> io::Result<()> {
+    let stored = files
+        .get_mut(source)
+        .ok_or_else(|| io::Error::other("source view is missing"))?;
+    let mut view = stored.view.clone();
+    let index = view
+        .entries
+        .iter()
+        .position(|e| e == entry)
+        .ok_or_else(|| io::Error::other("source entry changed during move"))?;
+    view.entries.remove(index);
+    stored.save(root, source, view)
+}
+
+fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
+    fs::remove_file(root.join(receipt))?;
+    layout::sync_dir(&root.join(RECEIPTS))
+}
+
+/// Recover each transaction independently. A bad endpoint freezes only that pair of view files.
+pub(in crate::sync::views) fn recover(
+    root: &Path,
+    errors: &mut Vec<String>,
+) -> io::Result<HashSet<PathBuf>> {
+    match read_regular(root, Path::new(LEGACY)) {
+        Ok(bytes) => {
+            Move::read(&bytes)?.record(root)?;
+            fs::remove_file(root.join(LEGACY))?;
+            layout::sync_dir(&root.join("cache"))?;
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let mut blocked = HashSet::new();
+    let dir = root.join(RECEIPTS);
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(blocked),
+        Ok(_) => {
+            return Err(io::Error::other(format!(
+                "{} must be a directory",
+                dir.display()
+            )));
+        }
+        Err(err) => return Err(err),
+    }
+    for item in fs::read_dir(&dir)? {
+        let name = item?.file_name();
+        let path = Path::new(RECEIPTS).join(name);
+        if path.extension().is_none_or(|ext| ext != "yaml")
+            || !path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            continue;
+        }
+        let movement = Move::read(&read_regular(root, &path)?)?;
+        let result = recover_one(root, &movement).and_then(|()| remove_receipt(root, &path));
+        if let Err(err) = result {
+            errors.push(format!(
+                "move from {} to {}: {err}",
+                movement.source.display(),
+                movement.destination.display()
+            ));
+            blocked.extend([movement.source, movement.destination]);
+        }
+    }
+    match fs::remove_dir(&dir) {
+        Ok(()) => layout::sync_dir(root)?,
+        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+        Err(err) => return Err(err),
+    }
+    Ok(blocked)
+}
+
+fn recover_one(root: &Path, movement: &Move) -> io::Result<()> {
+    let mut files = Files::new();
+    for path in [&movement.source, &movement.destination] {
+        match read_regular(root, path) {
+            Ok(bytes) => {
+                files.insert(
+                    path.clone(),
+                    Stored {
+                        view: parse(&bytes)?,
+                        digest: Some(structure::content_hash(&bytes)),
+                    },
+                );
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    finish(root, &mut files, movement)
+}
+
+pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Result<()> {
+    if pending.source != pending.destination
+        && let (Some(source), Some(target)) =
+            (files.get(&pending.source), files.get(&pending.destination))
+    {
+        target.check_revision(root, &pending.destination)?;
+        if same_file::is_same_file(root.join(&pending.source), root.join(&pending.destination))? {
+            return Ok(());
+        }
+        for entry in &source.view.entries {
+            if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == pending.entry
+                && target.view.entries.contains(entry)
+            {
+                let entry = entry.clone();
+                remove_entry(root, files, &pending.source, &entry)?;
+                break;
+            }
+        }
+    }
+    Ok(())
+}

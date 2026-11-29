@@ -74,6 +74,7 @@ pub struct Report {
     /// Verified formats available to highlight documents from this browser sync.
     pub browse_formats: Vec<FormatPlugin>,
     pub(crate) views: Vec<ViewPlugin>,
+    structure_inputs: blake3::Hasher,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -84,6 +85,11 @@ enum Outcome {
     Unchanged,
     Restamped,
     Scanned,
+}
+
+fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
+    hash.update(&(bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
 }
 
 /// Runs a sync in the project of `working_dir`.
@@ -188,12 +194,15 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                 Err(error.into())
             }
         };
-        if matches!(outcome, Ok(Outcome::Scanned)) {
-            report.scanned += 1;
-        }
-        let error = outcome
-            .err()
-            .map(|err| format!("{err} (format {})", plugin.name));
+        let error = match outcome {
+            Ok((outcome, digest)) => {
+                report.scanned += usize::from(matches!(outcome, Outcome::Scanned));
+                hash_part(&mut report.structure_inputs, file.path.as_bytes());
+                report.structure_inputs.update(digest.as_bytes());
+                None
+            }
+            Err(err) => Some(format!("{err} (format {})", plugin.name)),
+        };
         report.files.push((file.path.clone(), error));
     }
     let complete =
@@ -363,20 +372,20 @@ fn sync_file(
     plugin: &mut FormatPlugin,
     unavailable: &HashSet<&str>,
     check: SourceCheck,
-) -> Result<Outcome, Box<dyn Error>> {
+) -> Result<(Outcome, blake3::Hash), Box<dyn Error>> {
     let metadata = file.metadata()?;
     let (size, mtime) = (metadata.len(), metadata.modified()?);
     let structure_path = layout::structure_path(path);
     let cached = read_structure_text(&ardent_dir.join(&structure_path));
     // Incomplete discovery can hide a pattern conflict with the previous owner.
     if !unavailable.is_empty()
-        && cached
-            .as_ref()
-            .and_then(|(text, _)| Stamp::from_structure_yaml(text).ok())
+        && let Some((text, _)) = &cached
+        && Stamp::from_structure_yaml(text)
+            .ok()
             .is_some_and(|stamp| unavailable.contains(stamp.format.as_str()))
     {
         return match check {
-            SourceCheck::Stamp => Ok(Outcome::Unchanged),
+            SourceCheck::Stamp => Ok((Outcome::Unchanged, blake3::hash(text.as_bytes()))),
             SourceCheck::Content => Err(io::Error::other(
                 "cannot refresh the outline while its format plugin is unavailable",
             )
@@ -384,14 +393,18 @@ fn sync_file(
         };
     }
     // The cache directory can have its new spelling while the last good outline still has its old path.
-    let previous = cached
-        .and_then(|(text, written)| Some((Structure::from_yaml(&text).ok()?, written)))
-        .filter(|(old, _)| built_by(&old.stamp, plugin) && old.outline.matches_source_path(path));
-    let stamp_matches = previous
-        .as_ref()
-        .is_some_and(|(old, written)| is_unchanged(&old.stamp, size, mtime, *written));
-    if stamp_matches && check == SourceCheck::Stamp {
-        return Ok(Outcome::Unchanged);
+    let previous = cached.and_then(|(text, written)| {
+        let old = Structure::from_yaml(&text).ok()?;
+        if !built_by(&old.stamp, plugin) || !old.outline.matches_source_path(path) {
+            return None;
+        }
+        let stamp_matches = is_unchanged(&old.stamp, size, mtime, written);
+        Some((old, text, stamp_matches))
+    });
+    if check == SourceCheck::Stamp
+        && let Some((_, text, true)) = &previous
+    {
+        return Ok((Outcome::Unchanged, blake3::hash(text.as_bytes())));
     }
     let source = source::read(file, size, MAX_SOURCE_BYTES)?;
     let stamp = Stamp {
@@ -403,10 +416,10 @@ fn sync_file(
         format_hash: plugin.format_hash.clone(),
     };
     let (outline, outcome) = match previous {
-        Some((old, _)) if stamp_matches && old.stamp.hash == stamp.hash => {
-            return Ok(Outcome::Unchanged);
+        Some((old, text, true)) if old.stamp.hash == stamp.hash => {
+            return Ok((Outcome::Unchanged, blake3::hash(text.as_bytes())));
         }
-        Some((old, _)) if old.stamp.hash == stamp.hash => (old.outline, Outcome::Restamped),
+        Some((old, _, _)) if old.stamp.hash == stamp.hash => (old.outline, Outcome::Restamped),
         _ => (
             Outline::build(path, &source, &plugin.scan(path, &source)?),
             Outcome::Scanned,
@@ -414,7 +427,7 @@ fn sync_file(
     };
     let yaml = Structure::new(stamp, outline).to_yaml()?;
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;
-    Ok(outcome)
+    Ok((outcome, blake3::hash(yaml.as_bytes())))
 }
 
 /// The structure file at `path` and the time it was written, or `None` when it is missing or cannot be read, so that
@@ -519,5 +532,58 @@ impl Pruner<'_> {
                 Err(err) => self.errors.push(format!("{}: {err}", path.display())),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_verification_hashes_the_exact_structure_bytes_on_scans_and_cache_hits()
+    -> Result<(), Box<dyn Error>> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let package = root.join("plugins/probe");
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("plugin.yaml"),
+            "schema: 1\nname: probe\nversion: 0.1.0\nkind: format\ncomponent: format.wasm\nfiles: ['*.probe']\n",
+        )?;
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/components/test-scanner.wasm");
+        fs::copy(fixture, package.join("format.wasm"))?;
+        let mut plugin = InstalledPackages::for_sync(root, None, None)?
+            .load_format("probe")?
+            .ok_or("missing probe plugin")?;
+        let path = root.join("notes.probe");
+        fs::write(&path, "# First\n")?;
+        File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(SystemTime::UNIX_EPOCH)?;
+        let mut scan = |check| {
+            sync_file(
+                File::open(&path)?,
+                root,
+                "notes.probe",
+                &mut plugin,
+                &HashSet::new(),
+                check,
+            )
+        };
+        let (first, digest) = scan(SourceCheck::Stamp)?;
+        assert!(matches!(first, Outcome::Scanned));
+        let cache = root.join(layout::structure_path("notes.probe"));
+        let mut text = fs::read(&cache)?;
+        assert_eq!(digest, blake3::hash(&text));
+        text.extend_from_slice(b"# a valid change to the cached YAML\n");
+        fs::write(cache, &text)?;
+        for check in [SourceCheck::Stamp, SourceCheck::Content] {
+            let (outcome, digest) = scan(check)?;
+            assert!(matches!(outcome, Outcome::Unchanged));
+            assert_eq!(digest, blake3::hash(&text));
+        }
+        Ok(())
     }
 }
