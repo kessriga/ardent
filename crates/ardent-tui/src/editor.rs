@@ -207,9 +207,8 @@ impl Browser {
         } else {
             cursor.draft = None;
             cursor.error = None;
-            if let Some(mut opened) = self.opened.take() {
-                opened.screen = Screen::load(&opened.path, None, load, Some(opened.screen));
-                self.opened = Some(opened);
+            if let Some(opened) = self.opened.take() {
+                self.reload(opened, None, load);
             }
         }
         true

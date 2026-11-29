@@ -287,18 +287,11 @@ impl Browser {
             self.explorer.refresh(&list.files);
         }
         self.list = list;
-        if let Some(mut file) = self.opened.take() {
+        if let Some(file) = self.opened.take() {
             match self.list.file(&file.path) {
-                Some((path, error)) => {
-                    file.screen = Screen::load(path, error.as_deref(), load, Some(file.screen));
-                    if matches!(file.screen, Screen::Unavailable { .. }) {
-                        if self.focus == Focus::Source {
-                            self.focus = Focus::Outline;
-                        }
-                        self.last_right = Focus::Outline;
-                        self.minimized = None;
-                    }
-                    self.opened = Some(file);
+                Some((_, error)) => {
+                    let error = error.clone();
+                    self.reload(file, error.as_deref(), load);
                 }
                 None => {
                     let page = match file.screen {
@@ -319,6 +312,23 @@ impl Browser {
                 }
             }
         }
+    }
+
+    fn reload(
+        &mut self,
+        mut file: OpenFile,
+        error: Option<&str>,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) {
+        file.screen = Screen::load(&file.path, error, load, Some(file.screen));
+        if matches!(file.screen, Screen::Unavailable { .. }) {
+            if self.focus == Focus::Source {
+                self.focus = Focus::Outline;
+            }
+            self.last_right = Focus::Outline;
+            self.minimized = None;
+        }
+        self.opened = Some(file);
     }
 
     fn enter(&mut self, load: &impl Fn(&str) -> io::Result<Document>) {
@@ -507,6 +517,48 @@ mod tests {
         });
         browser.poll_save(load);
         handled
+    }
+
+    #[test]
+    fn unavailable_document_after_save_keeps_its_diagnostic_reachable() {
+        use crate::render::Paging;
+        use KeyCode::{Char, Down, Enter};
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let load = |_: &str| editing_document("original");
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('e'), Down, Char('e')] {
+            browser.key(key, 4, false, &load);
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        browser.handle_key(
+            KeyEvent::from(Enter),
+            &Paging::default(),
+            &load,
+            |_, _, _| Ok(receiver),
+        );
+        let focus = |browser: &mut Browser, key| {
+            browser.handle_key(
+                KeyEvent::new(Char(key), KeyModifiers::CONTROL),
+                &Paging::default(),
+                &load,
+                |_, _, _| Err(io::Error::other("unexpected save")),
+            );
+        };
+        focus(&mut browser, 'j');
+        assert_eq!(browser.focus, Focus::Source);
+        sender.send(Ok(())).expect("pending save");
+        browser.poll_save(&|_| Err(io::Error::other("source unavailable")));
+        assert_eq!(browser.focus, Focus::Outline);
+        focus(&mut browser, 'h');
+        focus(&mut browser, 'l');
+        assert_eq!(browser.focus, Focus::Outline);
+        assert!(
+            render::snapshot(&browser, 50, 16)
+                .0
+                .iter()
+                .any(|line| line.contains("source unavailable"))
+        );
     }
 
     #[test]
