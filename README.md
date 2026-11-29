@@ -189,6 +189,11 @@ draft closed.
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.
 
+Ardent holds the project lock while it checks and saves a property. If two Ardent sessions edit the same deadline, the
+first save wins and the second session keeps its draft and reports the conflict. When you edit the view YAML in an
+ordinary text editor, Ardent can detect changes made before its final check. If the text editor saves between that check
+and Ardent’s atomic replacement, Ardent can overwrite the text editor’s change.
+
 Sync keeps the deadline at its node path while that path exists. If a heading or file rename removes the path, sync
 looks for the checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry
 moves to that file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it

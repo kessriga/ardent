@@ -56,8 +56,8 @@ edit support SHALL remain read-only. Each editable row SHALL address its own ent
 
 The host SHALL submit the replacement to the owning view plugin for validation before writing. On success it SHALL
 persist the new value in the existing entry and preserve the source, entry identity, anchor and unrelated view data.
-Canceling or rejecting an edit SHALL leave the stored file byte for byte intact. A stale or unavailable edit target
-SHALL produce a diagnostic and SHALL NOT overwrite another edit.
+Canceling or rejecting an edit SHALL leave the stored file byte for byte intact. A stale or unavailable target SHALL
+produce a diagnostic.
 
 #### Scenario: Reopen after a successful edit
 
@@ -70,7 +70,14 @@ SHALL produce a diagnostic and SHALL NOT overwrite another edit.
 - **WHEN** the reader cancels a draft or the plugin rejects it
 - **THEN** the view file and source retain their original bytes
 
-#### Scenario: Another writer changes the same deadline
+### Requirement: Serialize property saves under the project lock
 
-- **WHEN** the deadline changes on disk after editing starts and the reader submits the old draft
-- **THEN** the browser reports the conflict and the other writer’s value stays on disk
+The host SHALL hold the exclusive project lock from the time it rereads the edit target until it atomically replaces the
+view file. The host SHALL also check the file revision immediately before replacement. A writer outside the lock can
+lose a change it saves between that check and replacement.
+
+#### Scenario: Two browsers edit the same deadline
+
+- **WHEN** two browsers start editing the same deadline and the first saves a new value before the second acquires the
+  lock
+- **THEN** the second reports the conflict, retains its draft and leaves the first browser’s value on disk

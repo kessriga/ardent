@@ -47,9 +47,11 @@ plugin eligibility against the current document. If a check fails, report it bef
 to the current entry, run the existing whole-entry check and preserve unrelated data. Reuse the host’s reference
 handling and atomic view file writer. Reload the document after success so the value appears immediately.
 
-Reading the file under the lock preserves a concurrent change to another entry. Comparing the original field value
-prevents a stale editor from overwriting a newer value of the same field. Following a row number or retaining a whole
-view file from when typing started would lose those guarantees.
+Writers that take the project lock serialize their changes. Reading the file under the lock preserves a concurrent
+change to another entry. Comparing the original field value prevents a stale editor from overwriting a newer value of
+the same field. Following a row number or retaining a whole view file from when typing started would lose those
+guarantees. An ordinary text editor can replace the YAML between Ardent’s final revision check and its atomic rename. In
+that interval Ardent can overwrite the external save.
 
 ### Keep keyboard state in the TUI
 

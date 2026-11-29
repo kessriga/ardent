@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 18:39'
+updated_date: '2026-11-29 18:45'
 labels: []
 dependencies:
   - TASK-21
@@ -54,9 +54,8 @@ writable-field declarations. Reproduce interrupted and stale edits and run the p
 
 <!-- SECTION:NOTES:BEGIN -->
 Review fixes preserve the selected property row through refresh and save, report a removed node, and keep the terminal
-responsive during a save. Sync preserves view files with invalid edit declarations. The terminal reproduction confirmed
-that Ctrl-C exits while another process holds the lock and the view retains its original bytes. The external-editor
-publication race awaits a decision about the storage guarantee.
+responsive during a save. Sync preserves view files with invalid edit declarations. The agreed conflict guarantee covers
+writers using the project lock. The README and spec document the final replacement race for ordinary text editors.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -66,4 +65,7 @@ Implemented editing existing plugin-owned fields from the outline. The packaged 
 YYYY-MM-DD replacement and accepts existing free text for repair. The terminal example confirmed rejection,
 cancellation, save, reopen, conflict detection and unchanged source. The fast gate and strict OpenSpec validation
 passed. The maintainer’s final just check is pending.
+
+Verified two simultaneous browser drafts: the first saved and the second retained its draft and reported the conflict.
+Ctrl-C during lock contention exited with the original view bytes intact.
 <!-- SECTION:FINAL_SUMMARY:END -->
