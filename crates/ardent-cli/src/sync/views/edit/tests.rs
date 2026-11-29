@@ -14,13 +14,10 @@ const VIEW: &str =
     include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
 const VIEW_PATH: &str = "views/notes.md/markdown-task.yaml";
 
-#[test]
-fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Result<(), Box<dyn Error>>
-{
+fn project() -> Result<tempfile::TempDir, Box<dyn Error>> {
     let project = tempfile::tempdir()?;
     let root = project.path();
     let ardent = root.join(layout::ARDENT_DIR);
-    let view_path = ardent.join(VIEW_PATH);
     fs::create_dir(&ardent)?;
     fs::write(root.join("notes.md"), NOTES)?;
     fs::write(
@@ -36,6 +33,64 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         }
     }
 
+    Ok(project)
+}
+
+#[test]
+fn a_pending_move_protects_the_edit_until_sync_recovers_the_duplicate() -> Result<(), Box<dyn Error>>
+{
+    let project = project()?;
+    let root = project.path();
+    let ardent = root.join(layout::ARDENT_DIR);
+    let old = "views/old.md/markdown-task.yaml";
+    layout::write_atomic(&ardent, VIEW_PATH, VIEW.as_bytes())?;
+    layout::write_atomic(&ardent, old, b"schema: 99\nentries: []\n")?;
+    let view = ViewFile::from_yaml(VIEW)?;
+    let entry = &view.entries[0];
+    let target = EditTarget {
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: "markdown-task".into(),
+        entry: entry.id.clone().ok_or("missing test entry ID")?,
+        field: "deadline".into(),
+        row_name: "deadline".into(),
+        original: "2026-12-01".into(),
+    };
+    let digest = structure::content_hash(yaml::to_string(entry)?.as_bytes());
+    let receipt = format!("schema: 1\nsource: {old}\ndestination: {VIEW_PATH}\nentry: {digest}\n");
+    layout::write_atomic(&ardent, "cache/view-move.yaml", receipt.as_bytes())?;
+    let assert_blocked = || -> Result<(), Box<dyn Error>> {
+        let error =
+            save_edit(root, &target, "2028-02-29", &|| true).expect_err("move still pending");
+        assert!(error.to_string().contains("pending move"), "{error}");
+        assert_eq!(fs::read(ardent.join(VIEW_PATH))?, VIEW.as_bytes());
+        Ok(())
+    };
+    assert_blocked()?;
+    let sync = || sync::run_at(root, Run::Once).map_err(|e| io::Error::other(e.to_string()));
+    assert!(!sync()?.errors.is_empty());
+    assert_blocked()?;
+    fs::write(ardent.join(old), VIEW)?;
+    assert!(sync()?.errors.is_empty());
+    assert!(!ardent.join(old).exists());
+    save_edit(root, &target, "2028-02-29", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(ardent.join(VIEW_PATH))?)?;
+    assert_eq!(saved.entries.len(), 1);
+    assert_eq!(saved.entries[0].id, entry.id);
+    assert_eq!(
+        saved.entries[0].fields["deadline"],
+        FieldValue::Text("2028-02-29".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Result<(), Box<dyn Error>>
+{
+    let project = project()?;
+    let root = project.path();
+    let ardent = root.join(layout::ARDENT_DIR);
+    let view_path = ardent.join(VIEW_PATH);
     let mut view = ViewFile::from_yaml(VIEW)?;
     let mut second = view.entries[0].clone();
     second.id = Some("6k2m9qx7tb".into());

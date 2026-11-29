@@ -125,26 +125,22 @@ fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
     layout::sync_dir(&root.join(RECEIPTS))
 }
 
-/// Recover each transaction independently. A bad endpoint freezes only that pair of view files.
-pub(in crate::sync::views) fn recover(
-    root: &Path,
-    errors: &mut Vec<String>,
-    preserve: impl Fn(&Path) -> bool,
-) -> io::Result<HashSet<PathBuf>> {
+fn legacy_move(root: &Path) -> io::Result<Option<Move>> {
     match read_regular(root, Path::new(LEGACY)) {
-        Ok(bytes) => {
-            Move::read(&bytes)?.record(root)?;
-            fs::remove_file(root.join(LEGACY))?;
-            layout::sync_dir(&root.join("cache"))?;
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
+        Ok(bytes) => Move::read(&bytes).map(Some),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     }
-    let mut blocked = HashSet::new();
+}
+
+fn visit_receipts(
+    root: &Path,
+    mut visit: impl FnMut(&Path, Move) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = root.join(RECEIPTS);
     match dir.symlink_metadata() {
         Ok(meta) if meta.is_dir() => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(blocked),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Ok(_) => {
             return Err(io::Error::other(format!(
                 "{} must be a directory",
@@ -153,23 +149,51 @@ pub(in crate::sync::views) fn recover(
         }
         Err(err) => return Err(err),
     }
-    for item in fs::read_dir(&dir)? {
-        let name = item?.file_name();
-        let path = Path::new(RECEIPTS).join(name);
-        if path.extension().is_none_or(|ext| ext != "yaml")
-            || !path
+    for item in fs::read_dir(dir)? {
+        let path = Path::new(RECEIPTS).join(item?.file_name());
+        if path.extension().is_some_and(|ext| ext == "yaml")
+            && path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         {
-            continue;
+            visit(&path, Move::read(&read_regular(root, &path)?)?)?;
         }
-        let movement = Move::read(&read_regular(root, &path)?)?;
+    }
+    Ok(())
+}
+
+/// A property save must leave both ends of a pending move available for sync to recover.
+pub(in crate::sync::views) fn pending_endpoints(root: &Path) -> io::Result<HashSet<PathBuf>> {
+    let mut endpoints = HashSet::new();
+    if let Some(movement) = legacy_move(root)? {
+        endpoints.extend([movement.source, movement.destination]);
+    }
+    visit_receipts(root, |_, movement| {
+        endpoints.extend([movement.source, movement.destination]);
+        Ok(())
+    })?;
+    Ok(endpoints)
+}
+
+/// Recover each transaction independently. A bad endpoint freezes only that pair of view files.
+pub(in crate::sync::views) fn recover(
+    root: &Path,
+    errors: &mut Vec<String>,
+    preserve: impl Fn(&Path) -> bool,
+) -> io::Result<HashSet<PathBuf>> {
+    if let Some(movement) = legacy_move(root)? {
+        movement.record(root)?;
+        fs::remove_file(root.join(LEGACY))?;
+        layout::sync_dir(&root.join("cache"))?;
+    }
+    let mut blocked = HashSet::new();
+    visit_receipts(root, |path, movement| {
         if preserve(&movement.source) || preserve(&movement.destination) {
             blocked.extend([movement.source, movement.destination]);
-            continue;
+            return Ok(());
         }
-        let result = recover_one(root, &movement).and_then(|()| remove_receipt(root, &path));
+        let result = recover_one(root, &movement).and_then(|()| remove_receipt(root, path));
         if let Err(err) = result {
             errors.push(format!(
                 "move from {} to {}: {err}",
@@ -178,10 +202,15 @@ pub(in crate::sync::views) fn recover(
             ));
             blocked.extend([movement.source, movement.destination]);
         }
-    }
-    match fs::remove_dir(&dir) {
+        Ok(())
+    })?;
+    match fs::remove_dir(root.join(RECEIPTS)) {
         Ok(()) => layout::sync_dir(root)?,
-        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) => {}
         Err(err) => return Err(err),
     }
     Ok(blocked)

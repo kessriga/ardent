@@ -200,7 +200,7 @@ fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 mod moves;
 #[cfg(test)]
 use moves::{Move, finish};
-pub(super) use moves::{move_entry, recover};
+pub(super) use moves::{move_entry, pending_endpoints, recover};
 
 #[cfg(test)]
 mod tests;

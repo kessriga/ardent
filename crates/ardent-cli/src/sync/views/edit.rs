@@ -114,6 +114,13 @@ fn snapshot(
 ) -> io::Result<files::Files> {
     let mut errors = Vec::new();
     let (files, mut unreadable) = files::discover(root, CacheNames::default(), &mut errors)?;
+    let pending = files::pending_endpoints(root)?;
+    if super::blocked(root, path, &pending) {
+        return Err(io::Error::other(
+            "This view file has a pending move. Retry after sync recovers it.",
+        ));
+    }
+    unreadable.extend(pending);
     let candidates = resolve::entries(
         root,
         &files,
