@@ -80,6 +80,13 @@ const fn ctrl(letter: char) -> Chord {
     Chord(Char(letter), KeyModifiers::CONTROL)
 }
 
+pub(super) fn normalize_event(mut event: KeyEvent) -> KeyEvent {
+    let Chord(code, modifiers) = Chord::normalize(event.code, event.modifiers);
+    event.code = code;
+    event.modifiers = modifiers;
+    event
+}
+
 impl Chord {
     fn normalize(mut code: KeyCode, mut modifiers: KeyModifiers) -> Self {
         match code {

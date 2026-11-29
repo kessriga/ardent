@@ -6,7 +6,7 @@ use std::sync::{Weak, mpsc::Receiver};
 use ardent_core::properties::EditTarget;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::keymap::{Action, Context};
+use crate::keymap::{self, Action, Context};
 use crate::render::{Paging, source};
 use crate::{Browser, Document, Focus, Screen};
 
@@ -24,18 +24,12 @@ impl Browser {
     /// Returns true when this event closes the browser.
     pub(super) fn handle_key(
         &mut self,
-        mut key: KeyEvent,
+        event: KeyEvent,
         frame: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
         submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
     ) -> bool {
-        // Enhanced keyboard protocols may report Shift and a lowercase letter separately.
-        if key.modifiers.contains(KeyModifiers::SHIFT)
-            && let KeyCode::Char(ch) = key.code
-            && ch.is_ascii_alphabetic()
-        {
-            key.code = KeyCode::Char(ch.to_ascii_uppercase());
-        }
+        let key = keymap::normalize_event(event);
         let context = self.context();
         let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
         if (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
@@ -72,6 +66,18 @@ impl Browser {
             }
             _ if context == Context::Editor && plain => {
                 self.edit_key(key.code, submit);
+            }
+            // Windows reports AltGr text as a printable character with both Ctrl and Alt set.
+            None if context == Context::Editor
+                && (event.modifiers - KeyModifiers::SHIFT)
+                    == (KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && matches!(event.code, KeyCode::Char(c) if !c.is_control())
+                && self
+                    .property_cursor()
+                    .and_then(|cursor| cursor.draft.as_ref())
+                    .is_some_and(|draft| draft.accepts_text()) =>
+            {
+                self.edit_key(event.code, submit);
             }
             _ if context == Context::Editor => self.cancel_pending_operator(),
             _ if key.modifiers.is_empty() && key.code == KeyCode::Esc => {
@@ -212,6 +218,45 @@ mod tests {
     use super::*;
     use crate::render;
     use crate::tests::{editing_document, files};
+
+    #[test]
+    fn editor_accepts_altgr_text_and_both_terminal_encodings_of_enter() {
+        use crate::PropertyEditor;
+        use KeyCode::{Char, Down, Enter};
+        let load = |_: &str| editing_document("original");
+        for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
+            for save in [
+                KeyEvent::from(Enter),
+                KeyEvent::new(Char('m'), KeyModifiers::CONTROL),
+            ] {
+                let mut browser = Browser::new(files(None));
+                browser.property_editor = preset;
+                browser.enter(&load);
+                for key in [Down, Char('e'), Down, Char('e')] {
+                    browser.key(key, 4, false, &load);
+                }
+                if preset == PropertyEditor::Vim {
+                    browser.key(Char('A'), 4, false, &load);
+                }
+                let altgr = KeyModifiers::ALT | KeyModifiers::CONTROL;
+                browser.handle_key(
+                    KeyEvent::new(Char('@'), altgr),
+                    &Paging::default(),
+                    &load,
+                    |_, _, _| Err(io::Error::other("unexpected save")),
+                );
+                if preset == PropertyEditor::Vim && save.modifiers == KeyModifiers::CONTROL {
+                    browser.key(KeyCode::Esc, 4, false, &load);
+                }
+                let mut submitted = None;
+                browser.handle_key(save, &Paging::default(), &load, |_, text, _| {
+                    submitted = Some(text.to_owned());
+                    Err(io::Error::other("invalid value"))
+                });
+                assert_eq!(submitted.as_deref(), Some("original@"));
+            }
+        }
+    }
 
     #[test]
     fn direction_keys_preserve_edit_and_restore_minimized_neighbor() {

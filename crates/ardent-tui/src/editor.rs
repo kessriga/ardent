@@ -50,6 +50,10 @@ impl Draft {
         }
     }
 
+    pub(super) fn accepts_text(&self) -> bool {
+        matches!(self.mode, Mode::Standard | Mode::Insert)
+    }
+
     pub(super) fn saving(&self) -> bool {
         self.pending.is_some()
     }
