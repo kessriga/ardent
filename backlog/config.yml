@@ -2,7 +2,7 @@ project_name: "Ardent"
 default_status: "To Do"
 statuses: ["To Do", "In Progress", "Done"]
 labels: []
-definition_of_done: ["The final summary records a passing full suite (just check) after the last fix when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks passed.", "Changed Markdown is formatted with rumdl", "README and specs match the new behavior", "OpenSpec change archived in the same PR when the task has one"]
+definition_of_done: ["The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks passed.", "Changed Markdown is formatted with rumdl", "README and specs match the new behavior", "OpenSpec change archived in the same PR when the task has one"]
 date_format: yyyy-mm-dd
 max_column_width: 20
 auto_open_browser: true
