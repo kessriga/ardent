@@ -77,6 +77,8 @@ impl std::fmt::Display for Hint {
 pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
     use Action::*;
     let context = browser.context();
+    let source_error = matches!(browser.screen(), Some(Screen::Outline(page))
+        if page.cursor.as_ref().is_some_and(|cursor| cursor.error.is_some()));
     let mut keys = Vec::new();
     let mut hint = |action, label| {
         let binding = browser.keymap.keys(context, action);
@@ -87,17 +89,32 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
     match context {
         Context::Explorer => {
             hint(Open, "open");
+            hint(Previous, "up");
+            hint(Next, "down");
+            hint(Left, "collapse/parent");
+            hint(Right, "expand/child");
             hint(ToggleBranch, "fold");
             hint(CollapseAll, "fold all");
             if browser.opened.is_some() {
                 hint(FocusLastRight, "document");
             }
             if has_notice || browser.messages().next().is_some() {
+                hint(PageUp, "earlier messages");
                 hint(PageDown, "messages");
             }
         }
         Context::Outline if matches!(browser.screen(), Some(Screen::Outline(_))) => {
             hint(NextSibling, "next sibling");
+            hint(PreviousSibling, "previous sibling");
+            hint(Parent, "parent");
+            hint(Previous, "up");
+            hint(Next, "down");
+            hint(Left, "collapse/parent");
+            hint(Right, "expand/child");
+            if browser.minimized != Some(Focus::Source) {
+                hint(PageUp, "page up");
+                hint(PageDown, "page down");
+            }
             hint(FirstChild, "child");
             hint(ToggleBranch, "fold");
             hint(CollapseAll, "fold all");
@@ -106,15 +123,28 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
             hint(FocusSource, "source");
             hint(MinimizeNeighbor, "resize");
         }
-        Context::Outline => hint(PageDown, "error"),
+        Context::Outline => {
+            hint(PageUp, "page up");
+            hint(PageDown, "error");
+        }
         Context::Source => {
-            hint(Next, "row down");
-            hint(HalfPageDown, "half page");
+            if !source_error {
+                hint(Next, "row down");
+                hint(Previous, "row up");
+                hint(Left, "left");
+                hint(Right, "right");
+                hint(HalfPageUp, "half page up");
+                hint(HalfPageDown, "half page down");
+            }
+            hint(PageUp, "page up");
+            hint(PageDown, "page down");
             hint(FocusOutline, "outline");
             hint(MinimizeNeighbor, "resize");
         }
         Context::Properties => {
             hint(Next, "next row");
+            hint(Previous, "previous row");
+            hint(MinimizeNeighbor, "resize");
             if let Some(Screen::Outline(page)) = browser.screen()
                 && page
                     .cursor
@@ -125,13 +155,14 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
             }
             hint(FocusSource, "source");
         }
-        Context::Editor => {}
+        Context::Editor => hint(FocusSource, "source"),
     }
-    if browser
-        .property_cursor()
-        .is_some_and(|cursor| cursor.error.is_some())
-    {
+    if matches!(context, Context::Editor | Context::Properties) && source_error {
+        hint(PageUp, "page up");
         hint(PageDown, "error");
+    } else if context == Context::Properties && browser.minimized != Some(Focus::Source) {
+        hint(PageUp, "page up");
+        hint(PageDown, "page down");
     }
     if browser.opened.is_some() {
         if browser.focus != Focus::Explorer {
@@ -601,6 +632,35 @@ mod tests {
             Hint::Shortcut("Ctrl+d".into(), "half page"),
         ];
         assert_eq!(footer(&hints, 12, 4), ["Ctrl+d z"]);
+    }
+
+    #[test]
+    fn wide_footer_shows_remapped_navigation_in_each_context() {
+        use crate::keymap::Keymap;
+        use ardent_core::config::BrowserPreferences;
+        let prefs = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {explorer: {next: n}, outline: {previous_sibling: p}, source: {left: x}, focus: {source: F2}}}"
+        ).expect("browser preferences");
+        let mut browser = Browser::new(crate::tests::files(None));
+        browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+        let shows = |browser: &Browser, label: &str| {
+            snapshot(browser, 190, 30)
+                .0
+                .iter()
+                .any(|row| row.contains(label))
+        };
+        assert!(shows(&browser, "n down"));
+        let load = |_: &str| crate::tests::editing_document("read");
+        browser.enter(&load);
+        assert!(shows(&browser, "p previous sibling"));
+        browser.focus = Focus::Source;
+        assert!(shows(&browser, "x left"));
+        browser.focus = Focus::Outline;
+        use crossterm::event::KeyCode::{Char, Down};
+        for key in [Down, Char('e'), Down, Char('e')] {
+            browser.key(key, 4, false, &load);
+        }
+        assert!(shows(&browser, "F2 source"));
     }
 
     #[test]
