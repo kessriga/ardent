@@ -176,14 +176,30 @@ and preview that part of its signature.
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
-its own state. The deadline lives in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. To change it,
-edit the quoted text in that file. The Markdown source keeps the checkbox and its text.
+its own state.
+
+To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
+first row. Move Down from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value with a
+calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the
+plugin’s reason. Press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
+also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
+command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
+removes the node or its file while you type, the browser tells you why the draft closed.
+
+Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
+the checkbox and its text. The editor works on rows that already exist.
+
+Ardent holds the project lock while it checks and saves a property. If two Ardent sessions edit the same deadline, the
+first save wins and the second session keeps its draft and reports the conflict. When you edit the view YAML in an
+ordinary text editor, Ardent can detect changes made before its final check. If the text editor saves between that check
+and Ardent’s atomic replacement, Ardent can overwrite the text editor’s change.
 
 Sync keeps the deadline at its node path while that path exists. If a heading or file rename removes the path, sync
 looks for the checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry
 moves to that file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it
 reads an otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to
-finish it, even after you clear `.ardent/cache/`.
+finish it, even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the
+move.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with
@@ -196,11 +212,12 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Left | Collapse a directory or outline node, or move to its parent. |
 | Enter | In the explorer, toggle a directory or open a file. |
 | Tab | Show or hide the selected node’s inline properties. |
+| e | Select a property row. Press again on a writable row to edit its value. |
 | Shift+Tab | Switch focus between the explorer and the open document. |
 | [ / ] | Move to the previous or next sibling in the outline. |
 | Page Up / Page Down | Scroll source text, project diagnostics, or the error for an open file. |
-| Escape | Close the open document and return to the explorer. |
-| q | Quit. |
+| Escape | Cancel the draft, leave property editing, or close the document, depending on where the cursor is. |
+| q | Quit, or insert `q` while typing a property value. |
 
 When you save a tracked file, change your user configuration, or install, repair, or remove a user plugin, the browser
 runs sync in the background. You can navigate or quit while it waits for the project lock. If the watcher cannot read a

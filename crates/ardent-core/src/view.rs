@@ -541,6 +541,38 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_field_keeps_the_metadata_of_surviving_references() -> Result<(), ReadError> {
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let outline = outline(&[
+            ("notes.md#New", "0000000000000001"),
+            ("notes.md#Old", "0000000000000002"),
+        ]);
+        let index = AnchorIndex::new([("notes.md", &outline)]);
+        let old = Reference {
+            path: "notes.md#Old".into(),
+            fingerprint: "1111111111111111".into(),
+            status: Status::Unconfirmed,
+            was: Some("notes.md#Earlier".into()),
+        };
+        let mut removed = old.clone();
+        removed.path = "notes.md#Removed".into();
+        entry.refs = vec![removed, old.clone()];
+        entry.fields.insert(
+            "deadline".into(),
+            FieldValue::Text("@[notes.md#New]".into()),
+        );
+        entry
+            .fields
+            .insert("note".into(), FieldValue::Text("@[notes.md#Old]".into()));
+        index.update_refs_after_edit(entry);
+        assert_eq!(entry.refs.len(), 2);
+        assert_eq!(entry.refs[0].path, "notes.md#New");
+        assert_eq!(entry.refs[0].status, Status::Confirmed);
+        assert_eq!(entry.refs[1], old);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_invalid_schema_fields_and_anchor_metadata() {
         for (from, to) in [
             ("schema: 1", "schema: 2"),

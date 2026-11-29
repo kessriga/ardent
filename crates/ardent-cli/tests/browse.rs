@@ -100,6 +100,22 @@ impl Session {
         })
     }
 
+    // Diagnostics can wrap in the middle of a word after the absolute project path.
+    fn wait_document_text(&mut self, expected: &[&str]) -> io::Result<()> {
+        let compact = |s: &str| s.split_whitespace().collect::<String>();
+        let needles: Vec<_> = expected.iter().map(|s| compact(s)).collect();
+        self.wait_until(&format!("show {expected:?} in the document"), |screen| {
+            let document = screen
+                .contents()
+                .lines()
+                .filter_map(|line| line.split_once('│'))
+                .flat_map(|(_, row)| row.split_whitespace())
+                .collect::<String>();
+            needles.iter().all(|needle| document.contains(needle))
+        })?;
+        Ok(())
+    }
+
     fn wait_source_color(
         &mut self,
         line: &str,
@@ -826,6 +842,82 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires an interactive terminal"));
     assert!(!root.join(".ardent/cache").exists());
+    Ok(())
+}
+
+#[test]
+fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let notes = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), notes)?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let stored = dir.join("markdown-task.yaml");
+    let legacy = include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml")
+        .replace("2026-12-01", "next Friday");
+    fs::write(&stored, &legacy)?;
+
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(30)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.wait_for("Send the report")?;
+        session.keys(b"e")?;
+        Ok(session)
+    };
+    let mut session = open()?;
+    session.wait_for("deadline: next Friday")?;
+    session.keys(b"\x1b[Beq\r")?;
+    session.wait_document_text(&["Enter a valid date in YYYY-MM-DD format."])?;
+    assert_eq!(fs::read_to_string(&stored)?, legacy);
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["deadline: next Friday", "e edit value"], &["YYYY-MM-DD"])?;
+    session.keys(b"e\x1b[F")?;
+    session.keys(&[0x7f; 11])?;
+    session.keys(b"2028-02-29\r")?;
+    session.wait_screen(&["deadline: 2028-02-29", "e edit value"], &["Saving…"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+
+    let mut reopened = open()?;
+    reopened.wait_for("deadline: 2028-02-29")?;
+    reopened.keys(b"\x1b[Be\x1b[F\x7f8")?;
+    reopened.wait_for("deadline: 2028-02-28")?;
+
+    let mut other = open()?;
+    other.wait_for("deadline: 2028-02-29")?;
+    other.keys(b"\x1b[Be\x1b[F\x7f7\r")?;
+    other.wait_screen(&["deadline: 2028-02-27", "e edit value"], &["Saving…"])?;
+    let committed = fs::read(&stored)?;
+    reopened.keys(b"\r")?;
+    reopened.wait_document_text(&[
+        "This property changed or is no longer editable.",
+        "deadline: 2028-02-28",
+    ])?;
+    assert_eq!(fs::read(&stored)?, committed);
+    other.keys(b"q")?;
+    other.wait_restored()?;
+    assert!(other.child.wait()?.success());
+    let lock = File::options()
+        .write(true)
+        .open(root.join(".ardent/cache/lock"))?;
+    lock.lock()?;
+    reopened.keys(b"\r")?;
+    reopened.wait_for("Saving…")?;
+    reopened.keys(b"\x03")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    drop(lock);
+    assert_eq!(fs::read(&stored)?, committed);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
     Ok(())
 }
 

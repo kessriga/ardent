@@ -12,7 +12,7 @@ use ardent_core::layout;
 use ardent_core::outline::ScannedNode;
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
-use ardent_core::view::Fields;
+use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
 use thiserror::Error;
@@ -51,7 +51,15 @@ enum Manifest {
         name: String,
         version: String,
         component: String,
+        #[serde(default)]
+        writable_fields: BTreeMap<String, EditType>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum EditType {
+    Date,
 }
 
 #[derive(Deserialize)]
@@ -262,7 +270,10 @@ impl<'a> InstalledPackages<'a> {
         let path = package_file(&dir, Path::new("plugin.yaml"))?;
         let (manifest, manifest_bytes) = Manifest::read(&path, name)?;
         let Manifest::View {
-            version, component, ..
+            version,
+            component,
+            writable_fields,
+            ..
         } = manifest
         else {
             return Err(invalid(&path, "expected kind view, found format"));
@@ -293,6 +304,7 @@ impl<'a> InstalledPackages<'a> {
         )?;
         Ok(Some(ViewPlugin {
             name: name.to_owned(),
+            writable_fields,
             component_hash,
             host: Arc::default(),
             runtime,
@@ -419,6 +431,7 @@ impl FormatPlugin {
 pub struct ViewPlugin {
     pub name: String,
     pub component_hash: String,
+    writable_fields: BTreeMap<String, EditType>,
     host: Arc<ViewHost>,
     runtime: Loaded<ViewRuntime>,
 }
@@ -454,6 +467,52 @@ impl ViewPlugin {
             runtime.properties(&self.host, fields, format, source)
         })
     }
+
+    /// Maps this entry's visible rows to declared fields with existing stored text.
+    pub fn edit_bindings(
+        &mut self,
+        fields: &Fields,
+        format: &str,
+        source: &[Property],
+        rows: &[Property],
+    ) -> Result<BTreeMap<usize, String>, RuntimeError> {
+        if self.writable_fields.is_empty() || rows.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let bindings = self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.edit_bindings(&self.host, fields, format, source)
+        })?;
+        checked_bindings(bindings, &self.writable_fields, fields, rows)
+    }
+
+    /// Checks a replacement value without changing the validation used to read legacy entries.
+    pub fn validate_edit(&mut self, field: &str, value: &str) -> Result<String, RuntimeError> {
+        if !self.writable_fields.contains_key(field) {
+            return Err(RuntimeError::Invalid("field is read-only"));
+        }
+        self.runtime.with_runtime(ViewRuntime::compile, |runtime| {
+            runtime.validate_edit(&self.host, field, value)
+        })
+    }
+}
+
+fn checked_bindings(
+    bindings: Vec<(usize, String)>,
+    declared: &BTreeMap<String, EditType>,
+    fields: &Fields,
+    rows: &[Property],
+) -> Result<BTreeMap<usize, String>, RuntimeError> {
+    let mut result = BTreeMap::new();
+    for (index, field) in bindings {
+        if !rows.get(index).is_some_and(|row| row.inline)
+            || !declared.contains_key(&field)
+            || !matches!(fields.get(&field), Some(FieldValue::Text(_)))
+            || result.insert(index, field).is_some()
+        {
+            return Err(RuntimeError::Invalid("invalid writable property binding"));
+        }
+    }
+    Ok(result)
 }
 
 impl<R> Loaded<R> {
@@ -673,6 +732,50 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn view_manifest_edit_types_are_optional_and_checked() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plugin.yaml");
+        let base = "schema: 1\nkind: view\nname: demo\nversion: '1'\ncomponent: view.wasm\n";
+        fs::write(&path, base)?;
+        assert!(
+            matches!(Manifest::read(&path, "demo")?.0, Manifest::View { writable_fields, .. } if writable_fields.is_empty())
+        );
+        fs::write(
+            &path,
+            format!("{base}writable_fields: {{deadline: unknown}}\n"),
+        )?;
+        assert!(matches!(
+            Manifest::read(&path, "demo"),
+            Err(PluginError::Manifest { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn only_explicit_valid_bindings_enable_editing() -> TestResult {
+        let declared = BTreeMap::from([("deadline".into(), EditType::Date)]);
+        let fields = Fields::from([("deadline".into(), FieldValue::Text("Friday".into()))]);
+        // The computed first row uses the stored field's name; the bound row uses a display label.
+        let rows = ["deadline", "Due"].map(|name| Property {
+            name: name.into(),
+            value: "Friday".into(),
+            inline: true,
+        });
+        let binding = (1, String::from("deadline"));
+        let result = checked_bindings(vec![binding.clone()], &declared, &fields, &rows)?;
+        assert_eq!(result, BTreeMap::from([binding.clone()]));
+        for invalid in [
+            vec![(2, "deadline".into())],
+            vec![(0, "undeclared".into())],
+            vec![binding.clone(), binding.clone()],
+        ] {
+            assert!(checked_bindings(invalid, &declared, &fields, &rows).is_err());
+        }
+        assert!(checked_bindings(vec![binding], &declared, &Fields::new(), &rows).is_err());
+        Ok(())
+    }
 
     fn install_rust(ardent_dir: &Path) -> io::Result<PathBuf> {
         let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");

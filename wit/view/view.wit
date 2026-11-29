@@ -93,3 +93,26 @@ world stored-view-properties {
   include stored-view;
   export inline-properties;
 }
+
+interface property-edits {
+  use types.{field};
+  use inline-properties.{property};
+
+  record binding {
+    row: u32,
+    field-name: string,
+  }
+
+  /// Row indices address this entry's contribution, before the host combines it with other rows.
+  bindings: func(fields: list<field>, format: string, source: list<property>) -> list<binding>;
+  validate: func(field-name: string, draft: string) -> result<string, string>;
+}
+
+world stored-property-editor {
+  export property-edits;
+}
+
+world editable-stored-view {
+  include stored-view-properties;
+  include stored-property-editor;
+}

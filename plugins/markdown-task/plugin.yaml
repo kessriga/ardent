@@ -3,3 +3,5 @@ name: "markdown-task"
 version: "0.1.0"
 kind: view
 component: view.wasm
+writable_fields:
+  deadline: date

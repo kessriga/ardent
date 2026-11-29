@@ -52,6 +52,17 @@ pub fn write_atomic_with(
     contents: &[u8],
     stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
 ) -> io::Result<()> {
+    write_atomic_checked(ardent_dir, relative_path, contents, stage, || Ok(()))
+}
+
+/// Publish a staged file only if the caller's revision check still passes after flushing its contents.
+pub fn write_atomic_checked(
+    ardent_dir: &Path,
+    relative_path: impl AsRef<Path>,
+    contents: &[u8],
+    stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
+    check_revision: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let relative_path = checked_relative_path(relative_path.as_ref())?;
     let target = ardent_dir.join(relative_path);
     if !fs::metadata(ardent_dir)?.is_dir() {
@@ -67,6 +78,7 @@ pub fn write_atomic_with(
     let mut file = stage(&tmp_dir)?;
     file.write_all(contents)?;
     file.as_file().sync_all()?;
+    check_revision()?;
     file.persist(&target).map_err(|err| err.error)?;
     if let Some(parent) = target.parent() {
         sync_dir(parent)?;
@@ -190,6 +202,35 @@ mod tests {
             b"schema: 1\n"
         );
         assert!(tmp_dir_is_empty(ardent_dir.path())?);
+        Ok(())
+    }
+
+    #[test]
+    fn an_external_change_during_staging_survives_a_rejected_write() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("view.yaml");
+        fs::write(&path, b"original")?;
+        let result = write_atomic_checked(
+            dir.path(),
+            "view.yaml",
+            b"draft",
+            |tmp| {
+                fs::write(&path, b"external edit")?;
+                create_temp_file(tmp)
+            },
+            || {
+                if fs::read(&path)? != b"original" {
+                    return Err(io::Error::other("changed during staging"));
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(
+            result.expect_err("overwrote changed view").to_string(),
+            "changed during staging"
+        );
+        assert_eq!(fs::read(&path)?, b"external edit");
+        assert!(tmp_dir_is_empty(dir.path())?);
         Ok(())
     }
 

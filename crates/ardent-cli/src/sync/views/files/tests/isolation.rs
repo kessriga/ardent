@@ -5,7 +5,15 @@ const SIBLING: &str = "views/other.md/markdown-task.yaml";
 
 fn sync_views(root: &Path) -> io::Result<Report> {
     let mut report = Report::default();
-    views::sync(root, &[], &mut [], false, &Run::Once, &mut report)?;
+    views::sync(
+        root,
+        &[],
+        &mut [],
+        &HashSet::new(),
+        false,
+        &Run::Once,
+        &mut report,
+    )?;
     Ok(report)
 }
 
@@ -99,7 +107,15 @@ fn case_only_rename_preserves_a_blocked_move_participant() -> TestResult {
         format: 0,
     }];
     let mut report = Report::default();
-    views::sync(root, &tracked, &mut [], false, &Run::Once, &mut report)?;
+    views::sync(
+        root,
+        &tracked,
+        &mut [],
+        &HashSet::new(),
+        false,
+        &Run::Once,
+        &mut report,
+    )?;
     assert!(!report.errors.is_empty());
     assert_eq!(fs::read(root.join(SOURCE))?, original);
     Ok(())

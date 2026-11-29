@@ -5,15 +5,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ardent_core::properties::NodeProperties;
+use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, AnchorIndex, ViewEntry, ViewFile};
-use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+use ardent_core::view::{self, AnchorIndex, FieldValue, ViewEntry, ViewFile};
+use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
 
 use super::{CacheNames, Report, source};
 use crate::tracked::TrackedFile;
 
 mod context;
+mod edit;
+pub(super) use edit::commit;
+pub(crate) use edit::save_edit;
 mod files;
 
 use context::Context;
@@ -66,11 +69,17 @@ pub(super) fn sync(
     root: &Path,
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
+    invalid_views: &HashSet<String>,
     complete: bool,
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
-    let pending = files::recover(root, &mut report.errors)?;
+    let preserve = |path: &Path| {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| invalid_views.contains(name))
+    };
+    let pending = files::recover(root, &mut report.errors, preserve)?;
     let (mut files, mut unreadable) =
         files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
     unreadable.extend(pending);
@@ -111,7 +120,14 @@ pub(super) fn sync(
             plugins,
             &mut report.errors,
         )?;
-        reconcile(root, &mut files, &mut unreadable, candidates, report)?;
+        reconcile(
+            root,
+            &mut files,
+            &mut unreadable,
+            candidates,
+            preserve,
+            report,
+        )?;
         let next = context::signature(report, plugins, complete, &files);
         if next == signature {
             if report.errors.is_empty() {
@@ -131,17 +147,29 @@ fn reconcile(
     files: &mut Files,
     unreadable: &mut HashSet<PathBuf>,
     candidates: Candidates,
+    preserve: impl Fn(&Path) -> bool,
     report: &mut Report,
 ) -> io::Result<()> {
     let mut used = files
         .values()
         .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
         .collect::<HashSet<_>>();
-    let mut owners = BTreeMap::<String, PathBuf>::new();
+    // A preserved file cannot relinquish a duplicate ID, even if its path sorts last.
+    let mut owners = BTreeMap::new();
+    for (path, file) in files.iter().filter(|(path, _)| preserve(path)) {
+        for id in file
+            .view
+            .entries
+            .iter()
+            .filter_map(|entry| entry.id.as_ref())
+        {
+            owners.entry(id.clone()).or_insert_with(|| path.clone());
+        }
+    }
     let mut moves = Vec::new();
     let created = view::creation_time();
     for (path, entries) in candidates {
-        if blocked(root, &path, unreadable) {
+        if preserve(&path) || blocked(root, &path, unreadable) {
             continue;
         }
         let stored = files
@@ -242,14 +270,40 @@ fn read_regular(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
     source::read(file, size, MAX_SOURCE_BYTES)
 }
 
+struct Contribution {
+    rows: Vec<Property>,
+    bindings: BTreeMap<usize, String>,
+}
+
+impl Contribution {
+    fn load(
+        plugin: &mut ViewPlugin,
+        entry: &ViewEntry,
+        format: &str,
+        source: &[Property],
+    ) -> Result<Self, RuntimeError> {
+        let checked = plugin.check(&entry.fields)?;
+        let rows = plugin.properties(&checked, format, source)?;
+        let bindings = if rows.is_empty() {
+            BTreeMap::new()
+        } else {
+            plugin
+                .edit_bindings(&checked, format, source, &rows)
+                .unwrap_or_default()
+        };
+        Ok(Self { rows, bindings })
+    }
+}
+
 pub(crate) fn properties(
     views: &mut [ViewPlugin],
     root: &Path,
     path: &str,
     structure: &Structure,
     source: Arc<NodeProperties>,
-) -> Arc<NodeProperties> {
+) -> (Arc<NodeProperties>, EditTargets) {
     let mut combined = Arc::clone(&source);
+    let mut edits = EditTargets::new();
     for plugin in views {
         let Ok(file) =
             read_regular(root, &view_path(path, &plugin.name)).and_then(|bytes| parse(&bytes))
@@ -261,16 +315,35 @@ pub(crate) fn properties(
                 continue;
             };
             let props = source.get(&index).map(Vec::as_slice).unwrap_or_default();
-            if let Ok(fields) = plugin.check(&entry.fields)
-                && let Ok(values) = plugin.properties(&fields, &structure.stamp.format, props)
-                && !values.is_empty()
-            {
-                Arc::make_mut(&mut combined)
-                    .entry(index)
-                    .or_default()
-                    .extend(values);
+            let Ok(contribution) =
+                Contribution::load(plugin, &entry, &structure.stamp.format, props)
+            else {
+                continue;
+            };
+            if contribution.rows.is_empty() {
+                continue;
             }
+            let values = Arc::make_mut(&mut combined).entry(index).or_default();
+            for (position, field) in contribution.bindings {
+                if let Some(id) = &entry.id
+                    && let Some(FieldValue::Text(original)) = entry.fields.get(&field)
+                {
+                    edits.insert(
+                        (index, values.len() + position),
+                        EditTarget {
+                            file: path.to_owned(),
+                            node: structure.outline.nodes[index].path.clone(),
+                            plugin: plugin.name.clone(),
+                            entry: id.clone(),
+                            field,
+                            row_name: contribution.rows[position].name.clone(),
+                            original: original.clone(),
+                        },
+                    );
+                }
+            }
+            values.extend(contribution.rows);
         }
     }
-    combined
+    (combined, edits)
 }

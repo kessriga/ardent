@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::outline::Outline;
+use ardent_core::properties::EditTarget;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
@@ -99,17 +100,29 @@ pub fn run(working_dir: &Path) -> Result<Report, SyncError> {
 
 pub(crate) enum Run<'a> {
     Once,
-    Browse { verify: Option<&'a str> },
+    Browse {
+        verify: Option<&'a str>,
+    },
+    Edit {
+        target: &'a EditTarget,
+        value: &'a str,
+        active: &'a dyn Fn() -> bool,
+    },
 }
 
 /// Sync this project even if an enclosing directory is also a project. A browser can request a
 /// content check for one source when its open preview has evidence that the stamp is stale.
 pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     let ardent_dir = root.join(ARDENT_DIR);
+    // Saving rechecks ownership and enablement after any competing project write.
+    let edit_lock = match mode {
+        Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
+        _ => None,
+    };
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => Config::from_yaml,
-        Run::Browse { .. } => Config::browse_settings,
+        Run::Browse { .. } | Run::Edit { .. } => Config::browse_settings,
     };
     let config = settings::load(root, user_dir.as_deref(), parse)?;
     let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
@@ -118,50 +131,76 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             path: ardent_dir.join(config::FILE_NAME),
             source,
         })?;
-    let _lock = lock(&ardent_dir)?;
+    let _lock = match edit_lock {
+        Some(lock) => lock,
+        None => lock(&ardent_dir)?,
+    };
     let mut report = Report::default();
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let packages =
         match InstalledPackages::for_sync(&ardent_dir, user_dir.as_deref(), cache_dir.as_deref()) {
             Ok(packages) => packages,
+            Err(err) if matches!(mode, Run::Edit { .. }) => {
+                return Err(SyncError::Io {
+                    path: ardent_dir,
+                    source: io::Error::other(err),
+                });
+            }
             Err(err) => {
                 report.errors.push(err.to_string());
                 return Ok(report);
             }
         };
-    report.errors.extend(
-        packages
-            .check_other_manifests(|name| {
-                config.formats.contains_key(name)
-                    || config.views.contains_key(name)
-                    || blocked.contains(name)
-                    || crate::update::is_internal_entry(&ardent_dir, name)
-            })
-            .into_iter()
-            .map(|err| err.to_string()),
-    );
+    let mut invalid_views = blocked
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<HashSet<_>>();
+    for error in packages.check_other_manifests(|name| {
+        config.formats.contains_key(name)
+            || config.views.contains_key(name)
+            || blocked.contains(name)
+            || crate::update::is_internal_entry(&ardent_dir, name)
+    }) {
+        if let PluginError::Manifest { path, .. } = &error
+            && let Some(name) = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+        {
+            invalid_views.insert(name.to_owned());
+        }
+        report.errors.push(error.to_string());
+    }
     let mut views = Vec::new();
     for name in config
         .views
         .keys()
         .filter(|name| !blocked.contains(name.as_str()))
     {
-        match read_package(root, user_dir.as_deref(), name, || packages.load_view(name)) {
+        match read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
+            packages.load_view(name)
+        }) {
             Ok(Some(plugin)) => views.push(plugin),
             Ok(None) => report
                 .warnings
                 .push(format!("view plugin {name} is missing")),
-            Err(err) => report.errors.push(format!("view plugin {name}: {err}")),
+            Err(err) => {
+                invalid_views.insert(name.clone());
+                report.errors.push(format!("view plugin {name}: {err}"));
+            }
         }
     }
     let (mut plugins, unavailable) = load_plugins(
         root,
-        &packages,
-        user_dir.as_deref(),
         overrides,
         &mut patterns,
         &mut report,
         blocked,
+        |name| {
+            read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
+                packages.load_format(name)
+            })
+        },
     );
     let files_dir = create_dir(&ardent_dir, FILES_DIR)?;
     let walk = tracked::walk(root, &patterns);
@@ -180,7 +219,12 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
-        let check = if matches!(mode, Run::Browse { verify: Some(path) } if path == file.path) {
+        let verify = match mode {
+            Run::Browse { verify } => verify,
+            Run::Edit { target, .. } => Some(target.file.as_str()),
+            Run::Once => None,
+        };
+        let check = if verify == Some(file.path.as_str()) {
             SourceCheck::Content
         } else {
             SourceCheck::Stamp
@@ -207,10 +251,34 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     }
     let complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
+    if let Run::Edit {
+        target,
+        value,
+        active,
+    } = mode
+    {
+        let tracked = walk.files.iter().find(|file| file.path == target.file);
+        let format = tracked.and_then(|file| plugins.get_mut(file.format));
+        views::commit(
+            &ardent_dir,
+            &report,
+            format,
+            &mut views,
+            target,
+            value,
+            active,
+        )
+        .map_err(|source| SyncError::Io {
+            path: ardent_dir,
+            source,
+        })?;
+        return Ok(report);
+    }
     if let Err(err) = views::sync(
         &ardent_dir,
         &walk.files,
         &mut views,
+        &invalid_views,
         complete,
         &mode,
         &mut report,
@@ -287,34 +355,38 @@ fn read_package<T>(
     root: &Path,
     user_dir: Option<&Path>,
     name: &str,
+    invalid_manifests: &mut HashSet<String>,
     load: impl Fn() -> Result<Option<T>, PluginError>,
 ) -> Result<Option<T>, String> {
-    let read = || load().map_err(|err| err.to_string());
     let local = root.join(ARDENT_DIR).join("plugins").join(name);
-    match user_dir {
+    let package = match user_dir {
         Some(user) if matches!(local.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) => {
-            crate::plugin::read_user(user, name, read)
+            crate::plugin::read_user(user, name, || Ok(load()))?
         }
-        _ => read(),
-    }
+        _ => load(),
+    };
+    package.map_err(|err| {
+        if matches!(err, PluginError::Manifest { .. }) {
+            invalid_manifests.insert(name.to_owned());
+        }
+        err.to_string()
+    })
 }
 
 fn load_plugins<'a>(
     root: &Path,
-    packages: &InstalledPackages<'_>,
-    user_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
     patterns: &mut Patterns<'a>,
     report: &mut Report,
     mut unavailable: HashSet<&'a str>,
+    mut load: impl FnMut(&str) -> Result<Option<FormatPlugin>, String>,
 ) -> (Vec<FormatPlugin>, HashSet<&'a str>) {
     let mut plugins = Vec::new();
     for ConfiguredFormat { name, files } in overrides {
         if unavailable.contains(name) {
             continue;
         }
-        let loaded = read_package(root, user_dir, name, || packages.load_format(name));
-        let plugin = match loaded {
+        let plugin = match load(name) {
             Ok(Some(plugin)) => plugin,
             Ok(None) => {
                 report.warnings.push(format!(
@@ -344,12 +416,39 @@ fn load_plugins<'a>(
 
 /// Takes the lock of the spec `ardent-layout`, which the operating system releases when the process ends.
 pub(crate) fn lock(ardent_dir: &Path) -> Result<File, SyncError> {
-    let io_error = |path: PathBuf| move |source| SyncError::Io { path, source };
+    let (path, file) = open_project_lock(ardent_dir)?;
+    file.lock()
+        .map_err(|source| SyncError::Io { path, source })?;
+    Ok(file)
+}
+
+fn open_project_lock(ardent_dir: &Path) -> Result<(PathBuf, File), SyncError> {
     create_dir(ardent_dir, CACHE_DIR)?;
     let path = ardent_dir.join(LOCK_FILE);
-    let file = layout::open_lock(&path).map_err(io_error(path.clone()))?;
-    file.lock().map_err(io_error(path))?;
-    Ok(file)
+    let file = layout::open_lock(&path).map_err(|source| SyncError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    Ok((path, file))
+}
+
+fn edit_lock(ardent_dir: &Path, active: &dyn Fn() -> bool) -> Result<File, SyncError> {
+    let (path, file) = open_project_lock(ardent_dir)?;
+    while active() {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
+            Err(std::fs::TryLockError::Error(source)) => {
+                return Err(SyncError::Io { path, source });
+            }
+        }
+    }
+    Err(SyncError::Io {
+        path,
+        source: io::Error::new(io::ErrorKind::Interrupted, "The edit closed."),
+    })
 }
 
 /// Creates the directory `relative_path` in `.ardent/`, and fails when a part of it is a symlink.

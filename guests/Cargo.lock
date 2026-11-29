@@ -74,6 +74,7 @@ name = "ardent-markdown-task-component"
 version = "0.1.0"
 dependencies = [
  "ardent-view-guest",
+ "jiff",
 ]
 
 [[package]]

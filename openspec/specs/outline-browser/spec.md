@@ -132,8 +132,9 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL show its navigation and exit keys. Pressing q SHALL exit from either screen. The command SHALL restore
-the terminal on quit, interruption, or a reported terminal error.
+The browser SHALL show its navigation and exit keys. Pressing q SHALL exit from either screen except while typing a
+property value, when q SHALL insert text. The command SHALL restore the terminal on quit, interruption, or a reported
+terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -293,8 +294,8 @@ show the diagnostic and keep the last usable palette, using built-in colors if n
 
 With the outline focused, Tab SHALL toggle only the selected node’s inline properties. Each open node SHALL show one
 indented `⚬ name: value` row per opted-in property directly below its label, before its children, even when its branch
-is collapsed. Property rows SHALL be read-only and skipped by node navigation. The toggle SHALL preserve selection,
-source preview scroll and child expansion.
+is collapsed. In outline mode, node navigation SHALL skip property rows. The toggle SHALL preserve selection, source
+preview scroll and child expansion.
 
 #### Scenario: Compare two nodes
 
@@ -323,3 +324,45 @@ source preview scroll and child expansion.
 
 - **WHEN** the reader opens the outline or consults the reader guide
 - **THEN** the key hints and guide identify Tab for properties and Shift+Tab for switching panes
+
+### Requirement: Select a property row
+
+With the outline focused, pressing `e` SHALL open the selected node’s inline properties and enter property editing mode.
+The cursor SHALL start on the first row when present. Up and Down SHALL move among that node’s rows, including read-only
+rows. Ardent SHALL draw read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline
+mode on the same node with its properties open.
+
+#### Scenario: Select a deadline below a source property
+
+- **WHEN** the reader presses `e` on a checkbox with hidden properties and an existing deadline
+- **THEN** the cursor appears on the gray `checked` row and pressing `e` there leaves its value intact
+- **AND** Down selects the deadline in the main text color and Esc returns to the checkbox
+
+#### Scenario: Reuse open rows
+
+- **WHEN** the reader uses Tab to show properties before pressing `e`
+- **THEN** the rows stay open and the cursor selects the first row
+
+#### Scenario: Enter on a node without rows
+
+- **WHEN** the reader presses `e` on a node without inline properties
+- **THEN** no row appears and Esc returns to the same node in outline mode
+
+### Requirement: Edit the selected value
+
+Pressing `e` on a writable row SHALL open a text editor containing its current stored value. Enter SHALL submit the
+draft. A successful save SHALL show the new value immediately and return the cursor to the same row. Esc while typing
+SHALL discard the draft and return to that row. If validation fails, Ardent SHALL show the plugin’s reason and keep the
+draft available for correction.
+
+#### Scenario: Correct a rejected value
+
+- **WHEN** the reader submits an invalid deadline
+- **THEN** the editor shows the reason and retains the text
+- **AND** the reader can move the caret, delete and insert characters, and press Enter to save a valid date
+
+#### Scenario: Cancel, then leave property editing mode
+
+- **WHEN** the reader changes a deadline and presses Esc twice
+- **THEN** the first Esc restores the displayed deadline with the row selected
+- **AND** the second Esc selects the same outline node and leaves the document open

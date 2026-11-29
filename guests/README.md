@@ -44,10 +44,10 @@ python -B -m unittest guests.test_package
 
 ## Stored view properties
 
-The `markdown-task` component uses the `stored-view-properties` world in `wit/view/view.wit`. Its base `stored`
-interface reports package metadata, checks fields, and provides a summary. The optional `inline-properties` export
-receives the checked fields, the format plugin name, and the source properties of the anchored node. For a Markdown
-checkbox with a stored deadline it returns a `deadline` display value with `inline` set to true. A stored view can call
+The `markdown-task` component uses the `editable-stored-view` world in `wit/view/view.wit`. Its base `stored` interface
+reports package metadata, checks fields, and provides a summary. The optional `inline-properties` export receives the
+checked fields, the format plugin name, and the source properties of the anchored node. For a Markdown checkbox with a
+stored deadline it returns a `deadline` display value with `inline` set to true. A stored view can call
 `outline-of(file)` to read a tracked file’s current outline. It can call `backlinks(target)` to get the view name,
 anchor and summary of each stored entry that references that node path. Each query shares the calling guest’s fuel
 budget and accepts a result of up to 64 MiB. Keep a summary independent of its own backlinks. Ardent computes summaries
@@ -55,6 +55,16 @@ in memory and reports any that still change after 32 rounds. A failed summary ap
 backlink snapshot has a 64 MiB budget for rows and expanded summaries. Sync saves the fields returned by `check` in
 their returned order and rebuilds references from those fields. A normalizer must produce stable fields when called
 again on its own output.
+
+To let readers edit an existing stored field, declare its edit type in the view package's `plugin.yaml`. The Markdown
+task package declares `writable_fields: {deadline: date}`. Export the optional `property-edits` interface. Its
+`bindings` function receives the same arguments as `properties`. Return the zero-based row index within this entry's
+contribution and the key of the stored field for each writable row. Omit source and computed rows. Ardent checks each
+binding against the package declaration and the existing field before offering an editor.
+
+The host calls `validate` with the field key and the draft text. Return the accepted text or a reason for rejecting it.
+Keep the existing `check` suitable for reading old entries. For example, a reader can open a deadline stored as `Friday`
+and replace it with a calendar date such as `2028-02-29`.
 
 ## Selecting the scanner world
 

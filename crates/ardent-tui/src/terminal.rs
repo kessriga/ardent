@@ -1,8 +1,11 @@
 //! Own the terminal modes for a browser session and dispatch input to its navigation state.
 
 use std::io::{self, IsTerminal, Write};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Duration;
 
+use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -32,6 +35,7 @@ pub(super) fn run(
     browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
     require_terminal()?;
     #[cfg(unix)]
@@ -44,7 +48,7 @@ pub(super) fn run(
     let result: io::Result<Option<i32>> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
-        event_loop(&mut terminal, browser, load, refresh, || {
+        event_loop(&mut terminal, browser, load, refresh, save, || {
             #[cfg(unix)]
             {
                 signals.pending().next()
@@ -74,8 +78,10 @@ fn event_loop(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
+    let save = Arc::new(save);
     let mut frame = paint(terminal, &browser)?;
     loop {
         if let Some(signal) = interrupted() {
@@ -85,18 +91,35 @@ fn event_loop(
             browser.apply(update, &load);
             frame = paint(terminal, &browser)?;
         }
+        if browser.poll_save(&load) {
+            frame = paint(terminal, &browser)?;
+        }
         if !event::poll(Duration::from_millis(75))? {
             continue;
         }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if key.code == KeyCode::Char('q')
+                if (key.code == KeyCode::Char('q') && !browser.typing())
                     || (key.code == KeyCode::Char('c')
                         && key.modifiers.contains(KeyModifiers::CONTROL))
                 {
                     return Ok(None::<i32>);
                 }
-                browser.key(key.code, frame.page_height, frame.more, &load);
+                if !browser.edit_key(key.code, |target, draft, lifetime| {
+                    let (tx, rx) = mpsc::channel();
+                    let save = Arc::clone(&save);
+                    let target = target.clone();
+                    let draft = draft.to_owned();
+                    thread::Builder::new()
+                        .name("property-save".into())
+                        .spawn(move || {
+                            let _ =
+                                tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
+                        })?;
+                    Ok(rx)
+                }) {
+                    browser.key(key.code, frame.page_height, frame.more, &load);
+                }
                 frame = paint(terminal, &browser)?;
             }
             Event::Resize(_, _) => {

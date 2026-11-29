@@ -55,7 +55,7 @@ fn receipt(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
 
 fn recover_clean(root: &Path) -> TestResult {
     let mut errors = Vec::new();
-    assert!(recover(root, &mut errors)?.is_empty());
+    assert!(recover(root, &mut errors, |_| false)?.is_empty());
     assert!(errors.is_empty(), "{errors:?}");
     Ok(())
 }
@@ -67,6 +67,11 @@ fn interrupted_move_removes_only_the_confirmed_duplicate_on_retry() -> TestResul
     interrupt_move(root)?;
     let journal = receipt(root)?;
     let destination = fs::read(root.join(DESTINATION))?;
+    let before = fs::read(root.join(SOURCE))?;
+    let blocked = recover(root, &mut Vec::new(), |path| path == Path::new(SOURCE))?;
+    assert!(blocked.contains(Path::new(DESTINATION)));
+    assert_eq!(fs::read(root.join(SOURCE))?, before);
+    assert!(journal.exists());
     recover_clean(root)?;
     assert_eq!(fs::read(root.join(DESTINATION))?, destination);
     assert!(!root.join(SOURCE).exists());
@@ -101,7 +106,7 @@ fn retry_after_an_unreadable_destination_keeps_the_interrupted_move_recoverable(
     let destination = fs::read(root.join(DESTINATION))?;
     fs::write(root.join(DESTINATION), "schema: 99\nentries: []\n")?;
     let mut errors = Vec::new();
-    let blocked = recover(root, &mut errors)?;
+    let blocked = recover(root, &mut errors, |_| false)?;
     assert!(!errors.is_empty());
     assert!(blocked.contains(Path::new(SOURCE)));
     assert!(blocked.contains(Path::new(DESTINATION)));

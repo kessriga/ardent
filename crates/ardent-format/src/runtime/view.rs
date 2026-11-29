@@ -13,16 +13,16 @@ use super::{
     limited_store,
 };
 
-wasmtime::component::bindgen!({ path: "../../wit/view", world: "stored-view-properties" });
+wasmtime::component::bindgen!({ path: "../../wit/view", world: "editable-stored-view" });
 use ardent::plugin::types::{Field, Value};
-use exports::ardent::plugin::{inline_properties, stored};
+use exports::ardent::plugin::{inline_properties, property_edits, stored};
 
 mod host;
 pub use host::{Backlink, ViewHost};
 
-pub(crate) const INTERFACES: &str =
-    "ardent:plugin/stored@0.1.0+ardent:plugin/inline-properties@0.1.0";
+pub(crate) const INTERFACES: &str = "ardent:plugin/stored@0.1.0+ardent:plugin/inline-properties@0.1.0+ardent:plugin/property-edits@0.1.0";
 const INLINE_PROPERTIES: &str = "ardent:plugin/inline-properties@0.1.0";
+const PROPERTY_EDITS: &str = "ardent:plugin/property-edits@0.1.0";
 
 /// A stored view that validates entry fields and may contribute properties to the open outline.
 pub(crate) struct ViewRuntime {
@@ -34,6 +34,7 @@ struct Instance {
     store: Store<HostState>,
     stored: stored::Guest,
     properties: Option<inline_properties::Guest>,
+    edits: Option<property_edits::Guest>,
 }
 
 impl Instance {
@@ -48,6 +49,11 @@ impl Instance {
             None
         };
         Ok(Self {
+            edits: if exports_interface(compiled, PROPERTY_EDITS) {
+                Some(property_edits::GuestIndices::new(compiled)?.load(&mut store, &instance)?)
+            } else {
+                None
+            },
             store,
             stored,
             properties,
@@ -144,14 +150,7 @@ impl ViewRuntime {
             let Some(bindings) = &i.properties else {
                 return Ok(Vec::new());
             };
-            let properties = source
-                .iter()
-                .map(|property| inline_properties::Property {
-                    name: property.name.clone(),
-                    value: property.value.clone(),
-                    inline: property.inline,
-                })
-                .collect::<Vec<_>>();
+            let properties = guest_properties(source);
             bindings.call_properties(&mut i.store, &guest_fields(fields), format, &properties)
         })?;
         let mut names = HashSet::new();
@@ -169,6 +168,54 @@ impl ViewRuntime {
             })
             .collect())
     }
+
+    pub(crate) fn edit_bindings(
+        &mut self,
+        host: &Arc<ViewHost>,
+        fields: &Fields,
+        format: &str,
+        source: &[Property],
+    ) -> Result<Vec<(usize, String)>, RuntimeError> {
+        self.call(host, |i| {
+            let Some(edits) = &i.edits else {
+                return Ok(Vec::new());
+            };
+            let bindings = edits.call_bindings(
+                &mut i.store,
+                &guest_fields(fields),
+                format,
+                &guest_properties(source),
+            )?;
+            Ok(bindings
+                .into_iter()
+                .map(|b| (b.row as usize, b.field_name))
+                .collect())
+        })
+    }
+
+    pub(crate) fn validate_edit(
+        &mut self,
+        host: &Arc<ViewHost>,
+        field: &str,
+        draft: &str,
+    ) -> Result<String, RuntimeError> {
+        self.call(host, |i| match &i.edits {
+            Some(edits) => edits.call_validate(&mut i.store, field, draft),
+            None => Ok(Err("view plugin does not support edits".into())),
+        })?
+        .map_err(|reason| RuntimeError::ViewFields(diagnostic::summary(reason)))
+    }
+}
+
+fn guest_properties(source: &[Property]) -> Vec<inline_properties::Property> {
+    source
+        .iter()
+        .map(|p| inline_properties::Property {
+            name: p.name.clone(),
+            value: p.value.clone(),
+            inline: p.inline,
+        })
+        .collect()
 }
 
 fn guest_fields(fields: &Fields) -> Vec<Field> {
@@ -232,6 +279,18 @@ mod tests {
         assert!(view.properties(&checked, "rust", &source)?.is_empty());
         assert!(view.properties(&checked, "markdown", &[])?.is_empty());
         let rows = view.properties(&checked, "markdown", &source)?;
+        assert_eq!(
+            view.edit_bindings(&checked, "markdown", &source, &rows)?
+                .get(&0)
+                .map(String::as_str),
+            Some("deadline"),
+        );
+        assert_eq!(view.validate_edit("deadline", "2028-02-29")?, "2028-02-29");
+        assert!(matches!(
+            view.validate_edit("deadline", "2026-02-29"),
+            Err(RuntimeError::ViewFields(_))
+        ));
+        assert!(view.validate_edit("tags", "2028-02-29").is_err());
         assert_eq!(
             rows,
             [Property {
