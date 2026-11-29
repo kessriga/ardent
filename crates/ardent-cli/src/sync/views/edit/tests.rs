@@ -81,24 +81,30 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         .insert("note".into(), FieldValue::Text("Keep this".into()));
     let before = yaml::to_string(&concurrent)?;
     fs::write(&view_path, &before)?;
-    let reason = save_edit(root, target, "2026-02-29").expect_err("invalid leap day");
+    let mut missing_row = target.clone();
+    missing_row.row_name = "old display name".into();
+    assert!(save_edit(root, &missing_row, "2028-02-29", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, before);
+    let reason = save_edit(root, target, "2026-02-29", &|| true).expect_err("invalid leap day");
     assert!(reason.to_string().contains("YYYY-MM-DD"), "{reason}");
     assert_eq!(fs::read_to_string(&view_path)?, before);
 
-    save_edit(root, target, "2028-02-29")?;
+    assert!(save_edit(root, target, "2028-02-29", &|| false).is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, before);
+    save_edit(root, target, "2028-02-29", &|| true)?;
     let bytes = fs::read_to_string(&view_path)?;
     concurrent.entries[1]
         .fields
         .insert("deadline".into(), FieldValue::Text("2028-02-29".into()));
     assert_eq!(ViewFile::from_yaml(&bytes)?, concurrent);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
-    assert!(save_edit(root, target, "2029-01-01").is_err());
+    assert!(save_edit(root, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, bytes);
 
     concurrent.entries.remove(1);
     let removed = yaml::to_string(&concurrent)?;
     fs::write(&view_path, &removed)?;
-    assert!(save_edit(root, target, "2029-01-01").is_err());
+    assert!(save_edit(root, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, removed);
     Ok(())
 }

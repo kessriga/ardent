@@ -60,7 +60,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
 
 fn key_hints(browser: &Browser, has_notice: bool) -> Vec<&'static str> {
     if let Some(cursor) = browser.property_cursor() {
-        let mut keys = if cursor.draft.is_some() {
+        let mut keys = if cursor.draft.as_ref().is_some_and(|draft| draft.saving()) {
+            vec!["Saving…", "Ctrl-C quit"]
+        } else if cursor.draft.is_some() {
             vec!["Enter save", "Esc cancel"]
         } else {
             let mut keys = vec!["Up/Down properties"];

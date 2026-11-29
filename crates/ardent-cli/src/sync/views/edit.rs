@@ -11,10 +11,22 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 use super::{Context, Contribution, context, files, read_regular, resolve, view_path};
 use crate::sync::{self, CacheNames, Report, Run};
 
-pub(crate) fn save_edit(project: &Path, target: &EditTarget, value: &str) -> io::Result<()> {
-    sync::run_at(project, Run::Edit { target, value })
-        .map(|_| ())
-        .map_err(|err| io::Error::other(err.to_string()))
+pub(crate) fn save_edit(
+    project: &Path,
+    target: &EditTarget,
+    value: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    sync::run_at(
+        project,
+        Run::Edit {
+            target,
+            value,
+            active,
+        },
+    )
+    .map(|_| ())
+    .map_err(|err| io::Error::other(err.to_string()))
 }
 
 fn stale() -> io::Error {
@@ -30,6 +42,7 @@ pub(in crate::sync) fn commit(
     plugins: &mut [ViewPlugin],
     target: &EditTarget,
     draft: &str,
+    active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     let format = format.ok_or_else(stale)?;
     let context = Context::read(root, &report.files)?;
@@ -77,14 +90,18 @@ pub(in crate::sync) fn commit(
     let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
     let contribution =
         Contribution::load(plugin, entry, &format.name, properties).map_err(io::Error::other)?;
-    if !contribution
-        .bindings
-        .values()
-        .any(|field| field == &target.field)
-    {
+    if !contribution.bindings.iter().any(|(&row, field)| {
+        field == &target.field && contribution.rows[row].name == target.row_name
+    }) {
         return Err(stale());
     }
     replace_field(plugin, entry, target, draft, &index)?;
+    if !active() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "The edit closed.",
+        ));
+    }
     stored.save(root, &path, view)
 }
 

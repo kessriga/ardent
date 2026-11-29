@@ -1,6 +1,8 @@
 //! Own the terminal modes for a browser session and dispatch input to its navigation state.
 
 use std::io::{self, IsTerminal, Write};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use ardent_core::properties::EditTarget;
@@ -33,7 +35,7 @@ pub(super) fn run(
     browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str) -> io::Result<()>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
     require_terminal()?;
     #[cfg(unix)]
@@ -76,9 +78,10 @@ fn event_loop(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str) -> io::Result<()>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
+    let save = Arc::new(save);
     let mut frame = paint(terminal, &browser)?;
     loop {
         if let Some(signal) = interrupted() {
@@ -86,6 +89,9 @@ fn event_loop(
         }
         if let Some(update) = refresh(browser.open_path())? {
             browser.apply(update, &load);
+            frame = paint(terminal, &browser)?;
+        }
+        if browser.poll_save(&load) {
             frame = paint(terminal, &browser)?;
         }
         if !event::poll(Duration::from_millis(75))? {
@@ -99,7 +105,19 @@ fn event_loop(
                 {
                     return Ok(None::<i32>);
                 }
-                if !browser.edit_key(key.code, &load, &save) {
+                if !browser.edit_key(key.code, |target, draft, lifetime| {
+                    let (tx, rx) = mpsc::channel();
+                    let save = Arc::clone(&save);
+                    let target = target.clone();
+                    let draft = draft.to_owned();
+                    thread::Builder::new()
+                        .name("property-save".into())
+                        .spawn(move || {
+                            let _ =
+                                tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
+                        })?;
+                    Ok(rx)
+                }) {
                     browser.key(key.code, frame.page_height, frame.more, &load);
                 }
                 frame = paint(terminal, &browser)?;

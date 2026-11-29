@@ -1,6 +1,8 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
 use std::io;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Weak};
 
 use ardent_core::properties::EditTarget;
 use crossterm::event::KeyCode;
@@ -20,6 +22,8 @@ pub(super) struct Draft {
     pub text: String,
     pub caret: usize,
     target: EditTarget,
+    lifetime: Arc<()>,
+    pending: Option<Receiver<io::Result<()>>>,
 }
 
 impl Draft {
@@ -28,7 +32,13 @@ impl Draft {
             text: target.original.clone(),
             caret: target.original.len(),
             target: target.clone(),
+            lifetime: Arc::new(()),
+            pending: None,
         }
+    }
+
+    pub(super) fn saving(&self) -> bool {
+        self.pending.is_some()
     }
 
     fn previous(&self) -> usize {
@@ -77,8 +87,7 @@ impl Page {
             return;
         };
         let selected = self.tree.selected;
-        let old_target = previous.row_target(cursor.row);
-        if let Some(target) = old_target {
+        if let Some(target) = previous.row_target(cursor.row) {
             let row = self.visible_properties(selected).position(|(index, _)| {
                 self.document
                     .edits
@@ -89,6 +98,7 @@ impl Page {
                             && new.plugin == target.plugin
                             && new.entry == target.entry
                             && new.field == target.field
+                            && new.row_name == target.row_name
                     })
             });
             if let Some(row) = row {
@@ -118,11 +128,46 @@ impl Browser {
         self.property_cursor().is_some_and(|c| c.draft.is_some())
     }
 
+    pub(super) fn poll_save(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
+        let Some(file) = &mut self.opened else {
+            return false;
+        };
+        let Screen::Outline(page) = &mut file.screen else {
+            return false;
+        };
+        let Some(cursor) = &mut page.cursor else {
+            return false;
+        };
+        let Some(draft) = &mut cursor.draft else {
+            return false;
+        };
+        let Some(pending) = &draft.pending else {
+            return false;
+        };
+        let result = match pending.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(io::Error::other("The save worker stopped.")),
+            Ok(result) => result,
+        };
+        draft.pending = None;
+        if let Err(error) = result {
+            cursor.error = Some(error.to_string());
+            cursor.error_scroll = 0;
+        } else {
+            cursor.draft = None;
+            cursor.error = None;
+            if let Some(mut opened) = self.opened.take() {
+                opened.screen = Screen::load(&opened.path, None, load, Some(opened.screen));
+                self.opened = Some(opened);
+            }
+        }
+        true
+    }
+
     pub(super) fn edit_key(
         &mut self,
         key: KeyCode,
-        load: &impl Fn(&str) -> io::Result<Document>,
-        save: &impl Fn(&EditTarget, &str) -> io::Result<()>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
     ) -> bool {
         if self.focus != Focus::Document {
             return false;
@@ -150,23 +195,19 @@ impl Browser {
         }
         if let Some(draft) = &mut cursor.draft {
             match key {
-                KeyCode::Enter => match save(&draft.target, &draft.text) {
-                    Ok(()) => {
-                        cursor.draft = None;
-                        cursor.error = None;
-                        page.cursor = Some(cursor);
-                        let opened = self.opened.take();
-                        if let Some(mut file) = opened {
-                            file.screen = Screen::load(&file.path, None, load, Some(file.screen));
-                            self.opened = Some(file);
+                _ if draft.saving() => {}
+                KeyCode::Enter => {
+                    match submit(&draft.target, &draft.text, Arc::downgrade(&draft.lifetime)) {
+                        Ok(pending) => {
+                            draft.pending = Some(pending);
+                            cursor.error = None;
                         }
-                        return true;
+                        Err(error) => {
+                            cursor.error_scroll = 0;
+                            cursor.error = Some(error.to_string());
+                        }
                     }
-                    Err(error) => {
-                        cursor.error_scroll = 0;
-                        cursor.error = Some(error.to_string());
-                    }
-                },
+                }
                 KeyCode::Esc => {
                     cursor.draft = None;
                     cursor.error = None;

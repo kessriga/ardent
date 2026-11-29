@@ -106,6 +106,7 @@ pub(crate) enum Run<'a> {
     Edit {
         target: &'a EditTarget,
         value: &'a str,
+        active: &'a dyn Fn() -> bool,
     },
 }
 
@@ -114,9 +115,10 @@ pub(crate) enum Run<'a> {
 pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     let ardent_dir = root.join(ARDENT_DIR);
     // Saving rechecks ownership and enablement after any competing project write.
-    let edit_lock = matches!(mode, Run::Edit { .. })
-        .then(|| lock(&ardent_dir))
-        .transpose()?;
+    let edit_lock = match mode {
+        Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
+        _ => None,
+    };
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => Config::from_yaml,
@@ -244,15 +246,27 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     }
     let complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
-    if let Run::Edit { target, value } = mode {
+    if let Run::Edit {
+        target,
+        value,
+        active,
+    } = mode
+    {
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
-        views::commit(&ardent_dir, &report, format, &mut views, target, value).map_err(
-            |source| SyncError::Io {
-                path: ardent_dir,
-                source,
-            },
-        )?;
+        views::commit(
+            &ardent_dir,
+            &report,
+            format,
+            &mut views,
+            target,
+            value,
+            active,
+        )
+        .map_err(|source| SyncError::Io {
+            path: ardent_dir,
+            source,
+        })?;
         return Ok(report);
     }
     if let Err(err) = views::sync(
@@ -393,12 +407,39 @@ fn load_plugins<'a>(
 
 /// Takes the lock of the spec `ardent-layout`, which the operating system releases when the process ends.
 pub(crate) fn lock(ardent_dir: &Path) -> Result<File, SyncError> {
-    let io_error = |path: PathBuf| move |source| SyncError::Io { path, source };
+    let (path, file) = open_project_lock(ardent_dir)?;
+    file.lock()
+        .map_err(|source| SyncError::Io { path, source })?;
+    Ok(file)
+}
+
+fn open_project_lock(ardent_dir: &Path) -> Result<(PathBuf, File), SyncError> {
     create_dir(ardent_dir, CACHE_DIR)?;
     let path = ardent_dir.join(LOCK_FILE);
-    let file = layout::open_lock(&path).map_err(io_error(path.clone()))?;
-    file.lock().map_err(io_error(path))?;
-    Ok(file)
+    let file = layout::open_lock(&path).map_err(|source| SyncError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    Ok((path, file))
+}
+
+fn edit_lock(ardent_dir: &Path, active: &dyn Fn() -> bool) -> Result<File, SyncError> {
+    let (path, file) = open_project_lock(ardent_dir)?;
+    while active() {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
+            Err(std::fs::TryLockError::Error(source)) => {
+                return Err(SyncError::Io { path, source });
+            }
+        }
+    }
+    Err(SyncError::Io {
+        path,
+        source: io::Error::new(io::ErrorKind::Interrupted, "The edit closed."),
+    })
 }
 
 /// Creates the directory `relative_path` in `.ardent/`, and fails when a part of it is a symlink.

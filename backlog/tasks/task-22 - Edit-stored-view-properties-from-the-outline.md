@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 14:39'
+updated_date: '2026-11-29 18:39'
 labels: []
 dependencies:
   - TASK-21
@@ -45,7 +45,19 @@ the view entry and anchor. The view plugin validates the replacement. Adding a m
 Declare writable fields in the view plugin manifest and preserve row ownership on load. Validate edits separately from
 reading existing values. Save through the host and add the row cursor and value editor to the browser. Verify against
 the OpenSpec scenarios and the project gate.
+
+Address review findings in cursor restoration, interruption while saving, concurrent view writes and invalid
+writable-field declarations. Reproduce interrupted and stale edits and run the project fast gate.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Review fixes preserve the selected property row through refresh and save, report a removed node, and keep the terminal
+responsive during a save. Sync preserves view files with invalid edit declarations. The terminal reproduction confirmed
+that Ctrl-C exits while another process holds the lock and the view retains its original bytes. The external-editor
+publication race awaits a decision about the storage guarantee.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 

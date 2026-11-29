@@ -117,6 +117,11 @@ impl Page {
         }
         if node.path == old.path {
             self.restore_cursor(&mut previous);
+        } else if previous.cursor.is_some() {
+            self.cursor = Some(PropertyCursor {
+                error: Some("The selected node is no longer available.".into()),
+                ..PropertyCursor::default()
+            });
         }
     }
 }
@@ -378,12 +383,13 @@ pub fn run(
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
 ) -> io::Result<()> {
-    run_with_edits(list, theme, load, refresh, |_, _| {
+    run_with_edits(list, theme, load, refresh, |_, _, _| {
         Err(io::Error::other("property editing unavailable"))
     })
 }
 
-/// Opens the browser with a host callback that validates and persists a replacement field value.
+/// Runs the save callback on a worker while the terminal handles input and refreshes. The callback's
+/// last argument tells it whether the draft is still active. Check it while waiting and before publishing.
 ///
 /// # Errors
 ///
@@ -393,7 +399,7 @@ pub fn run_with_edits(
     theme: BrowserTheme,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str) -> io::Result<()>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
     let mut browser = Browser::new(list);
     browser.theme = theme;
@@ -453,10 +459,27 @@ mod tests {
                 plugin: "markdown-task".into(),
                 entry: "abc".into(),
                 field: "deadline".into(),
+                row_name: "deadline".into(),
                 original: value.into(),
             },
         );
         Ok(doc)
+    }
+
+    fn edit_key(
+        browser: &mut Browser,
+        key: KeyCode,
+        load: &impl Fn(&str) -> io::Result<Document>,
+        save: &impl Fn(&EditTarget, &str) -> io::Result<()>,
+    ) -> bool {
+        let handled = browser.edit_key(key, |target, draft, _| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(save(target, draft))
+                .expect("receiver is still open");
+            Ok(rx)
+        });
+        browser.poll_save(load);
+        handled
     }
 
     #[test]
@@ -478,7 +501,7 @@ mod tests {
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
         browser.key(Tab, 4, false, &load);
-        let press = |browser: &mut Browser, key| assert!(browser.edit_key(key, &load, &save));
+        let press = |browser: &mut Browser, key| assert!(edit_key(browser, key, &load, &save));
         press(&mut browser, Char('e'));
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
@@ -556,11 +579,11 @@ mod tests {
         let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        assert!(browser.edit_key(Char('e'), &load, &save));
-        assert!(browser.edit_key(Esc, &load, &save));
+        assert!(edit_key(&mut browser, Char('e'), &load, &save));
+        assert!(edit_key(&mut browser, Esc, &load, &save));
         browser.key(Down, 4, false, &load);
         for key in [Char('e'), Down, Char('e'), Char('x')] {
-            assert!(browser.edit_key(key, &load, &save));
+            assert!(edit_key(&mut browser, key, &load, &save));
         }
         let reordered = |_: &str| {
             let mut doc = editing_document("other")?;
@@ -579,6 +602,125 @@ mod tests {
         browser.refresh(files(None), &document);
         assert!(!browser.typing());
         assert!(browser.property_cursor().is_some_and(|c| c.error.is_some()));
+    }
+
+    #[test]
+    fn a_removed_node_discards_its_draft_and_shows_the_reason_on_the_file_node() {
+        use KeyCode::*;
+        use std::cell::Cell;
+
+        let load = |_: &str| editing_document("old");
+        let saves = Cell::new(0);
+        let save = |_: &EditTarget, _: &str| {
+            saves.set(saves.get() + 1);
+            Ok(())
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        for key in [Char('e'), Down, Char('e'), Char('x')] {
+            assert!(edit_key(&mut browser, key, &load, &save));
+        }
+        assert!(browser.typing());
+        browser.refresh(files(None), &|path| {
+            let mut doc = document(path)?;
+            doc.outline.nodes.truncate(1);
+            Ok(doc)
+        });
+        assert!(!browser.typing());
+        assert!(
+            snapshot(&browser, 56, 18)
+                .0
+                .iter()
+                .any(|line| { line.contains("The selected node is no longer available.") })
+        );
+        assert!(edit_key(&mut browser, Enter, &load, &save));
+        assert_eq!(saves.get(), 0);
+        assert!(edit_key(&mut browser, Esc, &load, &save));
+        assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn losing_a_row_cancels_its_pending_save() {
+        use KeyCode::*;
+        let load = |_: &str| editing_document("old");
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        for key in [Char('e'), Down, Char('e')] {
+            assert!(browser.edit_key(key, |_, _, _| Err(io::Error::other(
+                "unexpected submission"
+            ))));
+        }
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut lifetime = None;
+        assert!(browser.edit_key(Enter, |_, _, active| {
+            lifetime = Some(active);
+            Ok(rx)
+        }));
+        let lifetime = lifetime.expect("submitted");
+        assert!(!browser.poll_save(&load));
+        assert!(browser.edit_key(Enter, |_, _, _| Err(io::Error::other(
+            "unexpected submission"
+        ))));
+        assert!(lifetime.upgrade().is_some());
+        browser.refresh(files(None), &document);
+        assert!(lifetime.upgrade().is_none());
+        assert!(browser.property_cursor().is_some_and(|c| c.error.is_some()));
+    }
+
+    #[test]
+    fn two_rows_bound_to_the_same_field_keep_their_selection_on_refresh_and_save() {
+        use KeyCode::*;
+        use std::cell::{Cell, RefCell};
+
+        let swapped = Cell::new(false);
+        let value = RefCell::new(String::from("old"));
+        let load = |_: &str| {
+            let mut doc = editing_document(&value.borrow())?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("test rows");
+            let mut alias = rows[2].clone();
+            alias.name = "Due".into();
+            rows.push(alias);
+            if swapped.get() {
+                rows.swap(2, 3);
+            }
+            let mut target = doc.edits[&(1, 2)].clone();
+            target.row_name.clone_from(&rows[3].name);
+            doc.edits.insert((1, 3), target);
+            doc.edits
+                .get_mut(&(1, 2))
+                .expect("first binding")
+                .row_name
+                .clone_from(&rows[2].name);
+            Ok(doc)
+        };
+        let save = |_: &EditTarget, text: &str| {
+            text.clone_into(&mut value.borrow_mut());
+            Ok(())
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        for key in [Char('e'), Down, Down, Char('e'), Char('x')] {
+            assert!(edit_key(&mut browser, key, &load, &save));
+        }
+        browser.refresh(files(None), &load);
+        assert_eq!(browser.property_cursor().map(|c| c.row), Some(2));
+        swapped.set(true);
+        browser.refresh(files(None), &load);
+        assert_eq!(browser.property_cursor().map(|c| c.row), Some(1));
+        swapped.set(false);
+        assert!(edit_key(&mut browser, Enter, &load, &save));
+        assert_eq!(value.borrow().as_str(), "oldx");
+        assert!(
+            snapshot(&browser, 48, 18)
+                .0
+                .iter()
+                .any(|line| { line.starts_with('>') && line.contains("Due: oldx") })
+        );
     }
 
     fn reading_passage() -> Browser {

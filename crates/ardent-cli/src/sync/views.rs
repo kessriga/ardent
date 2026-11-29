@@ -319,6 +319,7 @@ pub(crate) fn properties(
                             plugin: plugin.name.clone(),
                             entry: id.clone(),
                             field,
+                            row_name: contribution.rows[position].name.clone(),
                             original: original.clone(),
                         },
                     );

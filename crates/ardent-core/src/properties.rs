@@ -21,6 +21,8 @@ pub struct EditTarget {
     pub plugin: String,
     pub entry: String,
     pub field: String,
+    /// Unique display name within the contributing entry. Several rows may bind the same field.
+    pub row_name: String,
     pub original: String,
 }
 

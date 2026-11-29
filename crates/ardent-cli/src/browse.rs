@@ -34,6 +34,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     plugins.views = initial.views;
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
+    let save_root = root.clone();
     ardent_tui::run_with_edits(
         initial.files,
         palette,
@@ -59,7 +60,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 BrowserUpdate::Files(update.files)
             }))
         },
-        |target, value| sync::views::save_edit(&root, target, value),
+        move |target, value, active| sync::views::save_edit(&save_root, target, value, active),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE

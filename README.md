@@ -182,7 +182,9 @@ To change the second checkbox’s deadline, press `e` on the node. This opens it
 first row. Move Down from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value with a
 calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the
 plugin’s reason. Press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
-also use these steps to correct an older deadline that contains free text.
+also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
+command, Ctrl-C still closes the browser. If a refresh removes the node while you type, the browser tells you why the
+draft closed.
 
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.

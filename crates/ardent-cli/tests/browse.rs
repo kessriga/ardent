@@ -866,13 +866,25 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     session.keys(b"e\x1b[F")?;
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
-    session.wait_for("deadline: 2028-02-29")?;
+    session.wait_screen(&["deadline: 2028-02-29", "e edit value"], &["Saving…"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
 
     let mut reopened = open()?;
     reopened.wait_for("deadline: 2028-02-29")?;
+    let committed = fs::read(&stored)?;
+    let lock = File::options()
+        .write(true)
+        .open(root.join(".ardent/cache/lock"))?;
+    lock.lock()?;
+    reopened.keys(b"\x1b[Be\x1b[F\x7f8\r")?;
+    reopened.wait_for("Saving…")?;
+    reopened.keys(b"\x03")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    drop(lock);
+    assert_eq!(fs::read(&stored)?, committed);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
     Ok(())
 }
