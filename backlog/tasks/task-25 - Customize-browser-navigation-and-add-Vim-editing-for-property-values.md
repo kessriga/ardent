@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-29 21:53'
+updated_date: '2026-11-29 22:33'
 labels: []
 dependencies: []
 references:
@@ -102,6 +102,10 @@ The linked OpenSpec change holds the scenarios and implementation checklist.
 
 4. Fix terminal key aliases, uppercase Unicode bindings, the opening prompt, compact hints and the initial Source cursor
    position. Cover each review finding with a regression test.
+
+5. Index wrapped source rows for nearby movement and painting. Repair focus after every document reload, normalize
+   editor events, show active navigation bindings and validate browser preferences by config location. Test the reported
+   inputs and benchmark deep navigation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -113,4 +117,9 @@ the maintainer’s full suite. Full verification remains open pending the mainta
 
 Fixed all five review findings. The fast gate passed 102 tests, including five new regression tests for terminal key
 aliases, Unicode shortcuts, the opening prompt, compact hints and cursor movement past a zero-width prefix.
+
+Fixed the second review’s six findings. Source movement and cursor lookup at row 100,000 took 0.085 ms per key in the
+optimized 4.4 MB probe, compared with 745 ms before the fix. The fast gate passed 106 tests. Checked the project-config
+diagnostic and user-config sync through the CLI. Editor tests cover the AltGr event delivered by Crossterm. Native
+Windows input and the maintainer’s full suite remain unverified.
 <!-- SECTION:NOTES:END -->
