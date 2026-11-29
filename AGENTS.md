@@ -49,8 +49,11 @@ stop and ask me. Do not settle a core design question inside implementation code
 Choose checks from the full task diff, including uncommitted changes. This rule also applies to older Backlog tasks
 whose checklists list Cargo commands unconditionally.
 
-- For changes to code or its build, runtime, or test inputs, run `just check`. Inputs include Cargo manifests and
-  lockfiles, plugin packages, test fixtures, and examples that tests read.
+- After each fix to code or its build, runtime, or test inputs, run `just check-fast` and the regression test for the
+  changed behavior. Inputs include manifests, lockfiles, plugin packages, fixtures, and examples that tests read.
+- After the last such fix, manually run `just check` on the final changes. Record the command and its passing result in
+  the task's final summary before checking the verification item in the Definition of Done. If a later fix changes code
+  or test inputs, repeat the full check after that fix.
 - For changes limited to prose or planning metadata, skip Cargo. Format changed Markdown with
   `just fmt-md <changed .md files>`. Read edited Backlog records back through the CLI and validate changed OpenSpec
   specs with `openspec validate --all --strict`.

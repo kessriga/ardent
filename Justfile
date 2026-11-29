@@ -25,7 +25,12 @@ build:
 test-recipes:
     python3 scripts/test_recipes.py
 
-# Run the Rust workspace and recipe checks.
+# Run the fast checks after each fix.
+check-fast: fmt-check
+    cargo test --locked -p ardent-core -p ardent-tui --lib
+    cargo test --locked -p ardent-cli --test sync fast::
+
+# Run the full workspace and recipe checks after the last fix.
 check: fmt-check lint test build test-recipes
 
 # Install the release binary and its bundled format plugins.
