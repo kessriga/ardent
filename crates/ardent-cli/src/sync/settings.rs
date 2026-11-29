@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::config::{self, CompilationCache, Config, ConfigError};
+use ardent_core::config::{self, CompilationCache, Config, ConfigError, ConfigScope};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
 
@@ -53,7 +53,7 @@ fn resolve_cache_directory(directory: &Path) -> Option<PathBuf> {
 
 pub(super) fn read(
     path: &Path,
-    parse: fn(&str) -> Result<Config, ConfigError>,
+    parse: impl FnOnce(&str) -> Result<Config, ConfigError>,
 ) -> Result<Config, SyncError> {
     let text = fs::read_to_string(path).map_err(|source| SyncError::Io {
         path: path.to_owned(),
@@ -68,12 +68,14 @@ pub(super) fn read(
 pub(super) fn load(
     root: &Path,
     user_dir: Option<&Path>,
-    parse: fn(&str) -> Result<Config, ConfigError>,
+    parse: fn(ConfigScope, &str) -> Result<Config, ConfigError>,
 ) -> Result<Config, SyncError> {
-    let mut project = read(&root.join(ARDENT_DIR).join(config::FILE_NAME), parse)?;
+    let mut project = read(&root.join(ARDENT_DIR).join(config::FILE_NAME), |text| {
+        parse(ConfigScope::Project, text)
+    })?;
     if let Some(dir) = user_dir {
         let path = dir.join(config::FILE_NAME);
-        match read(&path, parse) {
+        match read(&path, |text| parse(ConfigScope::User, text)) {
             Ok(user) => {
                 project_patterns(root, &user)
                     .map_err(|source| SyncError::Pattern { path, source })?;

@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ardent_core::config::{self, Config, ConfigError};
+use ardent_core::config::{self, Config, ConfigError, ConfigScope};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::outline::Outline;
 use ardent_core::properties::EditTarget;
@@ -121,8 +121,8 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     };
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
-        Run::Once => Config::from_yaml,
-        Run::Browse { .. } | Run::Edit { .. } => Config::browse_settings,
+        Run::Once => ConfigScope::parse,
+        Run::Browse { .. } | Run::Edit { .. } => ConfigScope::browse_settings,
     };
     let config = settings::load(root, user_dir.as_deref(), parse)?;
     let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());

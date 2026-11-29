@@ -40,12 +40,16 @@ pub struct Config<Selector = String> {
     #[serde(default, deserialize_with = "specified")]
     pub theme: Option<Selector>,
     // The browser reads personal controls separately so a bad shortcut cannot prevent sync.
-    #[serde(default, rename = "browser", deserialize_with = "ignore_preferences")]
-    browser_preferences: (),
+    #[serde(
+        default,
+        rename = "browser",
+        deserialize_with = "browser_preferences_present"
+    )]
+    has_browser_preferences: bool,
 }
 
-fn ignore_preferences<'de, D: Deserializer<'de>>(input: D) -> Result<(), D::Error> {
-    IgnoredAny::deserialize(input).map(|_| ())
+fn browser_preferences_present<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    IgnoredAny::deserialize(input).map(|_| true)
 }
 
 // An omitted key inherits, while an explicit value must have the declared type.
@@ -80,11 +84,19 @@ pub struct FormatConfig {
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
 
+/// The user configuration can also contain personal browser controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfigScope {
+    Project,
+    User,
+}
+
 /// Why Ardent cannot use a `config.yaml`.
 #[derive(Debug)]
 pub enum ConfigError {
     Read(ReadError),
     InvalidThemeSelector,
+    ProjectBrowserPreferences,
     /// A plugin name breaks the rule of the spec `ardent-layout`, "Plugin names".
     InvalidPluginName(String),
     /// The configuration enables a plugin with the reserved name `structure`.
@@ -95,6 +107,9 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read(err) => err.fmt(f),
+            Self::ProjectBrowserPreferences => {
+                f.write_str("browser settings belong in the user configuration")
+            }
             Self::InvalidThemeSelector => {
                 f.write_str("theme must be a filename stem expressed as a string")
             }
@@ -130,18 +145,26 @@ impl Config {
     }
 
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
-        match Self::read(text) {
-            Err(ConfigError::Read(ReadError::Invalid(_)))
-                if Self::browse_settings(text).is_ok() =>
-            {
+        ConfigScope::Project.parse(text)
+    }
+
+    pub fn browse_settings(text: &str) -> Result<Self, ConfigError> {
+        ConfigScope::Project.browse_settings(text)
+    }
+}
+
+impl ConfigScope {
+    pub fn parse(self, text: &str) -> Result<Config, ConfigError> {
+        match Config::read(text, self) {
+            Err(ConfigError::Read(ReadError::Invalid(_))) if self.browse_settings(text).is_ok() => {
                 Err(ConfigError::InvalidThemeSelector)
             }
             result => result,
         }
     }
 
-    /// Read scan settings while the browser monitors and validates the selector independently.
-    pub fn browse_settings(text: &str) -> Result<Self, ConfigError> {
+    /// Read scan settings while the browser validates the theme selector independently.
+    pub fn browse_settings(self, text: &str) -> Result<Config, ConfigError> {
         let Config {
             schema,
             formats,
@@ -149,22 +172,25 @@ impl Config {
             exclude,
             compilation_cache,
             ..
-        } = Config::<IgnoredAny>::read(text)?;
-        Ok(Self {
+        } = Config::<IgnoredAny>::read(text, self)?;
+        Ok(Config {
             schema,
             formats,
             views,
             exclude,
             compilation_cache,
             theme: None,
-            browser_preferences: (),
+            has_browser_preferences: false,
         })
     }
 }
 
 impl<Selector: DeserializeOwned> Config<Selector> {
-    fn read(text: &str) -> Result<Self, ConfigError> {
+    fn read(text: &str, scope: ConfigScope) -> Result<Self, ConfigError> {
         let config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
+        if scope == ConfigScope::Project && config.has_browser_preferences {
+            return Err(ConfigError::ProjectBrowserPreferences);
+        }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }

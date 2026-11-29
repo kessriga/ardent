@@ -34,6 +34,14 @@ impl Error for ReadError {}
 /// Reads `text` as a `T` when its `schema` is `schema`. The version is checked first, so a file from a newer Ardent
 /// reports its version and not the first key that this version does not know.
 pub fn read<T: DeserializeOwned>(text: &str, schema: u32) -> Result<T, ReadError> {
+    read_with_options(text, schema, serde_saphyr::Options::default())
+}
+
+pub(crate) fn read_with_options<T: DeserializeOwned>(
+    text: &str,
+    schema: u32,
+    options: serde_saphyr::Options,
+) -> Result<T, ReadError> {
     #[derive(Deserialize)]
     struct Header {
         schema: Option<u32>,
@@ -44,7 +52,8 @@ pub fn read<T: DeserializeOwned>(text: &str, schema: u32) -> Result<T, ReadError
     if header.schema != Some(schema) {
         return Err(ReadError::UnknownSchema(header.schema));
     }
-    serde_saphyr::from_str(text).map_err(|err| ReadError::Invalid(err.to_string()))
+    serde_saphyr::from_str_with_options(text, options)
+        .map_err(|err| ReadError::Invalid(err.to_string()))
 }
 
 /// Writes `value` in the block style of the spec examples: lists indented under their key, and quotes only where YAML

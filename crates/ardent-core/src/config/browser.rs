@@ -46,14 +46,17 @@ impl BrowserPreferences {
             #[serde(default)]
             browser: BrowserPreferences,
         }
-        yaml::read::<UserSettings>(text, SCHEMA).map(|settings| settings.browser)
+        // Keep unquoted y and n as printable keys in both single bindings and lists.
+        let options = serde_saphyr::options! { strict_booleans: true };
+        yaml::read_with_options::<UserSettings>(text, SCHEMA, options)
+            .map(|settings| settings.browser)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, ConfigError, ConfigScope};
 
     #[test]
     fn settings_are_optional_and_independent_of_sync() -> Result<(), ReadError> {
@@ -68,12 +71,27 @@ mod tests {
             prefs.keymap["focus"]["explorer"].as_slice(),
             ["Ctrl+Left", "Alt+h"]
         );
+        let keys = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {source: {next: [n, Y]}}}",
+        )?;
+        assert_eq!(keys.keymap["source"]["next"].as_slice(), ["n", "Y"]);
         let standard =
             BrowserPreferences::from_yaml("schema: 1\nbrowser: {property_editor: standard}")?;
         assert_eq!(standard.property_editor, PropertyEditor::Standard);
         let invalid = "schema: 1\nbrowser: {property_editor: vi}";
         assert!(BrowserPreferences::from_yaml(invalid).is_err());
-        assert!(Config::from_yaml(invalid).is_ok());
+        assert!(ConfigScope::User.parse(invalid).is_ok());
+        assert!(ConfigScope::User.browse_settings(invalid).is_ok());
+        for text in [invalid, source, "schema: 1\nbrowser: null"] {
+            assert!(matches!(
+                Config::from_yaml(text),
+                Err(ConfigError::ProjectBrowserPreferences)
+            ));
+            assert!(matches!(
+                Config::browse_settings(text),
+                Err(ConfigError::ProjectBrowserPreferences)
+            ));
+        }
         Ok(())
     }
 }
