@@ -1,10 +1,11 @@
 ---
 id: TASK-25
 title: Customize browser navigation and add Vim editing for property values
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-29 20:50'
+updated_date: '2026-11-29 20:53'
 labels: []
 dependencies: []
 references:
