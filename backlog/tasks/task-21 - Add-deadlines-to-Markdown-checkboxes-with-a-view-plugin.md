@@ -1,11 +1,11 @@
 ---
 id: TASK-21
 title: Treat Markdown checkboxes as tasks with the markdown-task view plugin
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-28 12:11'
-updated_date: '2026-11-29 10:31'
+updated_date: '2026-11-29 12:28'
 labels: []
 dependencies:
   - TASK-20
@@ -39,7 +39,7 @@ checkbox. A fixture with a stored deadline demonstrates the feature before the p
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
 - [x] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 The maintainer has run `just check` manually after the last fix and recorded a passing result here.
+- [x] #4 The maintainer has run `just check` manually after the last fix and recorded a passing result here.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -71,6 +71,7 @@ terminal and recovery tests cover these behaviors, including an unreadable desti
 workspace gate, guest checks and strict OpenSpec validation passed.
 
 Fixed the second review findings for move recovery, size limits, Windows permissions, quote anchors, normalized fields
-and sync caching. The fast gate, targeted regressions, guest tests and strict OpenSpec checks passed. The full suite on
-these fixes was interrupted and awaits the maintainer’s manual run.
+and sync caching. The fast gate, targeted regressions, guest tests and strict OpenSpec checks passed. After PR #32
+merged, `just check` passed on merge commit `f2f85fd`. It covered formatting, Clippy, workspace tests, the build, and
+all 11 recipe tests.
 <!-- SECTION:FINAL_SUMMARY:END -->
