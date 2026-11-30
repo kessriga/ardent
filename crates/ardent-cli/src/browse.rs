@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use ardent_core::config::{self, BrowserPreferences};
+use ardent_core::config::{self, BrowserPreferences, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -14,6 +14,9 @@ use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
 
+mod computed;
+#[cfg(test)]
+mod computed_tests;
 mod details;
 mod refresh;
 mod theme;
@@ -34,6 +37,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut failed = initial.failed;
     let mut plugins = DocumentPlugins::new(initial.formats);
     plugins.views = initial.views;
+    plugins.compilation_dir = initial.compilation_dir;
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
     let save_root = root.clone();
@@ -42,7 +46,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
-            load(&root, path, &mut plugins.borrow_mut(), |preview| {
+            open_document(&root, path, &mut plugins.borrow_mut(), |preview| {
                 observed.set(Some(preview))
             })
         },
@@ -59,6 +63,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 let mut plugins = plugins.borrow_mut();
                 plugins.formats = update.formats;
                 plugins.views = update.views;
+                plugins.compilation_dir = update.compilation_dir;
                 themes.recheck();
                 BrowserUpdate::Files(update.files)
             }))
@@ -83,6 +88,22 @@ fn user_preferences(user_dir: Option<&Path>) -> Result<BrowserPreferences, Strin
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BrowserPreferences::default()),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
+}
+
+fn open_document(
+    root: &Path,
+    path: &str,
+    plugins: &mut DocumentPlugins,
+    observed: impl FnOnce(Preview),
+) -> io::Result<Document> {
+    // A successful definition save reloads the document before its watcher event arrives.
+    let text = fs::read_to_string(root.join(ARDENT_DIR).join(config::FILE_NAME))?;
+    let config = Config::browse_settings(&text).map_err(io::Error::other)?;
+    plugins.computed.configure(
+        config.computed.unwrap_or_default(),
+        plugins.compilation_dir.as_deref(),
+    );
+    load(root, path, plugins, observed)
 }
 
 /// Read the source and its cached structure as a pair. A failed scan can leave an older structure
@@ -130,14 +151,33 @@ fn load(
         Revision::from_source(&metadata, hash),
     ));
     let details = plugins.details(&structure.stamp, &bytes, structure.outline.nodes.len());
-    let (properties, edits) = sync::views::properties(
+    let mut stored = sync::views::StoredInputs::default();
+    let (mut properties, mut edits) = sync::views::properties(
         &mut plugins.views,
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        details.properties,
+        details.properties.clone(),
+        plugins
+            .computed
+            .matches(&structure.stamp.format)
+            .then_some(&mut stored),
     );
+    let inputs = computed::Inputs {
+        properties: &details.properties,
+        source_error: details.property_error.as_deref(),
+        stored: &stored,
+    };
+    let presentation = plugins.computed.apply(
+        &structure.stamp.format,
+        &structure.outline,
+        inputs,
+        &mut properties,
+    );
+    edits.extend(presentation.edits);
     Ok(Document {
+        names: presentation.names,
+        diagnostics: presentation.diagnostics,
         highlights: details.highlights,
         properties,
         edits,

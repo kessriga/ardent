@@ -6,10 +6,10 @@ use std::thread;
 use std::time::Duration;
 
 use ardent_core::properties::EditTarget;
-use crossterm::cursor::{Hide, Show};
+use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{self, Event, KeyEventKind};
-use crossterm::execute;
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
+use crossterm::{execute, queue};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
@@ -44,24 +44,39 @@ pub(super) fn run(
         [SIGINT, SIGTERM, SIGHUP, SIGQUIT]
     })?;
     let mut output = io::stdout().lock();
+    let mut bar = false;
     terminal::enable_raw_mode()?;
     let result: io::Result<Option<i32>> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
-        event_loop(&mut terminal, browser, load, refresh, save, || {
-            #[cfg(unix)]
-            {
-                signals.pending().next()
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        })
+        event_loop(
+            &mut terminal,
+            &mut bar,
+            browser,
+            load,
+            refresh,
+            save,
+            || {
+                #[cfg(unix)]
+                {
+                    signals.pending().next()
+                }
+                #[cfg(not(unix))]
+                {
+                    None
+                }
+            },
+        )
     })();
     // Attempt both restorations even if the screen write fails. Deliver a pending signal after cleanup.
+    let style = if bar {
+        queue!(output, SetCursorStyle::DefaultUserShape)
+    } else {
+        Ok(())
+    };
     let screen = execute!(output, Show, LeaveAlternateScreen);
     let input = terminal::disable_raw_mode();
+    style?;
     screen?;
     input?;
     #[cfg(unix)]
@@ -75,6 +90,7 @@ pub(super) fn run(
 
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<impl Write>>,
+    bar: &mut bool,
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
@@ -82,17 +98,35 @@ fn event_loop(
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);
-    let mut frame = paint(terminal, &browser)?;
+    let mut paint = |browser: &Browser| -> io::Result<Paging> {
+        let insert = browser
+            .property_cursor()
+            .and_then(|cursor| cursor.draft.as_ref())
+            .is_some_and(|draft| draft.vim_insert());
+        if insert != *bar {
+            let style = if insert {
+                SetCursorStyle::SteadyBar
+            } else {
+                SetCursorStyle::DefaultUserShape
+            };
+            queue!(terminal.backend_mut(), style)?;
+            *bar = insert;
+        }
+        let mut paging = Paging::default();
+        terminal.draw(|frame| paging = render::draw(frame, browser))?;
+        Ok(paging)
+    };
+    let mut frame = paint(&browser)?;
     loop {
         if let Some(signal) = interrupted() {
             return Ok(Some(signal));
         }
         if let Some(update) = refresh(browser.open_path())? {
             browser.apply(update, &load);
-            frame = paint(terminal, &browser)?;
+            frame = paint(&browser)?;
         }
         if browser.poll_save(&load) {
-            frame = paint(terminal, &browser)?;
+            frame = paint(&browser)?;
         }
         if !event::poll(Duration::from_millis(75))? {
             continue;
@@ -116,22 +150,13 @@ fn event_loop(
                 }) {
                     return Ok(None);
                 }
-                frame = paint(terminal, &browser)?;
+                frame = paint(&browser)?;
             }
             Event::Resize(_, _) => {
                 browser.resized();
-                frame = paint(terminal, &browser)?;
+                frame = paint(&browser)?;
             }
             _ => {}
         }
     }
-}
-
-fn paint(
-    terminal: &mut Terminal<CrosstermBackend<impl Write>>,
-    browser: &Browser,
-) -> io::Result<Paging> {
-    let mut paging = Paging::default();
-    terminal.draw(|frame| paging = render::draw(frame, browser))?;
-    Ok(paging)
 }

@@ -13,9 +13,18 @@ pub struct Property {
 /// Properties in display order, keyed by node index in the outline (including the file root).
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 
+/// Which definition receives the edited text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditKind {
+    Stored,
+    String,
+    Formula,
+}
+
 /// Identifies a writable field and the value the reader saw before starting an edit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditTarget {
+    pub kind: EditKind,
     pub file: String,
     pub node: String,
     pub plugin: String,

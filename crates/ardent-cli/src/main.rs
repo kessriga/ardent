@@ -1,4 +1,5 @@
 mod browse;
+mod config_edit;
 mod init;
 mod picker;
 mod plugin;

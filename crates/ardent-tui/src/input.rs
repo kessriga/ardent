@@ -37,7 +37,18 @@ impl Browser {
         {
             return true;
         }
-        let action = self.keymap.resolve(context, key);
+        let modal = self
+            .property_cursor()
+            .and_then(|cursor| cursor.draft.as_ref())
+            .is_some_and(|draft| draft.formula_name().is_some());
+        if modal && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
+            self.edit_key(KeyCode::Char('\n'), submit);
+            return false;
+        }
+        let action = self
+            .keymap
+            .resolve(context, key)
+            .filter(|action| !modal || matches!(action, Action::PageUp | Action::PageDown));
         match action {
             Some(Action::FocusExplorer) => self.set_focus(Focus::Explorer),
             Some(Action::FocusLastRight) => self.set_focus(self.last_right),

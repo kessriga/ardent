@@ -1,0 +1,16 @@
+[package]
+name = "ardent-computed-component"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ardent-computed-bindings = { path = "bindings" }
+cel = "=0.16.1"
+serde_json = "1"
+
+[lints]
+workspace = true

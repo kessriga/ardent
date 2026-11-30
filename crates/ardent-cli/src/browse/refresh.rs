@@ -113,6 +113,7 @@ pub(super) struct Update {
     pub failed: bool,
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
+    pub compilation_dir: Option<PathBuf>,
 }
 
 pub(super) struct Refresh {
@@ -257,6 +258,7 @@ fn watch(
                 failed,
                 formats: report.browse_formats,
                 views: report.views,
+                compilation_dir: report.compilation_dir,
             }))
             .is_err()
         {

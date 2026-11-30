@@ -88,8 +88,9 @@ pub(in crate::sync) fn commit(
         .properties(&bytes, outline.nodes.len())
         .map_err(io::Error::other)?;
     let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
+    let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
     let contribution =
-        Contribution::load(plugin, entry, &format.name, properties).map_err(io::Error::other)?;
+        Contribution::load(plugin, &checked, &format.name, properties).map_err(io::Error::other)?;
     if !contribution.bindings.iter().any(|(&row, field)| {
         field == &target.field && contribution.rows[row].name == target.row_name
     }) {

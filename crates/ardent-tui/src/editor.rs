@@ -5,17 +5,18 @@ mod tests;
 mod vim;
 
 use std::io;
+use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
 use crate::{Browser, Document, Focus, Page, Screen};
-use vim::Mode;
+use vim::{Mode, Operator};
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
@@ -50,8 +51,19 @@ impl Draft {
         }
     }
 
+    pub(super) fn formula_name(&self) -> Option<&str> {
+        (self.target.kind == EditKind::Formula).then_some(&self.target.row_name)
+    }
+
     pub(super) fn accepts_text(&self) -> bool {
-        matches!(self.mode, Mode::Standard | Mode::Insert)
+        matches!(
+            self.mode,
+            Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
+        )
+    }
+
+    pub(super) fn vim_insert(&self) -> bool {
+        matches!(self.mode, Mode::Insert)
     }
 
     pub(super) fn saving(&self) -> bool {
@@ -64,6 +76,29 @@ impl Draft {
             Mode::Insert => Some("INSERT"),
             Mode::Standard => None,
         }
+    }
+
+    pub(super) fn formula_status(&self, width: usize) -> String {
+        if self.saving() {
+            return String::new();
+        }
+        let hints: &[&str] = match self.mode {
+            Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
+            Mode::Insert => &["Enter save", "Alt+Enter newline"],
+            Mode::Normal(None) => &["Esc cancel", "Enter save"],
+            Mode::Normal(Some(Operator::Replace)) => &["Type replacement", "Esc cancel"],
+            Mode::Normal(Some(_)) => &["w/e/b motion", "Esc cancel operator"],
+        };
+        let mut status = self.mode_label().unwrap_or_default().to_owned();
+        for &hint in hints {
+            let separator = if status.is_empty() { "" } else { " | " };
+            if status.len() + separator.len() + hint.len() > width {
+                break;
+            }
+            status.push_str(separator);
+            status.push_str(hint);
+        }
+        status
     }
 
     // Edits can join the graphemes on either side of the insertion point.
@@ -91,8 +126,52 @@ impl Draft {
             .map_or(self.caret, |g| self.caret + g.len())
     }
 
+    fn line_at(&self, offset: usize) -> Range<usize> {
+        let start = self.text[..offset].rfind('\n').map_or(0, |i| i + 1);
+        let end = self.text[offset..].find('\n').map_or(self.text.len(), |i| {
+            let end = offset + i;
+            end - usize::from(self.text[..end].ends_with('\r'))
+        });
+        start..end
+    }
+
+    fn move_on_lines(&mut self, key: KeyCode) {
+        let current = self.line_at(self.caret);
+        let line = match key {
+            KeyCode::Home => {
+                self.caret = current.start;
+                return;
+            }
+            KeyCode::End => {
+                self.caret = current.end;
+                return;
+            }
+            KeyCode::Up if current.start > 0 => self.line_at(current.start - 1),
+            KeyCode::Down if current.end < self.text.len() => {
+                let next = current.end
+                    + if self.text[current.end..].starts_with("\r\n") {
+                        2
+                    } else {
+                        1
+                    };
+                self.line_at(next)
+            }
+            _ => return,
+        };
+        let column = self.text[current.start..self.caret].graphemes(true).count();
+        self.caret = self.text[line.clone()]
+            .grapheme_indices(true)
+            .nth(column)
+            .map_or(line.end, |(i, _)| line.start + i);
+    }
+
     fn type_key(&mut self, key: KeyCode) {
         match key {
+            KeyCode::Home | KeyCode::End | KeyCode::Up | KeyCode::Down
+                if self.formula_name().is_some() =>
+            {
+                self.move_on_lines(key)
+            }
             KeyCode::Left => self.caret = self.previous(),
             KeyCode::Right => self.caret = self.next(),
             KeyCode::Home => self.caret = 0,
@@ -107,7 +186,7 @@ impl Draft {
                 self.text.replace_range(self.caret..self.next(), "");
                 self.repair_caret();
             }
-            KeyCode::Char(c) if !c.is_control() => {
+            KeyCode::Char(c) if !c.is_control() || (c == '\n' && self.formula_name().is_some()) => {
                 self.text.insert(self.caret, c);
                 self.caret += c.len_utf8();
                 self.repair_caret();
@@ -134,7 +213,8 @@ impl Page {
                     .edits
                     .get(&(selected, index))
                     .is_some_and(|new| {
-                        new.file == target.file
+                        new.kind == target.kind
+                            && new.file == target.file
                             && new.node == target.node
                             && new.plugin == target.plugin
                             && new.entry == target.entry
@@ -150,9 +230,11 @@ impl Page {
                 cursor.error_scroll = 0;
             }
         }
-        cursor.row = cursor
-            .row
-            .min(self.visible_properties(selected).count().saturating_sub(1));
+        let rows = self.visible_properties(selected).count();
+        if rows == 0 && cursor.error.is_none() {
+            return;
+        }
+        cursor.row = cursor.row.min(rows.saturating_sub(1));
         self.cursor = Some(cursor);
     }
 }
@@ -230,7 +312,7 @@ impl Browser {
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') {
+            if key != KeyCode::Char('e') || page.inline_properties(node).next().is_none() {
                 return false;
             }
             if !page.tree.properties_open(node) {
@@ -269,7 +351,10 @@ impl Browser {
                 key => draft.edit(key),
             }
         } else {
-            cursor.error = None;
+            // A removed edit target can leave only its diagnostic. Esc dismisses it.
+            if cursor.error.is_some() && page.visible_properties(node).next().is_some() {
+                cursor.error = None;
+            }
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
                 KeyCode::Down => {

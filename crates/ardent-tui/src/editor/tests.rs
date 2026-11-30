@@ -25,6 +25,41 @@ fn keys(draft: &mut Draft, commands: &str) {
 }
 
 #[test]
+fn x_deletes_and_r_replaces_one_grapheme_on_the_current_line() {
+    let mut d = draft("e\u{301}👩‍💻!\r\nnext");
+    keys(&mut d, "x");
+    assert_eq!((&d.text[d.caret..], d.caret), ("👩‍💻!\r\nnext", 0));
+    keys(&mut d, "rx");
+    assert_eq!(
+        (&d.text[d.caret..], d.mode_label()),
+        ("x!\r\nnext", Some("NORMAL"))
+    );
+    keys(&mut d, "ew"); // Navigate to the second line.
+    assert_eq!(&d.text[d.caret..], "next");
+    keys(&mut d, "ex");
+    assert_eq!(&d.text[d.caret..], "x");
+    keys(&mut d, "xxx");
+    assert_eq!((d.text.as_str(), d.caret), ("x!\r\n", 4));
+    keys(&mut d, "rx");
+    assert_eq!(d.text, "x!\r\n");
+
+    let mut empty_line = draft("a\r\nb");
+    keys(&mut empty_line, "xxxrZ");
+    assert_eq!((empty_line.text.as_str(), empty_line.caret), ("\r\nb", 0));
+}
+
+#[test]
+fn escape_cancels_replacement_and_the_next_key_is_a_command() {
+    let mut d = draft("12");
+    keys(&mut d, "r");
+    assert!(!d.discard_on_escape());
+    assert_eq!(d.text, "12");
+    keys(&mut d, "xrr");
+    assert_eq!(d.text, "r");
+    assert!(d.discard_on_escape());
+}
+
+#[test]
 fn insert_positions_and_escape_use_grapheme_boundaries() {
     for (command, expected) in [
         ('i', "  caXt"),

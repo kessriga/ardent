@@ -121,3 +121,50 @@ fn syntax_error_keeps_the_structure_of_the_last_scan() -> TestResult {
     assert!(after.contains("path: src/lib.rs#fn helper\n"), "{after}");
     Ok(())
 }
+
+#[test]
+fn computed_formulas_stop_at_their_budget_and_remain_independent() -> TestResult {
+    use ardent_format::{CelEngine, CelError};
+
+    let cache = super::common::test_home().join("cache/ardent/compiled/shared");
+    let engine = CelEngine::new(Some(&cache))?;
+    let mut count = engine.compile("descendants.filter(n, n == 1).size()")?;
+    let small = r#"{"node":{},"descendants":[1,2,1]}"#;
+    assert_eq!(count.evaluate(small)?, "2");
+    assert!(matches!(engine.compile("node."), Err(CelError::Compile(_))));
+    assert!(matches!(
+        engine.compile("node.missing")?.evaluate(small),
+        Err(CelError::Evaluation(_))
+    ));
+    assert!(matches!(
+        engine.compile("descendants")?.evaluate(small),
+        Err(CelError::UnsupportedResult)
+    ));
+
+    let large = serde_json::json!({"node": {}, "descendants": vec![1; 600]}).to_string();
+    let mut nested = engine.compile("descendants.map(n, descendants.map(m, n + m)).size()")?;
+    let mut remaining = 80_000_000;
+    assert!(matches!(
+        nested.evaluate_metered(&large, &mut remaining),
+        Err(CelError::ExecutionLimit)
+    ));
+    assert!(remaining < 80_000_000);
+    let before_count = remaining;
+    assert_eq!(count.evaluate_metered(small, &mut remaining)?, "2");
+    assert!(remaining < before_count);
+
+    // Recovery also has to compile within the document's remaining allowance.
+    let mut last_unit = 1;
+    assert!(matches!(
+        nested.evaluate_metered(small, &mut last_unit),
+        Err(CelError::ExecutionLimit)
+    ));
+    assert_eq!(last_unit, 0);
+    assert!(matches!(
+        count.evaluate_metered(small, &mut last_unit),
+        Err(CelError::ExecutionLimit)
+    ));
+    assert_eq!(nested.evaluate(small)?, "3");
+    assert_eq!(count.evaluate(small)?, "2");
+    Ok(())
+}

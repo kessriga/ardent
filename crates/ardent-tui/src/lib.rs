@@ -1,5 +1,6 @@
 //! Keyboard navigation and terminal display for the outline browser.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
@@ -65,6 +66,10 @@ pub struct Document {
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Presentation-only names for outline rows.
+    pub names: BTreeMap<usize, String>,
+    /// Formula and template diagnostics for this document revision.
+    pub diagnostics: Vec<String>,
     /// Writable properties keyed by node index and property index in this document.
     pub edits: EditTargets,
     /// Nodes in document order, starting with the file node. Their byte ranges index [`Self::bytes`].
@@ -94,17 +99,22 @@ impl Page {
         })
     }
 
-    fn visible_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
-        let properties = if self.tree.properties_open(index) {
-            self.document.properties.get(&index)
-        } else {
-            None
-        };
-        properties
+    fn inline_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
+        self.document
+            .properties
+            .get(&index)
             .into_iter()
             .flatten()
             .enumerate()
-            .filter(|(_, p)| p.inline)
+            .filter(|(_, property)| property.inline)
+    }
+
+    fn visible_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
+        self.tree
+            .properties_open(index)
+            .then(|| self.inline_properties(index))
+            .into_iter()
+            .flatten()
     }
 
     fn restore(&mut self, mut previous: Self) {
@@ -150,6 +160,13 @@ struct OpenFile {
 }
 
 impl Screen {
+    fn diagnostics(&self) -> &[String] {
+        match self {
+            Self::Outline(page) => &page.document.diagnostics,
+            Self::Unavailable { .. } => &[],
+        }
+    }
+
     fn load(
         path: &str,
         error: Option<&str>,
@@ -246,6 +263,7 @@ impl Browser {
     }
 
     fn close(&mut self) {
+        self.diagnostic_scroll = 0;
         self.opened = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
@@ -258,6 +276,7 @@ impl Browser {
             .chain(&self.keymap_error)
             .chain(&self.theme.diagnostic)
             .chain(&self.list.messages)
+            .chain(self.screen().map(Screen::diagnostics).unwrap_or_default())
             .map(String::as_str)
     }
 
@@ -320,7 +339,15 @@ impl Browser {
         error: Option<&str>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) {
+        let previous_diagnostics = if self.diagnostic_scroll > 0 {
+            Some(file.screen.diagnostics().to_vec())
+        } else {
+            None
+        };
         file.screen = Screen::load(&file.path, error, load, Some(file.screen));
+        if previous_diagnostics.is_some_and(|old| old != file.screen.diagnostics()) {
+            self.diagnostic_scroll = 0;
+        }
         if matches!(file.screen, Screen::Unavailable { .. }) {
             if self.focus == Focus::Source {
                 self.focus = Focus::Outline;
@@ -341,6 +368,7 @@ impl Browser {
         }
         if let Some((path, error)) = self.list.file(&entry.path) {
             self.closed_draft_message = None;
+            self.diagnostic_scroll = 0;
             self.opened = Some(OpenFile {
                 path: path.clone(),
                 screen: Screen::load(path, error.as_deref(), load, None),
@@ -467,6 +495,8 @@ mod tests {
             children: vec![],
         };
         Ok(Document {
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
@@ -491,6 +521,7 @@ mod tests {
         doc.edits.insert(
             (1, 2),
             EditTarget {
+                kind: ardent_core::properties::EditKind::Stored,
                 file: "notes.md".into(),
                 node: doc.outline.nodes[1].path.clone(),
                 plugin: "markdown-task".into(),
@@ -651,15 +682,63 @@ mod tests {
     }
 
     #[test]
-    fn editing_stays_on_an_existing_row_through_refresh_and_empty_nodes_allow_exit() {
+    fn edit_requires_an_inline_row_and_keeps_outline_keys_active() {
+        use KeyCode::{Char, Down, Enter, Tab, Up};
+
+        let load = |path: &str| {
+            let mut doc = document(path)?;
+            doc.properties = Arc::new(NodeProperties::from([(
+                1,
+                vec![Property {
+                    name: "hidden".into(),
+                    value: "value".into(),
+                    inline: false,
+                }],
+            )]));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.key(Enter, 4, false, &load);
+        for (node, key) in [(0, Down), (1, Up)] {
+            for open in [false, true] {
+                if open {
+                    browser.key(Tab, 4, false, &load);
+                }
+                browser.key(Char('e'), 4, false, &load);
+                assert!(browser.property_cursor().is_none());
+                assert!(
+                    matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == node && page.tree.properties_open(node) == open)
+                );
+            }
+            browser.key(key, 4, false, &load);
+        }
+        assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn refresh_leaves_property_mode_when_the_last_read_only_row_disappears() {
+        use KeyCode::{Char, Down, Up};
+
+        let load = |_: &str| editing_document("old");
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.key(Char('e'), 4, false, &load);
+        assert!(browser.property_cursor().is_some());
+        browser.refresh(files(None), &document);
+        assert!(browser.property_cursor().is_none());
+        browser.key(Up, 4, false, &load);
+        assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn editing_stays_on_an_existing_row_through_refresh() {
         use KeyCode::*;
 
         let load = |_: &str| editing_document("old");
         let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        assert!(edit_key(&mut browser, Char('e'), &load, &save));
-        assert!(edit_key(&mut browser, Esc, &load, &save));
         browser.key(Down, 4, false, &load);
         for key in [Char('e'), Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));

@@ -1,5 +1,6 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
+mod formula;
 pub(super) mod source;
 use source::styled_rows;
 
@@ -26,6 +27,30 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
+    let mut paging = draw_panes(frame, browser);
+    if let Some(cursor) = browser.property_cursor()
+        && let Some(draft) = &cursor.draft
+    {
+        if let Some(name) = draft.formula_name() {
+            paging = formula::draw(frame, draft, name, cursor);
+        }
+        if draft.vim_insert() {
+            // Both editors mark the visible caret cell after scrolling and wrapping.
+            let area = frame.area();
+            let buffer = frame.buffer_mut();
+            if let Some(pos) = area
+                .positions()
+                .find(|&pos| buffer[pos].modifier.contains(Modifier::REVERSED))
+            {
+                buffer[pos].modifier.remove(Modifier::REVERSED);
+                frame.set_cursor_position(pos);
+            }
+        }
+    }
+    paging
+}
+
+fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let area = frame.area();
     let (status, diagnostic) = match browser.list.update_notice.as_deref() {
         Some(text) if text.len() <= usize::from(area.width) && area.height >= 8 => {
@@ -318,6 +343,7 @@ fn outline_line(
         if let Some(cursor) = &open.cursor {
             let target = open.document.edits.get(&(index, row));
             if let Some(draft) = &cursor.draft
+                && draft.formula_name().is_none()
                 && index == open.tree.selected
                 && open
                     .visible_properties(index)
@@ -336,11 +362,12 @@ fn outline_line(
         return Line::raw(format!("{label}{}", printable(&property.value)));
     }
     let node = &open.document.outline.nodes[index];
+    let label = open.document.names.get(&index).unwrap_or(&node.label);
     let indent = " ".repeat(node_indent);
     Line::from(vec![
         Span::raw(format!("{indent}{marker}")),
         Span::styled(
-            format!(" {}", printable(&node.label)),
+            format!(" {}", printable(label)),
             theme
                 .outline
                 .get(&node.kind)
@@ -499,6 +526,8 @@ mod tests {
         }
         let page = Page::new(Document {
             outline: Outline::build("a", b"a", &children),
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
@@ -638,7 +667,10 @@ mod tests {
     fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
         use crate::tests::{editing_document, files};
         use crossterm::event::KeyCode::{Char, Down};
-        use ratatui::{Terminal, backend::TestBackend};
+        use ratatui::{
+            Terminal,
+            backend::{Backend, TestBackend},
+        };
         let load = |_: &str| editing_document("first");
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
@@ -651,13 +683,12 @@ mod tests {
             terminal.draw(|frame| {
                 draw(frame, &browser);
             })?;
+            let pos = terminal.backend_mut().get_cursor_position()?;
             let buffer = terminal.backend().buffer();
             let row: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
             assert!(row.contains("Xfirst"), "{row}");
-            assert!((0..width).any(|x| {
-                let cell = &buffer[(x, 0)];
-                cell.symbol() == "f" && cell.modifier.contains(Modifier::REVERSED)
-            }));
+            assert_eq!(buffer[pos].symbol(), "f");
+            assert!(!buffer[pos].modifier.contains(Modifier::REVERSED));
         }
         Ok(())
     }
@@ -677,6 +708,8 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                names: Default::default(),
+                diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
@@ -712,6 +745,8 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                names: Default::default(),
+                diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
@@ -745,6 +780,8 @@ mod tests {
         };
         let mut open = Page::new(crate::Document {
             outline: Outline::build("a", &bytes, &[child]),
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: [Highlight {

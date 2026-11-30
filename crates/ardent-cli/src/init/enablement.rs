@@ -44,7 +44,11 @@ fn edit_section<T>(
     if before.keys().eq(after.keys()) {
         return Ok(());
     }
-    detach_shared_section(doc, root, key)?;
+    crate::config_edit::detach_aliases(doc, root, key, || {
+        doc.get_resolved(key)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("expected a mapping for {key}"))
+    })?;
     if after.is_empty() {
         root.set(key, Mapping::new_flow());
         return Ok(());
@@ -143,61 +147,6 @@ fn materialize_selection(
     for (name, value) in values.iter() {
         if !section.contains_key(&name) {
             section.set(name, value);
-        }
-    }
-    Ok(())
-}
-
-/// Give a shared section and its readers independent values before changing its entries.
-fn detach_shared_section(doc: &Document, root: &Mapping, key: &str) -> Result<(), String> {
-    let Some(section) = root.get(key) else {
-        return Ok(());
-    };
-    let anchors = doc.build_anchor_registry();
-    if anchors.anchor_names().next().is_none() {
-        return Ok(());
-    }
-    let references_section = |node: &YamlNode| -> Result<bool, String> {
-        let Some(alias) = node.as_alias() else {
-            return Ok(false);
-        };
-        let target = anchors.resolve_alias(alias).map_err(|e| e.to_string())?;
-        Ok(section.as_alias() == Some(alias) || target.as_node() == section.as_node())
-    };
-    let mut entries = Vec::new();
-    let mut items = Vec::new();
-    for node in doc
-        .as_node()
-        .into_iter()
-        .flat_map(|node| node.descendants())
-        .filter_map(YamlNode::from_syntax)
-    {
-        if let Some(map) = node.as_mapping() {
-            for entry in map.entries() {
-                if let Some(value) = entry.value_node()
-                    && references_section(&value)?
-                {
-                    entries.push(entry);
-                }
-            }
-        } else if let Some(seq) = node.as_sequence() {
-            for (index, value) in seq.values().enumerate() {
-                if references_section(&value)? {
-                    items.push((seq.clone(), index));
-                }
-            }
-        }
-    }
-    if !entries.is_empty() || !items.is_empty() {
-        let value = doc
-            .get_resolved(key)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("expected a mapping for {key}"))?;
-        for entry in entries {
-            entry.set_value(&value, true);
-        }
-        for (sequence, index) in items {
-            sequence.set(index, &value);
         }
     }
     Ok(())
@@ -317,7 +266,9 @@ mod tests {
                 "# project matcher\n  markdown: {files: ['*.md']}",
             ),
         ] {
-            let source = format!("# header\nschema: 1\n{body}theme: 'night' # presentation\n");
+            let source = format!(
+                "# header\nschema: 1\n{body}theme: 'night' # presentation\ncomputed: {{markdown: {{'notes.md#Tasks': {{properties: {{total: '1'}}}}}}}}\n"
+            );
             let before = Config::from_yaml(&source)?;
             let mut after = before.clone();
             after.formats.remove("rust");

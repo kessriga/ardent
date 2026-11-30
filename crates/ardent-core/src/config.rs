@@ -11,7 +11,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::yaml::{self, ReadError};
 
 mod browser;
+mod computed;
+mod name_template;
 pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
+pub use computed::{ComputedRule, ComputedRules};
+pub use name_template::{NameTemplate, NameTemplateError};
 
 /// The schema version of `config.yaml` that this Ardent reads. It also versions the layout of `.ardent/`.
 pub const SCHEMA: u32 = 1;
@@ -30,6 +34,9 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
+    /// Project CEL formulas and display names selected by format and node kind.
+    #[serde(default, deserialize_with = "specified")]
+    pub computed: Option<ComputedRules>,
     /// Gitignore-style patterns of files that Ardent never tracks.
     #[serde(default, deserialize_with = "specified")]
     pub exclude: Option<Vec<String>>,
@@ -96,6 +103,7 @@ pub enum ConfigScope {
 pub enum ConfigError {
     Read(ReadError),
     InvalidThemeSelector,
+    InvalidComputed(String),
     ProjectBrowserPreferences,
     /// A plugin name breaks the rule of the spec `ardent-layout`, "Plugin names".
     InvalidPluginName(String),
@@ -107,6 +115,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read(err) => err.fmt(f),
+            Self::InvalidComputed(reason) => f.write_str(reason),
             Self::ProjectBrowserPreferences => {
                 f.write_str("browser settings belong in the user configuration")
             }
@@ -169,6 +178,7 @@ impl ConfigScope {
             schema,
             formats,
             views,
+            computed,
             exclude,
             compilation_cache,
             ..
@@ -177,6 +187,7 @@ impl ConfigScope {
             schema,
             formats,
             views,
+            computed,
             exclude,
             compilation_cache,
             theme: None,
@@ -190,6 +201,14 @@ impl<Selector: DeserializeOwned> Config<Selector> {
         let config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
         if scope == ConfigScope::Project && config.has_browser_preferences {
             return Err(ConfigError::ProjectBrowserPreferences);
+        }
+        if let Some(rules) = &config.computed {
+            if scope == ConfigScope::User {
+                return Err(ConfigError::InvalidComputed(
+                    "computed rules belong in the project configuration".into(),
+                ));
+            }
+            computed::validate(rules)?;
         }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
@@ -213,6 +232,41 @@ pub fn check_plugin_name(name: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computed_rules_are_project_settings() -> Result<(), ConfigError> {
+        let yaml =
+            "schema: 1\ncomputed: {markdown: {'notes.md#Tasks': {properties: {total: '1'}}}}";
+        let settings = Config::from_yaml(yaml)?;
+        assert_eq!(Config::browse_settings(yaml)?.computed, settings.computed);
+        assert!(settings.computed.is_some());
+        assert!(ConfigScope::User.parse(yaml).is_err());
+        assert!(Config::from_yaml(&yaml.replace("total: '1'", "total: '1', total: '2'")).is_err());
+        let error =
+            Config::from_yaml(&yaml.replace("total:", "label:")).expect_err("reserved name");
+        assert!(
+            error
+                .to_string()
+                .contains("computed.markdown.notes.md#Tasks")
+        );
+        assert!(Config::from_yaml("schema: 1")?.computed.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn computed_selectors_require_valid_format_plugin_names() {
+        for read in [Config::from_yaml, Config::browse_settings] {
+            assert!(matches!(
+                read("schema: 1\ncomputed: {Markdown: {}}"),
+                Err(ConfigError::InvalidPluginName(name)) if name == "Markdown"
+            ));
+            assert!(matches!(
+                read("schema: 1\ncomputed: {structure: {}}"),
+                Err(ConfigError::ReservedPluginName)
+            ));
+            assert!(read("schema: 1\ncomputed: {my-format: {}}").is_ok());
+        }
+    }
 
     /// Projects created by earlier versions of `ardent init` have explicit file patterns.
     const INITIAL: &str = r#"schema: 1

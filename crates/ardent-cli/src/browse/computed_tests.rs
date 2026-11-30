@@ -1,0 +1,357 @@
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+use ardent_core::config::Config;
+use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::outline::Outline;
+use ardent_core::structure::{self, Stamp, Structure};
+use ardent_format::{FormatPlugin, InstalledPackages};
+use ardent_tui::Document;
+
+use super::{DocumentPlugins, load, open_document};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const HEADING: &str = "notes.md#Installation steps";
+const FILE: &str = "notes.md";
+const SOURCE: &str = "\
+# Installation steps
+- [x] Download
+- [x] Unpack
+- [ ] Apply
+- Plain item
+
+## Verify
+- [x] Build
+- [ ] Test
+
+# Empty
+
+# Other
+- [x] Outside
+";
+
+fn readme_rules() -> Result<Config, Box<dyn Error>> {
+    let yaml = include_str!("../../../../README.md")
+        .split("```yaml\n")
+        .skip(1)
+        .filter_map(|block| block.split_once("\n```").map(|(yaml, _)| yaml))
+        .find(|yaml| yaml.lines().any(|line| line == "computed:"))
+        .ok_or("README is missing the computed rules example")?;
+    let config = if yaml.lines().any(|line| line.starts_with("schema:")) {
+        yaml.to_owned()
+    } else {
+        format!("schema: 1\n{yaml}")
+    };
+    Ok(Config::browse_settings(&config)?)
+}
+
+fn install(dir: &Path, name: &str, component: &str) -> TestResult {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins")
+        .join(name);
+    let installed = dir.join("plugins").join(name);
+    fs::create_dir_all(&installed)?;
+    for file in ["plugin.yaml", component] {
+        fs::copy(package.join(file), installed.join(file))?;
+    }
+    Ok(())
+}
+
+fn scan(root: &Path, plugin: &mut FormatPlugin, text: &str) -> TestResult {
+    let source = text.as_bytes();
+    fs::write(root.join(FILE), source)?;
+    let stamp = Stamp {
+        size: source.len() as u64,
+        mtime: fs::metadata(root.join(FILE))?.modified()?,
+        hash: structure::content_hash(source),
+        format: plugin.name.clone(),
+        format_version: plugin.version.clone(),
+        format_hash: plugin.format_hash.clone(),
+    };
+    let outline = Outline::build(FILE, source, &plugin.scan(FILE, source)?);
+    let structure = Structure::new(stamp, outline);
+    layout::write_atomic(
+        &root.join(ARDENT_DIR),
+        layout::structure_path(FILE),
+        structure.to_yaml()?.as_bytes(),
+    )?;
+    Ok(())
+}
+
+fn check_heading(document: &Document, label: &str, checked: usize, total: usize, deadlines: usize) {
+    assert!(
+        document.diagnostics.is_empty(),
+        "{:?}",
+        document.diagnostics
+    );
+    let index = document
+        .outline
+        .nodes
+        .iter()
+        .position(|n| n.kind == "heading" && n.label == label)
+        .expect("heading in test source");
+    assert_eq!(
+        document.names[&index],
+        format!("{label} [{checked}/{total}]")
+    );
+    let properties = &document.properties[&index];
+    assert!(
+        properties
+            .iter()
+            .any(|p| p.name == "name" && p.value == document.names[&index])
+    );
+    for (name, value) in [
+        ("checked_count", checked),
+        ("task_count", total),
+        ("unfinished_with_deadline", deadlines),
+    ] {
+        let position = properties
+            .iter()
+            .position(|p| p.name == name)
+            .expect("documented computed property");
+        assert_eq!(properties[position].value, value.to_string());
+        assert!(properties[position].inline);
+        assert_eq!(
+            document.edits[&(index, position)].kind,
+            ardent_core::properties::EditKind::Formula
+        );
+    }
+}
+
+#[test]
+fn reopening_a_definition_reads_the_latest_save_without_a_watcher_update() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, &mut markdown, SOURCE)?;
+    let mut plugins = DocumentPlugins::new(vec![markdown]);
+
+    for formula in ["21", "4", "6"] {
+        fs::write(
+            dir.join("config.yaml"),
+            format!(
+                "schema: 1\ncomputed:\n  markdown:\n    '{HEADING}':\n      properties: {{count: '{formula}'}}\n      name: '$label [$count]'\n"
+            ),
+        )?;
+        let reopened = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert_eq!(
+            reopened.names[&1],
+            format!("Installation steps [{formula}]")
+        );
+        let count = reopened
+            .edits
+            .values()
+            .find(|row| row.field == "count")
+            .ok_or("missing count definition")?;
+        assert_eq!(count.original, formula);
+    }
+    Ok(())
+}
+
+#[test]
+fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, &mut markdown, SOURCE)?;
+    let mut plugins = DocumentPlugins::new(vec![markdown]);
+    plugins
+        .computed
+        .configure(readme_rules()?.computed.unwrap_or_default(), None);
+    let open = |plugins: &mut DocumentPlugins| load(root, FILE, plugins, |_| {});
+
+    let document = open(&mut plugins)?;
+    check_heading(&document, "Installation steps", 2, 3, 0);
+    assert_eq!(document.names.len(), 1);
+
+    let configured = readme_rules()?.computed.ok_or("missing README rules")?;
+    let mut more = configured.clone();
+    let nodes = more
+        .get_mut("markdown")
+        .ok_or("missing Markdown definitions")?;
+    let rule = nodes
+        .get(HEADING)
+        .ok_or("missing heading definition")?
+        .clone();
+    nodes.insert(format!("{HEADING}/Verify"), rule.clone());
+    nodes.insert("notes.md#Empty".into(), rule);
+    plugins.computed.configure(more, None);
+    let selected = open(&mut plugins)?;
+    check_heading(&selected, "Installation steps", 2, 3, 0);
+    check_heading(&selected, "Verify", 1, 2, 0);
+    check_heading(&selected, "Empty", 0, 0, 0);
+    plugins.computed.configure(configured, None);
+    let pending = document
+        .outline
+        .nodes
+        .iter()
+        .find(|node| {
+            node.kind == "item" && document.bytes[node.range.clone()].starts_with(b"- [ ] Apply")
+        })
+        .ok_or("missing unchecked item")?;
+    let anchor = format!(
+        "{{path: '{}', fingerprint: '{}', status: confirmed}}",
+        pending.path, pending.fingerprint
+    );
+
+    install(&dir, "markdown-task", "view.wasm")?;
+    let probe = dir.join("plugins/test-view");
+    fs::create_dir(&probe)?;
+    fs::write(
+        probe.join("plugin.yaml"),
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        probe.join("view.wasm"),
+    )?;
+    let packages = InstalledPackages::discover(&dir)?;
+    plugins.views.push(
+        packages
+            .load_view("markdown-task")?
+            .ok_or("missing deadline view")?,
+    );
+    plugins.views.push(
+        packages
+            .load_view("test-view")?
+            .ok_or("missing test view")?,
+    );
+    let entries = format!(
+        "  - id: 4k2m9qx7tb\n    anchor: {anchor}\n    fields: {{deadline: '2026-12-01'}}\n"
+    );
+    let duplicate = entries.replace("4k2m9qx7tb", "m3tz8e5kdp");
+    let other = document
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.kind == "item" && document.bytes[n.range.clone()].starts_with(b"- [ ] Test"))
+        .ok_or("missing second unchecked item")?;
+    let orphan = format!(
+        "  - id: 7n8c5rw6pk\n    anchor: {{path: '{}', fingerprint: '{}', status: orphan}}\n    fields: {{deadline: tomorrow}}\n",
+        other.path, other.fingerprint
+    );
+    let stored = format!("schema: 1\nentries:\n{entries}{duplicate}{orphan}");
+    layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
+    let with_deadline = open(&mut plugins)?;
+    assert_eq!(with_deadline.bytes, document.bytes);
+    check_heading(&with_deadline, "Installation steps", 2, 3, 1);
+    assert_eq!(with_deadline.names.len(), 1);
+    let (&(item, row), edit) = with_deadline
+        .edits
+        .iter()
+        .find(|(_, target)| target.field == "deadline")
+        .ok_or("missing deadline editor")?;
+    assert_eq!(with_deadline.outline.nodes[item].path, pending.path);
+    assert_eq!(with_deadline.properties[&item][row].name, "deadline");
+    assert_eq!(edit.entry, "4k2m9qx7tb");
+
+    let probe_file = "views/notes.md/test-view.yaml";
+    layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
+    check_heading(&open(&mut plugins)?, "Installation steps", 2, 3, 1);
+
+    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
+    let heading_rule = rules
+        .get_mut("markdown")
+        .and_then(|kinds| kinds.get_mut(HEADING))
+        .ok_or("missing heading rule")?;
+    heading_rule.properties.insert(
+        "all_views".into(),
+        "size(node.views) + descendants.size()".into(),
+    );
+    heading_rule
+        .properties
+        .insert("lookup".into(), "node.label in node.views".into());
+    plugins.computed.configure(rules, None);
+    let broken = open(&mut plugins)?;
+    assert!(
+        broken
+            .diagnostics
+            .iter()
+            .any(|e| e.contains("all_views:") && e.contains("test-view"))
+    );
+    assert!(
+        broken
+            .diagnostics
+            .iter()
+            .any(|e| e.contains("lookup:") && e.contains("test-view"))
+    );
+    assert_eq!(broken.names[&1], "Installation steps [2/3]");
+    // Only the child entry fails validation; the heading's own view map is still complete.
+    let bad_entry = format!(
+        "schema: 1\nentries:\n  - anchor: {anchor}\n    fields: {{expect-label: missing}}\n"
+    );
+    layout::write_atomic(&dir, probe_file, bad_entry.as_bytes())?;
+    let scoped = open(&mut plugins)?;
+    assert!(scoped.diagnostics.is_empty(), "{:?}", scoped.diagnostics);
+    assert!(scoped.properties[&1].iter().any(|p| p.name == "all_views"));
+    layout::write_atomic(&dir, probe_file, b"schema: 1\nentries: []\n")?;
+    plugins
+        .computed
+        .configure(readme_rules()?.computed.unwrap_or_default(), None);
+
+    layout::write_atomic(
+        &dir,
+        "views/notes.md/markdown-task.yaml",
+        b"schema: [broken",
+    )?;
+    let incomplete = open(&mut plugins)?;
+    let heading = &incomplete.properties[&1];
+    assert!(
+        heading
+            .iter()
+            .any(|p| p.name == "checked_count" && p.value == "2")
+    );
+    assert!(
+        heading
+            .iter()
+            .any(|p| p.name == "unfinished_with_deadline" && p.value == "<error>")
+    );
+    assert!(
+        incomplete
+            .diagnostics
+            .iter()
+            .any(|s| s.contains("unfinished_with_deadline") && s.contains("unavailable"))
+    );
+    layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
+
+    let updated = SOURCE.replace("- [ ] Apply", "- [x] Apply");
+    scan(root, &mut plugins.formats[0], &updated)?;
+    let checked = open(&mut plugins)?;
+    check_heading(&checked, "Installation steps", 3, 3, 0);
+    assert_eq!(
+        checked.outline.nodes[1].path,
+        document.outline.nodes[1].path
+    );
+    assert!(
+        checked.bytes[checked.outline.nodes[1].range.clone()]
+            .starts_with(b"# Installation steps\n")
+    );
+    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
+    rules
+        .get_mut("markdown")
+        .and_then(|kinds| kinds.get_mut(HEADING))
+        .ok_or("missing heading rule")?
+        .properties
+        .insert("checked_count".into(), "9".into());
+    plugins.computed.configure(rules, None);
+    assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/3]");
+    plugins.computed.configure(Default::default(), None);
+    let removed = open(&mut plugins)?;
+    assert!(removed.names.is_empty());
+    assert!(
+        removed
+            .properties
+            .values()
+            .flatten()
+            .all(|p| p.name != "checked_count")
+    );
+    assert_eq!(fs::read_to_string(root.join(FILE))?, updated);
+    Ok(())
+}

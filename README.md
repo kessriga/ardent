@@ -177,7 +177,7 @@ and preview that part of its signature.
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
-its own state.
+its own state. Pressing `e` on a node with no inline properties keeps the outline keys active.
 
 To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
 first row. Press `j` to move from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value
@@ -241,6 +241,61 @@ source preview if the selected passage is unchanged. In the explorer, `!` marks 
 read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
 if it still exists.
 
+### Show progress beside a heading
+
+Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand **North Pier shift log** and **Evening shift**.
+Only the evening **East ladder** has a count. In a text editor, check “Copy the late reading when the spray clears.” and
+save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
+`### East ladder`.
+
+Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
+`$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
+centered window. The title shows the property name. The footer shows editing shortcuts and, in Vim, the current mode. In
+Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines. In Standard or Vim
+Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node. In the standard
+editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a property to repair a
+formula or template that failed.
+
+To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
+For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
+tasks with a stored deadline. The Markdown format plugin supplies checkbox state. The optional `markdown-task` view
+plugin supplies deadlines.
+
+```yaml
+computed:
+  markdown:
+    'notes.md#Installation steps':
+      properties:
+        checked_count: >-
+          descendants.filter(n, n.in_section && n.kind == "item" &&
+            has(n.properties.checked) && n.properties.checked == "true").size()
+        task_count: >-
+          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
+        unfinished_with_deadline: >-
+          descendants.filter(n, n.in_section && n.kind == "item" &&
+            has(n.properties.checked) && n.properties.checked == "false" &&
+            "markdown-task" in n.views &&
+            n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")).size()
+      name: '$label [$checked_count/$task_count]'
+```
+
+Each value in `properties` is a Common Expression Language (CEL) formula that returns text, a number or a boolean.
+`node` is the selected node. `descendants` contains all nodes beneath it in document order. Each has a `kind`, an
+ordinary `label`, source `properties`, and a `views` map from plugin names to lists of stored field maps. Test
+`n.in_section` to skip nested nodes of the selected kind and everything beneath them. On a heading this counts
+checkboxes in its lists and stops at subheadings. Plain list items have no `checked` property.
+
+Use `strings` beside `properties` to define other string properties, for example
+`strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.
+`$label` gives the ordinary outline label, including any sibling position. Use `$property` for a property of the same
+node, `${total-checked}` for a name with a hyphen, and `$$` for a dollar sign. The browser expands each placeholder once
+and limits the result to 64 KiB. Text returned by a CEL formula stays literal, so a result such as `$5` appears as `$5`
+in the row and in any template that references it. If the name cannot expand, the outline shows the ordinary label.
+
+An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
+failed formula and continues evaluating independent formulas within the document's work limit. If a source edit changes
+the node path itself, update that key in `.ardent/config.yaml` to point to the renamed or moved node.
+
 ### Customize browser keys
 
 Add a `browser` section to your personal `$XDG_CONFIG_HOME/ardent/config.yaml` (by default
@@ -289,7 +344,9 @@ restores the built-in controls for that session. For example, assigning Ctrl+h t
 The optional `vim` preset opens each value in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e`
 and `b` for the next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first
 nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its
-text.
+text. Use `x` to delete the character under the cursor, or `r` followed by a character to replace it. Esc cancels a
+pending replacement. Inline fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert
+mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value
