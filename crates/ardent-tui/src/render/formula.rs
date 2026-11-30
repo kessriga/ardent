@@ -33,7 +33,8 @@ pub(super) fn draw(
         height,
     );
     frame.render_widget(Clear, area);
-    let body = if area.height >= 3 && area.width >= 3 {
+    let min_height = if cursor.error.is_some() { 4 } else { 3 };
+    let body = if area.height >= min_height && area.width >= 3 {
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
             .title(format!("─ {} ", printable(name)))
@@ -48,7 +49,8 @@ pub(super) fn draw(
         area
     };
 
-    let (editor, paging) = super::modal_errors(frame, body, cursor);
+    let (editor, paging) =
+        super::modal_errors(frame, body, cursor.error.as_deref(), cursor.error_scroll);
     frame.render_widget(Paragraph::new(visible_lines(draft, editor)), editor);
     paging
 }

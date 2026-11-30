@@ -51,9 +51,6 @@ impl Browser {
             .keymap
             .resolve(context, key)
             .filter(|action| match action {
-                Action::PageUp | Action::PageDown if list_modal => {
-                    cursor.is_some_and(|c| c.error.is_some())
-                }
                 Action::Previous | Action::Next | Action::Edit => !formula,
                 Action::PageUp | Action::PageDown => true,
                 _ => !formula && !list_modal,
@@ -179,6 +176,13 @@ impl Browser {
             if self.focus == Focus::Source {
                 return;
             }
+        }
+        if paging
+            && let Some(cursor) = &mut page.cursor
+            && cursor.list == PropertyList::Modal
+        {
+            scroll(&mut cursor.value_scroll, action, frame);
+            return;
         }
         if self.focus == Focus::Source {
             let motion = match action {

@@ -32,6 +32,16 @@ pub(super) struct PropertyCursor {
     pub draft: Option<Draft>,
     pub error: Option<String>,
     pub error_scroll: usize,
+    pub value_scroll: usize,
+}
+
+impl PropertyCursor {
+    pub(super) fn row_error(&self) -> Option<&str> {
+        if self.draft.as_ref().and_then(Draft::formula_name).is_some() {
+            return None;
+        }
+        self.error.as_deref()
+    }
 }
 
 pub(super) struct Draft {
@@ -217,6 +227,7 @@ impl Page {
             return;
         };
         let selected = self.tree.selected;
+        let old_row = cursor.row;
         if let Some(target) = previous.row_target(&cursor) {
             let row = self
                 .property_rows(selected, cursor.list)
@@ -247,6 +258,12 @@ impl Page {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if cursor.value_scroll > 0
+            && previous.properties(previous.tree.selected).get(old_row)
+                != self.properties(selected).get(cursor.row)
+        {
+            cursor.value_scroll = 0;
+        }
         self.cursor = Some(cursor);
     }
 }
@@ -367,6 +384,7 @@ impl Browser {
             if cursor.error.is_some() && page.property_rows(node, cursor.list).next().is_some() {
                 cursor.error = None;
             }
+            let old_row = cursor.row;
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
                 KeyCode::Down => {
@@ -383,6 +401,9 @@ impl Browser {
                 }
                 KeyCode::Esc => return true,
                 _ => {}
+            }
+            if cursor.row != old_row {
+                cursor.value_scroll = 0;
             }
         }
         page.cursor = Some(cursor);

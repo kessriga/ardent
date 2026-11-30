@@ -391,6 +391,7 @@ impl Browser {
                 Screen::Outline(page) => {
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;
+                        cursor.value_scroll = 0;
                     }
                 }
                 Screen::Unavailable { scroll, .. } => *scroll = 0,

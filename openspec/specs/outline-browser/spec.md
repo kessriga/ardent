@@ -591,6 +591,13 @@ return to its row in the modal when the target still exists.
 - **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
 - **AND** the outline selection and source reading position stay in place
 
+#### Scenario: Read a long property
+
+- **WHEN** the reader selects a property whose name and value are wider than the modal
+- **THEN** the selected row wraps so the reader can see its text
+- **AND** if the text fills the modal, Page Down and Page Up reveal the rest and return to the start without moving the
+  selection
+
 #### Scenario: Use remapped property actions
 
 - **WHEN** the reader uses a custom next-property binding and then a custom edit binding
@@ -605,5 +612,10 @@ return to its row in the modal when the target still exists.
 #### Scenario: Correct a rejected value
 
 - **WHEN** a writable stored row's editor rejects a draft
-- **THEN** the reader can see the reason and correct the draft
+- **THEN** the reader can see the reason and correct the draft even in a four-row terminal
 - **AND** saving a valid replacement returns to the same modal row with its updated value
+
+#### Scenario: Show a formula error once
+
+- **WHEN** the formula editor rejects a draft opened from the property list
+- **THEN** the reason appears once in the formula editor

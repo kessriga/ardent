@@ -12,10 +12,10 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::editor::{Draft, PropertyCursor, PropertyList};
+use crate::editor::{Draft, PropertyList};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Page, Screen};
 
@@ -249,10 +249,9 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     // A rejected draft shows its reason in Source even if the reader had minimized it.
     let minimized = browser.minimized.filter(|pane| {
         *pane != Focus::Source
-            || open
-                .cursor
-                .as_ref()
-                .is_none_or(|cursor| cursor.error.is_none())
+            || open.cursor.as_ref().is_none_or(|cursor| {
+                cursor.list != PropertyList::Inline || cursor.row_error().is_none()
+            })
     });
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
@@ -277,32 +276,34 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     source_content(frame, body, open, browser)
 }
 
-fn modal_errors(frame: &mut Frame<'_>, body: Rect, cursor: &PropertyCursor) -> (Rect, Paging) {
-    let error_height = cursor.error.as_ref().map_or(0, |error| {
-        wrapped(error, body.width.into())
-            .take(usize::from(body.height / 2))
-            .count() as u16
-    });
-    let [editor, errors] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(error_height)]).areas(body);
-    let paging = if let Some(error) = &cursor.error {
-        page(
-            frame,
-            errors,
-            wrapped(error, errors.width.into())
-                .skip(cursor.error_scroll)
-                .map(|line| Line::styled(line, Color::Red)),
-        )
-    } else {
-        Paging::default()
+fn modal_errors(
+    frame: &mut Frame<'_>,
+    body: Rect,
+    error: Option<&str>,
+    scroll: usize,
+) -> (Rect, Paging) {
+    let Some(error) = error else {
+        return (body, Paging::default());
     };
+    let height = wrapped(error, body.width.into())
+        .take(usize::from((body.height / 2).max(1)))
+        .count();
+    let [editor, errors] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(height as u16)]).areas(body);
+    let paging = page(
+        frame,
+        errors,
+        wrapped(error, errors.width.into())
+            .skip(scroll)
+            .map(|line| Line::styled(line, Color::Red)),
+    );
     (editor, paging)
 }
 
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
     if let Some(cursor) = &open.cursor
         && cursor.list == PropertyList::Inline
-        && let Some(error) = &cursor.error
+        && let Some(error) = cursor.row_error()
     {
         return page(
             frame,
@@ -463,7 +464,7 @@ fn kind_color(kind: &str) -> Color {
 fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
-    items: impl Iterator<Item = Line<'static>>,
+    items: impl Iterator<Item = impl Into<ListItem<'static>>>,
     selected: usize,
 ) {
     let list = List::new(items)

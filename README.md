@@ -175,9 +175,10 @@ visibility and types where they apply. Expand a function to select a generic par
 and preview that part of its signature.
 
 Press `p` on a node to see all its properties, including those its plugins hide inline. Use `j` / `k` or Down / Up to
-move through the window. Press `e` to edit the selected property if it is writable. Read-only properties appear in gray.
-Saving or canceling an edit returns you to the same row. Press Esc from the list to return to the node. Its inline rows
-stay as you left them.
+move through the window. Long names and values wrap on the selected row. Use Page Down and Page Up to read the rest when
+the row fills the window. Press `e` to edit a writable property. Read-only properties appear in gray. Saving or
+canceling an edit returns you to the same row. Press Esc from the list to return to the node. Its inline rows stay as
+you left them.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,

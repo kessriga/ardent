@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 15:39'
-updated_date: '2026-11-30 16:10'
+updated_date: '2026-11-30 16:28'
 labels: []
 dependencies: []
 references:
@@ -53,12 +53,16 @@ without changing their visibility settings.
 Terminal tests exercise default and remapped keys, hidden and duplicate-name rows, resizing, and preserving outline
 position. Stored, string and formula editor tests cover validation, save, cancellation and removal of the edit target
 during refresh.
+
+The selected property wraps and supports paging. Terminal regression tests cover long Unicode names and values, rejected
+drafts in a four-row terminal, and one diagnostic per editor.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Press p on an outline node to inspect all its properties and edit writable rows with the configured property keys. The
-final just check-fast run passed all 126 tests. Strict OpenSpec validation and Markdown checks passed. The maintainer’s
-full just check run is pending.
+Press p on an outline node to inspect every property and edit writable rows. Page Down and Page Up reveal long values
+while keeping the same row selected. Rejected drafts stay editable alongside a single error message. The final just
+check-fast passed 127 tests. All 11 OpenSpec specs passed strict validation. The maintainer’s full just check is
+pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -2,9 +2,10 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::text::{Line, Text};
 use ratatui::widgets::Clear;
 
-use super::{Paging, modal_errors, pane, property_line, selected_list};
+use super::{Paging, modal_errors, pane, property_line, selected_list, styled_rows};
 use crate::Page;
 use crate::editor::PropertyCursor;
 
@@ -19,8 +20,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         height,
     );
     frame.render_widget(Clear, area);
-    let body = pane(frame, area, "Properties", true);
-    let (list, paging) = modal_errors(frame, body, cursor);
+    let error = cursor.row_error();
+    let body = if error.is_some() && area.height < 4 {
+        area
+    } else {
+        pane(frame, area, "Properties", true)
+    };
+    let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
     let node = open.tree.selected;
     let height = usize::from(list.height);
     let start = (cursor.row + 1).saturating_sub(height);
@@ -36,11 +42,42 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .map(|(index, property)| {
                 let draft = cursor.draft.as_ref().filter(|_| index == cursor.row);
                 let read_only = !open.document.edits.contains_key(&(node, index));
-                property_line("", property, read_only, draft, list.width.into())
+                let line = property_line("", property, read_only, draft, list.width.into());
+                let width = usize::from(list.width.saturating_sub(2));
+                if index == cursor.row && cursor.draft.is_none() && error.is_none() {
+                    let (text, page) = wrapped_value(line, width, height, cursor.value_scroll);
+                    paging = page;
+                    text
+                } else {
+                    Text::from(line)
+                }
             });
         selected_list(frame, list, items, cursor.row.saturating_sub(start));
     }
     paging
+}
+
+fn wrapped_value(
+    line: Line<'static>,
+    width: usize,
+    height: usize,
+    scroll: usize,
+) -> (Text<'static>, Paging) {
+    if width == 0 || line.width() <= width {
+        return (Text::from(line), Paging::default());
+    }
+    let label = line.to_string();
+    let mut rows = styled_rows(&label, width, |_| line.style).skip(scroll);
+    let visible: Vec<_> = rows.by_ref().take(height).collect();
+    (
+        Text::from(visible),
+        Paging {
+            width,
+            page_height: height,
+            more: rows.next().is_some(),
+            source_top: None,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -51,7 +88,7 @@ mod tests {
 
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Enter, Esc, PageDown, Tab, Up};
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     use super::*;
@@ -132,6 +169,45 @@ mod tests {
     }
 
     #[test]
+    fn a_long_read_only_property_wraps_and_pages_without_moving_selection() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let row = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node")[0];
+            row.name = format!("name{}", "長".repeat(20));
+            row.value = format!("value{}SUFFIX", "👩‍💻".repeat(27));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let wide = snapshot(&browser, 160, 30).0.join("\n");
+        assert!(wide.contains("SUFFIX"), "{wide}");
+        assert!(wide.contains("👩‍💻"));
+        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        let (initial, first_page) = screen(&browser);
+        assert!(initial.join("\n").contains("> ⚬ name"));
+        assert!(first_page.more);
+        let page = |browser: &mut Browser, key, viewport: &Paging| {
+            browser.key(key, viewport.page_height, viewport.more, &load);
+        };
+        page(&mut browser, PageDown, &first_page);
+        let (last, last_page) = screen(&browser);
+        assert!(last.join("\n").contains("SUFFIX"), "{last:?}");
+        assert!(!last_page.more);
+        page(&mut browser, PageUp, &last_page);
+        assert_eq!(screen(&browser).0, initial);
+        page(&mut browser, PageDown, &first_page);
+        for key in [Down, Up] {
+            browser.key(key, 0, false, &load);
+        }
+        assert_eq!(screen(&browser).0, initial);
+    }
+
+    #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
             "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}, properties: {next: n, edit: x}}}",
@@ -179,12 +255,15 @@ mod tests {
 
             key(&mut browser, Char('4'));
             key(&mut browser, Enter);
-            assert!(
-                snapshot(&browser, 74, 18)
-                    .0
-                    .join("\n")
-                    .contains("no save callback")
-            );
+            for (width, height) in [(100, 30), (80, 4)] {
+                let rejected = snapshot(&browser, width, height).0.join("\n");
+                assert_eq!(
+                    rejected.matches("no save callback").count(),
+                    1,
+                    "{rejected}"
+                );
+                assert!(rejected.contains("1234"), "{rejected}");
+            }
             assert!(browser.typing());
             browser.handle_key(
                 Enter.into(),
