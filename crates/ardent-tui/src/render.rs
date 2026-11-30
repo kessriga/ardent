@@ -33,14 +33,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         }
         notice => (None, notice),
     };
-    let hints = key_hints(browser, diagnostic.is_some());
-    let mut footer = footer(&hints, area.width.into(), area.height.into());
-    if let Some(text) = status {
-        footer.insert(0, text.to_owned());
+    let editor_status = browser.property_cursor().and_then(|cursor| {
+        let draft = cursor.draft.as_ref()?;
+        Some(if draft.saving() {
+            "Saving…"
+        } else {
+            draft.mode_label().unwrap_or("Editing")
+        })
+    });
+    let mut content = area;
+    for message in [editor_status, status].into_iter().flatten() {
+        let [panes, line] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(content);
+        frame.render_widget(message, line);
+        content = panes;
     }
-    let [content, help] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(footer.len() as u16)]).areas(area);
-    frame.render_widget(Paragraph::new(footer.join("\n")), help);
 
     if area.width < 60 {
         return match browser.focus {
@@ -59,145 +66,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
 }
 
-#[derive(Debug)]
-pub(super) enum Hint {
-    Shortcut(String, &'static str),
-    Status(&'static str),
-}
-
-impl std::fmt::Display for Hint {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Shortcut(keys, label) => write!(f, "{keys} {label}"),
-            Self::Status(text) => f.write_str(text),
-        }
-    }
-}
-
-pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
-    use Action::*;
-    let context = browser.context();
-    let source_error = matches!(browser.screen(), Some(Screen::Outline(page))
-        if page.cursor.as_ref().is_some_and(|cursor| cursor.error.is_some()));
-    let mut keys = Vec::new();
-    let mut hint = |action, label| {
-        let binding = browser.keymap.keys(context, action);
-        if !binding.is_empty() {
-            keys.push(Hint::Shortcut(binding, label));
-        }
-    };
-    match context {
-        Context::Explorer => {
-            hint(Open, "open");
-            hint(Previous, "up");
-            hint(Next, "down");
-            hint(Left, "collapse/parent");
-            hint(Right, "expand/child");
-            hint(Fold, "fold");
-            hint(Unfold, "unfold");
-            hint(ToggleBranch, "toggle fold");
-            hint(CollapseAll, "fold all");
-            if browser.opened.is_some() {
-                hint(FocusLastRight, "document");
-            }
-            if has_notice || browser.messages().next().is_some() {
-                hint(PageUp, "earlier messages");
-                hint(PageDown, "messages");
-            }
-        }
-        Context::Outline if matches!(browser.screen(), Some(Screen::Outline(_))) => {
-            hint(Next, "down");
-            hint(NextSibling, "next sibling");
-            hint(PreviousSibling, "previous sibling");
-            hint(Parent, "parent");
-            hint(Previous, "up");
-            hint(Left, "collapse/parent");
-            hint(Right, "expand/child");
-            if browser.minimized != Some(Focus::Source) {
-                hint(PageUp, "page up");
-                hint(PageDown, "page down");
-            }
-            hint(FirstChild, "child");
-            hint(Fold, "fold");
-            hint(Unfold, "unfold");
-            hint(ToggleBranch, "toggle fold");
-            hint(CollapseAll, "fold all");
-            hint(ToggleProperties, "properties");
-            hint(Edit, "edit");
-            hint(FocusSource, "source");
-            hint(MinimizeNeighbor, "resize");
-        }
-        Context::Outline => {
-            hint(PageUp, "page up");
-            hint(PageDown, "error");
-        }
-        Context::Source => {
-            if !source_error {
-                hint(Next, "row down");
-                hint(Previous, "row up");
-                hint(Left, "left");
-                hint(Right, "right");
-                hint(HalfPageUp, "half page up");
-                hint(HalfPageDown, "half page down");
-            }
-            hint(PageUp, "page up");
-            hint(PageDown, "page down");
-            hint(FocusOutline, "outline");
-            hint(MinimizeNeighbor, "resize");
-        }
-        Context::Properties => {
-            hint(Next, "next row");
-            hint(Previous, "previous row");
-            hint(MinimizeNeighbor, "resize");
-            if let Some(Screen::Outline(page)) = browser.screen()
-                && page
-                    .cursor
-                    .as_ref()
-                    .is_some_and(|cursor| page.row_target(cursor.row).is_some())
-            {
-                hint(Edit, "edit value");
-            }
-            hint(FocusSource, "source");
-        }
-        Context::Editor => hint(FocusSource, "source"),
-    }
-    if matches!(context, Context::Editor | Context::Properties) && source_error {
-        hint(PageUp, "page up");
-        hint(PageDown, "error");
-    } else if context == Context::Properties && browser.minimized != Some(Focus::Source) {
-        hint(PageUp, "page up");
-        hint(PageDown, "page down");
-    }
-    if browser.opened.is_some() {
-        if browser.focus != Focus::Explorer {
-            hint(FocusExplorer, "explorer");
-        }
-        hint(SwitchFocus, "panes");
-    }
-    if let Some(cursor) = browser.property_cursor() {
-        if let Some(draft) = &cursor.draft {
-            let status = if draft.saving() {
-                "Saving…"
-            } else {
-                match draft.mode_label() {
-                    Some("INSERT") => "INSERT   Esc normal",
-                    Some(_) => "NORMAL   i insert   Esc cancel",
-                    None => "Esc cancel",
-                }
-            };
-            keys.insert(0, Hint::Status(status));
-            keys.push(Hint::Shortcut("Enter".into(), "save"));
-            keys.push(Hint::Shortcut("Ctrl-C".into(), "quit"));
-            return keys;
-        }
-        keys.push(Hint::Shortcut("Esc".into(), "outline"));
-    } else if browser.opened.is_some() {
-        keys.push(Hint::Shortcut("Esc".into(), "close"));
-    }
-    keys.push(Hint::Shortcut("q".into(), "quit"));
-    keys
-}
-
 fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
     if area.height == 0 {
         return area;
@@ -207,18 +75,14 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
     } else {
         Style::default()
     };
-    let label = if focused {
-        format!("> {title}")
-    } else {
-        title.to_owned()
-    };
+    let label = Line::from(vec![Span::styled("─", style), Span::raw(title)]);
     if area.height < 3 || area.width < 3 {
         if area.height == 1 {
             return area;
         }
         let [header, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-        frame.render_widget(Line::styled(label, style), header);
+        frame.render_widget(label, header);
         return body;
     }
     let block = Block::default()
@@ -298,7 +162,12 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
 }
 
 fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
-    frame.render_widget(Block::bordered().title(label), area);
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::TOP)
+            .title(format!("──{label}")),
+        area,
+    );
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
@@ -346,10 +215,9 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
                 .as_ref()
                 .is_some_and(|cursor| cursor.error.is_some())
     });
-    let frame_height = 2.min(area.height.saturating_sub(1));
     let sizes = match minimized {
-        Some(Focus::Outline) => [Constraint::Length(frame_height), Constraint::Min(0)],
-        Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(frame_height)],
+        Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
+        Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(1)],
         _ => [
             Constraint::Length(area.height.div_ceil(2)),
             Constraint::Min(0),
@@ -570,59 +438,6 @@ pub(super) fn snapshot(browser: &Browser, width: u16, height: u16) -> (Vec<Strin
     (rows, paging)
 }
 
-/// Keep key/action pairs together where they fit and leave room for the selected content.
-fn footer(keys: &[Hint], width: usize, height: usize) -> Vec<String> {
-    // A short terminal still needs a heading, a selected node and a source row.
-    let max_rows = (height / 5).clamp(1, 3).min(height);
-    if max_rows == 1
-        && let Some(Hint::Status(text)) = keys.first()
-    {
-        return wrapped(text, width).take(1).collect();
-    }
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    for hint in keys {
-        let key = hint.to_string();
-        if !row.is_empty()
-            && usize::from(row.cell_width()) + 3 + usize::from(key.cell_width()) > width
-        {
-            rows.extend(wrapped(&row, width));
-            row.clear();
-        }
-        if !row.is_empty() {
-            row.push_str("   ");
-        }
-        row.push_str(&key);
-    }
-    rows.extend(wrapped(&row, width));
-    if rows.len() > max_rows {
-        let (full, short) = if let Some((first, rest)) = keys.split_first()
-            && max_rows > 1
-            && let text = first.to_string()
-            && usize::from(text.cell_width()) <= width
-        {
-            (Some(text), rest)
-        } else {
-            (None, keys)
-        };
-        let compact = short
-            .iter()
-            .rev()
-            .filter_map(|hint| match hint {
-                Hint::Shortcut(keys, _) => Some(keys.as_str()),
-                Hint::Status(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        return full
-            .into_iter()
-            .chain(wrapped(&compact, width))
-            .take(max_rows)
-            .collect();
-    }
-    rows
-}
-
 /// Map project text to printable characters before measuring or writing it to the terminal.
 fn display(ch: char) -> char {
     match ch {
@@ -640,44 +455,6 @@ fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use super::*;
     use ardent_core::highlight::{Category, Highlight};
-
-    #[test]
-    fn compact_footer_shows_only_bound_keys_for_multiword_actions() {
-        let hints = [
-            Hint::Shortcut("z".into(), "fold all"),
-            Hint::Shortcut("Ctrl+d".into(), "half page"),
-        ];
-        assert_eq!(footer(&hints, 12, 4), ["Ctrl+d z"]);
-    }
-
-    #[test]
-    fn wide_footer_shows_remapped_navigation_in_each_context() {
-        use crate::keymap::Keymap;
-        use ardent_core::config::BrowserPreferences;
-        let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {explorer: {next: n}, outline: {previous_sibling: p}, source: {left: x}, focus: {source: F2}}}"
-        ).expect("browser preferences");
-        let mut browser = Browser::new(crate::tests::files(None));
-        browser.keymap = Keymap::new(&prefs).expect("valid bindings");
-        let shows = |browser: &Browser, label: &str| {
-            snapshot(browser, 190, 30)
-                .0
-                .iter()
-                .any(|row| row.contains(label))
-        };
-        assert!(shows(&browser, "n down"));
-        let load = |_: &str| crate::tests::editing_document("read");
-        browser.enter(&load);
-        assert!(shows(&browser, "p previous sibling"));
-        browser.focus = Focus::Source;
-        assert!(shows(&browser, "x left"));
-        browser.focus = Focus::Outline;
-        use crossterm::event::KeyCode::{Char, Down};
-        for key in [Down, Char('e'), Down, Char('e')] {
-            browser.key(key, 4, false, &load);
-        }
-        assert!(shows(&browser, "F2 source"));
-    }
 
     #[test]
     fn opening_prompt_follows_the_explorer_binding() {
@@ -768,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn minimized_panes_show_adjacent_top_and_bottom_borders() {
+    fn minimized_panes_use_one_labeled_horizontal_line() {
         use crate::tests::{editing_document, files};
         let mut browser = Browser::new(files(None));
         browser.enter(&|_| editing_document("old"));
@@ -780,22 +557,18 @@ mod tests {
             browser.minimized = Some(minimized);
             for width in [48, 80] {
                 let (rows, _) = snapshot(&browser, width, 20);
-                let title = format!("┌{label}");
-                let row = rows
-                    .iter()
-                    .position(|row| row.contains(&title))
-                    .expect("minimized title");
-                let left = rows[row]
-                    .split(&title)
-                    .next()
-                    .expect("prefix")
-                    .chars()
-                    .count();
-                assert!(rows[row].ends_with('┐'));
-                let bottom: String = rows[row + 1].chars().skip(left).collect();
+                let left = if width < 60 { 0 } else { width / 3 };
+                let pane_width = usize::from(width - left);
+                let row = if minimized == Focus::Outline { 0 } else { 19 };
+                let rule: String = rows[row].chars().skip(usize::from(left)).collect();
                 assert_eq!(
-                    bottom,
-                    format!("└{}┘", "─".repeat(usize::from(width) - left - 2))
+                    rule,
+                    format!("──{label}{}", "─".repeat(pane_width - label.len() - 2))
+                );
+                let adjacent = if row == 0 { &rows[1] } else { &rows[18] };
+                assert_eq!(
+                    adjacent.chars().nth(usize::from(left)),
+                    Some(if row == 0 { '┌' } else { '└' })
                 );
             }
         }
@@ -819,6 +592,13 @@ mod tests {
             for y in 0..20 {
                 for x in 0..80 {
                     if buffer[(x, y)].symbol() == "┌" {
+                        let title: String = (x + 1..x + 5)
+                            .map(|column| buffer[(column, y)].symbol())
+                            .collect();
+                        assert!(
+                            matches!(title.as_str(), "─Exp" | "─Out" | "─Sou"),
+                            "{title}"
+                        );
                         labels.push((x, y, buffer[(x, y)].fg));
                     }
                 }
@@ -847,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn a_four_row_terminal_keeps_the_selection_source_paging_and_focus_keys() {
+    fn a_four_row_terminal_uses_the_last_row_for_pageable_source() {
         use crate::{Document, FileList};
         use ardent_core::outline::Outline;
         use crossterm::event::KeyCode;
@@ -874,12 +654,12 @@ mod tests {
             rows[1].contains("> ") && rows[1].contains("a.md"),
             "{rows:?}"
         );
-        assert_eq!(rows[2], "first");
-        assert!(rows[3].contains('q') && rows[3].contains("Tab"));
+        assert_eq!(rows[2], "─Source");
+        assert_eq!(rows[3], "first");
         assert_eq!(paging.page_height, 1);
         assert!(paging.more);
         browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
-        assert_eq!(snapshot(&browser, 24, 4).0[2], "second");
+        assert_eq!(snapshot(&browser, 24, 4).0[3], "second");
     }
 
     #[test]

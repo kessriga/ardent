@@ -116,6 +116,24 @@ impl Session {
         Ok(())
     }
 
+    fn wait_focused_pane(&mut self, title: &str) -> io::Result<()> {
+        let label = format!("┌─{title}");
+        self.wait_until(title, |screen| {
+            screen
+                .rows(0, screen.size().1.get())
+                .enumerate()
+                .any(|(y, row)| {
+                    row.find(&label).is_some_and(|offset| {
+                        let x = row[..offset].chars().count() as u16;
+                        screen
+                            .cell(y as u16, x)
+                            .is_some_and(|cell| cell.fgcolor() != vt100::Color::Default)
+                    })
+                })
+        })?;
+        Ok(())
+    }
+
     fn wait_source_color(
         &mut self,
         line: &str,
@@ -416,7 +434,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
         let mut session = Session::open_command(command, root, &slave, master)?;
         session.wait_for("Plugin updates: markdown. Run ardent update")?;
         session.resize(&slave, 16, 30)?;
-        session.wait_screen(&["ardent update", "q quit"], &[])?;
+        session.wait_screen(&["ardent update"], &["q quit"])?;
         session.keys(b"\r")?;
         session.wait_for("fn notes()")?;
         session.resize(&slave, 16, 80)?;
@@ -433,10 +451,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
             "{}",
             String::from_utf8_lossy(&updated.stderr)
         );
-        session.wait_screen(
-            &["fn notes()", "q quit"],
-            &["Plugin updates", "ardent update"],
-        )?;
+        session.wait_screen(&["fn notes()"], &["Plugin updates", "ardent update"])?;
         session.keys(b"q")?;
         assert!(session.child.wait()?.success());
     }
@@ -869,9 +884,10 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
         &[],
     )?;
     session.keys(b"\r\x0a")?;
-    session.wait_screen(&["> Source", "# Notes"], &["focus.explorer"])?;
+    session.wait_focused_pane("Source")?;
+    session.wait_screen(&["# Notes"], &["focus.explorer"])?;
     session.keys(b"\x08")?;
-    session.wait_screen(&["> Explorer", "Ctrl+h", "notes.md"], &["# Notes"])?;
+    session.wait_screen(&["┌─Explorer", "Ctrl+h", "notes.md"], &["# Notes"])?;
     session.keys(b"q")?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -910,11 +926,11 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     session.wait_document_text(&["Enter a valid date in YYYY-MM-DD format."])?;
     assert_eq!(fs::read_to_string(&stored)?, legacy);
     session.keys(b"\x1b")?;
-    session.wait_screen(&["deadline: next Friday", "e edit value"], &["YYYY-MM-DD"])?;
+    session.wait_screen(&["deadline: next Friday"], &["YYYY-MM-DD", "Editing"])?;
     session.keys(b"e\x1b[F")?;
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
-    session.wait_screen(&["deadline: 2028-02-29", "e edit value"], &["Saving…"])?;
+    session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -927,7 +943,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut other = open()?;
     other.wait_for("deadline: 2028-02-29")?;
     other.keys(b"\x1b[Be\x1b[F\x7f7\r")?;
-    other.wait_screen(&["deadline: 2028-02-27", "e edit value"], &["Saving…"])?;
+    other.wait_screen(&["deadline: 2028-02-27"], &["Editing", "Saving…"])?;
     let committed = fs::read(&stored)?;
     reopened.keys(b"\r")?;
     reopened.wait_document_text(&[
@@ -983,22 +999,20 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
     session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[Be")?;
-    session.wait_screen(&["deadline: 2026-12-01", "n next row"], &[])?;
+    session.wait_screen(&["deadline: 2026-12-01"], &[])?;
     session.keys(b"ne")?;
     session.wait_for("NORMAL")?;
     session.keys(b"cw2032")?;
     session.wait_screen(&["INSERT", "2032-12-01"], &[])?;
     session.keys(b"\x1b[1;5D")?;
-    session.wait_for("> Explorer")?;
+    session.wait_focused_pane("Explorer")?;
     session.keys(b"\x0c")?;
-    session.wait_screen(&["> Outline", "INSERT", "2032-12-01"], &[])?;
+    session.wait_focused_pane("Outline")?;
+    session.wait_screen(&["INSERT", "2032-12-01"], &[])?;
     session.keys(b"\x1b")?;
     session.wait_for("NORMAL")?;
     session.keys(b"\r")?;
-    session.wait_screen(
-        &["deadline: 2032-12-01", "e edit value"],
-        &["NORMAL", "INSERT", "Saving…"],
-    )?;
+    session.wait_screen(&["deadline: 2032-12-01"], &["NORMAL", "INSERT", "Saving…"])?;
     session.keys(b"q")?;
     assert!(session.child.wait()?.success());
     assert!(fs::read_to_string(stored)?.contains("2032-12-01"));

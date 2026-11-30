@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-30 01:30'
+updated_date: '2026-11-30 02:49'
 labels: []
 dependencies: []
 references:
@@ -13,6 +13,7 @@ references:
   - README.md
   - openspec/changes/archive/2026-11-30-task-25-browser-keymap
   - openspec/changes/archive/2026-11-30-task-25-tree-navigation
+  - openspec/changes/archive/2026-11-30-task-25-pane-labels
 type: feature
 ordinal: 25000
 ---
@@ -40,7 +41,7 @@ independently in their user configuration. Property values use one setting with 
 | Explorer or Outline | Space | Toggle the selected branch in place. On a file or leaf, do nothing. |
 | Explorer or Outline | `z` | Collapse all branches, including hidden descendants. Select the nearest visible ancestor if needed. |
 | Property rows | `j` / `k` | Select the next / previous property row, including read-only rows. |
-| Outline or Source navigation | `m` | Reduce the neighboring pane to a titled two-row border. Press again to restore the split. |
+| Outline or Source navigation | `m` | Reduce the neighboring pane to one labeled horizontal line. Press again to restore the split. |
 | Source | Ctrl+U / Ctrl+D | Move up / down by half the visible height of the source pane. |
 
 Directories start collapsed. Explorer marks the open file in cyan and a separate cursor row in yellow. Folding Explorer
@@ -67,8 +68,8 @@ same starting position lets the reader replace `pay` while keeping the space bef
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Expanded panes have labels and full borders when space permits. The focused border has a distinct color.
-      Explorer uses color for the open file and marks its cursor independently.
+- [x] #1 Expanded panes have full borders and inset labels. Only border color marks focus. Explorer uses color for the
+      open file and marks its cursor independently.
 - [x] #2 The focus keys work in wide and narrow layouts. Focus stays put when the target pane is unavailable.
 - [x] #3 Switching panes preserves the selected file and node, source position, property draft and editing mode.
 - [x] #4 Source is read-only and keeps character, line and half-page movement within the selected passage.
@@ -76,15 +77,14 @@ same starting position lets the reader replace `pay` while keeping the space bef
       default.
 - [x] #6 Tab and `e` retain their property actions. Read-only rows stay read-only.
 - [x] #7 Each navigation key can be remapped on its own. Different panes can reuse a key for different actions.
-- [x] #8 A conflicting binding in one context reports the key and actions. Hints show the active keys.
+- [x] #8 Binding conflicts name the key and actions. The browser has no shortcut footer.
 - [x] #9 The guide lists the default keys and shows how to remap one and choose the editing preset.
 - [x] #10 Standard editing keeps direct entry, save and cancel. Both presets keep rejected drafts and show the reason.
 
 - [x] #11 Vim editing shows the active mode and supports the listed motions, insert commands, save and cancel.
 - [x] #12 Vim change and delete take word motions and give the results shown for `cw` and `dw`.
 - [x] #13 Explorer starts collapsed. Space toggles one branch and z collapses every branch in the focused tree.
-- [x] #14 The m key reduces the neighboring pane to a titled two-row border when space permits. Focusing it restores the
-      split.
+- [x] #14 The m key reduces the neighboring pane to one labeled horizontal line. Focusing it restores the split.
 - [x] #15 In Source, j/k move by wrapped screen row. On property rows, j/k select the next or previous row.
 <!-- AC:END -->
 
@@ -114,6 +114,9 @@ The linked OpenSpec change holds the scenarios and implementation checklist.
 
 6. Align both trees on hjkl navigation, replace the open-file underline with color and draw minimized panes as two-row
    frames. Verify remaps, short terminals and pane focus.
+
+Remove the shortcut footer, use border color for focus, inset pane titles by one dash and draw each minimized pane on a
+single line. Check rendered frames, editing state and paging.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -133,4 +136,7 @@ Windows input and the maintainer’s full suite remain unverified.
 
 Updated both tree keymaps, Explorer colors and minimized pane frames. The fast gate passed 110 tests. The maintainer’s
 full suite remains pending.
+
+Removed the shortcut footer, inset pane labels and switched minimized panes to one labeled border line. The fast gate
+passed 108 tests. Full verification remains with the maintainer.
 <!-- SECTION:NOTES:END -->

@@ -743,7 +743,8 @@ mod tests {
             press(&mut browser, BackTab);
             for width in [48, 80] {
                 let rows = snapshot(&browser, width, 20).0;
-                assert!(rows.iter().any(|line| line.contains("> Explorer")));
+                assert_eq!(browser.focus, Focus::Explorer);
+                assert!(rows.iter().any(|line| line.contains("┌─Explorer")));
             }
             press(&mut browser, BackTab);
             let cursor = browser.property_cursor().expect("selected property");
@@ -776,7 +777,8 @@ mod tests {
                 browser.refresh(files(None), &load);
                 let rows = snapshot(&browser, 58, 16).0;
                 assert!(browser.open_path().is_none());
-                assert!(rows.iter().any(|line| line.contains("> Explorer")));
+                assert_eq!(browser.focus, Focus::Explorer);
+                assert!(rows.iter().any(|line| line.contains("┌─Explorer")));
                 assert!(rows.iter().any(|line| {
                     line.contains("Draft closed because notes.md is no longer tracked.")
                 }));
@@ -1098,29 +1100,24 @@ mod tests {
             "second warning".into(),
             "last warning".into(),
         ];
-        let (first_rows, first) = snapshot(&browser, 30, 7);
+        let (first_rows, first) = snapshot(&browser, 30, 6);
         assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
         assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
-        assert!(
-            render::key_hints(&browser, false)
-                .iter()
-                .any(|hint| hint.to_string().contains("messages"))
-        );
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
-        let (last_rows, last) = snapshot(&browser, 30, 7);
+        let (last_rows, last) = snapshot(&browser, 30, 6);
         assert!(!last.more);
         assert!(last_rows.iter().any(|row| row.contains("second warning")));
         assert!(last_rows.iter().any(|row| row.contains("last warning")));
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
-        assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
+        assert_eq!(snapshot(&browser, 30, 6).0, first_rows);
 
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let mut changed = files(None);
         changed.messages.push("new warning".into());
         browser.refresh(changed, &document);
         assert!(
-            snapshot(&browser, 30, 7)
+            snapshot(&browser, 30, 6)
                 .0
                 .iter()
                 .any(|row| row.contains("new warning"))
@@ -1134,14 +1131,8 @@ mod tests {
         browser.refresh(files(Some(&message)), &document);
         let (first_rows, first) = snapshot(&browser, 22, 5);
         assert!(first_rows.iter().any(|row| row.contains(&"x".repeat(20))));
-        assert!(
-            render::key_hints(&browser, false)
-                .iter()
-                .any(|hint| hint.to_string().contains("error"))
-        );
         assert!(first.more);
 
-        // The number of page presses depends on how many help rows fit on this terminal.
         let mut pages = 0;
         let mut paging = first;
         while paging.more && pages < message.len() {
@@ -1176,30 +1167,19 @@ mod tests {
     }
 
     #[test]
-    fn narrow_outline_shows_navigation_and_exit_keys() {
+    fn narrow_outline_uses_the_bottom_row_for_the_source_border() {
         let browser = reading_passage();
         let rows = snapshot(&browser, 24, 12).0;
-        let hints = render::key_hints(&browser, false);
-        for hint in [
-            "Ctrl+j source",
-            "Tab properties",
-            "e edit",
-            "Shift+Tab panes",
-            "Esc close",
-            "q quit",
-        ] {
-            assert!(
-                hints.iter().any(|entry| entry.to_string() == hint),
-                "{hint:?} missing from {hints:?}"
-            );
-        }
-        assert!(rows.iter().any(|row| row.contains("Shift+Tab")));
+        assert_eq!(
+            rows.last().expect("bottom border"),
+            &format!("└{}┘", "─".repeat(22))
+        );
         assert!(rows.iter().any(|row| row.contains("passage")));
         assert!(
             rows.iter()
                 .any(|row| row.trim_end_matches('│').trim_end().ends_with("line 5"))
         );
-        assert_eq!(snapshot(&browser, 1, 1).0, ["q"]);
+        assert_eq!(snapshot(&browser, 1, 1).0, [">"]);
     }
 
     #[test]

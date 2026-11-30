@@ -342,7 +342,7 @@ mod tests {
             render::snapshot(&browser, 24, 4)
                 .0
                 .iter()
-                .any(|row| row.contains("INSERT"))
+                .any(|row| row == "INSERT")
         );
         press(&mut browser, Esc, plain);
         press(&mut browser, Enter, plain);

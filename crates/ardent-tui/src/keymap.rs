@@ -1,4 +1,4 @@
-//! Compile personal navigation bindings once for both input and key hints.
+//! Compile personal navigation bindings for browser input and the file-opening prompt.
 
 use std::collections::HashMap;
 use std::error::Error;

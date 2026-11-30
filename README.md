@@ -166,7 +166,7 @@ on a file to open its outline. The open file is cyan. When the Explorer cursor m
 shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your keys go.
 Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label.
 Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its split or
-minimized frame when you visit Explorer.
+minimized line when you visit Explorer.
 
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
@@ -212,7 +212,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Explorer | Ctrl+l | Return to the last focused right pane. A newly opened file starts in Outline. |
 | Outline / Source | Ctrl+j / Ctrl+k | Move down to Source / up to Outline. |
 | Open document or Explorer | Shift+Tab | Switch between Explorer and the last focused right pane. |
-| Outline or Source navigation | `m` | Reduce the other pane to a titled two-row border. Press again or focus its minimized neighbor to restore the split. |
+| Outline or Source navigation | `m` | Reduce the other pane to a single labeled horizontal line. Press again or focus its minimized neighbor to restore the split. |
 | Explorer or Outline node | Space / `z` | Toggle one branch in place / collapse the entire tree. |
 | Explorer or Outline node | `j` / `k` | Select the next / previous visible entry or node across nesting levels. |
 | Explorer or Outline node | `h` / `l` | Fold / unfold the selected branch in place. |
@@ -283,9 +283,10 @@ restores the built-in controls for that session. For example, assigning Ctrl+h t
 
 ### Edit a property with Vim keys
 
-The optional `vim` preset opens each value in Normal mode. The footer identifies the mode. Use `w`, `e` and `b` for the
-next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first nonblank, `a`
-after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its text.
+The optional `vim` preset opens each value in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e`
+and `b` for the next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first
+nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its
+text.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value

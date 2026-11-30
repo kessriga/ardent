@@ -138,9 +138,9 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL show its navigation and exit keys. Pressing q SHALL exit from any pane in navigation. With a value
-editor active, q SHALL insert text in standard or Vim Insert mode and leave the draft intact in Vim Normal mode. The
-command SHALL restore the terminal on quit, interruption, or a reported terminal error.
+The browser SHALL omit the shortcut footer and give its rows to the panes. Pressing q SHALL exit from any pane in
+navigation. With a value editor active, q SHALL insert text in standard or Vim Insert mode and leave the draft intact in
+Vim Normal mode. The command SHALL restore the terminal on quit, interruption, or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -165,8 +165,9 @@ SHALL print the command list and exit successfully.
 ### Requirement: Distinguish outline and source panes
 
 Explorer, Outline and Source SHALL each have a title and a border on all four sides when expanded and space permits.
-Only the focused pane SHALL use the active border color. The minimized pane SHALL occupy a titled two-row border when
-space permits. At small heights Ardent SHALL prioritize the focused content and keep navigation and paging usable.
+Each title SHALL follow one horizontal dash after the corner. Border color alone SHALL identify pane focus. A minimized
+pane SHALL occupy one labeled horizontal line when space permits. At small heights Ardent SHALL prioritize the focused
+content and keep navigation and paging usable.
 
 #### Scenario: Read an outline
 
@@ -328,8 +329,8 @@ preview scroll and child expansion.
 
 #### Scenario: Discover the bindings
 
-- **WHEN** the reader opens the outline or consults the reader guide
-- **THEN** the key hints and guide identify Tab for properties and Shift+Tab for switching panes
+- **WHEN** the reader consults the reader guide
+- **THEN** the guide identifies Tab for properties and Shift+Tab for switching panes
 
 ### Requirement: Select a property row
 
@@ -394,10 +395,10 @@ position, property row, draft, caret and editing mode.
 
 ### Requirement: Minimize the neighboring right pane
 
-In Outline or Source navigation, `m` SHALL give the focused pane the available document height except for a two-row
-frame containing its neighbor’s title and minimized indicator. If space is tight, the focused pane SHALL retain at least
-one content row. A second `m` SHALL restore the split. Moving focus directly into the minimized pane SHALL restore the
-split before focusing it. Visiting Explorer SHALL preserve the arrangement.
+In Outline or Source navigation, `m` SHALL give the focused pane the available document height except for one horizontal
+border line containing its neighbor’s title and minimized indicator. If space is tight, the focused pane SHALL retain at
+least one content row. A second `m` SHALL restore the split. Moving focus directly into the minimized pane SHALL restore
+the split before focusing it. Visiting Explorer SHALL preserve the arrangement.
 
 #### Scenario: Read a long passage
 
