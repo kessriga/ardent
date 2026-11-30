@@ -43,6 +43,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     });
     let mut content = area;
     for message in [editor_status, status].into_iter().flatten() {
+        if content.height <= 1 {
+            break;
+        }
         let [panes, line] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(content);
         frame.render_widget(message, line);
@@ -75,7 +78,10 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
     } else {
         Style::default()
     };
-    let label = Line::from(vec![Span::styled("─", style), Span::raw(title)]);
+    let label = Line::from(vec![
+        Span::styled("─", style),
+        Span::styled(title, Color::Reset),
+    ]);
     if area.height < 3 || area.width < 3 {
         if area.height == 1 {
             return area;
@@ -599,6 +605,8 @@ mod tests {
                             matches!(title.as_str(), "─Exp" | "─Out" | "─Sou"),
                             "{title}"
                         );
+                        assert_eq!(buffer[(x + 1, y)].fg, buffer[(x, y)].fg);
+                        assert_eq!(buffer[(x + 2, y)].fg, Color::Reset);
                         labels.push((x, y, buffer[(x, y)].fg));
                     }
                 }
@@ -623,6 +631,34 @@ mod tests {
             paging.source_top.is_some() && !rows[0].is_empty(),
             "{rows:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
+        use crate::tests::{editing_document, files};
+        use crossterm::event::KeyCode::{Char, Down};
+        use ratatui::{Terminal, backend::TestBackend};
+        let load = |_: &str| editing_document("first");
+        let mut browser = Browser::new(files(None));
+        browser.property_editor = crate::PropertyEditor::Vim;
+        browser.enter(&load);
+        for key in [Down, Char('e'), Down, Char('e'), Char('i'), Char('X')] {
+            browser.key(key, 4, false, &load);
+        }
+        for width in [45, 80] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 1))?;
+            terminal.draw(|frame| {
+                draw(frame, &browser);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let row: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
+            assert!(row.contains("Xfirst"), "{row}");
+            assert!((0..width).any(|x| {
+                let cell = &buffer[(x, 0)];
+                cell.symbol() == "f" && cell.modifier.contains(Modifier::REVERSED)
+            }));
+        }
         Ok(())
     }
 

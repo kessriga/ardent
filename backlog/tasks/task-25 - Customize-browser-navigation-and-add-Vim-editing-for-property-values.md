@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-30 02:49'
+updated_date: '2026-11-30 07:55'
 labels: []
 dependencies: []
 references:
@@ -117,6 +117,9 @@ The linked OpenSpec change holds the scenarios and implementation checklist.
 
 Remove the shortcut footer, use border color for focus, inset pane titles by one dash and draw each minimized pane on a
 single line. Check rendered frames, editing state and paging.
+
+Fix the third review findings. Verify translated characters and punctuation bindings, the editable row at height one,
+and title and border colors across focus changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -139,4 +142,8 @@ full suite remains pending.
 
 Removed the shortcut footer, inset pane labels and switched minimized panes to one labeled border line. The fast gate
 passed 108 tests. Full verification remains with the maintainer.
+
+Fixed all four third-review findings. The fast gate passed 111 tests, including simulated Windows keyboard events. A
+pseudo-terminal check confirmed that the focused title uses the default foreground and a one-row editor shows the value
+and caret. Native Windows and the maintainer’s full suite remain unverified.
 <!-- SECTION:NOTES:END -->
