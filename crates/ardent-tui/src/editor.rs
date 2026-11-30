@@ -5,6 +5,7 @@ mod tests;
 mod vim;
 
 use std::io;
+use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
@@ -70,6 +71,30 @@ impl Draft {
         }
     }
 
+    pub(super) fn formula_status(&self, width: usize) -> String {
+        if self.saving() {
+            return "Saving…".into();
+        }
+        let (mode, hints): (&str, &[&str]) = match self.mode {
+            Mode::Standard => (
+                "STANDARD",
+                &["Enter save", "Esc cancel", "Alt+Enter newline"],
+            ),
+            Mode::Insert => ("INSERT", &["Esc normal", "Enter save", "Alt+Enter newline"]),
+            Mode::Normal(None) => ("NORMAL", &["i insert", "Esc cancel", "Enter save"]),
+            Mode::Normal(Some(_)) => ("NORMAL", &["w/e/b motion", "Esc cancel operator"]),
+        };
+        let mut status = mode.to_owned();
+        for hint in hints {
+            if status.len() + 3 + hint.len() > width {
+                break;
+            }
+            status.push_str(" | ");
+            status.push_str(hint);
+        }
+        status
+    }
+
     // Edits can join the graphemes on either side of the insertion point.
     fn repair_caret(&mut self) {
         if self.caret != 0 && self.caret < self.text.len() {
@@ -95,15 +120,17 @@ impl Draft {
             .map_or(self.caret, |g| self.caret + g.len())
     }
 
+    fn line_at(&self, offset: usize) -> Range<usize> {
+        let start = self.text[..offset].rfind('\n').map_or(0, |i| i + 1);
+        let end = self.text[offset..].find('\n').map_or(self.text.len(), |i| {
+            let end = offset + i;
+            end - usize::from(self.text[..end].ends_with('\r'))
+        });
+        start..end
+    }
+
     fn move_on_lines(&mut self, key: KeyCode) {
-        let line_at = |offset: usize| {
-            let start = self.text[..offset].rfind('\n').map_or(0, |i| i + 1);
-            let end = self.text[offset..]
-                .find('\n')
-                .map_or(self.text.len(), |i| offset + i);
-            start..end
-        };
-        let current = line_at(self.caret);
+        let current = self.line_at(self.caret);
         let line = match key {
             KeyCode::Home => {
                 self.caret = current.start;
@@ -113,8 +140,16 @@ impl Draft {
                 self.caret = current.end;
                 return;
             }
-            KeyCode::Up if current.start > 0 => line_at(current.start - 1),
-            KeyCode::Down if current.end < self.text.len() => line_at(current.end + 1),
+            KeyCode::Up if current.start > 0 => self.line_at(current.start - 1),
+            KeyCode::Down if current.end < self.text.len() => {
+                let next = current.end
+                    + if self.text[current.end..].starts_with("\r\n") {
+                        2
+                    } else {
+                        1
+                    };
+                self.line_at(next)
+            }
             _ => return,
         };
         let column = self.text[current.start..self.caret].graphemes(true).count();

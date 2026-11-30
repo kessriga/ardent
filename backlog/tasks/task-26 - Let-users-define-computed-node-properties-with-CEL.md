@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 12:36'
+updated_date: '2026-11-30 12:46'
 labels: []
 dependencies:
   - TASK-23
@@ -53,6 +53,9 @@ inputs, examples and open design questions.
 <!-- SECTION:PLAN:BEGIN -->
 Bind definitions to the exact node path. Use the existing inline editor for string templates and a floating editor for
 CEL. Verify section-local counts and persistence in the Evening shift / East ladder example.
+
+Halve the formula window dimensions, show the active editing mode in the window, and verify Standard and Vim editing on
+multiline formulas.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -60,6 +63,7 @@ CEL. Verify section-local counts and persistence in the Evening shift / East lad
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Only Evening shift / East ladder has the progress example. The terminal browser showed local counts, edited name and
 another string inline, and saved and repaired CEL in the floating editor. The changes survived a fresh process and left
-Morning shift / East ladder and the source heading untouched. All 121 fast tests passed. The maintainer’s full just
-check remains pending on this revision.
+Morning shift / East ladder and the source heading untouched. The centered formula window measures 35 by 9 cells on an
+80 by 24 terminal. Verified saving in Standard and Vim, mode-specific controls and multiline Vim motion. All 122 fast
+tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains pending on this revision.
 <!-- SECTION:FINAL_SUMMARY:END -->

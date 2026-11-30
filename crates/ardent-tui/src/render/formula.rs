@@ -18,8 +18,14 @@ pub(super) fn draw(
     cursor: &PropertyCursor,
 ) -> Paging {
     let screen = frame.area();
-    let width = screen.width.saturating_sub((screen.width / 8).min(16));
-    let height = screen.height.saturating_sub(screen.height / 4);
+    let width = (screen.width - (screen.width / 8).min(16))
+        .div_ceil(2)
+        .max(20)
+        .min(screen.width);
+    let height = (screen.height - screen.height / 4)
+        .div_ceil(2)
+        .max(5)
+        .min(screen.height);
     let area = Rect::new(
         screen.x + (screen.width - width) / 2,
         screen.y + (screen.height - height) / 2,
@@ -31,7 +37,7 @@ pub(super) fn draw(
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
             .title(format!(" CEL · {} ", printable(name)))
-            .title_bottom(" Enter save · Alt+Enter newline · Esc cancel ");
+            .title_bottom(draft.formula_status(area.width.saturating_sub(2).into()));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner
@@ -94,6 +100,7 @@ fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {
 mod tests {
     use std::io;
 
+    use ardent_core::config::PropertyEditor;
     use ardent_core::properties::EditKind;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
@@ -102,6 +109,66 @@ mod tests {
     use crate::render::{draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
+
+    #[test]
+    fn formula_window_uses_the_preset_and_centers_its_mode_hint() {
+        use KeyCode::{Char, Down, Esc};
+        let load = |_: &str| {
+            let mut doc = editing_document("0")?;
+            let target = doc.edits.get_mut(&(1, 2)).expect("writable row");
+            target.kind = EditKind::Formula;
+            target.original = "1 +\r\n  2".into();
+            Ok(doc)
+        };
+        let footer = |browser: &Browser| {
+            let (screen, _) = snapshot(browser, 80, 24);
+            // The centered 35-by-9 window occupies columns 22..57 and rows 7..16.
+            assert_eq!(screen[7].chars().nth(22), Some('┌'));
+            assert_eq!(screen[7].chars().nth(56), Some('┐'));
+            assert_eq!(screen[15].chars().nth(22), Some('└'));
+            assert_eq!(screen[15].chars().nth(56), Some('┘'));
+            screen[15].chars().skip(23).take(33).collect::<String>()
+        };
+        for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
+            let mut browser = Browser::new(files(None));
+            browser.property_editor = preset;
+            browser.enter(&load);
+            let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
+            for key in [Down, Char('e'), Down, Char('e')] {
+                press(&mut browser, key);
+            }
+            if preset == PropertyEditor::Standard {
+                assert!(footer(&browser).contains("STANDARD | Enter save"));
+                press(&mut browser, Char('3'));
+            } else {
+                assert!(footer(&browser).contains("NORMAL | i insert"));
+                for c in ['j', 'k', 'A', '3'] {
+                    press(&mut browser, Char(c));
+                }
+                assert!(footer(&browser).contains("INSERT | Esc normal"));
+                press(&mut browser, Esc);
+                assert!(footer(&browser).contains("NORMAL | i insert"));
+                for c in ['j', 'I', '4'] {
+                    press(&mut browser, Char(c));
+                }
+                press(&mut browser, Esc);
+            }
+            let draft = browser
+                .property_cursor()
+                .and_then(|c| c.draft.as_ref())
+                .expect("active formula");
+            assert_eq!(
+                draft.text,
+                if preset == PropertyEditor::Standard {
+                    "1 +\r\n  23"
+                } else {
+                    "1 +3\r\n  42"
+                }
+            );
+            press(&mut browser, Esc);
+            assert!(!browser.typing());
+        }
+    }
 
     #[test]
     fn formula_draft_wraps_and_keeps_focus_until_saved_or_cancelled()

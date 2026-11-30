@@ -47,6 +47,9 @@ fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     };
     let editor_status = browser.property_cursor().and_then(|cursor| {
         let draft = cursor.draft.as_ref()?;
+        if draft.formula_name().is_some() {
+            return None;
+        }
         Some(if draft.saving() {
             "Saving…"
         } else {

@@ -250,9 +250,10 @@ save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The s
 
 Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
 `$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
-floating editor. Alt+Enter inserts a line break in the formula. Enter saves the definition for this node. In the
-standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a property to
-repair a formula or template that failed.
+centered window. Its footer shows the active editing mode. In Vim Normal mode, use `h` and `l` to move within a line and
+`j` and `k` to move between formula lines. In Standard or Vim Insert mode, Alt+Enter inserts a line break in the
+formula. Enter saves the definition for this node. In the standard editing preset, Esc discards the draft. The list
+shows the results after you save. You can reopen a property to repair a formula or template that failed.
 
 To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
 For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished

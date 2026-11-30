@@ -71,15 +71,23 @@ impl Draft {
             return;
         };
         self.mode = Mode::Normal(None);
+        if operator.is_none() && self.formula_name().is_some() && self.formula_motion(key) {
+            return;
+        }
         let KeyCode::Char(command) = key else { return };
         match command {
             'w' | 'e' | 'b' => self.word_motion(command, operator),
             _ if operator.is_some() => {}
             'i' | 'I' | 'a' | 'A' => {
+                let line = if self.formula_name().is_some() {
+                    self.line_at(self.caret)
+                } else {
+                    0..self.text.len()
+                };
                 self.caret = match command {
-                    'I' => skip_spaces(&self.text),
-                    'a' => self.next(),
-                    'A' => self.text.len(),
+                    'I' => line.start + skip_spaces(&self.text[line.clone()]),
+                    'a' => self.next().min(line.end),
+                    'A' => line.end,
                     _ => self.caret,
                 };
                 self.mode = Mode::Insert;
@@ -90,10 +98,29 @@ impl Draft {
         }
     }
 
+    fn formula_motion(&mut self, key: KeyCode) -> bool {
+        let line = self.line_at(self.caret);
+        match key {
+            KeyCode::Char('h') | KeyCode::Left => self.caret = self.previous().max(line.start),
+            KeyCode::Char('l') | KeyCode::Right => self.caret = self.next().min(line.end),
+            KeyCode::Char('j') | KeyCode::Down => self.move_on_lines(KeyCode::Down),
+            KeyCode::Char('k') | KeyCode::Up => self.move_on_lines(KeyCode::Up),
+            _ => return false,
+        }
+        let line = self.line_at(self.caret);
+        if self.caret == line.end && !line.is_empty() {
+            self.caret = self.previous();
+        }
+        true
+    }
+
     // In Insert and operator-pending modes, Escape completes a mode transition.
     pub(super) fn discard_on_escape(&mut self) -> bool {
         match self.mode {
             Mode::Standard | Mode::Normal(None) => return true,
+            Mode::Insert if self.formula_name().is_some() => {
+                self.caret = self.previous().max(self.line_at(self.caret).start);
+            }
             Mode::Insert => self.caret = self.previous(),
             Mode::Normal(Some(_)) => {}
         }
