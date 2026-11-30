@@ -5,11 +5,11 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 15:39'
-updated_date: '2026-11-30 15:49'
+updated_date: '2026-11-30 16:10'
 labels: []
 dependencies: []
 references:
-  - openspec/changes/task-27-property-modal
+  - openspec/changes/archive/2026-11-30-task-27-property-modal
 type: feature
 ordinal: 27000
 ---
@@ -23,19 +23,19 @@ without changing their visibility settings.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Pressing p on a node opens a modal listing its visible and hidden properties.
-- [ ] #2 Inline property navigation keys move the modal selection and keep it in view.
-- [ ] #3 The edit action respects edit permissions on both visible and hidden properties.
-- [ ] #4 Esc returns to the selected node and preserves inline expansion.
+- [x] #1 Pressing p on a node opens a modal listing its visible and hidden properties.
+- [x] #2 Inline property navigation keys move the modal selection and keep it in view.
+- [x] #3 The edit action respects edit permissions on both visible and hidden properties.
+- [x] #4 Esc returns to the selected node and preserves inline expansion.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 OpenSpec change archived in the same PR when the task has one
+- [x] #1 OpenSpec change archived in the same PR when the task has one
 - [ ] #2 The final summary records the maintainer’s passing just check after the last fix requiring Cargo checks.
-- [ ] #3 Planning-only changes pass the project documentation checks.
-- [ ] #4 Changed Markdown is formatted with rumdl.
-- [ ] #5 README and specs match the new behavior.
+- [x] #3 Planning-only changes pass the project documentation checks.
+- [x] #4 Changed Markdown is formatted with rumdl.
+- [x] #5 README and specs match the new behavior.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -46,3 +46,19 @@ without changing their visibility settings.
 3. Cover empty, hidden, read-only and writable rows, scrolling, remapped keys and reloads.
 4. Update the reader guide and run the project verification gate.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Terminal tests exercise default and remapped keys, hidden and duplicate-name rows, resizing, and preserving outline
+position. Stored, string and formula editor tests cover validation, save, cancellation and removal of the edit target
+during refresh.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Press p on an outline node to inspect all its properties and edit writable rows with the configured property keys. The
+final just check-fast run passed all 126 tests. Strict OpenSpec validation and Markdown checks passed. The maintainer’s
+full just check run is pending.
+<!-- SECTION:FINAL_SUMMARY:END -->

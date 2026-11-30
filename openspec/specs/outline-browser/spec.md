@@ -559,3 +559,51 @@ discard the draft.
 - **THEN** a floating editor opens with the formula that failed and only the property name in its title
 - **AND** in Vim, the bottom border shows one dash after the left corner, then `NORMAL` or `INSERT` before the shortcuts
 - **AND** saving a valid formula refreshes its value and any name that uses it
+
+### Requirement: Inspect all properties on the selected node
+
+In outline node navigation, the browser SHALL bind `p` by default to open a modal listing every property supplied for
+the selected node, in the order supplied, including properties omitted inline. The modal SHALL show each name and value,
+select the first row when present and indicate an empty list. Esc from the list SHALL restore outline focus on the same
+node, preserving inline expansion, branch folds and the source reading position.
+
+#### Scenario: Inspect hidden properties with inline rows closed
+
+- **WHEN** the reader presses `p` on a node with one inline property and two non-inline properties
+- **THEN** the modal shows all three rows in order and selects the first
+- **AND** closing the modal leaves the inline rows closed and the same node selected
+
+#### Scenario: Inspect a node with no properties
+
+- **WHEN** the reader opens the modal on a node with no properties and presses the edit key
+- **THEN** the modal shows an empty-list message and Esc returns to the node
+
+### Requirement: Navigate and edit properties in the modal
+
+The modal SHALL use the configured property list actions for previous, next and edit. Movement SHALL stop at the list
+boundaries and keep the selected row visible. The modal SHALL distinguish writable and read-only rows as the inline list
+does. Editing SHALL use the existing editor and validation for the selected property. Saving or discarding a draft SHALL
+return to its row in the modal when the target still exists.
+
+#### Scenario: Navigate a long list
+
+- **WHEN** the reader uses Down or `j` to pass the last row that fits in the window
+- **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
+- **AND** the outline selection and source reading position stay in place
+
+#### Scenario: Use remapped property actions
+
+- **WHEN** the reader uses a custom next-property binding and then a custom edit binding
+- **THEN** the modal selects the next row and opens its editor if it is writable
+
+#### Scenario: Respect the selected property's editor
+
+- **WHEN** the reader presses the default edit key `e` on a source property
+- **THEN** that row stays selected and no editor opens
+- **AND** editing a configured formula opens its existing formula editor above the list
+
+#### Scenario: Correct a rejected value
+
+- **WHEN** a writable stored row's editor rejects a draft
+- **THEN** the reader can see the reason and correct the draft
+- **AND** saving a valid replacement returns to the same modal row with its updated value

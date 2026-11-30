@@ -18,8 +18,16 @@ use crate::keymap::Action;
 use crate::{Browser, Document, Focus, Page, Screen};
 use vim::{Mode, Operator};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PropertyList {
+    #[default]
+    Inline,
+    Modal,
+}
+
 #[derive(Default)]
 pub(super) struct PropertyCursor {
+    pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
     pub error: Option<String>,
@@ -197,8 +205,10 @@ impl Draft {
 }
 
 impl Page {
-    pub(super) fn row_target(&self, row: usize) -> Option<&EditTarget> {
-        let (index, _) = self.visible_properties(self.tree.selected).nth(row)?;
+    fn row_target(&self, cursor: &PropertyCursor) -> Option<&EditTarget> {
+        let (index, _) = self
+            .property_rows(self.tree.selected, cursor.list)
+            .nth(cursor.row)?;
         self.document.edits.get(&(self.tree.selected, index))
     }
 
@@ -207,21 +217,23 @@ impl Page {
             return;
         };
         let selected = self.tree.selected;
-        if let Some(target) = previous.row_target(cursor.row) {
-            let row = self.visible_properties(selected).position(|(index, _)| {
-                self.document
-                    .edits
-                    .get(&(selected, index))
-                    .is_some_and(|new| {
-                        new.kind == target.kind
-                            && new.file == target.file
-                            && new.node == target.node
-                            && new.plugin == target.plugin
-                            && new.entry == target.entry
-                            && new.field == target.field
-                            && new.row_name == target.row_name
-                    })
-            });
+        if let Some(target) = previous.row_target(&cursor) {
+            let row = self
+                .property_rows(selected, cursor.list)
+                .position(|(index, _)| {
+                    self.document
+                        .edits
+                        .get(&(selected, index))
+                        .is_some_and(|new| {
+                            new.kind == target.kind
+                                && new.file == target.file
+                                && new.node == target.node
+                                && new.plugin == target.plugin
+                                && new.entry == target.entry
+                                && new.field == target.field
+                                && new.row_name == target.row_name
+                        })
+                });
             if let Some(row) = row {
                 cursor.row = row;
             } else {
@@ -230,8 +242,8 @@ impl Page {
                 cursor.error_scroll = 0;
             }
         }
-        let rows = self.visible_properties(selected).count();
-        if rows == 0 && cursor.error.is_none() {
+        let rows = self.property_rows(selected, cursor.list).count();
+        if rows == 0 && cursor.error.is_none() && cursor.list == PropertyList::Inline {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
@@ -312,7 +324,7 @@ impl Browser {
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') || page.inline_properties(node).next().is_none() {
+            if key != KeyCode::Char('e') || !page.properties(node).iter().any(|p| p.inline) {
                 return false;
             }
             if !page.tree.properties_open(node) {
@@ -352,18 +364,21 @@ impl Browser {
             }
         } else {
             // A removed edit target can leave only its diagnostic. Esc dismisses it.
-            if cursor.error.is_some() && page.visible_properties(node).next().is_some() {
+            if cursor.error.is_some() && page.property_rows(node, cursor.list).next().is_some() {
                 cursor.error = None;
             }
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
                 KeyCode::Down => {
-                    let last = page.visible_properties(node).count().saturating_sub(1);
+                    let last = page
+                        .property_rows(node, cursor.list)
+                        .count()
+                        .saturating_sub(1);
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
                 KeyCode::Char('e') => {
                     cursor.draft = page
-                        .row_target(cursor.row)
+                        .row_target(&cursor)
                         .map(|target| Draft::new(target, self.property_editor));
                 }
                 KeyCode::Esc => return true,
