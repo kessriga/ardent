@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEventKind};
 use crossterm::execute;
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::Terminal;
@@ -99,13 +99,9 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if (key.code == KeyCode::Char('q') && !browser.typing())
-                    || (key.code == KeyCode::Char('c')
-                        && key.modifiers.contains(KeyModifiers::CONTROL))
-                {
-                    return Ok(None::<i32>);
-                }
-                if !browser.edit_key(key.code, |target, draft, lifetime| {
+                #[cfg(windows)]
+                let key = crate::keymap::windows_text_event(key);
+                if browser.handle_key(key, &frame, &load, |target, draft, lifetime| {
                     let (tx, rx) = mpsc::channel();
                     let save = Arc::clone(&save);
                     let target = target.clone();
@@ -118,7 +114,7 @@ fn event_loop(
                         })?;
                     Ok(rx)
                 }) {
-                    browser.key(key.code, frame.page_height, frame.more, &load);
+                    return Ok(None);
                 }
                 frame = paint(terminal, &browser)?;
             }

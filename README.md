@@ -161,11 +161,12 @@ exits with status 1.
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
 `ardent browse`. Run `ardent --help` to list the commands. The browser checks its input and output before syncing. The
-explorer on the left groups tracked files by directory. Select a file and press Enter to open its outline on the right.
-A horizontal divider marks the source pane below the outline. It shows the selected node's text. Repeated sibling labels
-display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label. Press Shift+Tab to
-switch between the explorer and the open document. In terminals narrower than 60 columns, the focused pane fills the
-screen.
+explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then Enter
+on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow. Source
+shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your keys go.
+Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label.
+Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its split or
+minimized line when you visit Explorer.
 
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
@@ -179,12 +180,12 @@ enables them. With the packages installed, run `ardent` in `examples/`, open `no
 its own state.
 
 To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
-first row. Move Down from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value with a
-calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the
-plugin’s reason. Press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
-also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
-command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
-removes the node or its file while you type, the browser tells you why the draft closed.
+first row. Press `j` to move from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value
+with a calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows
+the plugin’s reason. In the standard editor, press Esc while typing to discard the draft. Press Esc from the row to
+return to the outline. You can also use these steps to correct an older deadline that contains free text. While a save
+waits for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the
+draft. If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
 
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.
@@ -205,19 +206,30 @@ The outline colors labels by node kind and marks the selected row with `>`. The 
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with
 a scanner-only plugin have a plain source preview and the same navigation keys.
 
-| Key | Action |
-| --- | --- |
-| Up / Down | Select the previous or next visible entry or node. |
-| Right | Expand a directory or outline node, or select its first child if expanded. |
-| Left | Collapse a directory or outline node, or move to its parent. |
-| Enter | In the explorer, toggle a directory or open a file. |
-| Tab | Show or hide the selected node’s inline properties. |
-| e | Select a property row. Press again on a writable row to edit its value. |
-| Shift+Tab | Switch focus between the explorer and the open document. |
-| [ / ] | Move to the previous or next sibling in the outline. |
-| Page Up / Page Down | Scroll source text, project diagnostics, or the error for an open file. |
-| Escape | Cancel the draft, leave property editing, or close the document, depending on where the cursor is. |
-| q | Quit, or insert `q` while typing a property value. |
+| Where | Default keys | Action |
+| --- | --- | --- |
+| Outline or Source | Ctrl+h | Focus Explorer. |
+| Explorer | Ctrl+l | Return to the last focused right pane. A newly opened file starts in Outline. |
+| Outline / Source | Ctrl+j / Ctrl+k | Move down to Source / up to Outline. |
+| Open document or Explorer | Shift+Tab | Switch between Explorer and the last focused right pane. |
+| Outline or Source navigation | `m` | Reduce the other pane to a single labeled horizontal line. Press again or focus its minimized neighbor to restore the split. |
+| Explorer or Outline node | Space / `z` | Toggle one branch in place / collapse the entire tree. |
+| Explorer or Outline node | `j` / `k` | Select the next / previous visible entry or node across nesting levels. |
+| Explorer or Outline node | `h` / `l` | Fold / unfold the selected branch in place. |
+| Outline node | Up / Down | Select the previous / next visible node. |
+| Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
+| Explorer | Enter | Toggle a directory or open the selected file. |
+| Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
+| Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
+| Property rows | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
+| Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
+| Source | Ctrl+u / Ctrl+d | Move up / down half the visible source height. |
+| Source, Outline or Explorer | Page Up / Page Down | Page through the passage or displayed diagnostics. |
+| Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
+| Navigation | `q` | Quit. Ctrl+c also quits from a value editor or while a save is pending. |
+
+Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
+Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.
 
 When you save a tracked file, change your user configuration, or install, repair, or remove a user plugin, the browser
 runs sync in the background. You can navigate or quit while it waits for the project lock. If the watcher cannot read a
@@ -228,6 +240,62 @@ After a refresh, the browser keeps the selected node if its node path still exis
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
 read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
 if it still exists.
+
+### Customize browser keys
+
+Add a `browser` section to your personal `$XDG_CONFIG_HOME/ardent/config.yaml` (by default
+`~/.config/ardent/config.yaml`). Reopen the browser to apply changes. For example:
+
+```yaml
+schema: 1
+browser:
+  property_editor: vim
+  keymap:
+    focus:
+      explorer: Ctrl+Left
+    outline:
+      next: [j, n]
+    source:
+      next: n
+```
+
+This maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one wrapped row
+with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
+`.ardent/config.yaml` contains a `browser` section. Each entry replaces all default keys for that action. Omitted
+actions retain their defaults. Keys can be printable characters, named keys such as Space or PageDown, or chords such as
+Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for
+conflicts. If your terminal sends Backspace or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or
+`focus.source`.
+
+To bind a punctuation character, use the symbol you type, such as `?`. If your terminal also reports Shift, an explicit
+`Shift+?` binding takes precedence over `?`.
+
+If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
+
+| Context | Action names |
+| --- | --- |
+| `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
+| `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
+| `properties` | `previous`, `next`, `edit` |
+| `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
+
+You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and
+restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and
+`focus.explorer` makes the destination ambiguous in Outline.
+
+### Edit a property with Vim keys
+
+The optional `vim` preset opens each value in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e`
+and `b` for the next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first
+nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its
+text.
+
+For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
+Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value
+starting with `pay bill`, `cw` on the first character lets you replace `pay` and keeps the following space. From that
+same position `dw` removes `pay ` and leaves `bill`. Esc cancels a pending operator. Esc from idle Normal discards the
+draft. Enter submits from either mode. Select `property_editor: standard` for direct text entry and Esc to discard.
 
 ### Choose browser colors
 

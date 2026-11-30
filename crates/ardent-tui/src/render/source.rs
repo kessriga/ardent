@@ -1,5 +1,8 @@
 //! Style the selected passage using offsets in the original source bytes.
 
+mod cursor;
+mod rows;
+
 use std::borrow::Cow;
 
 use ardent_core::highlight::{Category, Highlight};
@@ -9,10 +12,42 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 
-use super::{Paging, page, styled_rows};
+use super::{Paging, page};
 use crate::Page;
+pub(crate) use cursor::{Motion, ReadingCursor};
+pub(super) use rows::styled_rows;
 
-pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Paging {
+pub(crate) fn remember_top(open: &mut Page, width: usize) {
+    let node = &open.document.outline.nodes[open.tree.selected];
+    if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
+        open.reading
+            .seek_row(&String::from_utf8_lossy(bytes), width, open.scroll);
+    }
+}
+
+pub(crate) fn navigate(open: &mut Page, width: usize, height: usize, motion: Motion) {
+    if height == 0 {
+        return;
+    }
+    let node = &open.document.outline.nodes[open.tree.selected];
+    if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
+        open.reading.step(
+            &String::from_utf8_lossy(bytes),
+            width,
+            height,
+            &mut open.scroll,
+            motion,
+        );
+    }
+}
+
+pub(super) fn draw(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    open: &Page,
+    theme: &Theme,
+    focused: bool,
+) -> Paging {
     let node = &open.document.outline.nodes[open.tree.selected];
     let Some(bytes) = open.document.bytes.get(node.range.clone()) else {
         return page(
@@ -29,12 +64,28 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme
     } else {
         &[]
     };
-    let style_at = source_style(lossy_bytes, node.range.start, &spans[first..], theme);
-    page(
+    let mut style_at = source_style(lossy_bytes, node.range.start, &spans[first..], theme);
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    let mut scroll = open.scroll;
+    if height > 0
+        && (focused || open.reading.has_position())
+        && let Some((start, column, row)) = open.reading.view(&text, width, height, scroll)
+    {
+        scroll = start;
+        if focused {
+            frame.set_cursor_position((area.x + column as u16, area.y + row as u16));
+        }
+    }
+    let mut paging = page(
         frame,
         area,
-        styled_rows(&text, area.width.into(), style_at).skip(open.scroll),
-    )
+        open.reading
+            .visible_rows(&text, width, scroll)
+            .map(|row| row.styled(&mut style_at)),
+    );
+    paging.source_top = Some(scroll);
+    paging
 }
 
 fn source_style<'a>(
@@ -60,11 +111,8 @@ fn source_style<'a>(
             extra += growth;
         }
         let offset = start + (decoded - extra);
-        while let Some((first, rest)) = spans.split_first() {
-            if first.range.end > offset {
-                break;
-            }
-            spans = rest;
+        if spans.first().is_some_and(|span| span.range.end <= offset) {
+            spans = &spans[spans.partition_point(|span| span.range.end <= offset)..];
         }
         let Some(span) = spans.first().filter(|span| span.range.contains(&offset)) else {
             return Style::default();
@@ -79,5 +127,71 @@ fn source_style<'a>(
             Category::Heading => Color::Yellow,
             Category::Code => Color::Green,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use ardent_core::highlight::{Category, Highlight};
+    use ardent_core::outline::Outline;
+    use ardent_core::theme::Theme;
+    use ratatui::Terminal;
+    use ratatui::backend::{Backend, TestBackend};
+    use ratatui::style::Color;
+
+    use super::{Motion, draw, navigate, remember_top};
+    use crate::{Document, Page};
+
+    fn page() -> io::Result<Page> {
+        let bytes = b"0123456789".to_vec();
+        Page::new(Document {
+            outline: Outline::build("a.txt", &bytes, &[]),
+            highlights: [Highlight {
+                range: 2..9,
+                category: Category::Code,
+            }]
+            .into(),
+            properties: Default::default(),
+            edits: Default::default(),
+            bytes,
+        })
+    }
+
+    #[test]
+    fn draws_the_same_character_after_paging_refresh_resize_and_focus_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut previous = page()?;
+        previous.scroll = 1;
+        remember_top(&mut previous, 4);
+        let mut open = page()?;
+        open.restore(previous);
+        let mut terminal = Terminal::new(TestBackend::new(3, 2))?;
+        for focused in [true, false, true] {
+            terminal.draw(|frame| {
+                draw(frame, frame.area(), &open, &Theme::default(), focused);
+            })?;
+            assert_eq!(terminal.backend().cursor_visible(), focused);
+            if focused {
+                let pos = terminal.backend_mut().get_cursor_position()?;
+                let cell = &terminal.backend().buffer()[pos];
+                assert_eq!((cell.symbol(), cell.fg), ("4", Color::Green));
+            }
+        }
+        navigate(&mut open, 3, 2, Motion::Down);
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let pos = terminal.backend_mut().get_cursor_position()?;
+        assert_eq!(terminal.backend().buffer()[pos].symbol(), "7");
+        terminal.backend_mut().resize(8, 2);
+        let mut top = None;
+        terminal.draw(|frame| {
+            top = draw(frame, frame.area(), &open, &Theme::default(), false).source_top;
+        })?;
+        assert_eq!(top, Some(0));
+        assert_eq!(open.document.bytes, b"0123456789");
+        Ok(())
     }
 }

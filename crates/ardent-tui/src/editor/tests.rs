@@ -1,0 +1,164 @@
+use std::cell::RefCell;
+use std::io;
+use std::sync::mpsc;
+
+use ardent_core::config::PropertyEditor;
+use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc};
+
+use super::Draft;
+use crate::Browser;
+use crate::render::Paging;
+use crate::tests::{editing_document, files};
+
+fn draft(value: &str) -> Draft {
+    let document = editing_document(value).expect("editing fixture");
+    Draft::new(
+        document.edits.values().next().expect("writable row"),
+        PropertyEditor::Vim,
+    )
+}
+
+fn keys(draft: &mut Draft, commands: &str) {
+    for command in commands.chars() {
+        draft.edit(Char(command));
+    }
+}
+
+#[test]
+fn insert_positions_and_escape_use_grapheme_boundaries() {
+    for (command, expected) in [
+        ('i', "  caXt"),
+        ('I', "  Xcat"),
+        ('a', "  catX"),
+        ('A', "  catX"),
+    ] {
+        let mut d = draft("  cat");
+        d.edit(Char('e'));
+        keys(&mut d, &format!("{command}X"));
+        assert_eq!(d.text, expected);
+        assert_eq!(d.mode_label(), Some("INSERT"));
+        assert!(!d.discard_on_escape());
+        assert!(d.text[d.caret..].starts_with('X'));
+        assert_eq!(d.mode_label(), Some("NORMAL"));
+    }
+    let mut d = draft("");
+    keys(&mut d, "Aé");
+    assert!(!d.discard_on_escape());
+    assert_eq!(d.caret, 0);
+    keys(&mut d, "de");
+    assert_eq!((d.text.as_str(), d.caret), ("", 0));
+    keys(&mut d, "cb🙂");
+    assert_eq!(d.text, "🙂");
+}
+
+#[test]
+fn words_distinguish_punctuation_and_keep_combining_characters_together() {
+    let mut d = draft("e\u{301}_x::β β");
+    let positions = [
+        ('e', "x::β β"),
+        ('w', "::β β"),
+        ('e', ":β β"),
+        ('w', "β β"),
+        ('w', "β"),
+        ('b', "β β"),
+    ];
+    for (key, tail) in positions {
+        d.edit(Char(key));
+        assert_eq!(&d.text[d.caret..], tail);
+    }
+    keys(&mut d, "db");
+    assert_eq!(d.text, "e\u{301}_xβ β");
+    keys(&mut d, "cbZ");
+    assert_eq!(d.text, "Zβ β");
+}
+
+#[test]
+fn operators_delete_different_ranges_and_an_unfinished_operator_can_be_canceled() {
+    for (commands, text, mode) in [
+        ("dw", "bill", "NORMAL"),
+        ("cw", " bill", "INSERT"),
+        ("de", " bill", "NORMAL"),
+        ("ce", " bill", "INSERT"),
+        ("ecw", "pa bill", "INSERT"),
+        ("wdb", "bill", "NORMAL"),
+        ("wcb", "bill", "INSERT"),
+    ] {
+        let mut d = draft("pay bill");
+        keys(&mut d, commands);
+        assert_eq!(
+            (d.text.as_str(), d.mode_label()),
+            (text, Some(mode)),
+            "{commands}"
+        );
+    }
+    let mut d = draft("pay bill");
+    keys(&mut d, "d");
+    assert!(!d.discard_on_escape());
+    keys(&mut d, "w");
+    assert_eq!((&d.text[d.caret..], d.text.as_str()), ("bill", "pay bill"));
+    assert!(d.discard_on_escape());
+}
+
+#[test]
+fn both_presets_share_row_selection_validation_save_and_cancel() {
+    for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
+        let stored = RefCell::new("old".to_owned());
+        let load = |_: &str| editing_document(&stored.borrow());
+        let mut browser = Browser::new(files(None));
+        browser.property_editor = preset;
+        let press = |browser: &mut Browser, key: KeyCode| {
+            assert!(!browser.handle_key(
+                key.into(),
+                &Paging::default(),
+                &load,
+                |target, value, _| {
+                    assert_eq!(target.field, "deadline");
+                    let (send, receive) = mpsc::channel();
+                    let result = if value.ends_with('!') {
+                        value.clone_into(&mut stored.borrow_mut());
+                        Ok(())
+                    } else {
+                        Err(io::Error::other("missing marker"))
+                    };
+                    send.send(result).expect("live receiver");
+                    Ok(receive)
+                }
+            ));
+            browser.poll_save(&load);
+        };
+        press(&mut browser, Enter);
+        press(&mut browser, Down);
+        press(&mut browser, Char('e'));
+        press(&mut browser, Char('e'));
+        assert!(!browser.typing(), "first row is read-only");
+        press(&mut browser, Char('j'));
+        press(&mut browser, Char('e'));
+        if preset == PropertyEditor::Vim {
+            press(&mut browser, Char('A'));
+        }
+        press(&mut browser, Char('q'));
+        press(&mut browser, Enter);
+        let cursor = browser.property_cursor().expect("still editing");
+        assert_eq!(cursor.error.as_deref(), Some("missing marker"));
+        assert_eq!(cursor.draft.as_ref().map(|d| d.text.as_str()), Some("oldq"));
+        press(&mut browser, Char('!'));
+        if preset == PropertyEditor::Vim {
+            press(&mut browser, Esc);
+            assert!(browser.typing());
+        }
+        press(&mut browser, Enter);
+        assert_eq!(stored.borrow().as_str(), "oldq!");
+        assert_eq!(browser.property_cursor().map(|c| c.row), Some(1));
+        press(&mut browser, Char('e'));
+        if preset == PropertyEditor::Vim {
+            press(&mut browser, Char('I'));
+        }
+        press(&mut browser, Char('x'));
+        press(&mut browser, Esc);
+        if preset == PropertyEditor::Vim {
+            press(&mut browser, Esc);
+        }
+        assert!(!browser.typing());
+        assert_eq!(stored.borrow().as_str(), "oldq!");
+    }
+}

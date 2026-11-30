@@ -1,6 +1,7 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
-mod source;
+pub(super) mod source;
+use source::styled_rows;
 
 use ardent_core::properties::Property;
 use ardent_core::theme::{Rgb, Theme};
@@ -12,12 +13,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Page, Screen};
 
 /// The number of wrapped rows the focused pane can page through on this frame.
 #[derive(Default)]
 pub(super) struct Paging {
     pub page_height: usize,
+    pub width: usize,
+    pub source_top: Option<usize>,
     pub more: bool,
 }
 
@@ -29,96 +33,75 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         }
         notice => (None, notice),
     };
-    let hints = key_hints(browser, diagnostic.is_some());
-    let mut footer = footer(hints.as_slice(), area.width.into(), area.height.into());
-    if let Some(text) = status {
-        footer.insert(0, text.to_owned());
+    let editor_status = browser.property_cursor().and_then(|cursor| {
+        let draft = cursor.draft.as_ref()?;
+        Some(if draft.saving() {
+            "Saving…"
+        } else {
+            draft.mode_label().unwrap_or("Editing")
+        })
+    });
+    let mut content = area;
+    for message in [editor_status, status].into_iter().flatten() {
+        if content.height <= 1 {
+            break;
+        }
+        let [panes, line] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(content);
+        frame.render_widget(message, line);
+        content = panes;
     }
-    let [content, help] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(footer.len() as u16)]).areas(area);
-    frame.render_widget(Paragraph::new(footer.join("\n")), help);
 
     if area.width < 60 {
         return match browser.focus {
             Focus::Explorer => explorer(frame, content, browser, diagnostic),
-            Focus::Document => document(frame, content, browser),
+            Focus::Outline | Focus::Source => document(frame, content, browser),
         };
     }
     let sidebar_width = (area.width / 3).min(36);
     let [sidebar, reader] =
         Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(content);
-    let divider = Block::default().borders(Borders::RIGHT);
-    let inside = divider.inner(sidebar);
-    frame.render_widget(divider, sidebar);
-    let messages = explorer(frame, inside, browser, diagnostic);
+    let messages = explorer(frame, sidebar, browser, diagnostic);
     let reading = document(frame, reader, browser);
     match browser.focus {
         Focus::Explorer => messages,
-        Focus::Document => reading,
+        Focus::Outline | Focus::Source => reading,
     }
 }
 
-fn key_hints(browser: &Browser, has_notice: bool) -> Vec<&'static str> {
-    if let Some(cursor) = browser.property_cursor() {
-        let mut keys = if cursor.draft.as_ref().is_some_and(|draft| draft.saving()) {
-            vec!["Saving…", "Shift+Tab panes", "Ctrl-C quit"]
-        } else if cursor.draft.is_some() {
-            vec!["Enter save", "Shift+Tab panes", "Esc cancel"]
-        } else {
-            let mut keys = vec!["Up/Down properties"];
-            if let Some(Screen::Outline(page)) = browser.screen()
-                && page.row_target(cursor.row).is_some()
-            {
-                keys.push("e edit value");
-            }
-            keys.extend(["Shift+Tab panes", "Esc outline", "q quit"]);
-            keys
-        };
-        if cursor.error.is_some() {
-            keys.push("PgUp/PgDn error");
-        }
-        return keys;
+fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
+    if area.height == 0 {
+        return area;
     }
-    let mut keys = match browser.focus {
-        Focus::Explorer => vec!["Arrows navigate", "Enter open"],
-        Focus::Document => match browser.screen() {
-            Some(Screen::Outline(_)) => vec![
-                "Arrows navigate",
-                "[ ] siblings",
-                "PgUp/PgDn source",
-                "e edit properties",
-                "Tab properties",
-            ],
-            Some(Screen::Unavailable { .. }) => vec!["PgUp/PgDn error"],
-            None => Vec::new(),
-        },
-    };
-    if browser.focus == Focus::Explorer && (has_notice || browser.messages().next().is_some()) {
-        keys.push("PgUp/PgDn messages");
-    }
-    if browser.open_path().is_some() {
-        keys.push("Shift+Tab panes");
-        keys.push("Esc close");
-    }
-    keys.push("q quit");
-    keys
-}
-
-/// The active pane has a text marker as well as a highlighted heading.
-fn heading(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
-    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
-    let style = Style::default().add_modifier(Modifier::BOLD);
-    let line = if focused {
-        Line::styled(format!("> {title}"), style.fg(Color::Cyan))
+    let style = if focused {
+        Style::default().fg(Color::Cyan)
     } else {
-        Line::styled(title, style)
+        Style::default()
     };
-    frame.render_widget(line, header);
+    let label = Line::from(vec![
+        Span::styled("─", style),
+        Span::styled(title, Color::Reset),
+    ]);
+    if area.height < 3 || area.width < 3 {
+        if area.height == 1 {
+            return area;
+        }
+        let [header, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+        frame.render_widget(label, header);
+        return body;
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(style)
+        .title(label);
+    let body = block.inner(area);
+    frame.render_widget(block, area);
     body
 }
 
 fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option<&str>) -> Paging {
-    let area = heading(frame, area, "Explorer", browser.focus == Focus::Explorer);
+    let area = pane(frame, area, "Explorer", browser.focus == Focus::Explorer);
     let entries = browser.explorer.rows();
     let list_height = entries.len().max(1).min(usize::from(area.height));
     let list_height = if browser.messages().next().is_none() && notice.is_none() {
@@ -134,36 +117,43 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
     if entries.is_empty() {
         frame.render_widget("No tracked source files", files);
     } else {
-        let items = entries.iter().skip(start).take(list_height).map(|entry| {
-            let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-            let indent = " ".repeat(
-                entry
-                    .depth
-                    .saturating_mul(2)
-                    .min(usize::from(files.width) / 2),
-            );
-            let name = printable(name);
-            let label = if entry.directory {
-                let marker = if browser.explorer.is_expanded(&entry.path) {
-                    '▾'
+        let items = entries
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(list_height)
+            .map(|(index, entry)| {
+                let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
+                let indent = " ".repeat(
+                    entry
+                        .depth
+                        .saturating_mul(2)
+                        .min(usize::from(files.width) / 2),
+                );
+                let name = printable(name);
+                let label = if entry.directory {
+                    let marker = if browser.explorer.is_expanded(&entry.path) {
+                        '▾'
+                    } else {
+                        '▸'
+                    };
+                    format!("{indent}{marker} {name}/")
                 } else {
-                    '▸'
+                    let failed = browser
+                        .list
+                        .file(&entry.path)
+                        .is_some_and(|(_, error)| error.is_some());
+                    let marker = if failed { "! " } else { "" };
+                    format!("{indent}{marker}{name}")
                 };
-                format!("{indent}{marker} {name}/")
-            } else {
-                let failed = browser
-                    .list
-                    .file(&entry.path)
-                    .is_some_and(|(_, error)| error.is_some());
-                let marker = if failed { "! " } else { "" };
-                format!("{indent}{marker}{name}")
-            };
-            if browser.open_path() == Some(&entry.path) {
-                Line::styled(label, Style::default().add_modifier(Modifier::UNDERLINED))
-            } else {
-                Line::from(label)
-            }
-        });
+                if browser.open_path() == Some(&entry.path) {
+                    Line::styled(label, Color::Cyan)
+                } else if index == selected {
+                    Line::styled(label, Color::Yellow)
+                } else {
+                    Line::from(label)
+                }
+            });
         selected_list(frame, files, items, selected.saturating_sub(start));
     }
     let diagnostics = notice
@@ -177,38 +167,105 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
     )
 }
 
-fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    let focused = browser.focus == Focus::Document;
-    let path = browser.open_path().map(printable);
-    let title = path.map_or_else(|| "Outline".to_string(), |path| format!("Outline  {path}"));
-    let area = heading(frame, area, &title, focused);
-    match browser.screen() {
-        Some(Screen::Outline(open)) => outline(frame, area, open, &browser.theme.colors),
-        Some(Screen::Unavailable {
-            message, scroll, ..
-        }) => page(
-            frame,
-            area,
-            wrapped(message, area.width.into())
-                .skip(*scroll)
-                .map(Line::from),
-        ),
-        None => {
-            if !browser.list.files.is_empty() {
-                frame.render_widget("Select a file and press Enter", area);
-            }
-            Paging::default()
-        }
-    }
+fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::TOP)
+            .title(format!("──{label}")),
+        area,
+    );
 }
 
-fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Paging {
-    let [nodes, divider, source] = Layout::vertical([
-        Constraint::Length(area.height / 2),
-        Constraint::Length(u16::from(area.height >= 3)),
-        Constraint::Min(0),
-    ])
-    .areas(area);
+fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    let title = browser.open_path().map_or_else(
+        || "Outline".to_owned(),
+        |path| format!("Outline  {}", printable(path)),
+    );
+    let Some(Screen::Outline(open)) = browser.screen() else {
+        let body = pane(frame, area, &title, browser.focus == Focus::Outline);
+        if let Some(Screen::Unavailable {
+            message, scroll, ..
+        }) = browser.screen()
+        {
+            return page(
+                frame,
+                body,
+                wrapped(message, body.width.into())
+                    .skip(*scroll)
+                    .map(Line::from),
+            );
+        }
+        if !browser.list.files.is_empty() {
+            let keys = browser.keymap.keys(Context::Explorer, Action::Open);
+            let prompt = if keys.is_empty() {
+                "Opening files has no key binding".to_owned()
+            } else {
+                format!("Select a file and press {keys}")
+            };
+            frame.render_widget(prompt, body);
+        }
+        return Paging::default();
+    };
+    if area.height == 1 {
+        if browser.focus == Focus::Source {
+            return source_content(frame, area, open, browser);
+        }
+        outline_rows(frame, area, open, &browser.theme.colors);
+        return Paging::default();
+    }
+    // A rejected draft shows its reason in Source even if the reader had minimized it.
+    let minimized = browser.minimized.filter(|pane| {
+        *pane != Focus::Source
+            || open
+                .cursor
+                .as_ref()
+                .is_none_or(|cursor| cursor.error.is_none())
+    });
+    let sizes = match minimized {
+        Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
+        Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(1)],
+        _ => [
+            Constraint::Length(area.height.div_ceil(2)),
+            Constraint::Min(0),
+        ],
+    };
+    let [nodes, source_area] = Layout::vertical(sizes).areas(area);
+    if minimized == Some(Focus::Outline) {
+        minimized_pane(frame, nodes, "Outline (minimized)");
+    } else {
+        let nodes = pane(frame, nodes, &title, browser.focus == Focus::Outline);
+        outline_rows(frame, nodes, open, &browser.theme.colors);
+    }
+    if minimized == Some(Focus::Source) {
+        minimized_pane(frame, source_area, "Source (minimized)");
+        return Paging::default();
+    }
+    let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
+    source_content(frame, body, open, browser)
+}
+
+fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
+    if let Some(cursor) = &open.cursor
+        && let Some(error) = &cursor.error
+    {
+        return page(
+            frame,
+            body,
+            wrapped(error, body.width.into())
+                .skip(cursor.error_scroll)
+                .map(Line::from),
+        );
+    }
+    source::draw(
+        frame,
+        body,
+        open,
+        &browser.theme.colors,
+        browser.focus == Focus::Source,
+    )
+}
+
+fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
             std::iter::once((index, None)).chain(
@@ -221,7 +278,7 @@ fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Pag
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
     let properties = open.visible_properties(selected).count();
-    let show_child = properties > 0 && open.tree.has_visible_child(selected);
+    let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
         Some(cursor) if properties > 0 => {
@@ -238,20 +295,6 @@ fn outline(frame: &mut Frame<'_>, area: Rect, open: &Page, theme: &Theme) -> Pag
         .take(height)
         .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
     selected_list(frame, nodes, visible, position - start);
-    frame.render_widget(Block::default().borders(Borders::TOP), divider);
-
-    if let Some(cursor) = &open.cursor
-        && let Some(error) = &cursor.error
-    {
-        return page(
-            frame,
-            source,
-            wrapped(error, usize::from(source.width))
-                .skip(cursor.error_scroll)
-                .map(Line::from),
-        );
-    }
-    source::draw(frame, source, open, theme)
 }
 
 fn outline_line(
@@ -371,6 +414,8 @@ fn page(
     let text: Vec<_> = rows.by_ref().take(page_height).collect();
     frame.render_widget(Paragraph::new(text), area);
     Paging {
+        width: usize::from(area.width),
+        source_top: None,
         page_height,
         more: rows.next().is_some(),
     }
@@ -399,47 +444,6 @@ pub(super) fn snapshot(browser: &Browser, width: u16, height: u16) -> (Vec<Strin
     (rows, paging)
 }
 
-/// Keep key/action pairs together where they fit and leave room for the selected content.
-fn footer(keys: &[&str], width: usize, height: usize) -> Vec<String> {
-    // A short terminal still needs a heading, a selected node and a source row.
-    let max_rows = height.saturating_sub(3).max(1).min(height);
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    for &key in keys {
-        if !row.is_empty() && row.len() + 3 + key.len() > width {
-            rows.extend(wrapped(&row, width));
-            row.clear();
-        }
-        if !row.is_empty() {
-            row.push_str("   ");
-        }
-        row.push_str(key);
-    }
-    rows.extend(wrapped(&row, width));
-    if rows.len() > max_rows {
-        let (full, short) = if let Some((first, rest)) = keys.split_first()
-            && max_rows > 1
-            && first.len() <= width
-        {
-            (Some(first.to_string()), rest)
-        } else {
-            (None, keys)
-        };
-        let compact = short
-            .iter()
-            .rev()
-            .filter_map(|hint| hint.rsplit_once(' ').map(|(keys, _)| keys))
-            .collect::<Vec<_>>()
-            .join(" ");
-        return full
-            .into_iter()
-            .chain(wrapped(&compact, width))
-            .take(max_rows)
-            .collect();
-    }
-    rows
-}
-
 /// Map project text to printable characters before measuring or writing it to the terminal.
 fn display(ch: char) -> char {
     match ch {
@@ -453,59 +457,29 @@ fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
     styled_rows(text, width, |_| Style::default()).map(|line| line.to_string())
 }
 
-fn styled_rows<'a>(
-    text: &'a str,
-    width: usize,
-    mut style_at: impl FnMut(usize) -> Style + 'a,
-) -> impl Iterator<Item = Line<'static>> + 'a {
-    // Ratatui draws one extended grapheme per cell sequence. Wrap with the same width calculation.
-    let mut graphemes = text.grapheme_indices(true).peekable();
-    std::iter::from_fn(move || {
-        if width == 0 {
-            return None;
-        }
-        graphemes.peek()?;
-        let mut row = Line::default();
-        let mut used = 0;
-        while let Some(&(offset, grapheme)) = graphemes.peek() {
-            let printable = match grapheme {
-                "\n" | "\r\n" => {
-                    graphemes.next();
-                    break;
-                }
-                "\t" => " ",
-                control if control.starts_with(char::is_control) => "�",
-                other => other,
-            };
-            let cells = usize::from(printable.cell_width());
-            // In a pane narrower than a single glyph, show a visible placeholder.
-            let (symbol, cells) = if cells > width {
-                ("�", 1)
-            } else {
-                (printable, cells)
-            };
-            if used + cells > width {
-                break;
-            }
-            graphemes.next();
-            used += cells;
-            let style = style_at(offset);
-            if let Some(last) = row.spans.last_mut()
-                && (cells == 0 || last.style == style)
-            {
-                last.content.to_mut().push_str(symbol);
-            } else {
-                row.spans.push(Span::styled(symbol.to_owned(), style));
-            }
-        }
-        Some(row)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use ardent_core::highlight::{Category, Highlight};
+
+    #[test]
+    fn opening_prompt_follows_the_explorer_binding() {
+        use crate::keymap::Keymap;
+        use ardent_core::config::BrowserPreferences;
+        let mut browser = Browser::new(crate::tests::files(None));
+        for (yaml, prompt) in [
+            ("o", "Select a file and press o"),
+            ("[]", "Opening files has no key binding"),
+        ] {
+            let prefs = BrowserPreferences::from_yaml(&format!(
+                "schema: 1\nbrowser: {{keymap: {{explorer: {{open: {yaml}}}}}}}"
+            ))
+            .expect("browser preferences");
+            browser.keymap = Keymap::new(&prefs).expect("valid binding");
+            let (rows, _) = snapshot(&browser, 90, 20);
+            assert!(rows.iter().any(|row| row.contains(prompt)), "{rows:?}");
+        }
+    }
 
     #[test]
     fn properties_stay_indented_when_the_node_depth_reaches_the_width_limit() -> std::io::Result<()>
@@ -548,7 +522,148 @@ mod tests {
     }
 
     #[test]
-    fn a_four_row_terminal_keeps_the_selection_source_paging_and_focus_keys() {
+    fn explorer_colors_distinguish_the_open_file_and_the_cursor()
+    -> Result<(), std::convert::Infallible> {
+        use crate::tests::{editing_document, files};
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut list = files(None);
+        list.files.push(("other.md".into(), None));
+        let mut browser = Browser::new(list);
+        browser.enter(&|_| editing_document("old"));
+        browser.focus = Focus::Explorer;
+        let mut terminal = Terminal::new(TestBackend::new(50, 12))?;
+        for cursor_row in [1, 2] {
+            terminal.draw(|frame| {
+                draw(frame, &browser);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let open = &buffer[(3, 1)];
+            assert_eq!(open.symbol(), "n");
+            assert_eq!(open.fg, Color::Cyan);
+            assert!(!open.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(buffer[(1, cursor_row)].symbol(), ">");
+            if cursor_row == 2 {
+                assert_eq!(buffer[(3, 2)].fg, Color::Yellow);
+            }
+            browser.explorer.navigate(Action::Next);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn minimized_panes_use_one_labeled_horizontal_line() {
+        use crate::tests::{editing_document, files};
+        let mut browser = Browser::new(files(None));
+        browser.enter(&|_| editing_document("old"));
+        for (focus, minimized, label) in [
+            (Focus::Outline, Focus::Source, "Source (minimized)"),
+            (Focus::Source, Focus::Outline, "Outline (minimized)"),
+        ] {
+            browser.focus = focus;
+            browser.minimized = Some(minimized);
+            for width in [48, 80] {
+                let (rows, _) = snapshot(&browser, width, 20);
+                let left = if width < 60 { 0 } else { width / 3 };
+                let pane_width = usize::from(width - left);
+                let row = if minimized == Focus::Outline { 0 } else { 19 };
+                let rule: String = rows[row].chars().skip(usize::from(left)).collect();
+                assert_eq!(
+                    rule,
+                    format!("──{label}{}", "─".repeat(pane_width - label.len() - 2))
+                );
+                let adjacent = if row == 0 { &rows[1] } else { &rows[18] };
+                assert_eq!(
+                    adjacent.chars().nth(usize::from(left)),
+                    Some(if row == 0 { '┌' } else { '└' })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn border_color_follows_focus_and_one_content_row_shows_the_active_pane()
+    -> Result<(), std::convert::Infallible> {
+        use crate::tests::{editing_document, files};
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut browser = Browser::new(files(None));
+        browser.enter(&|_| editing_document("old"));
+        let mut terminal = Terminal::new(TestBackend::new(80, 20))?;
+        for focus in [Focus::Explorer, Focus::Outline, Focus::Source] {
+            browser.focus = focus;
+            terminal.draw(|frame| {
+                draw(frame, &browser);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let mut labels = Vec::new();
+            for y in 0..20 {
+                for x in 0..80 {
+                    if buffer[(x, y)].symbol() == "┌" {
+                        let title: String = (x + 1..x + 5)
+                            .map(|column| buffer[(column, y)].symbol())
+                            .collect();
+                        assert!(
+                            matches!(title.as_str(), "─Exp" | "─Out" | "─Sou"),
+                            "{title}"
+                        );
+                        assert_eq!(buffer[(x + 1, y)].fg, buffer[(x, y)].fg);
+                        assert_eq!(buffer[(x + 2, y)].fg, Color::Reset);
+                        labels.push((x, y, buffer[(x, y)].fg));
+                    }
+                }
+            }
+            assert_eq!(labels.len(), 3);
+            let active: Vec<_> = labels
+                .iter()
+                .filter(|(_, _, color)| *color == Color::Cyan)
+                .collect();
+            assert_eq!(active.len(), 1);
+            let (x, y, _) = *active[0];
+            match focus {
+                Focus::Explorer => assert_eq!((x, y), (0, 0)),
+                Focus::Outline => assert!(x > 0 && y == 0),
+                Focus::Source => assert!(x > 0 && y > 0),
+            }
+        }
+        browser.minimized = Some(Focus::Outline);
+        let (rows, paging) = snapshot(&browser, 24, 2);
+        assert_eq!(paging.page_height, 1);
+        assert!(
+            paging.source_top.is_some() && !rows[0].is_empty(),
+            "{rows:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
+        use crate::tests::{editing_document, files};
+        use crossterm::event::KeyCode::{Char, Down};
+        use ratatui::{Terminal, backend::TestBackend};
+        let load = |_: &str| editing_document("first");
+        let mut browser = Browser::new(files(None));
+        browser.property_editor = crate::PropertyEditor::Vim;
+        browser.enter(&load);
+        for key in [Down, Char('e'), Down, Char('e'), Char('i'), Char('X')] {
+            browser.key(key, 4, false, &load);
+        }
+        for width in [45, 80] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 1))?;
+            terminal.draw(|frame| {
+                draw(frame, &browser);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let row: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
+            assert!(row.contains("Xfirst"), "{row}");
+            assert!((0..width).any(|x| {
+                let cell = &buffer[(x, 0)];
+                cell.symbol() == "f" && cell.modifier.contains(Modifier::REVERSED)
+            }));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_four_row_terminal_uses_the_last_row_for_pageable_source() {
         use crate::{Document, FileList};
         use ardent_core::outline::Outline;
         use crossterm::event::KeyCode;
@@ -575,12 +690,12 @@ mod tests {
             rows[1].contains("> ") && rows[1].contains("a.md"),
             "{rows:?}"
         );
-        assert_eq!(rows[2], "first");
-        assert!(rows[3].contains('q') && rows[3].contains("Tab"));
+        assert_eq!(rows[2], "─Source");
+        assert_eq!(rows[3], "first");
         assert_eq!(paging.page_height, 1);
         assert!(paging.more);
         browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
-        assert_eq!(snapshot(&browser, 24, 4).0[2], "second");
+        assert_eq!(snapshot(&browser, 24, 4).0[3], "second");
     }
 
     #[test]
@@ -593,7 +708,7 @@ mod tests {
             messages: vec![],
             update_notice: None,
         });
-        let first_row = format!("{}❤️", "x".repeat(38));
+        let first_row = format!("{}❤️", "x".repeat(36));
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
@@ -607,7 +722,7 @@ mod tests {
         let rows = snapshot(&browser, 40, 14).0;
         assert!(
             rows.windows(2)
-                .any(|pair| pair[0] == first_row && pair[1] == "Z"),
+                .any(|pair| pair[0].contains(&first_row) && pair[1].trim_matches('│').trim() == "Z"),
             "{rows:?}"
         );
     }
@@ -616,7 +731,6 @@ mod tests {
     fn wrapped_child_styles_follow_original_bytes_across_pages()
     -> Result<(), Box<dyn std::error::Error>> {
         use ardent_core::outline::{Outline, ScannedNode};
-        use crossterm::event::KeyCode;
         use ratatui::{Terminal, backend::TestBackend};
 
         let mut bytes = b"skip\nA\xff\t".to_vec();
@@ -640,10 +754,23 @@ mod tests {
             .into(),
             bytes,
         })?;
-        open.tree.navigate(KeyCode::Right);
+        open.tree.navigate(Action::Right);
         let mut terminal = Terminal::new(TestBackend::new(7, 4))?;
         terminal.draw(|frame| {
-            outline(frame, frame.area(), &open, &Theme::default());
+            let area = frame.area();
+            outline_rows(
+                frame,
+                Rect::new(0, 0, area.width, 2),
+                &open,
+                &Theme::default(),
+            );
+            source::draw(
+                frame,
+                Rect::new(0, 3, area.width, 1),
+                &open,
+                &Theme::default(),
+                false,
+            );
         })?;
         let cells = terminal.backend().buffer();
         assert_eq!(cells[(0, 1)].symbol(), ">");
@@ -664,7 +791,20 @@ mod tests {
         terminal.backend_mut().resize(6, 4);
         open.scroll = 1;
         terminal.draw(|frame| {
-            outline(frame, frame.area(), &open, &Theme::default());
+            let area = frame.area();
+            outline_rows(
+                frame,
+                Rect::new(0, 0, area.width, 2),
+                &open,
+                &Theme::default(),
+            );
+            source::draw(
+                frame,
+                Rect::new(0, 3, area.width, 1),
+                &open,
+                &Theme::default(),
+                false,
+            );
         })?;
         let cells = terminal.backend().buffer();
         assert_eq!(
@@ -677,7 +817,20 @@ mod tests {
         );
         open.scroll = 2;
         terminal.draw(|frame| {
-            outline(frame, frame.area(), &open, &Theme::default());
+            let area = frame.area();
+            outline_rows(
+                frame,
+                Rect::new(0, 0, area.width, 2),
+                &open,
+                &Theme::default(),
+            );
+            source::draw(
+                frame,
+                Rect::new(0, 3, area.width, 1),
+                &open,
+                &Theme::default(),
+                false,
+            );
         })?;
         assert_eq!(terminal.backend().buffer()[(0, 3)].symbol(), "z");
         Ok(())
@@ -693,7 +846,7 @@ mod tests {
             update_notice: None,
         });
         let rows = snapshot(&browser, 60, 14).0;
-        let sidebar = rows[1].split('│').next().expect("sidebar");
+        let sidebar = rows[1].split('│').nth(1).expect("sidebar");
         assert!(
             sidebar.contains('!') && sidebar.contains("long_module"),
             "{sidebar:?}"

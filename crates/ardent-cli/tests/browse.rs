@@ -108,10 +108,28 @@ impl Session {
             let document = screen
                 .contents()
                 .lines()
-                .filter_map(|line| line.split_once('│'))
-                .flat_map(|(_, row)| row.split_whitespace())
+                .filter_map(|line| line.split_once("││"))
+                .flat_map(|(_, row)| row.trim_end_matches('│').split_whitespace())
                 .collect::<String>();
             needles.iter().all(|needle| document.contains(needle))
+        })?;
+        Ok(())
+    }
+
+    fn wait_focused_pane(&mut self, title: &str) -> io::Result<()> {
+        let label = format!("┌─{title}");
+        self.wait_until(title, |screen| {
+            screen
+                .rows(0, screen.size().1.get())
+                .enumerate()
+                .any(|(y, row)| {
+                    row.find(&label).is_some_and(|offset| {
+                        let x = row[..offset].chars().count() as u16;
+                        screen
+                            .cell(y as u16, x)
+                            .is_some_and(|cell| cell.fgcolor() != vt100::Color::Default)
+                    })
+                })
         })?;
         Ok(())
     }
@@ -127,9 +145,10 @@ impl Session {
                 .rows(0, screen.size().1.get())
                 .enumerate()
                 .any(|(row, text)| {
-                    text.starts_with(line)
+                    text.strip_prefix('│')
+                        .is_some_and(|inside| inside.starts_with(line))
                         && screen
-                            .cell(row as u16, column)
+                            .cell(row as u16, column + 1)
                             .is_some_and(|cell| cell.fgcolor() == color)
                 })
         })?;
@@ -415,7 +434,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
         let mut session = Session::open_command(command, root, &slave, master)?;
         session.wait_for("Plugin updates: markdown. Run ardent update")?;
         session.resize(&slave, 16, 30)?;
-        session.wait_screen(&["ardent update", "q quit"], &[])?;
+        session.wait_screen(&["ardent update"], &["q quit"])?;
         session.keys(b"\r")?;
         session.wait_for("fn notes()")?;
         session.resize(&slave, 16, 80)?;
@@ -432,10 +451,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
             "{}",
             String::from_utf8_lossy(&updated.stderr)
         );
-        session.wait_screen(
-            &["fn notes()", "q quit"],
-            &["Plugin updates", "ardent update"],
-        )?;
+        session.wait_screen(&["fn notes()"], &["Plugin updates", "ardent update"])?;
         session.keys(b"q")?;
         assert!(session.child.wait()?.success());
     }
@@ -491,8 +507,10 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(12)?;
     let original = termios::tcgetattr(&slave)?.local_modes;
     let mut session = Session::open(&docs, &slave, master)?;
-    session.wait_screen(&["Explorer", "docs/", "! z.rs", "a.md"], &["skip.md"])?;
-    session.keys(b"\x1b[B\x1b[B\r")?;
+    session.wait_screen(&["Explorer", "docs/", "a.md"], &["! z.rs", "skip.md"])?;
+    session.keys(b" ")?;
+    session.wait_screen(&["docs/", "! z.rs", "a.md"], &["skip.md"])?;
+    session.keys(b"jj\r")?;
     session.wait_for("# Intro")?;
     session.keys(b"\x1b[C\x1b[C\x1b[C")?;
     session.wait_for(">       paragraph")?;
@@ -506,12 +524,12 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     assert!(!edited.contains("source-line-00"));
     session.keys(b"\x1b[D]")?;
     let heading = session.wait_for(">   + Next")?;
-    assert!(!heading.contains("source-line-04"));
+    assert!(!heading.contains("source-line-02"));
     session.keys(b"\x1b[6~")?;
-    session.wait_for("source-line-04")?;
+    session.wait_for("source-line-02")?;
     session.keys(b"\x1b")?;
-    session.wait_screen(&["Explorer"], &["source-line-04"])?;
-    session.keys(b"\x1b[A\r")?;
+    session.wait_screen(&["Explorer"], &["source-line-02"])?;
+    session.keys(b"k\r")?;
     session.wait_for("syntax error")?;
     fs::write(&rust, "fn healthy() {}\n")?;
     session.wait_for("fn healthy() {}")?;
@@ -547,21 +565,23 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(18)?;
     let mut session = Session::open(root, &slave, master)?;
 
-    session.wait_screen(&["Explorer", "docs/", "guide/", "alpha.md", "beta.md"], &[])?;
-    session.keys(b"\x1b[D")?;
+    session.wait_screen(&["Explorer", "docs/", "beta.md"], &["guide/", "alpha.md"])?;
+    session.keys(b"ljl")?;
+    session.wait_screen(&["docs/", "guide/", "alpha.md", "beta.md"], &[])?;
+    session.keys(b"z")?;
     session.wait_screen(&["docs/", "beta.md"], &["guide/", "alpha.md"])?;
-    // Reopen docs/, descend through guide/, then open its file.
-    session.keys(b"\r\x1b[C\x1b[C\r")?;
+    // Both branches start closed again after z.
+    session.keys(b"ljlj\r")?;
     let opened = session.wait_screen(
         &[
             "Explorer",
             "Outline",
-            "│────",
+            "Source",
             "docs/guide/alpha.md",
             "# First passage",
             "beta.md",
         ],
-        &["Source"],
+        &[],
     )?;
     assert!(
         opened
@@ -571,20 +591,17 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     );
 
     // With focus in the explorer, move to beta.md and refresh the project without replacing the document.
-    session.keys(b"\x1b[Z\x1b[B")?;
+    session.keys(b"\x1b[Zj")?;
     fs::write(root.join("z.md"), "# New file\n")?;
     session.wait_screen(&["z.md", "# First passage"], &["# Second passage"])?;
     session.resize(&slave, 12, 32)?;
     session.wait_screen(&["Explorer", "beta.md"], &["# First passage"])?;
     session.keys(b"\x1b[Z")?;
-    session.wait_screen(
-        &["────", "# First passage"],
-        &["Explorer", "beta.md", "Source"],
-    )?;
+    session.wait_screen(&["Outline", "Source", "# First passage"], &["beta.md"])?;
     session.keys(b"\x1b[Z\r")?;
     session.wait_screen(
-        &["────", "# Second passage"],
-        &["# First passage", "Source"],
+        &["Outline", "Source", "# Second passage"],
+        &["# First passage"],
     )?;
     session.resize(&slave, 18, 80)?;
     session.wait_screen(&["Explorer", "docs/", "Outline", "# Second passage"], &[])?;
@@ -630,7 +647,7 @@ fn quit_during_refresh_restores_terminal_before_the_sync_lock_is_released() -> i
     fs::write(dir.join("notes.md"), "# Second\n")?;
     // Allow the polling backend's one-second interval and the event batch deadline to elapse.
     thread::sleep(Duration::from_secs(2));
-    session.keys(b"\x1b[B\r")?;
+    session.keys(b"j\r")?;
     session.wait_for("# Ready")?;
     session.keys(b"q")?;
     session.wait_restored()?;
@@ -818,9 +835,9 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
                 .all(|s| text.contains(s))
                 && !text.contains("- First step")
                 && !text.contains("- Last step")
-                && text
-                    .lines()
-                    .any(|row| row.contains('>') && row.trim_end().ends_with(" item"))
+                && text.lines().any(|row| {
+                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item")
+                })
         },
     )?;
     session.keys(b"q")?;
@@ -842,6 +859,37 @@ fn redirected_browse_rejects_the_terminal_before_creating_a_cache() -> io::Resul
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires an interactive terminal"));
     assert!(!root.join(".ardent/cache").exists());
+    Ok(())
+}
+
+#[test]
+fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(root.join("notes.md"), "# Notes\n")?;
+    let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        "schema: 1\nbrowser: {keymap: {focus: {source: Ctrl+h}}}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(20)?;
+    pty::resize_to(&slave, 20, 50)?;
+    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", user.path());
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_screen(
+        &["Ctrl+h", "focus.explorer", "focus.source", "notes.md"],
+        &[],
+    )?;
+    session.keys(b"\r\x0a")?;
+    session.wait_focused_pane("Source")?;
+    session.wait_screen(&["# Notes"], &["focus.explorer"])?;
+    session.keys(b"\x08")?;
+    session.wait_screen(&["┌─Explorer", "Ctrl+h", "notes.md"], &["# Notes"])?;
+    session.keys(b"q")?;
+    assert!(session.child.wait()?.success());
     Ok(())
 }
 
@@ -878,11 +926,11 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     session.wait_document_text(&["Enter a valid date in YYYY-MM-DD format."])?;
     assert_eq!(fs::read_to_string(&stored)?, legacy);
     session.keys(b"\x1b")?;
-    session.wait_screen(&["deadline: next Friday", "e edit value"], &["YYYY-MM-DD"])?;
+    session.wait_screen(&["deadline: next Friday"], &["YYYY-MM-DD", "Editing"])?;
     session.keys(b"e\x1b[F")?;
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
-    session.wait_screen(&["deadline: 2028-02-29", "e edit value"], &["Saving…"])?;
+    session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -895,7 +943,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut other = open()?;
     other.wait_for("deadline: 2028-02-29")?;
     other.keys(b"\x1b[Be\x1b[F\x7f7\r")?;
-    other.wait_screen(&["deadline: 2028-02-27", "e edit value"], &["Saving…"])?;
+    other.wait_screen(&["deadline: 2028-02-27"], &["Editing", "Saving…"])?;
     let committed = fs::read(&stored)?;
     reopened.keys(b"\r")?;
     reopened.wait_document_text(&[
@@ -917,6 +965,57 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     assert!(reopened.child.wait()?.success());
     drop(lock);
     assert_eq!(fs::read(&stored)?, committed);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    Ok(())
+}
+
+#[test]
+fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let notes = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), notes)?;
+    let views = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&views)?;
+    let stored = views.join("markdown-task.yaml");
+    fs::write(
+        &stored,
+        include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml"),
+    )?;
+    let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        "schema: 1\nbrowser:\n  property_editor: vim\n  keymap:\n    properties: {next: n}\n    focus: {explorer: Ctrl+Left}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", user.path());
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[Be")?;
+    session.wait_screen(&["deadline: 2026-12-01"], &[])?;
+    session.keys(b"ne")?;
+    session.wait_for("NORMAL")?;
+    session.keys(b"cw2032")?;
+    session.wait_screen(&["INSERT", "2032-12-01"], &[])?;
+    session.keys(b"\x1b[1;5D")?;
+    session.wait_focused_pane("Explorer")?;
+    session.keys(b"\x0c")?;
+    session.wait_focused_pane("Outline")?;
+    session.wait_screen(&["INSERT", "2032-12-01"], &[])?;
+    session.keys(b"\x1b")?;
+    session.wait_for("NORMAL")?;
+    session.keys(b"\r")?;
+    session.wait_screen(&["deadline: 2032-12-01"], &["NORMAL", "INSERT", "Saving…"])?;
+    session.keys(b"q")?;
+    assert!(session.child.wait()?.success());
+    assert!(fs::read_to_string(stored)?.contains("2032-12-01"));
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
     Ok(())
 }
@@ -1120,7 +1219,7 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     )?;
     fs::write(root.join("a.md"), "- [ ] Done\n- [ ] Pending\n")?;
     session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
-    session.keys(b"\x1b[Z\x1b[B\r\x1b[C\t")?;
+    session.keys(b"\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
         &["static EAST_FIELD", "⚬ visibility: pub", "⚬ type: Gauge"],
         &["⚬ checked"],
@@ -1169,18 +1268,17 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     session.keys(b"\r")?;
     session.wait_source_color("//! Heights", 0, Idx(6))?;
     session.wait_source_color("pub mod gauge", 0, Idx(5))?;
-    session.keys(b"\x1b[Z\x1b[B\r")?;
+    session.keys(b"\x1b[Zj\r")?;
     session.wait_source_color("# North Pier shift log", 0, Idx(3))?;
     fs::write(root.join("b.md"), "Now `code` here.\n")?;
     session.wait_source_color("Now `code` here.", 4, Idx(2))?;
     session.wait_source_color("Now `code` here.", 0, Default)?;
-    session.keys(b"\x1b[Z\x1b[B\r\x1b[C")?;
+    session.keys(b"\x1b[Zj\r\x1b[C")?;
     session.wait_source_color("fn plain() {}", 0, Default)?;
     session.wait_until("select the scanner-only child", |screen| {
-        screen
-            .contents()
-            .lines()
-            .any(|line| line.starts_with('>') && line.trim_end().ends_with(" text"))
+        screen.contents().lines().any(|line| {
+            line.starts_with("│>") && line.trim_end_matches('│').trim_end().ends_with(" text")
+        })
     })?;
     session.keys(b"q")?;
     session.wait_restored()?;

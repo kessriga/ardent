@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use ardent_core::config::{self, Config, ConfigError};
+use ardent_core::config::{self, ConfigError, ConfigScope};
 use ardent_core::layout::ARDENT_DIR;
 
 use crate::sync::SyncError;
@@ -31,8 +31,13 @@ impl Selectors {
     }
 
     pub(super) fn read(&mut self) -> Result<Selection, SyncError> {
-        let project = self.project.read()?;
-        let user = match self.user.as_mut().map(SelectorFile::read).transpose() {
+        let project = self.project.read(ConfigScope::Project)?;
+        let user = match self
+            .user
+            .as_mut()
+            .map(|file| file.read(ConfigScope::User))
+            .transpose()
+        {
             Ok(name) => name.unwrap_or_default(),
             Err(SyncError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 Selection::Inherit
@@ -61,13 +66,13 @@ impl SelectorFile {
         }
     }
 
-    fn read(&mut self) -> Result<Selection, SyncError> {
+    fn read(&mut self, scope: ConfigScope) -> Result<Selection, SyncError> {
         let text = fs::read_to_string(&self.path).map_err(|source| SyncError::Io {
             path: self.path.clone(),
             source,
         })?;
         if self.text.as_ref() != Some(&text) {
-            self.selection = match Config::from_yaml(&text) {
+            self.selection = match scope.parse(&text) {
                 Ok(config) => config.theme.map(Selection::Named).unwrap_or_default(),
                 Err(err @ ConfigError::InvalidThemeSelector) => {
                     Selection::Invalid(format!("{}: {err}", self.path.display()))

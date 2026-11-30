@@ -9,37 +9,43 @@ belongs to a node.
 
 ### Requirement: Choose a tracked file
 
-From any directory in a project, `ardent browse` SHALL sync on entry and show an explorer of tracked files grouped by
-directory. Directories SHALL start expanded and precede files among siblings, with each group sorted by name. Up and
-Down SHALL move among visible entries. Enter SHALL toggle a directory or open a file at its file node. Right SHALL
-expand a directory or select its first child. Left SHALL collapse an expanded directory or select the parent.
+From any project directory, `ardent browse` SHALL sync and list tracked files by directory. Directories SHALL start
+collapsed and sort before files, with each group sorted by name. By default, `j`/`k` SHALL select the next/previous
+visible entry and `h`/`l` SHALL fold/unfold a directory in place. Arrows SHALL be unbound. Enter SHALL toggle a
+directory or open a file at its file node.
+
+#### Scenario: Identify the open file
+
+- **WHEN** a reader moves the Explorer cursor away from the open file
+- **THEN** the open file keeps its foreground color and the cursor row uses a different color
 
 #### Scenario: Start in a subdirectory
 
 - **WHEN** a reader runs `ardent browse` in `docs/` with tracked files `README.md` and `docs/guide.md` and a git-ignored
   `draft.md`
-- **THEN** the explorer lists `docs`, its child `guide.md`, and `README.md`
+- **THEN** the explorer lists `docs` and `README.md`, and expanding `docs` reveals `guide.md`
 - **AND** opening `guide.md` selects its file node and shows its immediate children and source
 
 #### Scenario: Explore while reading
 
 - **WHEN** a reader opens a file in a terminal at least 60 columns wide
 - **THEN** the explorer stays on the left and the document pane displays the outline and the selected node's source
-- **AND** Shift+Tab switches focus without closing the file or losing the reader's place
+- **AND** Shift+Tab switches between Explorer and the last focused right pane without losing the reader's place
 - **AND** moving the explorer selection or collapsing a directory leaves the open document visible
 - **AND** Escape closes the open document and focuses the explorer
 
 #### Scenario: Use a narrow terminal
 
 - **WHEN** the terminal has fewer than 60 columns
-- **THEN** the focused pane uses the available width and Shift+Tab switches between the explorer and the open document
-- **AND** widening the terminal restores both panes with their selections intact
+- **THEN** Explorer uses the available width when focused
+- **AND** focusing Outline or Source reveals the document at full width with its current split or minimized pane
+- **AND** widening the terminal restores the side-by-side layout with focus, selections and minimization intact
 
 #### Scenario: Refresh independent selections
 
 - **WHEN** sync updates the explorer while a different file is open
-- **THEN** surviving explorer selections and collapsed directories keep their state, and the open document refreshes by
-  its own path
+- **THEN** surviving explorer selections and directory folds keep their state, new directories start collapsed, and the
+  open document refreshes by its own path
 - **AND** removing the open file closes the document and focuses the explorer
 
 #### Scenario: Redirected input or output
@@ -132,9 +138,9 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL show its navigation and exit keys. Pressing q SHALL exit from either screen except while typing a
-property value, when q SHALL insert text. The command SHALL restore the terminal on quit, interruption, or a reported
-terminal error.
+The browser SHALL omit the shortcut footer and give its rows to the panes. Pressing q SHALL exit from any pane in
+navigation. With a value editor active, q SHALL insert text in standard or Vim Insert mode and leave the draft intact in
+Vim Normal mode. The command SHALL restore the terminal on quit, interruption, or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -158,16 +164,17 @@ SHALL print the command list and exit successfully.
 
 ### Requirement: Distinguish outline and source panes
 
-The browser SHALL draw an unlabeled horizontal divider across the document pane between the outline and source preview
-when there is room for both panes and the divider. The divider SHALL leave the explorer and source paging controls
-usable.
+Explorer, Outline and Source SHALL each have a title and a border on all four sides when expanded and space permits.
+Each title SHALL follow one horizontal dash after the corner. Border color alone SHALL identify pane focus. A minimized
+pane SHALL occupy one labeled horizontal line when space permits. At small heights Ardent SHALL prioritize the focused
+content and keep navigation and paging usable.
 
 #### Scenario: Read an outline
 
-- **WHEN** a reader opens a document beside the explorer
-- **THEN** the reader sees the source below a horizontal divider that spans only the document pane
-- **AND** the divider remains visible when the reader switches to the document in a narrow terminal with room for the
-  divider
+- **WHEN** a reader opens a document beside Explorer
+- **THEN** the Outline title and border appear above the Source title and border, and the active border identifies
+  Outline
+- **AND** switching to Source changes the active border while the selected node stays marked
 
 ### Requirement: Display sibling positions
 
@@ -322,21 +329,21 @@ preview scroll and child expansion.
 
 #### Scenario: Discover the bindings
 
-- **WHEN** the reader opens the outline or consults the reader guide
-- **THEN** the key hints and guide identify Tab for properties and Shift+Tab for switching panes
+- **WHEN** the reader consults the reader guide
+- **THEN** the guide identifies Tab for properties and Shift+Tab for switching panes
 
 ### Requirement: Select a property row
 
 With the outline focused, pressing `e` SHALL open the selected node’s inline properties and enter property editing mode.
-The cursor SHALL start on the first row when present. Up and Down SHALL move among that node’s rows, including read-only
-rows. Ardent SHALL draw read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline
-mode on the same node with its properties open.
+The cursor SHALL start on the first row when present. Up/k and Down/j SHALL move among that node’s rows by default,
+including read-only rows. Ardent SHALL draw read-only rows in gray and writable rows in the main text color. Esc SHALL
+return to outline mode on the same node with its properties open.
 
 #### Scenario: Select a deadline below a source property
 
 - **WHEN** the reader presses `e` on a checkbox with hidden properties and an existing deadline
 - **THEN** the cursor appears on the gray `checked` row and pressing `e` there leaves its value intact
-- **AND** Down selects the deadline in the main text color and Esc returns to the checkbox
+- **AND** `j` selects the deadline in the main text color and Esc returns to the checkbox
 
 #### Scenario: Reuse open rows
 
@@ -351,9 +358,10 @@ mode on the same node with its properties open.
 ### Requirement: Edit the selected value
 
 Pressing `e` on a writable row SHALL open a text editor containing its current stored value. Enter SHALL submit the
-draft. A successful save SHALL show the new value immediately and return the cursor to the same row. Esc while typing
-SHALL discard the draft and return to that row. If validation fails, Ardent SHALL show the plugin’s reason and keep the
-draft available for correction.
+draft. A successful save SHALL show the new value immediately and return the cursor to the same row. In the standard
+preset Esc SHALL discard the draft and return to that row. In the Vim preset Esc SHALL return Insert to Normal and
+discard only from Normal. If validation fails, Ardent SHALL show the plugin’s reason and keep the draft available for
+correction.
 
 #### Scenario: Correct a rejected value
 
@@ -363,6 +371,122 @@ draft available for correction.
 
 #### Scenario: Cancel, then leave property editing mode
 
-- **WHEN** the reader changes a deadline and presses Esc twice
+- **WHEN** the reader changes a deadline in the standard preset and presses Esc twice
 - **THEN** the first Esc restores the displayed deadline with the row selected
 - **AND** the second Esc selects the same outline node and leaves the document open
+
+### Requirement: Move focus by direction
+
+The browser SHALL default to Ctrl+h from either right pane to Explorer, Ctrl+l from Explorer to the last focused right
+pane, Ctrl+j from Outline to Source and Ctrl+k from Source to Outline. Opening a file SHALL focus Outline. A direction
+with no available target SHALL leave focus in place. Focus changes SHALL preserve the open file, selected node, reading
+position, property row, draft, caret and editing mode.
+
+#### Scenario: Return through Explorer
+
+- **WHEN** a reader focuses Source with Ctrl+j, presses Ctrl+h, moves the Explorer selection and presses Ctrl+l
+- **THEN** Source regains focus on the same open passage and character
+- **AND** Ctrl+k returns to the original outline node
+
+#### Scenario: Leave an edit temporarily
+
+- **WHEN** a reader uses a pane focus shortcut while entering a deadline and then returns to Outline
+- **THEN** the same draft, caret and editing mode resume and the shortcut has entered no text
+
+### Requirement: Minimize the neighboring right pane
+
+In Outline or Source navigation, `m` SHALL give the focused pane the available document height except for one horizontal
+border line containing its neighbor’s title and minimized indicator. If space is tight, the focused pane SHALL retain at
+least one content row. A second `m` SHALL restore the split. Moving focus directly into the minimized pane SHALL restore
+the split before focusing it. Visiting Explorer SHALL preserve the arrangement.
+
+#### Scenario: Read a long passage
+
+- **WHEN** a reader presses `m` in Source, visits Explorer and returns with Ctrl+l
+- **THEN** Source still has focus and Outline still shows only its title and border
+- **AND** Ctrl+k expands Outline and restores the split with Outline focused
+
+### Requirement: Fold the focused tree
+
+In Explorer and Outline node navigation, Space SHALL toggle the selected branch without moving selection. On a leaf it
+SHALL do nothing. The `z` action SHALL collapse every branch in that tree, including hidden descendants. If the
+selection becomes hidden, its nearest visible ancestor SHALL become selected. Explorer folding SHALL preserve the open
+document. Outline folds SHALL be independent of inline property visibility.
+
+#### Scenario: Collapse nested directories
+
+- **WHEN** the reader selects the open file `src/ui/render.rs` in Explorer and presses `z`
+- **THEN** Explorer selects `src` and the open document still shows `render.rs`
+- **AND** pressing Space reveals `ui` still collapsed
+
+#### Scenario: Close every outline branch
+
+- **WHEN** a reader selects a nested node in Outline and presses `z`
+- **THEN** the nearest visible ancestor becomes selected and every branch below it is folded
+- **AND** using Space twice on that ancestor opens and closes it without changing selection
+
+### Requirement: Navigate by outline relationship
+
+In Outline node navigation, `j` and `k` SHALL select the next and previous visible node across nesting levels, skipping
+inline property rows. The `h` and `l` keys SHALL fold and unfold the selected branch in place. Repeating either action
+or pressing it on a leaf SHALL preserve selection.
+
+#### Scenario: Read through an expanded branch
+
+- **WHEN** a reader presses `l` on a folded node and then presses `j`
+- **THEN** the first child is selected and `k` returns to the parent
+- **AND** after `h` folds the parent, `j` skips its hidden descendants
+
+#### Scenario: Follow a child, then a sibling
+
+- **WHEN** a reader unfolds a parent with two leaf children using `l` and presses `j` twice
+- **THEN** the first press selects the first child and the second press selects its sibling
+- **AND** pressing `h` on that leaf keeps it selected
+
+### Requirement: Move a read-only source cursor
+
+Source SHALL show its reading cursor when focused. The default `h`/`l` move one displayed character left/right. The
+default `j`/`k` move down/up one displayed row, including within a wrapped source line. Ctrl+u/Ctrl+d SHALL move up/down
+by half the usable Source height, rounded down to at least one row. Movement SHALL keep the cursor visible, stay inside
+the selected passage and leave all source bytes intact.
+
+#### Scenario: Read a wrapped line
+
+- **WHEN** one source line wraps across three rows and a reader presses `j` on its first row
+- **THEN** the cursor moves to the second row at the preferred display column or the nearest available character
+- **AND** `k` moves back one displayed row and a resize keeps the current character in view
+
+#### Scenario: Reach the passage boundary
+
+- **WHEN** the reader presses Ctrl+d with fewer than half a pane of text remaining
+- **THEN** the cursor stops on the final displayed row and another Ctrl+d leaves it there
+- **AND** changing the selected node starts the new passage at its beginning
+
+### Requirement: Use a fixed Vim preset for property values
+
+The Vim preset SHALL open a value in Normal mode and indicate the active mode. Normal mode SHALL support word motions
+`w`, `e` and `b`, insert commands `i`, `I`, `a` and `A`, and the change and delete operators `c` and `d` with those
+motions. Enter SHALL submit in either mode. Esc from Insert SHALL preserve the draft. Esc from idle Normal SHALL discard
+it. A rejected value SHALL remain available for correction.
+
+#### Scenario: Insert at the intended position
+
+- **WHEN** the reader chooses `i`, `I`, `a` or `A` in Normal mode
+- **THEN** Insert starts before the cursor, at the first nonblank, after the cursor or at the end, respectively
+- **AND** typing `m z` inserts those literal characters without resizing or folding
+
+#### Scenario: Move across words
+
+- **WHEN** a reader places the cursor on the first character of `pay bill`
+- **THEN** `w` moves to the start of `bill`, `e` there moves to its end, and `b` returns to its start
+
+#### Scenario: Change or delete a word
+
+- **WHEN** the cursor is on the first character of `pay bill` and the reader types `dw`
+- **THEN** the draft contains `bill` and the editor stays in Normal mode
+- **AND** starting at the same position, `cw` enters Insert and leaves the space before `bill` intact
+
+#### Scenario: Cancel an unfinished operator
+
+- **WHEN** the reader types `d` or `c` in Normal mode and presses Esc before a motion
+- **THEN** the pending operation clears and the draft stays open in Normal mode
