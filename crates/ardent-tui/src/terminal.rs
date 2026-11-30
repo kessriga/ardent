@@ -99,6 +99,8 @@ fn event_loop(
         }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
+                #[cfg(windows)]
+                let key = crate::keymap::windows_text_event(key);
                 if browser.handle_key(key, &frame, &load, |target, draft, lifetime| {
                     let (tx, rx) = mpsc::channel();
                     let save = Arc::clone(&save);

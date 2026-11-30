@@ -267,6 +267,9 @@ Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when ma
 conflicts. If your terminal sends Backspace or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or
 `focus.source`.
 
+To bind a punctuation character, use the symbol you type, such as `?`. If your terminal also reports Shift, an explicit
+`Shift+?` binding takes precedence over `?`.
+
 If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
 
 | Context | Action names |

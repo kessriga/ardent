@@ -82,6 +82,16 @@ const fn ctrl(letter: char) -> Chord {
     Chord(Char(letter), KeyModifiers::CONTROL)
 }
 
+// Windows has already applied Shift, Caps Lock and the keyboard layout to printable letters.
+#[cfg(any(windows, test))]
+pub(super) fn windows_text_event(mut event: KeyEvent) -> KeyEvent {
+    if event.modifiers == KeyModifiers::SHIFT && matches!(event.code, Char(c) if c.is_alphabetic())
+    {
+        event.modifiers.remove(KeyModifiers::SHIFT);
+    }
+    event
+}
+
 pub(super) fn normalize_event(mut event: KeyEvent) -> KeyEvent {
     let Chord(code, modifiers) = Chord::normalize(event.code, event.modifiers);
     event.code = code;
@@ -438,10 +448,19 @@ impl Keymap {
     }
 
     pub(crate) fn resolve(&self, context: Context, event: KeyEvent) -> Option<Action> {
-        let key = Chord::normalize(event.code, event.modifiers);
-        self.active(context)
-            .find(|binding| binding.keys.contains(&key))
-            .map(|binding| binding.command.action)
+        let chord = Chord::normalize(event.code, event.modifiers);
+        let lookup = |chord| {
+            self.active(context)
+                .find(|binding| binding.keys.contains(&chord))
+                .map(|binding| binding.command.action)
+        };
+        lookup(chord).or_else(|| match chord {
+            // Some keyboards report the printed symbol and the Shift used to type it.
+            Chord(Char(c), KeyModifiers::SHIFT) if !c.is_whitespace() && !c.is_control() => {
+                lookup(key(Char(c)))
+            }
+            _ => None,
+        })
     }
 
     pub(crate) fn keys(&self, context: Context, action: Action) -> String {
@@ -563,6 +582,34 @@ mod tests {
                 None
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn shifted_punctuation_uses_the_printed_character_unless_explicitly_bound()
+    -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "source", "next", "?");
+        let map = Keymap::new(&prefs)?;
+        for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+            assert_eq!(
+                map.resolve(Context::Source, KeyEvent::new(Char('?'), modifiers)),
+                Some(Next)
+            );
+        }
+        remap(&mut prefs, "source", "previous", "Shift+?");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(
+                Context::Source,
+                KeyEvent::new(Char('?'), KeyModifiers::SHIFT)
+            ),
+            Some(Previous)
+        );
+        assert_eq!(
+            map.resolve(Context::Source, KeyEvent::from(Char('?'))),
+            Some(Next)
+        );
         Ok(())
     }
 

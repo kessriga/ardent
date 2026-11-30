@@ -259,6 +259,38 @@ mod tests {
     }
 
     #[test]
+    fn windows_shift_preserves_translated_text_and_vim_commands() {
+        use KeyCode::{Char, Down, Enter};
+        let load = |_: &str| editing_document("pay bill");
+        use crate::PropertyEditor::{Standard, Vim};
+        for (preset, chars, expected) in
+            [(Standard, "aA", "pay billaA"), (Vim, "iaA", "pay aAbill")]
+        {
+            let mut browser = Browser::new(files(None));
+            browser.property_editor = preset;
+            browser.enter(&load);
+            for key in [Down, Char('e'), Down, Char('e')] {
+                browser.key(key, 4, false, &load);
+            }
+            if preset == Vim {
+                browser.key(Char('w'), 4, false, &load);
+            }
+            for c in chars.chars() {
+                let event = keymap::windows_text_event(KeyEvent::new(Char(c), KeyModifiers::SHIFT));
+                browser.handle_key(event, &Paging::default(), &load, |_, _, _| {
+                    Err(io::Error::other("unexpected save"))
+                });
+            }
+            let mut submitted = None;
+            browser.handle_key(Enter.into(), &Paging::default(), &load, |_, text, _| {
+                submitted = Some(text.to_owned());
+                Err(io::Error::other("test save"))
+            });
+            assert_eq!(submitted.as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn direction_keys_preserve_edit_and_restore_minimized_neighbor() {
         let load = |_: &str| editing_document("pay bill");
         let mut browser = Browser::new(files(None));
