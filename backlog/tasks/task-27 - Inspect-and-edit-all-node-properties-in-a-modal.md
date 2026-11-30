@@ -1,11 +1,11 @@
 ---
 id: TASK-27
 title: Inspect and edit all node properties in a modal
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 15:39'
-updated_date: '2026-11-30 17:57'
+updated_date: '2026-11-30 19:51'
 labels: []
 dependencies: []
 references:
@@ -32,7 +32,7 @@ without changing their visibility settings.
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 OpenSpec change archived in the same PR when the task has one
-- [ ] #2 The final summary records the maintainer’s passing just check after the last fix requiring Cargo checks.
+- [x] #2 The final summary records the maintainer’s passing just check after the last fix requiring Cargo checks.
 - [x] #3 Planning-only changes pass the project documentation checks.
 - [x] #4 Changed Markdown is formatted with rumdl.
 - [x] #5 README and specs match the new behavior.
@@ -68,7 +68,10 @@ the page after another property appeared above it.
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Press p on a node to inspect every property and edit writable rows. The modal keeps an identifiable selection across
-refresh, pages long values, and keeps rejected drafts visible with one error. The final just check-fast passed 128
-tests. All 11 OpenSpec specs passed strict validation. The maintainer’s full just check is pending.
+Press p on a node to inspect every property and edit writable rows. The modal preserves identifiable selections across
+refresh, pages long values, and keeps validation errors beside the draft. At the maintainer’s request, the full
+`just check` passed on `b441825` with one Rust test thread, including formatting, Clippy, the workspace build, all 384
+Rust tests and all 11 recipe tests. Three browser tests timed out waiting for their first screen in the initial parallel
+run. All three passed both in isolation and in the full serial run. All 11 OpenSpec specifications passed strict
+validation.
 <!-- SECTION:FINAL_SUMMARY:END -->
