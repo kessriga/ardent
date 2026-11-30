@@ -1,11 +1,11 @@
 ---
 id: TASK-26
 title: Let users define computed node properties with CEL
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 11:13'
+updated_date: '2026-11-30 11:46'
 labels: []
 dependencies:
   - TASK-23
@@ -41,7 +41,7 @@ inputs, examples and open design questions.
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
 - [x] #2 OpenSpec change archived in the same PR when the task has one
-- [ ] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
+- [x] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
 - [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
 
@@ -59,9 +59,9 @@ exhaustion, and configuration validation before updating PR 39.
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The browser displayed 3/5 with the Markdown format plugin alone, then 4/5 after a checkbox edit. A stored deadline
-stayed visible when another view file broke. A document-wide work limit stopped a costly formula while a second formula
-still rendered on the last heading. Both refreshed after a rule edit. Invalid format selectors now produce configuration
-errors, and the CEL API exposes typed failures. The fast gate passed 118 tests and all 11 specs passed strict
-validation. The maintainer’s final just check is pending.
+The browser displays checked and total counts from the Markdown format plugin alone. Checkbox, deadline and formula
+edits refresh the heading. A broken view leaves independent counts visible. A costly formula can use its document
+allowance while other values still render. At the maintainer’s request, the full just check passed on c0dd238, including
+formatting, Clippy, 369 workspace tests, the build and 11 recipe tests. All 84 native guest tests, both packaging tests
+and all 11 strict OpenSpec checks also passed.
 <!-- SECTION:FINAL_SUMMARY:END -->
