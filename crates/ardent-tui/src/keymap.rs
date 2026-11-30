@@ -49,6 +49,8 @@ pub(crate) enum Action {
     Right,
     Open,
     ToggleBranch,
+    Fold,
+    Unfold,
     CollapseAll,
     PreviousSibling,
     NextSibling,
@@ -259,8 +261,8 @@ impl Command {
 }
 
 macro_rules! bindings {
-    ($( $group:literal { $( $id:literal => $action:ident [$($key:expr),+], )+ } )+) => {
-        &[ $( $(Command {group: $group, name: $id, action: $action, defaults: &[$($key),+]},)+ )+ ]
+    ($( $group:literal { $( $id:literal => $action:ident [$($key:expr),*], )+ } )+) => {
+        &[ $( $(Command {group: $group, name: $id, action: $action, defaults: &[$($key),*]},)+ )+ ]
     }
 }
 
@@ -273,25 +275,29 @@ const COMMANDS: &[Command] = bindings! {
         "switch" => SwitchFocus [key(BackTab)],
     }
     "explorer" {
-        "previous" => Previous [key(Up)],
-        "next" => Next [key(Down)],
-        "left" => Left [key(ArrowLeft)],
-        "right" => Right [key(ArrowRight)],
+        "previous" => Previous [key(Char('k'))],
+        "next" => Next [key(Char('j'))],
+        "left" => Left [],
+        "right" => Right [],
         "open" => Open [key(Enter)],
+        "fold" => Fold [key(Char('h'))],
+        "unfold" => Unfold [key(Char('l'))],
         "toggle_branch" => ToggleBranch [key(Char(' '))],
         "collapse_all" => CollapseAll [key(Char('z'))],
         "page_up" => PageUp [key(PgUp)],
         "page_down" => PageDown [key(PgDn)],
     }
     "outline" {
-        "previous" => Previous [key(Up)],
-        "next" => Next [key(Down)],
+        "previous" => Previous [key(Char('k')), key(Up)],
+        "next" => Next [key(Char('j')), key(Down)],
         "left" => Left [key(ArrowLeft)],
         "right" => Right [key(ArrowRight)],
-        "previous_sibling" => PreviousSibling [key(Char('k')), key(Char('['))],
-        "next_sibling" => NextSibling [key(Char('j')), key(Char(']'))],
-        "parent" => Parent [key(Char('h'))],
-        "first_child" => FirstChild [key(Char('l'))],
+        "previous_sibling" => PreviousSibling [key(Char('['))],
+        "next_sibling" => NextSibling [key(Char(']'))],
+        "parent" => Parent [],
+        "first_child" => FirstChild [],
+        "fold" => Fold [key(Char('h'))],
+        "unfold" => Unfold [key(Char('l'))],
         "toggle_branch" => ToggleBranch [key(Char(' '))],
         "collapse_all" => CollapseAll [key(Char('z'))],
         "toggle_properties" => ToggleProperties [key(Tab)],
@@ -466,6 +472,22 @@ mod tests {
     }
 
     #[test]
+    fn tree_panes_share_vim_navigation_and_explorer_arrows_are_unbound() {
+        let map = Keymap::default();
+        for context in [Context::Explorer, Context::Outline] {
+            for (letter, action) in [('j', Next), ('k', Previous), ('h', Fold), ('l', Unfold)] {
+                assert_eq!(
+                    map.resolve(context, KeyEvent::from(Char(letter))),
+                    Some(action)
+                );
+            }
+        }
+        for arrow in [Up, Down, ArrowLeft, ArrowRight] {
+            assert_eq!(map.resolve(Context::Explorer, KeyEvent::from(arrow)), None);
+        }
+    }
+
+    #[test]
     fn resolves_modifiers_and_independent_overrides() -> Result<(), BindingError> {
         let mut prefs = BrowserPreferences::default();
         remap(&mut prefs, "focus", "explorer", "Ctrl+Left");
@@ -475,7 +497,7 @@ mod tests {
         let press = |c| KeyEvent::new(Char(c), KeyModifiers::NONE);
         assert_eq!(map.resolve(Context::Outline, press('x')), Some(Parent));
         assert_eq!(map.resolve(Context::Source, press('x')), Some(Next));
-        assert_eq!(map.resolve(Context::Outline, press('j')), Some(NextSibling));
+        assert_eq!(map.resolve(Context::Outline, press('j')), Some(Next));
         assert_eq!(
             map.resolve(
                 Context::Outline,

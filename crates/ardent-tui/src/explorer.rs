@@ -127,7 +127,7 @@ impl Explorer {
         match action {
             Action::Previous => self.selected = self.selected.saturating_sub(1),
             Action::Next => self.selected = (self.selected + 1).min(self.rows.len() - 1),
-            Action::Left | Action::Open | Action::ToggleBranch if expanded => {
+            Action::Left | Action::Fold | Action::Open | Action::ToggleBranch if expanded => {
                 let depth = entry.depth;
                 let path = entry.path.clone();
                 self.expanded.remove(&path);
@@ -138,7 +138,9 @@ impl Explorer {
                     .count();
                 self.rows.drain(start..start + count);
             }
-            Action::Right | Action::Open | Action::ToggleBranch if entry.directory && !expanded => {
+            Action::Right | Action::Unfold | Action::Open | Action::ToggleBranch
+                if entry.directory && !expanded =>
+            {
                 let children = self.visible_children(&entry.path);
                 let path = entry.path.clone();
                 self.expanded.insert(path);
@@ -219,6 +221,29 @@ mod tests {
             paths(&explorer),
             ["docs", "docs/sub", "docs/file.md", "aa.md"]
         );
+    }
+
+    #[test]
+    fn directional_folds_keep_selection_on_the_entry() {
+        let mut explorer = Explorer::new(&files(&["docs/a.md", "last.md"]));
+        for (action, path) in [
+            (Action::Unfold, "docs"),
+            (Action::Unfold, "docs"),
+            (Action::Next, "docs/a.md"),
+            (Action::Fold, "docs/a.md"),
+            (Action::Unfold, "docs/a.md"),
+            (Action::Previous, "docs"),
+            (Action::Fold, "docs"),
+            (Action::Fold, "docs"),
+            (Action::Next, "last.md"),
+        ] {
+            explorer.navigate(action);
+            assert_eq!(
+                explorer.selected_entry().map(|e| e.path.as_str()),
+                Some(path),
+                "{action:?}"
+            );
+        }
     }
 
     #[test]

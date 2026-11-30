@@ -162,10 +162,11 @@ exits with status 1.
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
 `ardent browse`. Run `ardent --help` to list the commands. The browser checks its input and output before syncing. The
 explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then Enter
-on a file to open its outline. Source shows the selected node’s text below the outline. Each pane has a label, and the
-active border shows where your keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`,
-`Install.2`. A lone node shows its original label. Below 60 columns, Explorer and the right side take turns using the
-full width. The right side keeps its split or minimized row when you visit Explorer.
+on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow. Source
+shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your keys go.
+Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label.
+Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its split or
+minimized frame when you visit Explorer.
 
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
@@ -211,13 +212,14 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Explorer | Ctrl+l | Return to the last focused right pane. A newly opened file starts in Outline. |
 | Outline / Source | Ctrl+j / Ctrl+k | Move down to Source / up to Outline. |
 | Open document or Explorer | Shift+Tab | Switch between Explorer and the last focused right pane. |
-| Outline or Source navigation | `m` | Give this pane more room. Press again or focus its minimized neighbor to restore the split. |
+| Outline or Source navigation | `m` | Reduce the other pane to a titled two-row border. Press again or focus its minimized neighbor to restore the split. |
 | Explorer or Outline node | Space / `z` | Toggle one branch in place / collapse the entire tree. |
-| Explorer or Outline node | Up / Down | Select the previous / next visible entry or node. |
-| Explorer or Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
+| Explorer or Outline node | `j` / `k` | Select the next / previous visible entry or node across nesting levels. |
+| Explorer or Outline node | `h` / `l` | Fold / unfold the selected branch in place. |
+| Outline node | Up / Down | Select the previous / next visible node. |
+| Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
 | Explorer | Enter | Toggle a directory or open the selected file. |
-| Outline node | `j` / `k` or `]` / `[` | Select the next / previous sibling, skipping descendants. |
-| Outline node | `h` / `l` | Select the parent / first child, opening the branch to reach the child. |
+| Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Property rows | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
@@ -252,23 +254,26 @@ browser:
     focus:
       explorer: Ctrl+Left
     outline:
-      next_sibling: [j, n]
+      next: [j, n]
     source:
       next: n
 ```
 
-This maps Ctrl+Left to Explorer, gives the next sibling two keys, and moves down one wrapped row with `n` in Source. Put
-these settings in your user configuration. Ardent reports an error if a project’s `.ardent/config.yaml` contains a
-`browser` section. Each entry replaces all default keys for that action. Omitted actions retain their defaults. Keys can
-be printable characters, named keys such as Space or PageDown, or chords such as Ctrl+Left and Shift+Tab. Ardent treats
-Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for conflicts. If your terminal sends Backspace
-or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or `focus.source`.
+This maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one wrapped row
+with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
+`.ardent/config.yaml` contains a `browser` section. Each entry replaces all default keys for that action. Omitted
+actions retain their defaults. Keys can be printable characters, named keys such as Space or PageDown, or chords such as
+Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for
+conflicts. If your terminal sends Backspace or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or
+`focus.source`.
+
+If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
 
 | Context | Action names |
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
-| `explorer` | `previous`, `next`, `left`, `right`, `open`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `toggle_branch`, `collapse_all`, `toggle_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
+| `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

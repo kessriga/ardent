@@ -495,7 +495,7 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     session.wait_screen(&["Explorer", "docs/", "a.md"], &["! z.rs", "skip.md"])?;
     session.keys(b" ")?;
     session.wait_screen(&["docs/", "! z.rs", "a.md"], &["skip.md"])?;
-    session.keys(b"\x1b[B\x1b[B\r")?;
+    session.keys(b"jj\r")?;
     session.wait_for("# Intro")?;
     session.keys(b"\x1b[C\x1b[C\x1b[C")?;
     session.wait_for(">       paragraph")?;
@@ -514,7 +514,7 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     session.wait_for("source-line-02")?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["Explorer"], &["source-line-02"])?;
-    session.keys(b"\x1b[A\r")?;
+    session.keys(b"k\r")?;
     session.wait_for("syntax error")?;
     fs::write(&rust, "fn healthy() {}\n")?;
     session.wait_for("fn healthy() {}")?;
@@ -551,12 +551,12 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     let mut session = Session::open(root, &slave, master)?;
 
     session.wait_screen(&["Explorer", "docs/", "beta.md"], &["guide/", "alpha.md"])?;
-    session.keys(b" \x1b[C ")?;
+    session.keys(b"ljl")?;
     session.wait_screen(&["docs/", "guide/", "alpha.md", "beta.md"], &[])?;
     session.keys(b"z")?;
     session.wait_screen(&["docs/", "beta.md"], &["guide/", "alpha.md"])?;
     // Both branches start closed again after z.
-    session.keys(b" \x1b[C \x1b[C\r")?;
+    session.keys(b"ljlj\r")?;
     let opened = session.wait_screen(
         &[
             "Explorer",
@@ -576,7 +576,7 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
     );
 
     // With focus in the explorer, move to beta.md and refresh the project without replacing the document.
-    session.keys(b"\x1b[Z\x1b[B")?;
+    session.keys(b"\x1b[Zj")?;
     fs::write(root.join("z.md"), "# New file\n")?;
     session.wait_screen(&["z.md", "# First passage"], &["# Second passage"])?;
     session.resize(&slave, 12, 32)?;
@@ -632,7 +632,7 @@ fn quit_during_refresh_restores_terminal_before_the_sync_lock_is_released() -> i
     fs::write(dir.join("notes.md"), "# Second\n")?;
     // Allow the polling backend's one-second interval and the event batch deadline to elapse.
     thread::sleep(Duration::from_secs(2));
-    session.keys(b"\x1b[B\r")?;
+    session.keys(b"j\r")?;
     session.wait_for("# Ready")?;
     session.keys(b"q")?;
     session.wait_restored()?;
@@ -1205,7 +1205,7 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     )?;
     fs::write(root.join("a.md"), "- [ ] Done\n- [ ] Pending\n")?;
     session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
-    session.keys(b"\x1b[Z\x1b[B\r\x1b[C\t")?;
+    session.keys(b"\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
         &["static EAST_FIELD", "⚬ visibility: pub", "⚬ type: Gauge"],
         &["⚬ checked"],
@@ -1254,12 +1254,12 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     session.keys(b"\r")?;
     session.wait_source_color("//! Heights", 0, Idx(6))?;
     session.wait_source_color("pub mod gauge", 0, Idx(5))?;
-    session.keys(b"\x1b[Z\x1b[B\r")?;
+    session.keys(b"\x1b[Zj\r")?;
     session.wait_source_color("# North Pier shift log", 0, Idx(3))?;
     fs::write(root.join("b.md"), "Now `code` here.\n")?;
     session.wait_source_color("Now `code` here.", 4, Idx(2))?;
     session.wait_source_color("Now `code` here.", 0, Default)?;
-    session.keys(b"\x1b[Z\x1b[B\r\x1b[C")?;
+    session.keys(b"\x1b[Zj\r\x1b[C")?;
     session.wait_source_color("fn plain() {}", 0, Default)?;
     session.wait_until("select the scanner-only child", |screen| {
         screen.contents().lines().any(|line| {

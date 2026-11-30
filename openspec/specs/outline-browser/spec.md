@@ -9,10 +9,15 @@ belongs to a node.
 
 ### Requirement: Choose a tracked file
 
-From any directory in a project, `ardent browse` SHALL sync on entry and show an explorer of tracked files grouped by
-directory. Directories SHALL start collapsed and precede files among siblings, with each group sorted by name. Up and
-Down SHALL move among visible entries. Enter SHALL toggle a directory or open a file at its file node. Right SHALL
-expand a directory or select its first child. Left SHALL collapse an expanded directory or select the parent.
+From any project directory, `ardent browse` SHALL sync and list tracked files by directory. Directories SHALL start
+collapsed and sort before files, with each group sorted by name. By default, `j`/`k` SHALL select the next/previous
+visible entry and `h`/`l` SHALL fold/unfold a directory in place. Arrows SHALL be unbound. Enter SHALL toggle a
+directory or open a file at its file node.
+
+#### Scenario: Identify the open file
+
+- **WHEN** a reader moves the Explorer cursor away from the open file
+- **THEN** the open file keeps its foreground color and the cursor row uses a different color
 
 #### Scenario: Start in a subdirectory
 
@@ -33,7 +38,7 @@ expand a directory or select its first child. Left SHALL collapse an expanded di
 
 - **WHEN** the terminal has fewer than 60 columns
 - **THEN** Explorer uses the available width when focused
-- **AND** focusing Outline or Source reveals the document at full width with its current split or minimized row
+- **AND** focusing Outline or Source reveals the document at full width with its current split or minimized pane
 - **AND** widening the terminal restores the side-by-side layout with focus, selections and minimization intact
 
 #### Scenario: Refresh independent selections
@@ -160,8 +165,8 @@ SHALL print the command list and exit successfully.
 ### Requirement: Distinguish outline and source panes
 
 Explorer, Outline and Source SHALL each have a title and a border on all four sides when expanded and space permits.
-Only the focused pane SHALL use the active border color. The minimized pane SHALL occupy one labeled row. At small
-heights Ardent SHALL prioritize the focused content and keep navigation and paging usable.
+Only the focused pane SHALL use the active border color. The minimized pane SHALL occupy a titled two-row border when
+space permits. At small heights Ardent SHALL prioritize the focused content and keep navigation and paging usable.
 
 #### Scenario: Read an outline
 
@@ -389,14 +394,15 @@ position, property row, draft, caret and editing mode.
 
 ### Requirement: Minimize the neighboring right pane
 
-In Outline or Source navigation, `m` SHALL give the focused pane the available document height except for one row
-bearing its neighbor's title and a minimized indicator. A second `m` SHALL restore the split. Moving focus directly into
-the minimized pane SHALL restore the split before focusing it. Visiting Explorer SHALL preserve the arrangement.
+In Outline or Source navigation, `m` SHALL give the focused pane the available document height except for a two-row
+frame containing its neighbor’s title and minimized indicator. If space is tight, the focused pane SHALL retain at least
+one content row. A second `m` SHALL restore the split. Moving focus directly into the minimized pane SHALL restore the
+split before focusing it. Visiting Explorer SHALL preserve the arrangement.
 
 #### Scenario: Read a long passage
 
 - **WHEN** a reader presses `m` in Source, visits Explorer and returns with Ctrl+l
-- **THEN** Source still has focus and Outline still occupies a single labeled row
+- **THEN** Source still has focus and Outline still shows only its title and border
 - **AND** Ctrl+k expands Outline and restores the split with Outline focused
 
 ### Requirement: Fold the focused tree
@@ -420,15 +426,21 @@ document. Outline folds SHALL be independent of inline property visibility.
 
 ### Requirement: Navigate by outline relationship
 
-In Outline node navigation, `j` and `k` SHALL select the next and previous sibling. The `h` key SHALL select the parent
-in one press. The `l` key SHALL open a collapsed node if needed and select its first child in one press. Movement SHALL
-skip property rows and leave selection in place at a missing target.
+In Outline node navigation, `j` and `k` SHALL select the next and previous visible node across nesting levels, skipping
+inline property rows. The `h` and `l` keys SHALL fold and unfold the selected branch in place. Repeating either action
+or pressing it on a leaf SHALL preserve selection.
+
+#### Scenario: Read through an expanded branch
+
+- **WHEN** a reader presses `l` on a folded node and then presses `j`
+- **THEN** the first child is selected and `k` returns to the parent
+- **AND** after `h` folds the parent, `j` skips its hidden descendants
 
 #### Scenario: Follow a child, then a sibling
 
-- **WHEN** a reader presses `l` on a folded parent with two children and presses `j` on its first child
-- **THEN** the second child is selected even if the first child has descendants
-- **AND** pressing `h` returns to the parent with its branch still open
+- **WHEN** a reader unfolds a parent with two leaf children using `l` and presses `j` twice
+- **THEN** the first press selects the first child and the second press selects its sibling
+- **AND** pressing `h` on that leaf keeps it selected
 
 ### Requirement: Move a read-only source cursor
 

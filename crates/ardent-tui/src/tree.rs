@@ -94,12 +94,12 @@ impl Tree {
                 self.rows[i].properties_open = !row.properties_open;
                 None
             }
-            Action::Right if branch && !row.expanded => {
+            Action::Right | Action::Unfold if branch && !row.expanded => {
                 self.rows[i].expanded = true;
                 None
             }
             Action::Right if branch => Some(i + 1),
-            Action::Left if branch && row.expanded => {
+            Action::Left | Action::Fold if branch && row.expanded => {
                 self.rows[i].expanded = false;
                 None
             }
@@ -216,6 +216,25 @@ mod tests {
             assert_eq!(tree.selected, expected);
         }
         assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
+        for (action, selected) in [
+            (Next, 1),
+            (Unfold, 1),
+            (Unfold, 1),
+            (Next, 2),
+            (Fold, 2),
+            (Unfold, 2),
+            (Next, 3),
+            (Next, 4),
+            (Previous, 3),
+            (Previous, 2),
+            (Previous, 1),
+            (Fold, 1),
+            (Fold, 1),
+            (Next, 4),
+        ] {
+            tree.navigate(action);
+            assert_eq!(tree.selected, selected, "{action:?}");
+        }
         Ok(())
     }
 }

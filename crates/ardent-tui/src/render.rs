@@ -93,7 +93,9 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
             hint(Next, "down");
             hint(Left, "collapse/parent");
             hint(Right, "expand/child");
-            hint(ToggleBranch, "fold");
+            hint(Fold, "fold");
+            hint(Unfold, "unfold");
+            hint(ToggleBranch, "toggle fold");
             hint(CollapseAll, "fold all");
             if browser.opened.is_some() {
                 hint(FocusLastRight, "document");
@@ -104,11 +106,11 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
             }
         }
         Context::Outline if matches!(browser.screen(), Some(Screen::Outline(_))) => {
+            hint(Next, "down");
             hint(NextSibling, "next sibling");
             hint(PreviousSibling, "previous sibling");
             hint(Parent, "parent");
             hint(Previous, "up");
-            hint(Next, "down");
             hint(Left, "collapse/parent");
             hint(Right, "expand/child");
             if browser.minimized != Some(Focus::Source) {
@@ -116,7 +118,9 @@ pub(super) fn key_hints(browser: &Browser, has_notice: bool) -> Vec<Hint> {
                 hint(PageDown, "page down");
             }
             hint(FirstChild, "child");
-            hint(ToggleBranch, "fold");
+            hint(Fold, "fold");
+            hint(Unfold, "unfold");
+            hint(ToggleBranch, "toggle fold");
             hint(CollapseAll, "fold all");
             hint(ToggleProperties, "properties");
             hint(Edit, "edit");
@@ -243,36 +247,43 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
     if entries.is_empty() {
         frame.render_widget("No tracked source files", files);
     } else {
-        let items = entries.iter().skip(start).take(list_height).map(|entry| {
-            let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-            let indent = " ".repeat(
-                entry
-                    .depth
-                    .saturating_mul(2)
-                    .min(usize::from(files.width) / 2),
-            );
-            let name = printable(name);
-            let label = if entry.directory {
-                let marker = if browser.explorer.is_expanded(&entry.path) {
-                    '▾'
+        let items = entries
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(list_height)
+            .map(|(index, entry)| {
+                let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
+                let indent = " ".repeat(
+                    entry
+                        .depth
+                        .saturating_mul(2)
+                        .min(usize::from(files.width) / 2),
+                );
+                let name = printable(name);
+                let label = if entry.directory {
+                    let marker = if browser.explorer.is_expanded(&entry.path) {
+                        '▾'
+                    } else {
+                        '▸'
+                    };
+                    format!("{indent}{marker} {name}/")
                 } else {
-                    '▸'
+                    let failed = browser
+                        .list
+                        .file(&entry.path)
+                        .is_some_and(|(_, error)| error.is_some());
+                    let marker = if failed { "! " } else { "" };
+                    format!("{indent}{marker}{name}")
                 };
-                format!("{indent}{marker} {name}/")
-            } else {
-                let failed = browser
-                    .list
-                    .file(&entry.path)
-                    .is_some_and(|(_, error)| error.is_some());
-                let marker = if failed { "! " } else { "" };
-                format!("{indent}{marker}{name}")
-            };
-            if browser.open_path() == Some(&entry.path) {
-                Line::styled(label, Style::default().add_modifier(Modifier::UNDERLINED))
-            } else {
-                Line::from(label)
-            }
-        });
+                if browser.open_path() == Some(&entry.path) {
+                    Line::styled(label, Color::Cyan)
+                } else if index == selected {
+                    Line::styled(label, Color::Yellow)
+                } else {
+                    Line::from(label)
+                }
+            });
         selected_list(frame, files, items, selected.saturating_sub(start));
     }
     let diagnostics = notice
@@ -284,6 +295,10 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
         messages,
         diagnostics.skip(browser.diagnostic_scroll).map(Line::from),
     )
+}
+
+fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
+    frame.render_widget(Block::bordered().title(label), area);
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
@@ -331,9 +346,10 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
                 .as_ref()
                 .is_some_and(|cursor| cursor.error.is_some())
     });
+    let frame_height = 2.min(area.height.saturating_sub(1));
     let sizes = match minimized {
-        Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
-        Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(1)],
+        Some(Focus::Outline) => [Constraint::Length(frame_height), Constraint::Min(0)],
+        Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(frame_height)],
         _ => [
             Constraint::Length(area.height.div_ceil(2)),
             Constraint::Min(0),
@@ -341,13 +357,13 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     };
     let [nodes, source_area] = Layout::vertical(sizes).areas(area);
     if minimized == Some(Focus::Outline) {
-        frame.render_widget("Outline (minimized)", nodes);
+        minimized_pane(frame, nodes, "Outline (minimized)");
     } else {
         let nodes = pane(frame, nodes, &title, browser.focus == Focus::Outline);
         outline_rows(frame, nodes, open, &browser.theme.colors);
     }
     if minimized == Some(Focus::Source) {
-        frame.render_widget("Source (minimized)", source_area);
+        minimized_pane(frame, source_area, "Source (minimized)");
         return Paging::default();
     }
     let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
@@ -720,6 +736,69 @@ mod tests {
             assert!(2 + bullet < usize::from(width));
         }
         Ok(())
+    }
+
+    #[test]
+    fn explorer_colors_distinguish_the_open_file_and_the_cursor()
+    -> Result<(), std::convert::Infallible> {
+        use crate::tests::{editing_document, files};
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut list = files(None);
+        list.files.push(("other.md".into(), None));
+        let mut browser = Browser::new(list);
+        browser.enter(&|_| editing_document("old"));
+        browser.focus = Focus::Explorer;
+        let mut terminal = Terminal::new(TestBackend::new(50, 12))?;
+        for cursor_row in [1, 2] {
+            terminal.draw(|frame| {
+                draw(frame, &browser);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let open = &buffer[(3, 1)];
+            assert_eq!(open.symbol(), "n");
+            assert_eq!(open.fg, Color::Cyan);
+            assert!(!open.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(buffer[(1, cursor_row)].symbol(), ">");
+            if cursor_row == 2 {
+                assert_eq!(buffer[(3, 2)].fg, Color::Yellow);
+            }
+            browser.explorer.navigate(Action::Next);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn minimized_panes_show_adjacent_top_and_bottom_borders() {
+        use crate::tests::{editing_document, files};
+        let mut browser = Browser::new(files(None));
+        browser.enter(&|_| editing_document("old"));
+        for (focus, minimized, label) in [
+            (Focus::Outline, Focus::Source, "Source (minimized)"),
+            (Focus::Source, Focus::Outline, "Outline (minimized)"),
+        ] {
+            browser.focus = focus;
+            browser.minimized = Some(minimized);
+            for width in [48, 80] {
+                let (rows, _) = snapshot(&browser, width, 20);
+                let title = format!("┌{label}");
+                let row = rows
+                    .iter()
+                    .position(|row| row.contains(&title))
+                    .expect("minimized title");
+                let left = rows[row]
+                    .split(&title)
+                    .next()
+                    .expect("prefix")
+                    .chars()
+                    .count();
+                assert!(rows[row].ends_with('┐'));
+                let bottom: String = rows[row + 1].chars().skip(left).collect();
+                assert_eq!(
+                    bottom,
+                    format!("└{}┘", "─".repeat(usize::from(width) - left - 2))
+                );
+            }
+        }
     }
 
     #[test]
