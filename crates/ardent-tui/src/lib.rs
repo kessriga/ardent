@@ -99,17 +99,22 @@ impl Page {
         })
     }
 
-    fn visible_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
-        let properties = if self.tree.properties_open(index) {
-            self.document.properties.get(&index)
-        } else {
-            None
-        };
-        properties
+    fn inline_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
+        self.document
+            .properties
+            .get(&index)
             .into_iter()
             .flatten()
             .enumerate()
-            .filter(|(_, p)| p.inline)
+            .filter(|(_, property)| property.inline)
+    }
+
+    fn visible_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
+        self.tree
+            .properties_open(index)
+            .then(|| self.inline_properties(index))
+            .into_iter()
+            .flatten()
     }
 
     fn restore(&mut self, mut previous: Self) {
@@ -676,15 +681,63 @@ mod tests {
     }
 
     #[test]
-    fn editing_stays_on_an_existing_row_through_refresh_and_empty_nodes_allow_exit() {
+    fn edit_requires_an_inline_row_and_keeps_outline_keys_active() {
+        use KeyCode::{Char, Down, Enter, Tab, Up};
+
+        let load = |path: &str| {
+            let mut doc = document(path)?;
+            doc.properties = Arc::new(NodeProperties::from([(
+                1,
+                vec![Property {
+                    name: "hidden".into(),
+                    value: "value".into(),
+                    inline: false,
+                }],
+            )]));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.key(Enter, 4, false, &load);
+        for (node, key) in [(0, Down), (1, Up)] {
+            for open in [false, true] {
+                if open {
+                    browser.key(Tab, 4, false, &load);
+                }
+                browser.key(Char('e'), 4, false, &load);
+                assert!(browser.property_cursor().is_none());
+                assert!(
+                    matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == node && page.tree.properties_open(node) == open)
+                );
+            }
+            browser.key(key, 4, false, &load);
+        }
+        assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn refresh_leaves_property_mode_when_the_last_read_only_row_disappears() {
+        use KeyCode::{Char, Down, Up};
+
+        let load = |_: &str| editing_document("old");
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.key(Char('e'), 4, false, &load);
+        assert!(browser.property_cursor().is_some());
+        browser.refresh(files(None), &document);
+        assert!(browser.property_cursor().is_none());
+        browser.key(Up, 4, false, &load);
+        assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
+    }
+
+    #[test]
+    fn editing_stays_on_an_existing_row_through_refresh() {
         use KeyCode::*;
 
         let load = |_: &str| editing_document("old");
         let save = |_: &EditTarget, _: &str| Err(io::Error::other("unexpected save"));
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        assert!(edit_key(&mut browser, Char('e'), &load, &save));
-        assert!(edit_key(&mut browser, Esc, &load, &save));
         browser.key(Down, 4, false, &load);
         for key in [Char('e'), Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));

@@ -150,9 +150,11 @@ impl Page {
                 cursor.error_scroll = 0;
             }
         }
-        cursor.row = cursor
-            .row
-            .min(self.visible_properties(selected).count().saturating_sub(1));
+        let rows = self.visible_properties(selected).count();
+        if rows == 0 && cursor.error.is_none() {
+            return;
+        }
+        cursor.row = cursor.row.min(rows.saturating_sub(1));
         self.cursor = Some(cursor);
     }
 }
@@ -230,7 +232,7 @@ impl Browser {
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') {
+            if key != KeyCode::Char('e') || page.inline_properties(node).next().is_none() {
                 return false;
             }
             if !page.tree.properties_open(node) {
@@ -269,7 +271,10 @@ impl Browser {
                 key => draft.edit(key),
             }
         } else {
-            cursor.error = None;
+            // A removed edit target can leave only its diagnostic. Esc dismisses it.
+            if cursor.error.is_some() && page.visible_properties(node).next().is_some() {
+                cursor.error = None;
+            }
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
                 KeyCode::Down => {

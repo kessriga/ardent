@@ -19,6 +19,31 @@ label by default and supply that same text as `$label` in a configured name.
 - **WHEN** two sibling headings are named Install and another is named Usage
 - **THEN** the outline displays `Install.1`, `Install.2`, and `Usage` with the default presentation
 
+### Requirement: Select a property row
+
+With the outline focused, pressing `e` on a node with inline properties SHALL open them and select the first row. On a
+node with no inline properties, the browser SHALL keep outline mode and preserve the row expansion state. In property
+mode, Up/k and Down/j SHALL move among that node’s rows by default, including read-only rows. Ardent SHALL draw
+read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline mode on the same node with
+its properties open.
+
+#### Scenario: Select a deadline below a source property
+
+- **WHEN** the reader presses `e` on a checkbox with hidden properties and an existing deadline
+- **THEN** the cursor appears on the gray `checked` row and pressing `e` there leaves its value intact
+- **AND** `j` selects the deadline in the main text color and Esc returns to the checkbox
+
+#### Scenario: Reuse open rows
+
+- **WHEN** the reader uses Tab to show properties before pressing `e`
+- **THEN** the rows stay open and the cursor selects the first row
+
+#### Scenario: Keep navigating on a node without inline rows
+
+- **WHEN** the reader presses `e` on a node without inline properties
+- **THEN** the selection stays on that node and the next outline navigation key works immediately
+- **AND** the same behavior applies when a plugin supplies only non-inline properties
+
 ## ADDED Requirements
 
 ### Requirement: Format the outline row with a name template

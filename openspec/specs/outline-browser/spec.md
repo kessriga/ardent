@@ -335,10 +335,11 @@ preview scroll and child expansion.
 
 ### Requirement: Select a property row
 
-With the outline focused, pressing `e` SHALL open the selected node’s inline properties and enter property editing mode.
-The cursor SHALL start on the first row when present. Up/k and Down/j SHALL move among that node’s rows by default,
-including read-only rows. Ardent SHALL draw read-only rows in gray and writable rows in the main text color. Esc SHALL
-return to outline mode on the same node with its properties open.
+With the outline focused, pressing `e` on a node with inline properties SHALL open them and select the first row. On a
+node with no inline properties, the browser SHALL keep outline mode and preserve the row expansion state. In property
+mode, Up/k and Down/j SHALL move among that node’s rows by default, including read-only rows. Ardent SHALL draw
+read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline mode on the same node with
+its properties open.
 
 #### Scenario: Select a deadline below a source property
 
@@ -351,10 +352,11 @@ return to outline mode on the same node with its properties open.
 - **WHEN** the reader uses Tab to show properties before pressing `e`
 - **THEN** the rows stay open and the cursor selects the first row
 
-#### Scenario: Enter on a node without rows
+#### Scenario: Keep navigating on a node without inline rows
 
 - **WHEN** the reader presses `e` on a node without inline properties
-- **THEN** no row appears and Esc returns to the same node in outline mode
+- **THEN** the selection stays on that node and the next outline navigation key works immediately
+- **AND** the same behavior applies when a plugin supplies only non-inline properties
 
 ### Requirement: Edit the selected value
 
