@@ -216,10 +216,10 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     // A rejected draft shows its reason in Source even if the reader had minimized it.
     let minimized = browser.minimized.filter(|pane| {
         *pane != Focus::Source
-            || !open
+            || open
                 .cursor
                 .as_ref()
-                .is_some_and(|cursor| cursor.error.is_some())
+                .is_none_or(|cursor| cursor.error.is_none())
     });
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
