@@ -181,7 +181,7 @@ impl Browser {
             && let Some(cursor) = &mut page.cursor
             && cursor.list == PropertyList::Modal
         {
-            scroll(&mut cursor.value_scroll, action, frame);
+            scroll(&mut cursor.value.scroll, action, frame);
             return;
         }
         if self.focus == Focus::Source {

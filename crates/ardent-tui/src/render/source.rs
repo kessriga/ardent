@@ -15,7 +15,7 @@ use ratatui::text::Line;
 use super::{Paging, page};
 use crate::Page;
 pub(crate) use cursor::{Motion, ReadingCursor};
-pub(super) use rows::styled_rows;
+pub(super) use rows::{RowIndex, styled_rows, visible_rows};
 
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
     let node = &open.document.outline.nodes[open.tree.selected];

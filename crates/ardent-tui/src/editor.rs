@@ -10,11 +10,12 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
+use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
 use vim::{Mode, Operator};
 
@@ -32,7 +33,7 @@ pub(super) struct PropertyCursor {
     pub draft: Option<Draft>,
     pub error: Option<String>,
     pub error_scroll: usize,
-    pub value_scroll: usize,
+    pub value: PropertyValue,
 }
 
 impl PropertyCursor {
@@ -222,6 +223,34 @@ impl Page {
         self.document.edits.get(&(self.tree.selected, index))
     }
 
+    fn read_only_named<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Clone + Iterator<Item = (usize, &'a Property)> {
+        let node = self.tree.selected;
+        self.properties(node)
+            .iter()
+            .enumerate()
+            .filter(move |(row, property)| {
+                property.name == name && !self.document.edits.contains_key(&(node, *row))
+            })
+    }
+
+    fn restored_read_only_row(&self, previous: &Self, old_row: usize) -> Option<usize> {
+        let old = previous.properties(previous.tree.selected).get(old_row)?;
+        let mut candidates = self.read_only_named(&old.name);
+        if let Some((row, _)) = candidates
+            .clone()
+            .filter(|(_, property)| property.value == old.value)
+            .min_by_key(|(row, _)| row.abs_diff(old_row))
+        {
+            return Some(row);
+        }
+        let (row, _) = candidates.next()?;
+        (candidates.next().is_none() && previous.read_only_named(&old.name).nth(1).is_none())
+            .then_some(row)
+    }
+
     pub(super) fn restore_cursor(&mut self, previous: &mut Page) {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
@@ -252,17 +281,24 @@ impl Page {
                 cursor.error = Some("The selected field is no longer available.".into());
                 cursor.error_scroll = 0;
             }
+        } else if cursor.list == PropertyList::Modal
+            && let Some(row) = self.restored_read_only_row(previous, old_row)
+        {
+            cursor.row = row;
         }
         let rows = self.property_rows(selected, cursor.list).count();
         if rows == 0 && cursor.error.is_none() && cursor.list == PropertyList::Inline {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
-        if cursor.value_scroll > 0
-            && previous.properties(previous.tree.selected).get(old_row)
-                != self.properties(selected).get(cursor.row)
+        if cursor.list == PropertyList::Modal
+            && previous
+                .properties(previous.tree.selected)
+                .get(old_row)
+                .zip(self.properties(selected).get(cursor.row))
+                .is_none_or(|(old, new)| old.name != new.name || old.value != new.value)
         {
-            cursor.value_scroll = 0;
+            cursor.value = PropertyValue::default();
         }
         self.cursor = Some(cursor);
     }
@@ -403,7 +439,7 @@ impl Browser {
                 _ => {}
             }
             if cursor.row != old_row {
-                cursor.value_scroll = 0;
+                cursor.value = PropertyValue::default();
             }
         }
         page.cursor = Some(cursor);

@@ -33,6 +33,12 @@ return to its row in the modal when the target still exists.
 - **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
 - **AND** the outline selection and source reading position stay in place
 
+#### Scenario: Keep a read-only property selected on refresh
+
+- **WHEN** the reader selects a read-only property and a refresh inserts another row above it
+- **THEN** the same property stays selected if it can still be identified
+- **AND** an unchanged value keeps its page, while an updated value is shown from the start
+
 #### Scenario: Read a long property
 
 - **WHEN** the reader selects a property whose name and value are wider than the modal

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 15:39'
-updated_date: '2026-11-30 16:28'
+updated_date: '2026-11-30 17:57'
 labels: []
 dependencies: []
 references:
@@ -45,6 +45,9 @@ without changing their visibility settings.
 2. Open the modal from the outline and reuse property selection, edit targets and editors.
 3. Cover empty, hidden, read-only and writable rows, scrolling, remapped keys and reloads.
 4. Update the reader guide and run the project verification gate.
+
+5. Restore identifiable read-only modal rows across refresh, reuse wrapping checkpoints for long values, and verify both
+   review cases.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -56,13 +59,16 @@ during refresh.
 
 The selected property wraps and supports paging. Terminal regression tests cover long Unicode names and values, rejected
 drafts in a four-row terminal, and one diagnostic per editor.
+
+A refresh follows an identifiable read-only property through a reorder. An unchanged value keeps its page. Paging reuses
+the source wrapping index. A live terminal check paged through a 1 MiB property with the inline list expanded and kept
+the page after another property appeared above it.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Press p on an outline node to inspect every property and edit writable rows. Page Down and Page Up reveal long values
-while keeping the same row selected. Rejected drafts stay editable alongside a single error message. The final just
-check-fast passed 127 tests. All 11 OpenSpec specs passed strict validation. The maintainer’s full just check is
-pending.
+Press p on a node to inspect every property and edit writable rows. The modal keeps an identifiable selection across
+refresh, pages long values, and keeps rejected drafts visible with one error. The final just check-fast passed 128
+tests. All 11 OpenSpec specs passed strict validation. The maintainer’s full just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -1,11 +1,16 @@
 //! Display every property of the selected node in its document order.
 
+use std::cell::{OnceCell, RefCell};
+
+use ardent_core::properties::Property;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Text};
+use ratatui::style::{Color, Style};
+use ratatui::text::Text;
 use ratatui::widgets::Clear;
 
-use super::{Paging, modal_errors, pane, property_line, selected_list, styled_rows};
+use super::source::{self, RowIndex};
+use super::{Paging, modal_errors, pane, property_line, property_text, selected_list};
 use crate::Page;
 use crate::editor::PropertyCursor;
 
@@ -42,14 +47,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .map(|(index, property)| {
                 let draft = cursor.draft.as_ref().filter(|_| index == cursor.row);
                 let read_only = !open.document.edits.contains_key(&(node, index));
-                let line = property_line("", property, read_only, draft, list.width.into());
-                let width = usize::from(list.width.saturating_sub(2));
+                let width = usize::from(list.width);
                 if index == cursor.row && cursor.draft.is_none() && error.is_none() {
-                    let (text, page) = wrapped_value(line, width, height, cursor.value_scroll);
+                    let style = if read_only {
+                        Style::from(Color::DarkGray)
+                    } else {
+                        Style::default()
+                    };
+                    let (text, page) =
+                        cursor
+                            .value
+                            .page(property, style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
-                    Text::from(line)
+                    Text::from(property_line("", property, read_only, draft, width))
                 }
             });
         selected_list(frame, list, items, cursor.row.saturating_sub(start));
@@ -57,32 +69,48 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
     paging
 }
 
-fn wrapped_value(
-    line: Line<'static>,
-    width: usize,
-    height: usize,
-    scroll: usize,
-) -> (Text<'static>, Paging) {
-    if width == 0 || line.width() <= width {
-        return (Text::from(line), Paging::default());
+#[derive(Default)]
+pub(crate) struct PropertyValue {
+    pub scroll: usize,
+    text: OnceCell<String>,
+    index: RefCell<RowIndex>,
+}
+
+impl PropertyValue {
+    fn page(
+        &self,
+        property: &Property,
+        style: Style,
+        width: usize,
+        height: usize,
+    ) -> (Text<'static>, Paging) {
+        let text = self
+            .text
+            .get_or_init(|| property_text("", &property.name, &property.value));
+        if text.len() <= width {
+            return (Text::styled(text.clone(), style), Paging::default());
+        }
+        let mut rows = source::visible_rows(&self.index, text, width, self.scroll);
+        let visible: Vec<_> = rows
+            .by_ref()
+            .take(height)
+            .map(|row| row.styled(&mut |_| style))
+            .collect();
+        (
+            Text::from(visible),
+            Paging {
+                width,
+                page_height: height,
+                more: rows.next().is_some(),
+                source_top: None,
+            },
+        )
     }
-    let label = line.to_string();
-    let mut rows = styled_rows(&label, width, |_| line.style).skip(scroll);
-    let visible: Vec<_> = rows.by_ref().take(height).collect();
-    (
-        Text::from(visible),
-        Paging {
-            width,
-            page_height: height,
-            more: rows.next().is_some(),
-            source_top: None,
-        },
-    )
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io;
     use std::sync::{Arc, mpsc};
 
@@ -205,6 +233,50 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         assert_eq!(screen(&browser).0, initial);
+    }
+
+    #[test]
+    fn refresh_keeps_a_read_only_row_and_rewraps_its_changed_value() {
+        let version = Cell::new(0);
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            rows[0].name = "type".into();
+            rows[0].value = if version.get() == 2 {
+                "updated".into()
+            } else {
+                "0123456789".repeat(400)
+            };
+            if version.get() == 1 {
+                rows[0].inline = true;
+                rows.swap(0, 1);
+            }
+            // A writable row from another entry can have the same display name.
+            rows[2].name = "type".into();
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        for _ in 0..34 {
+            let (_, page) = screen(&browser);
+            assert!(page.more);
+            browser.key(PageDown, page.page_height, page.more, &load);
+        }
+        let (before, _) = screen(&browser);
+        version.set(1);
+        browser.refresh(files(None), &load);
+        assert_eq!(browser.property_cursor().expect("modal").row, 1);
+        assert_eq!(screen(&browser).0, before);
+        version.set(2);
+        browser.refresh(files(None), &load);
+        assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));
+        assert!(!screen(&browser).1.more);
     }
 
     #[test]

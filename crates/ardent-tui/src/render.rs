@@ -2,6 +2,7 @@
 
 mod formula;
 mod properties;
+pub(super) use properties::PropertyValue;
 pub(super) mod source;
 use source::styled_rows;
 
@@ -410,16 +411,43 @@ fn property_line(
     draft: Option<&Draft>,
     width: usize,
 ) -> Line<'static> {
-    let label = format!("{indent}⚬ {}: ", printable(&property.name));
     if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
+        let label = format!("{indent}⚬ {}: ", printable(&property.name));
         return draft_line(label, draft, width.saturating_sub(2));
     }
-    let text = format!("{label}{}", printable(&property.value));
+    let text = property_text(
+        indent,
+        prefix(&property.name, width),
+        prefix(&property.value, width),
+    );
     if read_only {
         Line::styled(text, Color::DarkGray)
     } else {
         Line::raw(text)
     }
+}
+
+fn property_text(indent: &str, name: &str, value: &str) -> String {
+    format!("{indent}⚬ {}: {}", printable(name), printable(value))
+}
+
+// Ratatui clips single-line rows. Only format the part that can reach the window.
+fn prefix(text: &str, width: usize) -> &str {
+    if text.len() <= width {
+        return text;
+    }
+    let mut cells = 0;
+    for (byte, glyph) in text.grapheme_indices(true) {
+        if cells >= width {
+            return &text[..byte];
+        }
+        cells += if glyph.starts_with(char::is_control) {
+            glyph.chars().count()
+        } else {
+            usize::from(glyph.cell_width())
+        };
+    }
+    text
 }
 
 /// Scroll the editable row horizontally so the cell under the caret stays in the pane.
