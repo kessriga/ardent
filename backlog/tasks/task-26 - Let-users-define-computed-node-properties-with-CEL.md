@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 13:23'
+updated_date: '2026-11-30 14:21'
 labels: []
 dependencies:
   - TASK-23
@@ -65,6 +65,10 @@ cancellation and saving.
 
 Use a vertical terminal cursor in Vim Insert and keep the block caret in Normal. Verify both editor surfaces and
 terminal restoration.
+
+Fix the five PR review cases. Keep CEL results literal, resolve conditional view dependencies, refresh saved definitions
+before reopening, and preserve node ownership and unrelated theme settings on YAML saves. Verify each case in the
+terminal browser.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -77,6 +81,9 @@ Morning shift / East ladder and the source heading untouched. The centered formu
 terminal session entered Insert, returned to Normal, and saved a formula. The formula title showed the property name. In
 the bottom border, one dash separated the left corner from NORMAL or INSERT, followed by shortcuts. In both editors, x
 deleted a character, r replaced one, and Insert switched the block cursor to a vertical bar. Exiting during Insert
-restored the terminal cursor. All 124 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just
-check remains pending on this revision.
+restored the terminal cursor. After the PR review, the browser preserved a literal $5 in a formula and its heading. A
+conditional lookup succeeded with an unrelated view broken. A saved formula reopened immediately and accepted a second
+save. Editing an aliased heading preserved its sibling’s value, and an invalid theme selector survived a successful
+property edit. All 124 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains
+pending on this revision.
 <!-- SECTION:FINAL_SUMMARY:END -->
