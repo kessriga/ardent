@@ -24,9 +24,13 @@ pub fn temp_dir() -> io::Result<TempDir> {
     Ok(dir)
 }
 
+pub fn test_home() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_ardent")).with_file_name("ardent-test-home")
+}
+
 /// Isolate child processes from the developer's Ardent settings, packages and compilation cache.
 pub fn ardent_command(binary: impl AsRef<Path>) -> Command {
-    let home = Path::new(env!("CARGO_BIN_EXE_ardent")).with_file_name("ardent-test-home");
+    let home = test_home();
     let mut command = Command::new(binary.as_ref());
     command
         .env("XDG_CONFIG_HOME", home.join("config"))

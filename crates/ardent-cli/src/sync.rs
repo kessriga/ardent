@@ -75,6 +75,8 @@ pub struct Report {
     /// Verified formats available to highlight documents from this browser sync.
     pub browse_formats: Vec<FormatPlugin>,
     pub(crate) views: Vec<ViewPlugin>,
+    pub(crate) computed: config::ComputedRules,
+    pub(crate) compilation_dir: Option<PathBuf>,
     structure_inputs: blake3::Hasher,
     pub scanned: usize,
     pub removed: usize,
@@ -288,6 +290,8 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     if matches!(mode, Run::Browse { .. }) {
         report.browse_formats = plugins;
         report.views = views;
+        report.computed = config.computed.unwrap_or_default();
+        report.compilation_dir = cache_dir;
     }
     Ok(report)
 }

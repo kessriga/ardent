@@ -336,11 +336,12 @@ fn outline_line(
         return Line::raw(format!("{label}{}", printable(&property.value)));
     }
     let node = &open.document.outline.nodes[index];
+    let label = open.document.names.get(&index).unwrap_or(&node.label);
     let indent = " ".repeat(node_indent);
     Line::from(vec![
         Span::raw(format!("{indent}{marker}")),
         Span::styled(
-            format!(" {}", printable(&node.label)),
+            format!(" {}", printable(label)),
             theme
                 .outline
                 .get(&node.kind)
@@ -499,6 +500,8 @@ mod tests {
         }
         let page = Page::new(Document {
             outline: Outline::build("a", b"a", &children),
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
@@ -677,6 +680,8 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                names: Default::default(),
+                diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
@@ -712,6 +717,8 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                names: Default::default(),
+                diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
@@ -745,6 +752,8 @@ mod tests {
         };
         let mut open = Page::new(crate::Document {
             outline: Outline::build("a", &bytes, &[child]),
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: [Highlight {

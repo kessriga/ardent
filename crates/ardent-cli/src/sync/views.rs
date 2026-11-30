@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, AnchorIndex, FieldValue, ViewEntry, ViewFile};
+use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
 use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
 
 use super::{CacheNames, Report, source};
@@ -278,21 +278,28 @@ struct Contribution {
 impl Contribution {
     fn load(
         plugin: &mut ViewPlugin,
-        entry: &ViewEntry,
+        checked: &Fields,
         format: &str,
         source: &[Property],
     ) -> Result<Self, RuntimeError> {
-        let checked = plugin.check(&entry.fields)?;
-        let rows = plugin.properties(&checked, format, source)?;
+        let rows = plugin.properties(checked, format, source)?;
         let bindings = if rows.is_empty() {
             BTreeMap::new()
         } else {
             plugin
-                .edit_bindings(&checked, format, source, &rows)
+                .edit_bindings(checked, format, source, &rows)
                 .unwrap_or_default()
         };
         Ok(Self { rows, bindings })
     }
+}
+
+/// Validated entries are grouped by resolved node and owning view before inline rows are flattened.
+#[derive(Default)]
+pub(crate) struct StoredInputs {
+    pub entries: BTreeMap<usize, BTreeMap<String, Vec<Fields>>>,
+    pub file_error: Option<String>,
+    pub entry_errors: BTreeMap<usize, String>,
 }
 
 pub(crate) fn properties(
@@ -301,23 +308,54 @@ pub(crate) fn properties(
     path: &str,
     structure: &Structure,
     source: Arc<NodeProperties>,
+    mut stored: Option<&mut StoredInputs>,
 ) -> (Arc<NodeProperties>, EditTargets) {
     let mut combined = Arc::clone(&source);
     let mut edits = EditTargets::new();
     for plugin in views {
-        let Ok(file) =
-            read_regular(root, &view_path(path, &plugin.name)).and_then(|bytes| parse(&bytes))
-        else {
-            continue;
+        let file = match read_regular(root, &view_path(path, &plugin.name))
+            .and_then(|bytes| parse(&bytes))
+        {
+            Ok(file) => file,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound
+                    && let Some(inputs) = stored.as_deref_mut()
+                {
+                    inputs
+                        .file_error
+                        .get_or_insert_with(|| format!("{}: {error}", plugin.name));
+                }
+                continue;
+            }
         };
         for entry in file.entries {
             let Some(index) = entry.anchor.target(&structure.outline) else {
                 continue;
             };
             let props = source.get(&index).map(Vec::as_slice).unwrap_or_default();
-            let Ok(contribution) =
-                Contribution::load(plugin, &entry, &structure.stamp.format, props)
-            else {
+            let checked = match plugin.check(&entry.fields) {
+                Ok(fields) => fields,
+                Err(error) => {
+                    if let Some(inputs) = stored.as_deref_mut() {
+                        inputs
+                            .entry_errors
+                            .entry(index)
+                            .or_insert_with(|| format!("{}: {error}", plugin.name));
+                    }
+                    continue;
+                }
+            };
+            let contribution = Contribution::load(plugin, &checked, &structure.stamp.format, props);
+            if let Some(inputs) = stored.as_deref_mut() {
+                inputs
+                    .entries
+                    .entry(index)
+                    .or_default()
+                    .entry(plugin.name.clone())
+                    .or_default()
+                    .push(checked);
+            }
+            let Ok(contribution) = contribution else {
                 continue;
             };
             if contribution.rows.is_empty() {

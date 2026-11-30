@@ -20,6 +20,13 @@ packages before updating `plugins/`. The Rust package includes the parser-limit 
 python guests/package.py target/guests/wasm32-wasip2/release plugins
 ```
 
+The browser embeds the CEL evaluator for computed properties. After changing its source or WIT interface, rebuild the
+guests with `python3 guests/build.py` and copy the evaluator into the host crate.
+
+```sh
+cp target/guests/wasm32-wasip2/release/ardent_computed_component.wasm crates/ardent-format/src/runtime/computed.wasm
+```
+
 The CLI integration tests use a scanner-only component to check compatibility with existing plugins. When the test
 scanner changes, copy its rebuilt component to the fixture directory.
 

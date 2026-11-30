@@ -14,6 +14,9 @@ use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
 
+mod computed;
+#[cfg(test)]
+mod computed_tests;
 mod details;
 mod refresh;
 mod theme;
@@ -34,6 +37,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut failed = initial.failed;
     let mut plugins = DocumentPlugins::new(initial.formats);
     plugins.views = initial.views;
+    plugins
+        .computed
+        .configure(initial.computed, initial.compilation_dir.as_deref());
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
     let save_root = root.clone();
@@ -59,6 +65,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 let mut plugins = plugins.borrow_mut();
                 plugins.formats = update.formats;
                 plugins.views = update.views;
+                plugins
+                    .computed
+                    .configure(update.computed, update.compilation_dir.as_deref());
                 themes.recheck();
                 BrowserUpdate::Files(update.files)
             }))
@@ -130,14 +139,32 @@ fn load(
         Revision::from_source(&metadata, hash),
     ));
     let details = plugins.details(&structure.stamp, &bytes, structure.outline.nodes.len());
-    let (properties, edits) = sync::views::properties(
+    let mut stored = sync::views::StoredInputs::default();
+    let (mut properties, edits) = sync::views::properties(
         &mut plugins.views,
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        details.properties,
+        details.properties.clone(),
+        plugins
+            .computed
+            .matches(&structure.stamp.format)
+            .then_some(&mut stored),
+    );
+    let inputs = computed::Inputs {
+        properties: &details.properties,
+        source_error: details.property_error.as_deref(),
+        stored: &stored,
+    };
+    let presentation = plugins.computed.apply(
+        &structure.stamp.format,
+        &structure.outline,
+        inputs,
+        &mut properties,
     );
     Ok(Document {
+        names: presentation.names,
+        diagnostics: presentation.diagnostics,
         highlights: details.highlights,
         properties,
         edits,

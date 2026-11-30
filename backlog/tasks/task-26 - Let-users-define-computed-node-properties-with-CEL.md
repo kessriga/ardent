@@ -1,10 +1,11 @@
 ---
 id: TASK-26
 title: Let users define computed node properties with CEL
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 09:22'
+updated_date: '2026-11-30 10:23'
 labels: []
 dependencies:
   - TASK-23
@@ -12,6 +13,7 @@ references:
   - >-
     backlog/decisions/decision-11 -
     Users-define-computed-node-properties-with-CEL.md
+  - openspec/changes/archive/2026-11-30-task-26-computed-properties
 type: feature
 ordinal: 26000
 ---
@@ -26,18 +28,35 @@ inputs, examples and open design questions.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Users can name a CEL property, choose its nodes and see its value on each matching node in the outline.
-- [ ] #2 Heading counts include nested checked items, skip plain items and show zero for an empty heading.
-- [ ] #3 A formula can count unfinished items with a stored deadline and refresh after a deadline-only edit.
-- [ ] #4 Changing the checkbox or the formula refreshes the computed value.
-- [ ] #5 Syntax errors, evaluation errors and execution limits identify the failed property and yield no valid result.
-- [ ] #6 Project documentation shows how to define and use the two heading counts from decision-11.
+- [x] #1 Users can name a CEL property, choose its nodes and see its value on each matching node in the outline.
+- [x] #2 Heading counts include nested checked items, skip plain items and show zero for an empty heading.
+- [x] #3 A formula can count unfinished items with a stored deadline and refresh after a deadline-only edit.
+- [x] #4 Changing the checkbox or the formula refreshes the computed value.
+- [x] #5 Syntax errors, evaluation errors and execution limits identify the failed property and yield no valid result.
+- [x] #6 Project documentation shows how to define and use the two heading counts from decision-11.
+- [x] #7 The name template refreshes progress in the outline and preserves the source heading and node path.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 README and specs match the new behavior
-- [ ] #2 OpenSpec change archived in the same PR when the task has one
+- [x] #1 README and specs match the new behavior
+- [x] #2 OpenSpec change archived in the same PR when the task has one
 - [ ] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
-- [ ] #4 Changed Markdown is formatted with rumdl.
+- [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow the linked OpenSpec checklist. First qualify an evaluator with an enforceable work limit. Then load project
+rules, evaluate current source and stored inputs, and render read-only properties and the optional name template.
+<!-- SECTION:PLAN:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The live browser showed 3/5 with the Markdown format plugin alone and 4/5 after a checkbox edit. Adding a stored
+deadline changed only the unfinished-with-deadline count. Changing the rule refreshed the row, and a misspelled
+placeholder produced a diagnostic. The fast gate passed 117 tests, including CEL budget exhaustion and recovery. The
+maintainer’s final just check is pending.
+<!-- SECTION:FINAL_SUMMARY:END -->

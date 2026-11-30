@@ -317,7 +317,9 @@ mod tests {
                 "# project matcher\n  markdown: {files: ['*.md']}",
             ),
         ] {
-            let source = format!("# header\nschema: 1\n{body}theme: 'night' # presentation\n");
+            let source = format!(
+                "# header\nschema: 1\n{body}theme: 'night' # presentation\ncomputed: {{markdown: {{heading: {{properties: {{total: '1'}}}}}}}}\n"
+            );
             let before = Config::from_yaml(&source)?;
             let mut after = before.clone();
             after.formats.remove("rust");

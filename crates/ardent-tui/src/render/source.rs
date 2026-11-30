@@ -154,6 +154,8 @@ mod tests {
             }]
             .into(),
             properties: Default::default(),
+            names: Default::default(),
+            diagnostics: Vec::new(),
             edits: Default::default(),
             bytes,
         })

@@ -10,6 +10,7 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 pub(super) struct DocumentPlugins {
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,
+    pub(super) computed: super::computed::Rules,
     cached: Option<Cached>,
 }
 
@@ -25,6 +26,7 @@ struct Cached {
 pub(super) struct Details {
     pub(super) highlights: Arc<[Highlight]>,
     pub(super) properties: Arc<NodeProperties>,
+    pub(super) property_error: Option<String>,
 }
 
 impl DocumentPlugins {
@@ -45,7 +47,10 @@ impl DocumentPlugins {
             .iter_mut()
             .find(|plugin| plugin.name == stamp.format && plugin.format_hash == stamp.format_hash)
         else {
-            return Details::default();
+            return Details {
+                property_error: Some("format properties unavailable".into()),
+                ..Details::default()
+            };
         };
         self.cached.take_if(|cached| {
             cached.source_hash != stamp.hash || cached.format_hash != stamp.format_hash
@@ -64,12 +69,17 @@ impl DocumentPlugins {
         if cached.highlights.is_none() {
             cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);
         }
+        let mut property_error = None;
         if cached.properties.is_none() {
-            cached.properties = plugin.properties(bytes, outline_len).ok().map(Arc::new);
+            match plugin.properties(bytes, outline_len) {
+                Ok(properties) => cached.properties = Some(Arc::new(properties)),
+                Err(error) => property_error = Some(error.to_string()),
+            }
         }
         Details {
             highlights: cached.highlights.clone().unwrap_or_default(),
             properties: cached.properties.clone().unwrap_or_default(),
+            property_error,
         }
     }
 }

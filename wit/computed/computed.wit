@@ -1,0 +1,16 @@
+package ardent:computed@0.1.0;
+
+interface types {
+  record inputs {
+    properties: bool,
+    views: bool,
+    descendants: bool,
+    node: bool,
+  }
+}
+
+world computed {
+  use types.{inputs};
+  export compile: func(expression: string) -> result<inputs, string>;
+  export evaluate: func(input: string) -> result<string, string>;
+}

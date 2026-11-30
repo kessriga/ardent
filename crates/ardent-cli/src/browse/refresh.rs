@@ -113,6 +113,8 @@ pub(super) struct Update {
     pub failed: bool,
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
+    pub computed: ardent_core::config::ComputedRules,
+    pub compilation_dir: Option<PathBuf>,
 }
 
 pub(super) struct Refresh {
@@ -257,6 +259,8 @@ fn watch(
                 failed,
                 formats: report.browse_formats,
                 views: report.views,
+                computed: report.computed,
+                compilation_dir: report.compilation_dir,
             }))
             .is_err()
         {

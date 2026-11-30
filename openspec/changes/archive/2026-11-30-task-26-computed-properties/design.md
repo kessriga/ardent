@@ -1,0 +1,85 @@
+# Design
+
+## Context
+
+Decision 11 selects CEL for project-defined properties. The Markdown format plugin supplies `checked` as text. The
+markdown-task view plugin owns stored deadlines. The CLI currently joins display rows and edit targets when it opens a
+document. By that point, two rows with the same name can have different owners. The terminal browser reads the node's
+ordinary label directly from its outline. Decisions 1 and 10 define node addressing and sibling positions.
+
+## Goals / Non-Goals
+
+Give formulas access to the current document and its resolved entries. Keep the computed values available to both the
+inline property rows and the name template. Cross-file queries, dependencies between formulas, and persistent result
+caches are outside this design.
+
+## Decisions
+
+### Select rules by format and node kind
+
+Add an optional project-only `computed.<format>.<kind>` mapping in the existing schema-1 configuration. The value owns
+one property map and one optional name. Exact keys allow one lookup per node and avoid precedence between matching
+rules. Reject duplicate keys. Keep the parser and rule data in `ardent-core` beside the project configuration. Preserve
+the setting when the plugin picker saves an existing project, as required by the layout spec.
+
+### Keep formula inputs separate by origin
+
+In `ardent-cli`, assemble inputs before `sync::views::properties` flattens contributions into display rows. Reuse the
+same resolved anchors and validated fields. For each node, expose `kind`, ordinary `label`, `properties` (source text
+values), and `views` (plugin name to list of stored field maps in view-file order). A missing plugin key means there are
+no eligible entries for that node. Preserve stored field types. Two entries can have the same field without one hiding
+the other. Match only enabled, available plugins and exclude orphans. The input node and each descendant use the same
+shape. Descendants exclude the input node itself and end at its subtree boundary.
+
+The layout delta gives both progress formulas. This third property counts each unfinished item once, even if two entries
+give it a deadline. Add it alongside `checked_count` and `task_count` in the same `properties` mapping.
+
+```yaml
+unfinished_with_deadline: >-
+  descendants.filter(n,
+    n.kind == "item" && has(n.properties.checked) && n.properties.checked == "false" &&
+    "markdown-task" in n.views &&
+    n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")
+  ).size()
+```
+
+### Evaluate one document revision and bound the work
+
+Compile formulas on rule load. In the CLI document loader, evaluate each formula independently for each matching node.
+Use document-order subtree ranges to share one set of node facts. Evaluate from fresh inputs on open, refresh and
+successful stored edits, including when only the configuration or an enabled view changes. Reuse the format-detail cache
+for its existing source inputs. Reusing computed results by source hash alone would miss a deadline edit. Append
+successful scalar values after existing inline rows so their edit targets retain their indices.
+
+The implementation embeds CEL 0.16.1 in a WASI component. Wasmtime 49 limits each compile or evaluation call to 40
+million fuel units and limits guest linear memory to 64 MiB. CEL also limits comprehensions to 100,000 iterations. The
+host accepts expressions up to 16 KiB and serializes at most 1 MiB of input per formula. Counts that share the same
+inputs reuse that serialization on a node. The component identifies which inputs each expression may read, so a failed
+deadline provider cannot invalidate a checkbox-only formula. Dynamic lookups conservatively request both sources of
+properties. A trap discards that instance. The next evaluation can compile the same formula in a fresh one.
+
+In qualification with the release guest and Wasmtime 51, the three sample formulas used 9.34–12.91 million fuel units to
+compile and 234,000–270,000 to evaluate on three items. Nested filters and large intermediate lists stopped on fuel
+exhaustion. The fast gate exercises budget exhaustion and recovery on the application's pinned Wasmtime 49 host.
+
+### Format names after computing values
+
+Parse each template into literal text and substitutions once. Bare placeholders use ASCII letters, digits and
+underscores, starting with a letter or underscore. Braces accept the full property-name grammar, including hyphens.
+Reserve `label` in both forms. Substitute scalar values as plain text, use `$$` for a dollar sign and report malformed
+or unresolved placeholders. Treat substituted text literally. This lets authors reuse integer counts without adding CEL
+conversions or quoting expressions inside a second language.
+
+Pass optional display names by node index alongside existing properties in the TUI document. The renderer uses its
+existing printable-text handling, indentation, marker and color. Keep the ordinary label on any template failure and
+attach a diagnostic identifying the rule, node and reason. Keep using the outline for navigation, source ranges,
+structure serialization, anchor resolution and fingerprints.
+
+## Risks / Trade-offs
+
+- Deep outlines multiply the cost of descendant scans. Exercise nested headings as well as nested CEL filters in the
+  budget tests. Avoid evaluating formulas on each repaint.
+- An unavailable format property provider can resemble a successful scan with no checkboxes. Carry known input failures
+  into diagnostics so a failed load cannot silently publish a zero from an incomplete input.
+- An older binary rejects unknown project configuration keys. To use that binary on a configured project, remove the
+  optional `computed` section. Existing projects need no migration.

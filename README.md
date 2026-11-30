@@ -241,6 +241,41 @@ source preview if the selected passage is unchanged. In the explorer, `!` marks 
 read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
 if it still exists.
 
+### Show progress beside a heading
+
+In `.ardent/config.yaml`, select the format and node kind under `computed`. Give each property a name and a Common
+Expression Language (CEL) formula. This rule displays `Installation steps [3/5]` when three of the five checkboxes under
+that heading are checked. The Markdown format plugin supplies checkbox state, including for nested items. Enable the
+`markdown-task` view plugin if you also want to count unfinished items with a stored deadline.
+
+```yaml
+computed:
+  markdown:
+    heading:
+      properties:
+        checked_count: >-
+          descendants.filter(n, n.kind == "item" && has(n.properties.checked) && n.properties.checked == "true").size()
+        task_count: >-
+          descendants.filter(n, n.kind == "item" && has(n.properties.checked)).size()
+        unfinished_with_deadline: >-
+          descendants.filter(n, n.kind == "item" && has(n.properties.checked) && n.properties.checked == "false" &&
+            "markdown-task" in n.views &&
+            n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")).size()
+      name: '$label [$checked_count/$task_count]'
+```
+
+`node` is the selected formula target. `descendants` contains every node below it in document order. Each has a `kind`,
+an ordinary `label`, a map of source `properties`, and a `views` map from plugin names to lists of stored field maps.
+The Markdown format supplies checkbox state as the text `"true"` or `"false"`. Plain items omit the field. Each formula
+returns text, a number or a boolean. Press Tab to inspect successful values as read-only rows.
+
+The optional `name` template formats the outline row. `$label` inserts its ordinary text, including any sibling
+position. Use `$property` for a computed value, `${total-checked}` for a name with a hyphen and `$$` for a literal
+dollar sign. The browser expands each placeholder once and limits the result to 64 KiB. An empty section displays
+`[0/0]`. If a formula fails or exceeds its work limit, the browser names the failed property in the diagnostics. If the
+template needs a missing value, the row displays its ordinary label. Edits to checkboxes, stored deadlines or the rule
+refresh the display.
+
 ### Customize browser keys
 
 Add a `browser` section to your personal `$XDG_CONFIG_HOME/ardent/config.yaml` (by default

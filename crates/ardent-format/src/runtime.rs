@@ -8,6 +8,7 @@ use thiserror::Error;
 use wasmtime::component::{Component, InstancePre, Linker, TypedFunc};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
+pub mod computed;
 mod diagnostic;
 mod highlight;
 mod nodes;

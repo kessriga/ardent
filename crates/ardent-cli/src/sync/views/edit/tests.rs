@@ -113,6 +113,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         "notes.md",
         &structure,
         Arc::new(source),
+        None,
     );
     let node = structure
         .outline
