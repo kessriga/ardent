@@ -1,16 +1,25 @@
 package ardent:computed@0.1.0;
 
 interface types {
-  record inputs {
+  variant evaluation-error {
+    execution-limit,
+    unsupported-result,
+    failure(string),
+  }
+
+  record fact-inputs {
     properties: bool,
-    views: bool,
-    descendants: bool,
-    node: bool,
+    /// Named view providers, or none for a dynamic lookup across all providers.
+    views: option<list<string>>,
+  }
+  record inputs {
+    node: option<fact-inputs>,
+    descendants: option<fact-inputs>,
   }
 }
 
 world computed {
-  use types.{inputs};
+  use types.{inputs, evaluation-error};
   export compile: func(expression: string) -> result<inputs, string>;
-  export evaluate: func(input: string) -> result<string, string>;
+  export evaluate: func(input: string) -> result<string, evaluation-error>;
 }

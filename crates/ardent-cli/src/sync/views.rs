@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -298,8 +299,34 @@ impl Contribution {
 #[derive(Default)]
 pub(crate) struct StoredInputs {
     pub entries: BTreeMap<usize, BTreeMap<String, Vec<Fields>>>,
-    pub file_error: Option<String>,
-    pub entry_errors: BTreeMap<usize, String>,
+    errors: BTreeMap<String, ProviderErrors>,
+}
+
+#[derive(Default)]
+struct ProviderErrors {
+    file: Option<String>,
+    entries: BTreeMap<usize, String>,
+}
+
+impl StoredInputs {
+    pub(crate) fn error(&self, views: Option<&[String]>, nodes: Range<usize>) -> Option<String> {
+        if nodes.is_empty() {
+            return None;
+        }
+        self.errors.iter().find_map(|(view, errors)| {
+            if views.is_some_and(|names| names.binary_search(view).is_err()) {
+                return None;
+            }
+            let error = errors.file.as_ref().or_else(|| {
+                errors
+                    .entries
+                    .range(nodes.clone())
+                    .next()
+                    .map(|(_, error)| error)
+            })?;
+            Some(format!("stored view fields unavailable: {view}: {error}"))
+        })
+    }
 }
 
 pub(crate) fn properties(
@@ -321,9 +348,8 @@ pub(crate) fn properties(
                 if error.kind() != io::ErrorKind::NotFound
                     && let Some(inputs) = stored.as_deref_mut()
                 {
-                    inputs
-                        .file_error
-                        .get_or_insert_with(|| format!("{}: {error}", plugin.name));
+                    inputs.errors.entry(plugin.name.clone()).or_default().file =
+                        Some(error.to_string());
                 }
                 continue;
             }
@@ -338,9 +364,12 @@ pub(crate) fn properties(
                 Err(error) => {
                     if let Some(inputs) = stored.as_deref_mut() {
                         inputs
-                            .entry_errors
+                            .errors
+                            .entry(plugin.name.clone())
+                            .or_default()
+                            .entries
                             .entry(index)
-                            .or_insert_with(|| format!("{}: {error}", plugin.name));
+                            .or_insert_with(|| error.to_string());
                     }
                     continue;
                 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ardent_computed_bindings::computed as bindings;
 use bindings::Guest;
-use bindings::ardent::computed::types::Inputs;
-use cel::{Context, Env, Program, RuntimeOptions, Value};
+use bindings::ardent::computed::types::{EvaluationError, Inputs};
+use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
 use serde_json::Value as Json;
 
 mod inputs;
@@ -39,16 +39,21 @@ impl Guest for Formula {
         })
     }
 
-    fn evaluate(input: String) -> Result<String, String> {
-        let variables: HashMap<String, Json> =
-            serde_json::from_str(&input).map_err(|err| err.to_string())?;
+    fn evaluate(input: String) -> Result<String, EvaluationError> {
+        let variables: HashMap<String, Json> = serde_json::from_str(&input)
+            .map_err(|err| EvaluationError::Failure(err.to_string()))?;
         let mut context = Context::with_env(ENV.with(Arc::clone));
         for (name, value) in variables {
             context.add_variable_from_value(name, input_value(value)?);
         }
         let value = PROGRAM.with_borrow(|slot| {
-            let program = slot.as_ref().ok_or("no compiled formula")?;
-            program.execute(&context).map_err(|err| err.to_string())
+            let program = slot
+                .as_ref()
+                .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
+            program.execute(&context).map_err(|error| match error {
+                ExecutionError::IterationBudgetExceeded { .. } => EvaluationError::ExecutionLimit,
+                error => EvaluationError::Failure(error.to_string()),
+            })
         })?;
         match value {
             Value::String(text) => Ok(Arc::unwrap_or_clone(text)),
@@ -56,12 +61,12 @@ impl Guest for Formula {
             Value::Int(n) => Ok(n.to_string()),
             Value::UInt(n) => Ok(n.to_string()),
             Value::Float(n) if n.is_finite() => Ok(n.to_string()),
-            _ => Err("expected text, an integer, a finite number or a boolean".into()),
+            _ => Err(EvaluationError::UnsupportedResult),
         }
     }
 }
 
-fn input_value(value: Json) -> Result<Value, String> {
+fn input_value(value: Json) -> Result<Value, EvaluationError> {
     Ok(match value {
         Json::Null => Value::Null,
         Json::Bool(flag) => Value::Bool(flag),
@@ -73,7 +78,10 @@ fn input_value(value: Json) -> Result<Value, String> {
             } else if let Some(n) = n.as_u64() {
                 Value::UInt(n)
             } else {
-                Value::Float(n.as_f64().ok_or("invalid numeric input")?)
+                Value::Float(
+                    n.as_f64()
+                        .ok_or_else(|| EvaluationError::Failure("invalid numeric input".into()))?,
+                )
             }
         }
         Json::Array(items) => items
@@ -84,7 +92,7 @@ fn input_value(value: Json) -> Result<Value, String> {
         Json::Object(fields) => fields
             .into_iter()
             .map(|(key, value)| Ok((key, input_value(value)?)))
-            .collect::<Result<HashMap<_, _>, String>>()?
+            .collect::<Result<HashMap<_, _>, EvaluationError>>()?
             .into(),
     })
 }
@@ -94,7 +102,8 @@ mod tests {
     use super::{Formula, Guest};
 
     #[test]
-    fn stored_integers_support_signed_and_unsigned_arithmetic() -> Result<(), String> {
+    fn stored_integers_support_signed_and_unsigned_arithmetic()
+    -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"node":{"views":{"test":[{"signed":4,"unsigned":18446744073709551614}]}}}"#;
         Formula::compile("node.views.test[0].signed + 1".into())?;
         assert_eq!(Formula::evaluate(input.into())?, "5");

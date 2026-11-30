@@ -124,24 +124,46 @@ fn syntax_error_keeps_the_structure_of_the_last_scan() -> TestResult {
 
 #[test]
 fn computed_formulas_stop_at_their_budget_and_remain_independent() -> TestResult {
-    use ardent_format::CelEngine;
+    use ardent_format::{CelEngine, CelError};
 
     let cache = super::common::test_home().join("cache/ardent/compiled/shared");
     let engine = CelEngine::new(Some(&cache))?;
     let mut count = engine.compile("descendants.filter(n, n == 1).size()")?;
     let small = r#"{"node":{},"descendants":[1,2,1]}"#;
     assert_eq!(count.evaluate(small)?, "2");
-    assert!(engine.compile("node.").is_err());
-    assert!(engine.compile("node.missing")?.evaluate(small).is_err());
-    assert!(engine.compile("descendants")?.evaluate(small).is_err());
+    assert!(matches!(engine.compile("node."), Err(CelError::Compile(_))));
+    assert!(matches!(
+        engine.compile("node.missing")?.evaluate(small),
+        Err(CelError::Evaluation(_))
+    ));
+    assert!(matches!(
+        engine.compile("descendants")?.evaluate(small),
+        Err(CelError::UnsupportedResult)
+    ));
 
     let large = serde_json::json!({"node": {}, "descendants": vec![1; 600]}).to_string();
     let mut nested = engine.compile("descendants.map(n, descendants.map(m, n + m)).size()")?;
-    let reason = nested.evaluate(&large).expect_err("nested work must stop");
-    assert!(
-        reason.contains("fuel") || reason.contains("limit"),
-        "{reason}"
-    );
+    let mut remaining = 80_000_000;
+    assert!(matches!(
+        nested.evaluate_metered(&large, &mut remaining),
+        Err(CelError::ExecutionLimit)
+    ));
+    assert!(remaining < 80_000_000);
+    let before_count = remaining;
+    assert_eq!(count.evaluate_metered(small, &mut remaining)?, "2");
+    assert!(remaining < before_count);
+
+    // Recovery also has to compile within the document's remaining allowance.
+    let mut last_unit = 1;
+    assert!(matches!(
+        nested.evaluate_metered(small, &mut last_unit),
+        Err(CelError::ExecutionLimit)
+    ));
+    assert_eq!(last_unit, 0);
+    assert!(matches!(
+        count.evaluate_metered(small, &mut last_unit),
+        Err(CelError::ExecutionLimit)
+    ));
     assert_eq!(nested.evaluate(small)?, "3");
     assert_eq!(count.evaluate(small)?, "2");
     Ok(())

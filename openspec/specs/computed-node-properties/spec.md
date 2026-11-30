@@ -60,6 +60,18 @@ failed result for that node and keep independent successful properties available
 - **THEN** it reports the error for the count that reads stored fields and omits that value
 - **AND** the checkbox-only counts and their progress name remain available
 
+#### Scenario: Another view fails
+
+- **WHEN** a formula reads only markdown-task deadlines and another enabled view has an unreadable file
+- **THEN** the browser keeps the deadline count and any name that uses it
+- **AND** a formula that reads the whole view map reports the failed provider
+
+#### Scenario: Bound work across a document
+
+- **WHEN** a costly property uses its share of the document work limit across several matching nodes
+- **THEN** the browser identifies the property, skips its remaining evaluations and displays independent counts
+- **AND** the next document refresh starts with a fresh allowance
+
 #### Scenario: Exceed the execution limit
 
 - **WHEN** a valid formula with nested filters exceeds the evaluation budget

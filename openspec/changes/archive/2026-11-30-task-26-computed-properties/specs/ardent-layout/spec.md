@@ -32,6 +32,11 @@ after the first character. The name `label` is reserved for the ordinary outline
 - **WHEN** a reader opens a project whose schema-1 configuration omits `computed`
 - **THEN** its outline uses the ordinary labels and properties
 
+#### Scenario: Misspell a format selector
+
+- **WHEN** a computed rule selects `Markdown` or the reserved name `structure`
+- **THEN** Ardent reports an invalid or reserved plugin name
+
 #### Scenario: Try to redefine the ordinary label
 
 - **WHEN** a rule defines a computed property called `label`

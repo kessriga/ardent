@@ -54,9 +54,12 @@ successful scalar values after existing inline rows so their edit targets retain
 The implementation embeds CEL 0.16.1 in a WASI component. Wasmtime 49 limits each compile or evaluation call to 40
 million fuel units and limits guest linear memory to 64 MiB. CEL also limits comprehensions to 100,000 iterations. The
 host accepts expressions up to 16 KiB and serializes at most 1 MiB of input per formula. Counts that share the same
-inputs reuse that serialization on a node. The component identifies which inputs each expression may read, so a failed
-deadline provider cannot invalidate a checkbox-only formula. Dynamic lookups conservatively request both sources of
-properties. A trap discards that instance. The next evaluation can compile the same formula in a fresh one.
+inputs reuse that serialization on a node. The component tracks the current node and its descendants separately. It
+records literal view names and requests all providers for dynamic lookups or reads of a whole view map. A failed
+provider affects only formulas that need it. Each document refresh divides 240 million fuel units among the compiled
+formulas that match at least one node. Each formula's share pays for input preparation (eight units per byte plus eight
+per request), guest evaluation and recompilation after a trap. When a formula uses its share, the browser skips its
+remaining evaluations and continues with the other formulas.
 
 In qualification with the release guest and Wasmtime 51, the three sample formulas used 9.34–12.91 million fuel units to
 compile and 234,000–270,000 to evaluate on three items. Nested filters and large intermediate lists stopped on fuel

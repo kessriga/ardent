@@ -273,8 +273,10 @@ The optional `name` template formats the outline row. `$label` inserts its ordin
 position. Use `$property` for a computed value, `${total-checked}` for a name with a hyphen and `$$` for a literal
 dollar sign. The browser expands each placeholder once and limits the result to 64 KiB. An empty section displays
 `[0/0]`. If a formula fails or exceeds its work limit, the browser names the failed property in the diagnostics. If the
-template needs a missing value, the row displays its ordinary label. Edits to checkboxes, stored deadlines or the rule
-refresh the display.
+template needs a missing value, the row displays its ordinary label. A failed view affects formulas that read that view.
+Each formula gets a share of the work budget for the open document. When a formula uses its share, the browser skips
+that property on later nodes and continues with the other formulas. Edits to checkboxes, stored deadlines or the rule
+refresh the display and reset the budget.
 
 ### Customize browser keys
 

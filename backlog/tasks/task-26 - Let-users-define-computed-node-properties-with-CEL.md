@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 10:23'
+updated_date: '2026-11-30 11:13'
 labels: []
 dependencies:
   - TASK-23
@@ -50,13 +50,18 @@ inputs, examples and open design questions.
 <!-- SECTION:PLAN:BEGIN -->
 Follow the linked OpenSpec checklist. First qualify an evaluator with an enforceable work limit. Then load project
 rules, evaluate current source and stored inputs, and render read-only properties and the optional name template.
+
+Fix the review findings by tracking which views each formula reads, sharing a bounded evaluation allowance across a
+document, validating format selectors, and returning typed errors. Exercise provider failure and recovery, budget
+exhaustion, and configuration validation before updating PR 39.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The live browser showed 3/5 with the Markdown format plugin alone and 4/5 after a checkbox edit. Adding a stored
-deadline changed only the unfinished-with-deadline count. Changing the rule refreshed the row, and a misspelled
-placeholder produced a diagnostic. The fast gate passed 117 tests, including CEL budget exhaustion and recovery. The
-maintainer’s final just check is pending.
+The browser displayed 3/5 with the Markdown format plugin alone, then 4/5 after a checkbox edit. A stored deadline
+stayed visible when another view file broke. A document-wide work limit stopped a costly formula while a second formula
+still rendered on the last heading. Both refreshed after a rule edit. Invalid format selectors now produce configuration
+errors, and the CEL API exposes typed failures. The fast gate passed 118 tests and all 11 specs passed strict
+validation. The maintainer’s final just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

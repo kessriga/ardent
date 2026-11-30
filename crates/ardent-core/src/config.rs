@@ -15,7 +15,7 @@ mod computed;
 mod name_template;
 pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
 pub use computed::{ComputedRule, ComputedRules};
-pub use name_template::NameTemplate;
+pub use name_template::{NameTemplate, NameTemplateError};
 
 /// The schema version of `config.yaml` that this Ardent reads. It also versions the layout of `.ardent/`.
 pub const SCHEMA: u32 = 1;
@@ -208,7 +208,7 @@ impl<Selector: DeserializeOwned> Config<Selector> {
                     "computed rules belong in the project configuration".into(),
                 ));
             }
-            computed::validate(rules).map_err(ConfigError::InvalidComputed)?;
+            computed::validate(rules)?;
         }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
@@ -246,6 +246,21 @@ mod tests {
         assert!(error.to_string().contains("computed.markdown.heading"));
         assert!(Config::from_yaml("schema: 1")?.computed.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn computed_selectors_require_valid_format_plugin_names() {
+        for read in [Config::from_yaml, Config::browse_settings] {
+            assert!(matches!(
+                read("schema: 1\ncomputed: {Markdown: {}}"),
+                Err(ConfigError::InvalidPluginName(name)) if name == "Markdown"
+            ));
+            assert!(matches!(
+                read("schema: 1\ncomputed: {structure: {}}"),
+                Err(ConfigError::ReservedPluginName)
+            ));
+            assert!(read("schema: 1\ncomputed: {my-format: {}}").is_ok());
+        }
     }
 
     /// Projects created by earlier versions of `ardent init` have explicit file patterns.

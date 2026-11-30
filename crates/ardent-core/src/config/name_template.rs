@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::error::Error;
+use std::fmt;
 
 use super::computed::valid_property_name;
 
@@ -13,8 +15,32 @@ enum Part {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameTemplate(Vec<Part>);
 
+/// Why a configured outline name could not be parsed or rendered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameTemplateError {
+    UnclosedPlaceholder,
+    InvalidPlaceholder(String),
+    MissingProperty(String),
+    NameTooLong,
+}
+
+impl fmt::Display for NameTemplateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnclosedPlaceholder => f.write_str("unclosed placeholder in name template"),
+            Self::InvalidPlaceholder(name) => {
+                write!(f, "invalid placeholder {name:?} in name template")
+            }
+            Self::MissingProperty(name) => write!(f, "missing property {name:?} in name template"),
+            Self::NameTooLong => f.write_str("outline name exceeds 64 KiB"),
+        }
+    }
+}
+
+impl Error for NameTemplateError {}
+
 impl NameTemplate {
-    pub fn parse(mut text: &str) -> Result<Self, String> {
+    pub fn parse(mut text: &str) -> Result<Self, NameTemplateError> {
         let mut parts = Vec::new();
         while let Some((literal, after_dollar)) = text.split_once('$') {
             if !literal.is_empty() {
@@ -28,7 +54,7 @@ impl NameTemplate {
             let (name, rest) = if let Some(braced) = after_dollar.strip_prefix('{') {
                 braced
                     .split_once('}')
-                    .ok_or_else(|| "unclosed placeholder in name template".to_owned())?
+                    .ok_or(NameTemplateError::UnclosedPlaceholder)?
             } else {
                 let end = after_dollar
                     .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -36,7 +62,7 @@ impl NameTemplate {
                 after_dollar.split_at(end)
             };
             if !valid_property_name(name) {
-                return Err(format!("invalid placeholder {name:?} in name template"));
+                return Err(NameTemplateError::InvalidPlaceholder(name.to_owned()));
             }
             parts.push(if name == "label" {
                 Part::Label
@@ -55,7 +81,7 @@ impl NameTemplate {
         &self,
         label: &str,
         properties: &BTreeMap<String, String>,
-    ) -> Result<String, String> {
+    ) -> Result<String, NameTemplateError> {
         let mut output = String::new();
         for part in &self.0 {
             let value = match part {
@@ -63,10 +89,10 @@ impl NameTemplate {
                 Part::Label => label,
                 Part::Property(name) => properties
                     .get(name)
-                    .ok_or_else(|| format!("missing property {name:?} in name template"))?,
+                    .ok_or_else(|| NameTemplateError::MissingProperty(name.clone()))?,
             };
             if value.len() > 64 * 1024 - output.len() {
-                return Err("outline name exceeds 64 KiB".into());
+                return Err(NameTemplateError::NameTooLong);
             }
             output.push_str(value);
         }
@@ -79,18 +105,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_values_cannot_expand_beyond_the_display_limit() -> Result<(), String> {
+    fn repeated_values_cannot_expand_beyond_the_display_limit() -> Result<(), NameTemplateError> {
         let template = NameTemplate::parse("$label$label")?;
-        assert!(
-            template
-                .render(&"x".repeat(32 * 1024 + 1), &BTreeMap::new())
-                .is_err()
+        assert_eq!(
+            template.render(&"x".repeat(32 * 1024 + 1), &BTreeMap::new()),
+            Err(NameTemplateError::NameTooLong)
         );
         Ok(())
     }
 
     #[test]
-    fn interpolates_progress_and_keeps_replacement_text_literal() -> Result<(), String> {
+    fn interpolates_progress_and_keeps_replacement_text_literal() -> Result<(), NameTemplateError> {
         let values = BTreeMap::from([
             ("checked_count".into(), "3".into()),
             ("task_count".into(), "5".into()),
@@ -107,14 +132,28 @@ mod tests {
     }
 
     #[test]
-    fn reports_missing_properties_and_malformed_placeholders() -> Result<(), String> {
+    fn reports_missing_properties_and_malformed_placeholders() -> Result<(), NameTemplateError> {
         let template = NameTemplate::parse("prefix $missing suffix")?;
         let error = template
             .render("Heading", &BTreeMap::new())
             .expect_err("missing property");
-        assert!(error.contains("missing"));
-        for invalid in ["$", "$2", "${}", "${unclosed", "${two names}", "$é"] {
-            assert!(NameTemplate::parse(invalid).is_err(), "{invalid}");
+        assert_eq!(error, NameTemplateError::MissingProperty("missing".into()));
+        assert_eq!(
+            NameTemplate::parse("${unclosed"),
+            Err(NameTemplateError::UnclosedPlaceholder)
+        );
+        for (invalid, name) in [
+            ("$", ""),
+            ("$2", "2"),
+            ("${}", ""),
+            ("${two names}", "two names"),
+            ("$é", ""),
+        ] {
+            assert_eq!(
+                NameTemplate::parse(invalid),
+                Err(NameTemplateError::InvalidPlaceholder(name.into())),
+                "{invalid}"
+            );
         }
         Ok(())
     }

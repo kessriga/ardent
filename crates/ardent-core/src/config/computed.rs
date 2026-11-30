@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::ConfigError;
+
 /// Project rules indexed by format plugin name and then node kind.
 pub type ComputedRules = BTreeMap<String, BTreeMap<String, ComputedRule>>;
 
@@ -13,19 +15,20 @@ pub struct ComputedRule {
     pub name: Option<String>,
 }
 
-pub(super) fn validate(rules: &ComputedRules) -> Result<(), String> {
+pub(super) fn validate(rules: &ComputedRules) -> Result<(), ConfigError> {
     for (format, kinds) in rules {
+        super::check_plugin_name(format)?;
         for (kind, rule) in kinds {
             for name in rule.properties.keys() {
                 if name == "label" {
-                    return Err(format!(
+                    return Err(ConfigError::InvalidComputed(format!(
                         "computed.{format}.{kind}: property name 'label' is reserved for the ordinary outline label"
-                    ));
+                    )));
                 }
                 if !valid_property_name(name) {
-                    return Err(format!(
+                    return Err(ConfigError::InvalidComputed(format!(
                         "computed.{format}.{kind}: invalid property name {name:?}"
-                    ));
+                    )));
                 }
             }
         }

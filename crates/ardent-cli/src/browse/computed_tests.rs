@@ -143,19 +143,48 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     );
 
     install(&dir, "markdown-task", "view.wasm")?;
+    let probe = dir.join("plugins/test-view");
+    fs::create_dir(&probe)?;
+    fs::write(
+        probe.join("plugin.yaml"),
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        probe.join("view.wasm"),
+    )?;
     let packages = InstalledPackages::discover(&dir)?;
     plugins.views.push(
         packages
             .load_view("markdown-task")?
             .ok_or("missing deadline view")?,
     );
-    let stored = format!(
-        "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {anchor}\n    fields: {{deadline: '2026-12-01'}}\n"
+    plugins.views.push(
+        packages
+            .load_view("test-view")?
+            .ok_or("missing test view")?,
     );
+    let entries = format!(
+        "  - id: 4k2m9qx7tb\n    anchor: {anchor}\n    fields: {{deadline: '2026-12-01'}}\n"
+    );
+    let duplicate = entries.replace("4k2m9qx7tb", "m3tz8e5kdp");
+    let other = document
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.kind == "item" && document.bytes[n.range.clone()].starts_with(b"- [ ] Test"))
+        .ok_or("missing second unchecked item")?;
+    let orphan = format!(
+        "  - id: 7n8c5rw6pk\n    anchor: {{path: '{}', fingerprint: '{}', status: orphan}}\n    fields: {{deadline: tomorrow}}\n",
+        other.path, other.fingerprint
+    );
+    let stored = format!("schema: 1\nentries:\n{entries}{duplicate}{orphan}");
     layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
     let with_deadline = open(&mut plugins)?;
     assert_eq!(with_deadline.bytes, document.bytes);
     check_heading(&with_deadline, "Installation steps", 3, 5, 1);
+    check_heading(&with_deadline, "Verify", 1, 2, 0);
     let (&(item, row), edit) = with_deadline
         .edits
         .first_key_value()
@@ -163,6 +192,50 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert_eq!(with_deadline.outline.nodes[item].path, pending.path);
     assert_eq!(with_deadline.properties[&item][row].name, "deadline");
     assert_eq!(edit.entry, "4k2m9qx7tb");
+
+    let probe_file = "views/notes.md/test-view.yaml";
+    layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
+    check_heading(&open(&mut plugins)?, "Installation steps", 3, 5, 1);
+
+    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
+    let heading_rule = rules
+        .get_mut("markdown")
+        .and_then(|kinds| kinds.get_mut("heading"))
+        .ok_or("missing heading rule")?;
+    heading_rule.properties.insert(
+        "all_views".into(),
+        "size(node.views) + descendants.size()".into(),
+    );
+    heading_rule
+        .properties
+        .insert("lookup".into(), "node.label in node.views".into());
+    plugins.computed.configure(rules, None);
+    let broken = open(&mut plugins)?;
+    assert!(
+        broken
+            .diagnostics
+            .iter()
+            .any(|e| e.contains("all_views:") && e.contains("test-view"))
+    );
+    assert!(
+        broken
+            .diagnostics
+            .iter()
+            .any(|e| e.contains("lookup:") && e.contains("test-view"))
+    );
+    assert_eq!(broken.names[&1], "Installation steps [3/5]");
+    // Only the child entry fails validation; the heading's own view map is still complete.
+    let bad_entry = format!(
+        "schema: 1\nentries:\n  - anchor: {anchor}\n    fields: {{expect-label: missing}}\n"
+    );
+    layout::write_atomic(&dir, probe_file, bad_entry.as_bytes())?;
+    let scoped = open(&mut plugins)?;
+    assert!(scoped.diagnostics.is_empty(), "{:?}", scoped.diagnostics);
+    assert!(scoped.properties[&1].iter().any(|p| p.name == "all_views"));
+    layout::write_atomic(&dir, probe_file, b"schema: 1\nentries: []\n")?;
+    plugins
+        .computed
+        .configure(readme_rules()?.computed.unwrap_or_default(), None);
 
     layout::write_atomic(
         &dir,
@@ -196,6 +269,25 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert!(
         checked.bytes[checked.outline.nodes[1].range.clone()]
             .starts_with(b"# Installation steps\n")
+    );
+    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
+    rules
+        .get_mut("markdown")
+        .and_then(|kinds| kinds.get_mut("heading"))
+        .ok_or("missing heading rule")?
+        .properties
+        .insert("checked_count".into(), "9".into());
+    plugins.computed.configure(rules, None);
+    assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/5]");
+    plugins.computed.configure(Default::default(), None);
+    let removed = open(&mut plugins)?;
+    assert!(removed.names.is_empty());
+    assert!(
+        removed
+            .properties
+            .values()
+            .flatten()
+            .all(|p| p.name != "checked_count")
     );
     assert_eq!(fs::read_to_string(root.join(FILE))?, updated);
     Ok(())

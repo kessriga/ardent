@@ -1,17 +1,18 @@
 //! Evaluate a project's rules at document load, before the browser renders or edits any rows.
-use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ardent_core::config::{ComputedRule, ComputedRules, NameTemplate};
-use ardent_core::outline::{Node, Outline};
+use ardent_core::config::{ComputedRule, ComputedRules, NameTemplate, NameTemplateError};
+use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
-use ardent_format::{CEL_INPUT_BYTES, CelEngine, Formula, FormulaInputs};
-use serde::Serialize;
-use serde::ser::{SerializeMap, SerializeSeq, Serializer};
+use ardent_format::{CelEngine, Formula, FormulaInputs};
 
-use crate::sync::views::StoredInputs;
+mod inputs;
+pub(super) use inputs::Inputs;
+
+// Divide each document load's fuel among its active formulas so a costly property cannot starve its peers.
+const DOCUMENT_FUEL: u64 = 240_000_000;
 
 #[derive(Default)]
 pub(super) struct Rules {
@@ -22,8 +23,38 @@ pub(super) struct Rules {
 }
 
 struct Rule {
-    properties: BTreeMap<String, Result<Formula, String>>,
-    name: Option<Result<NameTemplate, String>>,
+    properties: BTreeMap<String, PropertyFormula>,
+    name: Option<Result<NameTemplate, NameTemplateError>>,
+}
+
+struct PropertyFormula {
+    program: Result<Formula, String>,
+    remaining: u64,
+}
+
+impl PropertyFormula {
+    fn evaluate(
+        &mut self,
+        inputs: &Inputs<'_>,
+        outline: &Outline,
+        index: usize,
+        encoded: &mut BTreeMap<(FormulaInputs, usize), inputs::Encoded>,
+    ) -> Result<String, String> {
+        let program = self.program.as_mut().map_err(|error| {
+            // A compile error is the same for every matching node.
+            self.remaining = 0;
+            error.clone()
+        })?;
+        let needs = program.inputs();
+        let limit = inputs::byte_limit(self.remaining);
+        let json = encoded
+            .entry((needs.clone(), limit))
+            .or_insert_with(|| inputs.encode(outline, index, needs, limit))
+            .read(&mut self.remaining)?;
+        program
+            .evaluate_metered(json, &mut self.remaining)
+            .map_err(|error| error.to_string())
+    }
 }
 
 impl Rule {
@@ -35,8 +66,14 @@ impl Rule {
                 let formula = engine
                     .as_ref()
                     .map_err(Clone::clone)
-                    .and_then(|engine| engine.compile(expr));
-                (name.clone(), formula)
+                    .and_then(|engine| engine.compile(expr).map_err(|e| e.to_string()));
+                (
+                    name.clone(),
+                    PropertyFormula {
+                        program: formula,
+                        remaining: 0,
+                    },
+                )
             })
             .collect();
         Self {
@@ -81,63 +118,100 @@ impl Rules {
         inputs: Inputs<'_>,
         rows: &mut Arc<NodeProperties>,
     ) -> Presentation {
-        let mut presentation = Presentation::default();
         let Some(kinds) = self.formats.get_mut(format) else {
-            return presentation;
+            return Presentation::default();
         };
-        for (index, node) in outline.nodes.iter().enumerate() {
-            let Some(rule) = kinds.get_mut(&node.kind) else {
+        evaluate_document(kinds, outline, inputs, rows, DOCUMENT_FUEL)
+    }
+}
+
+fn evaluate_document(
+    kinds: &mut BTreeMap<String, Rule>,
+    outline: &Outline,
+    inputs: Inputs<'_>,
+    rows: &mut Arc<NodeProperties>,
+    budget: u64,
+) -> Presentation {
+    let mut presentation = Presentation::default();
+    reset_budgets(kinds, outline, budget);
+    for (index, node) in outline.nodes.iter().enumerate() {
+        let Some(rule) = kinds.get_mut(&node.kind) else {
+            continue;
+        };
+        let mut values = BTreeMap::new();
+        let mut encoded = BTreeMap::new();
+        for (name, formula) in &mut rule.properties {
+            if formula.remaining == 0 {
                 continue;
-            };
-            let mut values = BTreeMap::new();
-            let mut encoded = BTreeMap::new();
-            for (name, program) in &mut rule.properties {
-                let result = program.as_mut().map_err(|e| e.clone()).and_then(|program| {
-                    let needs = program.inputs();
-                    let json = encoded
-                        .entry(needs)
-                        .or_insert_with(|| inputs.encode(outline, index, needs))
-                        .as_ref()
-                        .map_err(Clone::clone)?;
-                    program.evaluate(json)
-                });
-                match result {
-                    Ok(value) => {
-                        values.insert(name.clone(), value);
-                    }
-                    Err(error) => {
-                        presentation
-                            .diagnostics
-                            .push(format!("{}: {name}: {error}", node.path));
-                    }
-                }
             }
-            if let Some(template) = &rule.name {
-                match template
-                    .as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(|t| t.render(&node.label, &values))
-                {
-                    Ok(name) => {
-                        presentation.names.insert(index, name);
-                    }
-                    Err(error) => presentation
+            let result = formula.evaluate(&inputs, outline, index, &mut encoded);
+            if formula.remaining == 0 && formula.program.is_ok() {
+                presentation.diagnostics.push(format!(
+                    "{}: {name}: document work limit reached for {}; later values omitted",
+                    node.path, node.kind
+                ));
+            }
+            match result {
+                Ok(value) => {
+                    values.insert(name.clone(), value);
+                }
+                Err(error) => {
+                    presentation
                         .diagnostics
-                        .push(format!("{}: name: {error}", node.path)),
+                        .push(format!("{}: {name}: {error}", node.path));
                 }
-            }
-            if !values.is_empty() {
-                Arc::make_mut(rows)
-                    .entry(index)
-                    .or_default()
-                    .extend(values.into_iter().map(|(name, value)| Property {
-                        name,
-                        value,
-                        inline: true,
-                    }));
             }
         }
-        presentation
+        if let Some(template) = &rule.name {
+            match template
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|t| t.render(&node.label, &values))
+            {
+                Ok(name) => {
+                    presentation.names.insert(index, name);
+                }
+                Err(NameTemplateError::MissingProperty(name))
+                    if rule
+                        .properties
+                        .get(&name)
+                        .is_some_and(|formula| formula.remaining == 0) => {}
+                Err(error) => presentation
+                    .diagnostics
+                    .push(format!("{}: name: {error}", node.path)),
+            }
+        }
+        if !values.is_empty() {
+            Arc::make_mut(rows)
+                .entry(index)
+                .or_default()
+                .extend(values.into_iter().map(|(name, value)| Property {
+                    name,
+                    value,
+                    inline: true,
+                }));
+        }
+    }
+    presentation
+}
+
+fn reset_budgets(kinds: &mut BTreeMap<String, Rule>, outline: &Outline, budget: u64) {
+    let active_kinds: BTreeSet<_> = outline
+        .nodes
+        .iter()
+        .map(|node| node.kind.as_str())
+        .collect();
+    let formulas = kinds
+        .iter()
+        .filter(|(kind, _)| active_kinds.contains(kind.as_str()))
+        .flat_map(|(_, rule)| rule.properties.values())
+        .filter(|p| p.program.is_ok())
+        .count();
+    let allowance = budget / formulas.max(1) as u64;
+    for rule in kinds.values_mut() {
+        for formula in rule.properties.values_mut() {
+            formula.remaining = allowance;
+        }
     }
 }
 
@@ -147,129 +221,74 @@ pub(super) struct Presentation {
     pub(super) diagnostics: Vec<String>,
 }
 
-pub(super) struct Inputs<'a> {
-    pub(super) properties: &'a NodeProperties,
-    pub(super) source_error: Option<&'a str>,
-    pub(super) stored: &'a StoredInputs,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::views::StoredInputs;
+    use ardent_core::outline::ScannedNode;
 
-impl Inputs<'_> {
-    fn encode(
-        &self,
-        outline: &Outline,
-        index: usize,
-        needs: FormulaInputs,
-    ) -> Result<String, String> {
-        let node = &outline.nodes[index];
-        let tail = &outline.nodes[index + 1..];
-        // All descendants form one contiguous run. A slash after the complete escaped path
-        // distinguishes children from siblings whose labels merely share a prefix.
-        let length = if !needs.descendants {
-            0
-        } else if index == 0 {
-            tail.len()
-        } else {
-            let prefix = format!("{}/", node.path);
-            tail.partition_point(|n| n.path.starts_with(&prefix))
+    #[test]
+    fn document_limit_preserves_independent_names_and_resets_on_refresh()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let engine = Ok(CelEngine::new(None)?);
+        let settings = ComputedRule {
+            properties: BTreeMap::from([
+                ("costly".into(), "node.label".into()),
+                ("small".into(), "1".into()),
+            ]),
+            name: Some("$small".into()),
         };
-        if (needs.node || length > 0)
-            && needs.properties
-            && let Some(error) = self.source_error
-        {
-            return Err(format!("source properties unavailable: {error}"));
-        }
-        if needs.views && (needs.node || length > 0) {
-            let start = if needs.node { index } else { index + 1 };
-            if let Some(error) = self.stored.file_error.as_ref().or_else(|| {
-                self.stored
-                    .entry_errors
-                    .range(start..index + 1 + length)
-                    .next()
-                    .map(|(_, error)| error)
-            }) {
-                return Err(format!("stored view fields unavailable: {error}"));
-            }
-        }
-        #[derive(Serialize)]
-        struct Context<'a> {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            node: Option<Fact<'a>>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            descendants: Option<Descendants<'a>>,
-        }
-        let context = Context {
-            node: needs.node.then_some(Fact(self, node, index, needs)),
-            descendants: needs.descendants.then_some(Descendants(
-                self,
-                &tail[..length],
-                index + 1,
-                needs,
-            )),
+        let mut kinds = BTreeMap::from([("heading".into(), Rule::compile(&settings, &engine))]);
+        let heading = |label| ScannedNode {
+            kind: "heading".into(),
+            label,
+            range: 0..0,
+            label_ranges: vec![],
+            children: vec![],
         };
-        let mut buffer = LimitedJson(Vec::new());
-        serde_json::to_writer(&mut buffer, &context).map_err(|e| e.to_string())?;
-        String::from_utf8(buffer.0).map_err(|e| e.to_string())
-    }
-}
-
-struct Fact<'a>(&'a Inputs<'a>, &'a Node, usize, FormulaInputs);
-impl Serialize for Fact<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("kind", &self.1.kind)?;
-        map.serialize_entry("label", &self.1.label)?;
-        if self.3.properties {
-            let fields = self
-                .0
-                .properties
-                .get(&self.2)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            map.serialize_entry("properties", &SourceFields(fields))?;
-        }
-        if self.3.views {
-            let empty = BTreeMap::new();
-            map.serialize_entry(
-                "views",
-                self.0.stored.entries.get(&self.2).unwrap_or(&empty),
-            )?;
-        }
-        map.end()
-    }
-}
-
-struct SourceFields<'a>(&'a [Property]);
-impl Serialize for SourceFields<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for field in self.0 {
-            map.serialize_entry(&field.name, &field.value)?;
-        }
-        map.end()
-    }
-}
-
-struct Descendants<'a>(&'a Inputs<'a>, &'a [Node], usize, FormulaInputs);
-impl Serialize for Descendants<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.1.len()))?;
-        for (i, node) in self.1.iter().enumerate() {
-            seq.serialize_element(&Fact(self.0, node, self.2 + i, self.3))?;
-        }
-        seq.end()
-    }
-}
-
-struct LimitedJson(Vec<u8>);
-impl Write for LimitedJson {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > CEL_INPUT_BYTES - self.0.len() {
-            return Err(io::Error::other("CEL input exceeds 1 MiB"));
-        }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
+        let outline = Outline::build(
+            "file",
+            b"",
+            &[
+                heading("before".into()),
+                heading("x".repeat(40_000)),
+                heading("after".into()),
+            ],
+        );
+        let stored = StoredInputs::default();
+        let source = NodeProperties::new();
+        let evaluate = |kinds: &mut BTreeMap<String, Rule>, budget| {
+            let mut rows = Arc::new(NodeProperties::new());
+            let result = evaluate_document(
+                kinds,
+                &outline,
+                Inputs {
+                    properties: &source,
+                    stored: &stored,
+                    source_error: None,
+                },
+                &mut rows,
+                budget,
+            );
+            (result, rows)
+        };
+        let (limited, rows) = evaluate(&mut kinds, 500_000);
+        assert_eq!(limited.names.len(), 3, "{:?}", limited.diagnostics);
+        assert!(rows[&1].iter().any(|p| p.name == "costly"));
+        assert!(rows[&3].iter().all(|p| p.name != "costly"));
+        assert!(
+            limited
+                .diagnostics
+                .iter()
+                .any(|e| e.contains("costly: document work limit"))
+        );
+        let (fresh, rows) = evaluate(&mut kinds, DOCUMENT_FUEL);
+        assert!(fresh.diagnostics.is_empty(), "{:?}", fresh.diagnostics);
+        assert!(
+            rows[&3]
+                .iter()
+                .any(|p| p.name == "costly" && p.value == "after")
+        );
         Ok(())
     }
 }
