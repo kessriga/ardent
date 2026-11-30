@@ -23,24 +23,23 @@ pub(super) fn analyze(expression: &str) -> Result<Inputs, String> {
     Ok(reads.inputs)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Node,
     Descendants,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Shape {
     Node(Scope),
     Properties(Scope),
     Views(Scope),
     List(Box<Shape>),
-    Other,
 }
 
 struct Reads {
     inputs: Inputs,
-    variables: Vec<(String, Shape)>,
+    variables: Vec<(String, Vec<Shape>)>,
 }
 
 impl Reads {
@@ -56,8 +55,9 @@ impl Reads {
     }
 
     fn consume(&mut self, expr: &IdedExpr) {
-        let shape = self.visit(expr);
-        self.whole(shape);
+        for shape in self.visit(expr) {
+            self.whole(shape);
+        }
     }
 
     fn whole(&mut self, shape: Shape) {
@@ -70,11 +70,10 @@ impl Reads {
             Shape::Properties(scope) => self.facts(scope).properties = true,
             Shape::Views(scope) => self.facts(scope).views = None,
             Shape::List(element) => self.whole(*element),
-            Shape::Other => {}
         }
     }
 
-    fn visit(&mut self, expr: &IdedExpr) -> Shape {
+    fn visit(&mut self, expr: &IdedExpr) -> Vec<Shape> {
         match &expr.expr {
             Expr::Ident(name) => return self.variable(name),
             Expr::Select(select) => return self.select(select, select.test),
@@ -88,23 +87,23 @@ impl Reads {
                 self.whole(Shape::Node(Scope::Descendants));
             }
         }
-        Shape::Other
+        Vec::new()
     }
 
-    fn variable(&mut self, name: &str) -> Shape {
+    fn variable(&mut self, name: &str) -> Vec<Shape> {
         if let Some((_, shape)) = self.variables.iter().rev().find(|(key, _)| key == name) {
             return shape.clone();
         }
         match name.trim_start_matches('.') {
             "node" => {
                 self.facts(Scope::Node);
-                Shape::Node(Scope::Node)
+                vec![Shape::Node(Scope::Node)]
             }
             "descendants" => {
                 self.facts(Scope::Descendants);
-                Shape::List(Box::new(Shape::Node(Scope::Descendants)))
+                vec![Shape::List(Box::new(Shape::Node(Scope::Descendants)))]
             }
-            _ => Shape::Other,
+            _ => Vec::new(),
         }
     }
 
@@ -120,21 +119,28 @@ impl Reads {
         }
     }
 
-    fn select(&mut self, select: &SelectExpr, presence_only: bool) -> Shape {
+    fn select(&mut self, select: &SelectExpr, presence_only: bool) -> Vec<Shape> {
         let base = self.visit(&select.operand);
         if presence_only {
             self.membership(base, Some(&select.field));
-            Shape::Other
+            Vec::new()
         } else {
             self.index(base, Some(&select.field))
         }
     }
 
-    fn index(&mut self, base: Shape, key: Option<&str>) -> Shape {
+    fn index(&mut self, bases: Vec<Shape>, key: Option<&str>) -> Vec<Shape> {
+        bases
+            .into_iter()
+            .filter_map(|base| self.index_one(base, key))
+            .collect()
+    }
+
+    fn index_one(&mut self, base: Shape, key: Option<&str>) -> Option<Shape> {
         match base {
             Shape::Node(scope) => match key {
-                Some("properties") => return Shape::Properties(scope),
-                Some("views") => return Shape::Views(scope),
+                Some("properties") => return Some(Shape::Properties(scope)),
+                Some("views") => return Some(Shape::Views(scope)),
                 None => self.whole(base),
                 _ => {}
             },
@@ -150,28 +156,39 @@ impl Reads {
                     (None, Some(_)) => {}
                 }
             }
-            Shape::List(element) => return *element,
+            Shape::List(element) => return Some(*element),
             Shape::Properties(scope) => self.facts(scope).properties = true,
-            Shape::Other => {}
         }
-        Shape::Other
+        None
     }
 
-    fn membership(&mut self, base: Shape, key: Option<&str>) {
-        match base {
-            // The keys of a node are fixed. Only membership inside its maps depends on a provider.
-            Shape::Node(_) => {}
-            Shape::List(_) => self.whole(base),
-            _ => {
-                self.index(base, key);
+    fn membership(&mut self, bases: Vec<Shape>, key: Option<&str>) {
+        for base in bases {
+            match base {
+                // A node has fixed keys. Membership inside its maps depends on a provider.
+                Shape::Node(_) => {}
+                Shape::List(_) => self.whole(base),
+                _ => {
+                    self.index_one(base, key);
+                }
             }
         }
     }
 
-    fn call(&mut self, call: &CallExpr) -> Shape {
+    fn call(&mut self, call: &CallExpr) -> Vec<Shape> {
         let args = &call.args[..];
         let target = call.target.as_deref();
         match (call.func_name.as_str(), target, args) {
+            (operators::CONDITIONAL, None, [condition, yes, no]) => {
+                self.consume(condition);
+                let mut shapes = self.visit(yes);
+                for shape in self.visit(no) {
+                    if !shapes.contains(&shape) {
+                        shapes.push(shape);
+                    }
+                }
+                return shapes;
+            }
             (operators::INDEX, None, [base, key]) => {
                 self.consume(key);
                 let base = self.visit(base);
@@ -195,9 +212,10 @@ impl Reads {
                 return self.select(select, true);
             }
             ("size", Some(base), []) | ("size", None, [base]) => {
-                let shape = self.visit(base);
-                if matches!(shape, Shape::Properties(_) | Shape::Views(_)) {
-                    self.whole(shape);
+                for shape in self.visit(base) {
+                    if matches!(shape, Shape::Properties(_) | Shape::Views(_)) {
+                        self.whole(shape);
+                    }
                 }
             }
             (
@@ -219,7 +237,7 @@ impl Reads {
                 args.iter().for_each(|arg| self.consume(arg));
             }
         }
-        Shape::Other
+        Vec::new()
     }
 
     fn comprehension(
@@ -229,31 +247,33 @@ impl Reads {
         var: &str,
         predicates: &[IdedExpr],
         result: &IdedExpr,
-    ) -> Shape {
-        let element = match self.visit(base) {
-            Shape::List(element) => *element,
-            shape => {
-                if matches!(shape, Shape::Properties(_) | Shape::Views(_)) {
-                    self.whole(shape);
-                }
-                Shape::Other
+    ) -> Vec<Shape> {
+        let mut elements = Vec::new();
+        for shape in self.visit(base) {
+            match shape {
+                Shape::List(element) => elements.push(*element),
+                Shape::Properties(_) | Shape::Views(_) => self.whole(shape),
+                Shape::Node(_) => {}
             }
-        };
-        self.variables.push((var.to_owned(), element.clone()));
+        }
+        self.variables.push((var.to_owned(), elements.clone()));
         predicates.iter().for_each(|p| self.consume(p));
         let produced = match kind {
-            "map" => Shape::List(Box::new(self.visit(result))),
+            "map" => self.visit(result),
             "filter" => {
                 self.consume(result);
-                Shape::List(Box::new(element))
+                elements
             }
             _ => {
                 self.consume(result);
-                Shape::Other
+                Vec::new()
             }
         };
         self.variables.pop();
         produced
+            .into_iter()
+            .map(|shape| Shape::List(Box::new(shape)))
+            .collect()
     }
 }
 
@@ -313,6 +333,23 @@ mod tests {
                 None,
                 named,
             ),
+            ("'x' in (node.in_section ? node.views : {})", named, None),
+            (
+                "has((node.in_section ? node : descendants[0]).views.x)",
+                named,
+                named,
+            ),
+            (
+                "(node.in_section ? node.views : node.properties)[node.label]",
+                Some((true, None)),
+                None,
+            ),
+            (
+                "(node.in_section ? descendants : []).exists(n, has(n.views.x))",
+                basic,
+                named,
+            ),
+            ("size(node.in_section ? {} : node.views)", any_view, None),
             ("node[node.label].size()", whole, None),
             ("node == descendants[0]", whole, whole),
             ("descendants.exists(node, node.kind == 'item')", None, basic),
