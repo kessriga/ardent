@@ -22,7 +22,7 @@ pub(super) fn glyph(grapheme: &str, width: usize) -> (&str, usize) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Row<'a> {
+pub(in crate::render) struct Row<'a> {
     pub start: usize,
     pub text: &'a str,
     width: usize,
@@ -55,7 +55,10 @@ impl Row<'_> {
             .map_or(0, |(_, x)| x)
     }
 
-    pub(super) fn styled(self, style_at: &mut impl FnMut(usize) -> Style) -> Line<'static> {
+    pub(in crate::render) fn styled(
+        self,
+        style_at: &mut impl FnMut(usize) -> Style,
+    ) -> Line<'static> {
         let mut line = Line::default();
         for (offset, grapheme) in self.text.grapheme_indices(true) {
             let (symbol, cells) = glyph(grapheme, self.width);
@@ -106,7 +109,7 @@ pub(super) fn rows(text: &str, width: usize) -> impl Iterator<Item = Row<'_>> {
 const ROW_INTERVAL: usize = 64;
 
 #[derive(Default)]
-pub(super) struct RowIndex {
+pub(in crate::render) struct RowIndex {
     width: usize,
     checkpoints: Vec<usize>,
 }
@@ -152,6 +155,17 @@ pub(super) fn indexed_rows<'a>(
             }
             (number, row)
         })
+}
+
+pub(in crate::render) fn visible_rows<'a>(
+    index: &'a RefCell<RowIndex>,
+    text: &'a str,
+    width: usize,
+    start: usize,
+) -> impl Iterator<Item = Row<'a>> {
+    indexed_rows(index, text, width, Position::Row(start))
+        .skip_while(move |(number, _)| *number < start)
+        .map(|(_, row)| row)
 }
 
 pub(in crate::render) fn styled_rows<'a>(

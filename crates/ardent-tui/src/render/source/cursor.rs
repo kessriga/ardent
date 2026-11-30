@@ -75,9 +75,7 @@ impl ReadingCursor {
         width: usize,
         start: usize,
     ) -> impl Iterator<Item = Row<'a>> {
-        rows::indexed_rows(&self.index, text, width, Position::Row(start))
-            .skip_while(move |(i, _)| *i < start)
-            .map(|(_, row)| row)
+        rows::visible_rows(&self.index, text, width, start)
     }
 
     pub(super) fn view(

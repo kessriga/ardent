@@ -1,6 +1,8 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
 mod formula;
+mod properties;
+pub(super) use properties::PropertyValue;
 pub(super) mod source;
 use source::styled_rows;
 
@@ -11,9 +13,10 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::editor::{Draft, PropertyList};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Page, Screen};
 
@@ -28,6 +31,12 @@ pub(super) struct Paging {
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let mut paging = draw_panes(frame, browser);
+    if let Some(Screen::Outline(open)) = browser.screen()
+        && let Some(cursor) = browser.property_cursor()
+        && cursor.list == PropertyList::Modal
+    {
+        paging = properties::draw(frame, open, cursor);
+    }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
@@ -241,10 +250,9 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     // A rejected draft shows its reason in Source even if the reader had minimized it.
     let minimized = browser.minimized.filter(|pane| {
         *pane != Focus::Source
-            || open
-                .cursor
-                .as_ref()
-                .is_none_or(|cursor| cursor.error.is_none())
+            || open.cursor.as_ref().is_none_or(|cursor| {
+                cursor.list != PropertyList::Inline || cursor.row_error().is_none()
+            })
     });
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
@@ -269,9 +277,34 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     source_content(frame, body, open, browser)
 }
 
+fn modal_errors(
+    frame: &mut Frame<'_>,
+    body: Rect,
+    error: Option<&str>,
+    scroll: usize,
+) -> (Rect, Paging) {
+    let Some(error) = error else {
+        return (body, Paging::default());
+    };
+    let height = wrapped(error, body.width.into())
+        .take(usize::from((body.height / 2).max(1)))
+        .count();
+    let [editor, errors] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(height as u16)]).areas(body);
+    let paging = page(
+        frame,
+        errors,
+        wrapped(error, errors.width.into())
+            .skip(scroll)
+            .map(|line| Line::styled(line, Color::Red)),
+    );
+    (editor, paging)
+}
+
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
     if let Some(cursor) = &open.cursor
-        && let Some(error) = &cursor.error
+        && cursor.list == PropertyList::Inline
+        && let Some(error) = cursor.row_error()
     {
         return page(
             frame,
@@ -294,7 +327,7 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let rows = || {
         open.tree.visible().flat_map(|index| {
             std::iter::once((index, None)).chain(
-                open.visible_properties(index)
+                open.property_rows(index, PropertyList::Inline)
                     .map(move |property| (index, Some(property))),
             )
         })
@@ -302,11 +335,11 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let selected = open.tree.selected;
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
-    let properties = open.visible_properties(selected).count();
+    let properties = open.property_rows(selected, PropertyList::Inline).count();
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
-        Some(cursor) if properties > 0 => {
+        Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
             let position = node_position + 1 + cursor.row;
             (position, position.saturating_sub(height.saturating_sub(1)))
         }
@@ -339,27 +372,22 @@ fn outline_line(
         .min(max_indent.saturating_sub(1));
     if let Some((row, property)) = property {
         let indent = " ".repeat((node_indent + 2).min(max_indent));
-        let label = format!("{indent}⚬ {}: ", printable(&property.name));
-        if let Some(cursor) = &open.cursor {
-            let target = open.document.edits.get(&(index, row));
-            if let Some(draft) = &cursor.draft
-                && draft.formula_name().is_none()
-                && index == open.tree.selected
+        let cursor = open
+            .cursor
+            .as_ref()
+            .filter(|c| c.list == PropertyList::Inline);
+        let draft = cursor.and_then(|cursor| {
+            let draft = cursor.draft.as_ref()?;
+            (index == open.tree.selected
                 && open
-                    .visible_properties(index)
-                    .nth(cursor.row)
-                    .is_some_and(|(selected, _)| selected == row)
-            {
-                return draft_line(label, draft, width.saturating_sub(2));
-            }
-            if target.is_none() {
-                return Line::styled(
-                    format!("{label}{}", printable(&property.value)),
-                    Color::DarkGray,
-                );
-            }
-        }
-        return Line::raw(format!("{label}{}", printable(&property.value)));
+                    .property_rows(index, PropertyList::Inline)
+                    .nth(cursor.row)?
+                    .0
+                    == row)
+                .then_some(draft)
+        });
+        let read_only = cursor.is_some() && !open.document.edits.contains_key(&(index, row));
+        return property_line(&indent, property, read_only, draft, width);
     }
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
@@ -374,6 +402,52 @@ fn outline_line(
                 .map_or_else(|| kind_color(&node.kind), rgb),
         ),
     ])
+}
+
+fn property_line(
+    indent: &str,
+    property: &Property,
+    read_only: bool,
+    draft: Option<&Draft>,
+    width: usize,
+) -> Line<'static> {
+    if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
+        let label = format!("{indent}⚬ {}: ", printable(&property.name));
+        return draft_line(label, draft, width.saturating_sub(2));
+    }
+    let text = property_text(
+        indent,
+        prefix(&property.name, width),
+        prefix(&property.value, width),
+    );
+    if read_only {
+        Line::styled(text, Color::DarkGray)
+    } else {
+        Line::raw(text)
+    }
+}
+
+fn property_text(indent: &str, name: &str, value: &str) -> String {
+    format!("{indent}⚬ {}: {}", printable(name), printable(value))
+}
+
+// Ratatui clips single-line rows. Only format the part that can reach the window.
+fn prefix(text: &str, width: usize) -> &str {
+    if text.len() <= width {
+        return text;
+    }
+    let mut cells = 0;
+    for (byte, glyph) in text.grapheme_indices(true) {
+        if cells >= width {
+            return &text[..byte];
+        }
+        cells += if glyph.starts_with(char::is_control) {
+            glyph.chars().count()
+        } else {
+            usize::from(glyph.cell_width())
+        };
+    }
+    text
 }
 
 /// Scroll the editable row horizontally so the cell under the caret stays in the pane.
@@ -418,7 +492,7 @@ fn kind_color(kind: &str) -> Color {
 fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
-    items: impl Iterator<Item = Line<'static>>,
+    items: impl Iterator<Item = impl Into<ListItem<'static>>>,
     selected: usize,
 ) {
     let list = List::new(items)

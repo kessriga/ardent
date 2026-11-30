@@ -3,12 +3,12 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::{Paging, page, printable, styled_rows, wrapped};
+use super::{Paging, printable, styled_rows};
 use crate::editor::{Draft, PropertyCursor};
 
 pub(super) fn draw(
@@ -33,7 +33,8 @@ pub(super) fn draw(
         height,
     );
     frame.render_widget(Clear, area);
-    let body = if area.height >= 3 && area.width >= 3 {
+    let min_height = if cursor.error.is_some() { 4 } else { 3 };
+    let body = if area.height >= min_height && area.width >= 3 {
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
             .title(format!("─ {} ", printable(name)))
@@ -48,24 +49,10 @@ pub(super) fn draw(
         area
     };
 
-    let error_height = cursor.error.as_ref().map_or(0, |error| {
-        wrapped(error, body.width.into())
-            .take(usize::from(body.height / 2))
-            .count() as u16
-    });
-    let [editor, errors] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(error_height)]).areas(body);
+    let (editor, paging) =
+        super::modal_errors(frame, body, cursor.error.as_deref(), cursor.error_scroll);
     frame.render_widget(Paragraph::new(visible_lines(draft, editor)), editor);
-    if let Some(error) = &cursor.error {
-        return page(
-            frame,
-            errors,
-            wrapped(error, errors.width.into())
-                .skip(cursor.error_scroll)
-                .map(|line| Line::styled(line, Color::Red)),
-        );
-    }
-    Paging::default()
+    paging
 }
 
 fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {

@@ -20,7 +20,7 @@ mod render;
 mod terminal;
 mod tree;
 
-use editor::PropertyCursor;
+use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
 pub use terminal::require_terminal;
@@ -99,22 +99,27 @@ impl Page {
         })
     }
 
-    fn inline_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
+    fn properties(&self, node: usize) -> &[Property] {
         self.document
             .properties
-            .get(&index)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .filter(|(_, property)| property.inline)
+            .get(&node)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
-    fn visible_properties(&self, index: usize) -> impl Iterator<Item = (usize, &Property)> {
-        self.tree
-            .properties_open(index)
-            .then(|| self.inline_properties(index))
-            .into_iter()
-            .flatten()
+    fn property_rows(
+        &self,
+        node: usize,
+        list: PropertyList,
+    ) -> impl Iterator<Item = (usize, &Property)> {
+        let rows = if list == PropertyList::Modal || self.tree.properties_open(node) {
+            self.properties(node)
+        } else {
+            &[]
+        };
+        rows.iter()
+            .enumerate()
+            .filter(move |(_, property)| list == PropertyList::Modal || property.inline)
     }
 
     fn restore(&mut self, mut previous: Self) {
@@ -386,6 +391,7 @@ impl Browser {
                 Screen::Outline(page) => {
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;
+                        cursor.value.scroll = 0;
                     }
                 }
                 Screen::Unavailable { scroll, .. } => *scroll = 0,

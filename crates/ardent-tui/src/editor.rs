@@ -10,20 +10,39 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
+use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
 use vim::{Mode, Operator};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PropertyList {
+    #[default]
+    Inline,
+    Modal,
+}
+
 #[derive(Default)]
 pub(super) struct PropertyCursor {
+    pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
     pub error: Option<String>,
     pub error_scroll: usize,
+    pub value: PropertyValue,
+}
+
+impl PropertyCursor {
+    pub(super) fn row_error(&self) -> Option<&str> {
+        if self.draft.as_ref().and_then(Draft::formula_name).is_some() {
+            return None;
+        }
+        self.error.as_deref()
+    }
 }
 
 pub(super) struct Draft {
@@ -197,9 +216,39 @@ impl Draft {
 }
 
 impl Page {
-    pub(super) fn row_target(&self, row: usize) -> Option<&EditTarget> {
-        let (index, _) = self.visible_properties(self.tree.selected).nth(row)?;
+    fn row_target(&self, cursor: &PropertyCursor) -> Option<&EditTarget> {
+        let (index, _) = self
+            .property_rows(self.tree.selected, cursor.list)
+            .nth(cursor.row)?;
         self.document.edits.get(&(self.tree.selected, index))
+    }
+
+    fn read_only_named<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> impl Clone + Iterator<Item = (usize, &'a Property)> {
+        let node = self.tree.selected;
+        self.properties(node)
+            .iter()
+            .enumerate()
+            .filter(move |(row, property)| {
+                property.name == name && !self.document.edits.contains_key(&(node, *row))
+            })
+    }
+
+    fn restored_read_only_row(&self, previous: &Self, old_row: usize) -> Option<usize> {
+        let old = previous.properties(previous.tree.selected).get(old_row)?;
+        let mut candidates = self.read_only_named(&old.name);
+        if let Some((row, _)) = candidates
+            .clone()
+            .filter(|(_, property)| property.value == old.value)
+            .min_by_key(|(row, _)| row.abs_diff(old_row))
+        {
+            return Some(row);
+        }
+        let (row, _) = candidates.next()?;
+        (candidates.next().is_none() && previous.read_only_named(&old.name).nth(1).is_none())
+            .then_some(row)
     }
 
     pub(super) fn restore_cursor(&mut self, previous: &mut Page) {
@@ -207,21 +256,24 @@ impl Page {
             return;
         };
         let selected = self.tree.selected;
-        if let Some(target) = previous.row_target(cursor.row) {
-            let row = self.visible_properties(selected).position(|(index, _)| {
-                self.document
-                    .edits
-                    .get(&(selected, index))
-                    .is_some_and(|new| {
-                        new.kind == target.kind
-                            && new.file == target.file
-                            && new.node == target.node
-                            && new.plugin == target.plugin
-                            && new.entry == target.entry
-                            && new.field == target.field
-                            && new.row_name == target.row_name
-                    })
-            });
+        let old_row = cursor.row;
+        if let Some(target) = previous.row_target(&cursor) {
+            let row = self
+                .property_rows(selected, cursor.list)
+                .position(|(index, _)| {
+                    self.document
+                        .edits
+                        .get(&(selected, index))
+                        .is_some_and(|new| {
+                            new.kind == target.kind
+                                && new.file == target.file
+                                && new.node == target.node
+                                && new.plugin == target.plugin
+                                && new.entry == target.entry
+                                && new.field == target.field
+                                && new.row_name == target.row_name
+                        })
+                });
             if let Some(row) = row {
                 cursor.row = row;
             } else {
@@ -229,12 +281,25 @@ impl Page {
                 cursor.error = Some("The selected field is no longer available.".into());
                 cursor.error_scroll = 0;
             }
+        } else if cursor.list == PropertyList::Modal
+            && let Some(row) = self.restored_read_only_row(previous, old_row)
+        {
+            cursor.row = row;
         }
-        let rows = self.visible_properties(selected).count();
-        if rows == 0 && cursor.error.is_none() {
+        let rows = self.property_rows(selected, cursor.list).count();
+        if rows == 0 && cursor.error.is_none() && cursor.list == PropertyList::Inline {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if cursor.list == PropertyList::Modal
+            && previous
+                .properties(previous.tree.selected)
+                .get(old_row)
+                .zip(self.properties(selected).get(cursor.row))
+                .is_none_or(|(old, new)| old.name != new.name || old.value != new.value)
+        {
+            cursor.value = PropertyValue::default();
+        }
         self.cursor = Some(cursor);
     }
 }
@@ -312,7 +377,7 @@ impl Browser {
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') || page.inline_properties(node).next().is_none() {
+            if key != KeyCode::Char('e') || !page.properties(node).iter().any(|p| p.inline) {
                 return false;
             }
             if !page.tree.properties_open(node) {
@@ -352,22 +417,29 @@ impl Browser {
             }
         } else {
             // A removed edit target can leave only its diagnostic. Esc dismisses it.
-            if cursor.error.is_some() && page.visible_properties(node).next().is_some() {
+            if cursor.error.is_some() && page.property_rows(node, cursor.list).next().is_some() {
                 cursor.error = None;
             }
+            let old_row = cursor.row;
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
                 KeyCode::Down => {
-                    let last = page.visible_properties(node).count().saturating_sub(1);
+                    let last = page
+                        .property_rows(node, cursor.list)
+                        .count()
+                        .saturating_sub(1);
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
                 KeyCode::Char('e') => {
                     cursor.draft = page
-                        .row_target(cursor.row)
+                        .row_target(&cursor)
                         .map(|target| Draft::new(target, self.property_editor));
                 }
                 KeyCode::Esc => return true,
                 _ => {}
+            }
+            if cursor.row != old_row {
+                cursor.value = PropertyValue::default();
             }
         }
         page.cursor = Some(cursor);

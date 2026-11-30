@@ -1,0 +1,385 @@
+//! Display every property of the selected node in its document order.
+
+use std::cell::{OnceCell, RefCell};
+
+use ardent_core::properties::Property;
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+use ratatui::text::Text;
+use ratatui::widgets::Clear;
+
+use super::source::{self, RowIndex};
+use super::{Paging, modal_errors, pane, property_line, property_text, selected_list};
+use crate::Page;
+use crate::editor::PropertyCursor;
+
+pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) -> Paging {
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(screen.width / 6).min(90);
+    let height = screen.height.saturating_sub(screen.height / 4);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
+    let error = cursor.row_error();
+    let body = if error.is_some() && area.height < 4 {
+        area
+    } else {
+        pane(frame, area, "Properties", true)
+    };
+    let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
+    let node = open.tree.selected;
+    let height = usize::from(list.height);
+    let start = (cursor.row + 1).saturating_sub(height);
+    let rows = open.properties(node);
+    if rows.is_empty() {
+        frame.render_widget("No properties", list);
+    } else {
+        let items = rows
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(height)
+            .map(|(index, property)| {
+                let draft = cursor.draft.as_ref().filter(|_| index == cursor.row);
+                let read_only = !open.document.edits.contains_key(&(node, index));
+                let width = usize::from(list.width);
+                if index == cursor.row && cursor.draft.is_none() && error.is_none() {
+                    let style = if read_only {
+                        Style::from(Color::DarkGray)
+                    } else {
+                        Style::default()
+                    };
+                    let (text, page) =
+                        cursor
+                            .value
+                            .page(property, style, width.saturating_sub(2), height);
+                    paging = page;
+                    text
+                } else {
+                    Text::from(property_line("", property, read_only, draft, width))
+                }
+            });
+        selected_list(frame, list, items, cursor.row.saturating_sub(start));
+    }
+    paging
+}
+
+#[derive(Default)]
+pub(crate) struct PropertyValue {
+    pub scroll: usize,
+    text: OnceCell<String>,
+    index: RefCell<RowIndex>,
+}
+
+impl PropertyValue {
+    fn page(
+        &self,
+        property: &Property,
+        style: Style,
+        width: usize,
+        height: usize,
+    ) -> (Text<'static>, Paging) {
+        let text = self
+            .text
+            .get_or_init(|| property_text("", &property.name, &property.value));
+        if text.len() <= width {
+            return (Text::styled(text.clone(), style), Paging::default());
+        }
+        let mut rows = source::visible_rows(&self.index, text, width, self.scroll);
+        let visible: Vec<_> = rows
+            .by_ref()
+            .take(height)
+            .map(|row| row.styled(&mut |_| style))
+            .collect();
+        (
+            Text::from(visible),
+            Paging {
+                width,
+                page_height: height,
+                more: rows.next().is_some(),
+                source_top: None,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::io;
+    use std::sync::{Arc, mpsc};
+
+    use ardent_core::config::BrowserPreferences;
+    use ardent_core::properties::{EditKind, Property};
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+
+    use super::*;
+    use crate::keymap::Keymap;
+    use crate::render::{draw, snapshot};
+    use crate::tests::{editing_document, files};
+    use crate::{Browser, Focus, Screen};
+
+    #[test]
+    fn scrolling_and_closing_the_list_preserve_the_underlying_panes() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            rows.extend((0..20).map(|n| Property {
+                name: format!("extra-{n}"),
+                value: "value".into(),
+                inline: false,
+            }));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let key = |browser: &mut Browser, key| browser.key(key, 3, true, &load);
+        key(&mut browser, Char('p'));
+        key(&mut browser, Char('e'));
+        assert!(!browser.typing());
+        assert!(
+            snapshot(&browser, 60, 14)
+                .0
+                .join("\n")
+                .contains("No properties")
+        );
+        key(&mut browser, Esc);
+        key(&mut browser, Down);
+        key(&mut browser, PageDown);
+        for inline_open in [false, true] {
+            if inline_open {
+                key(&mut browser, Tab);
+            }
+            let before = snapshot(&browser, 60, 14).0;
+            key(&mut browser, Char('p'));
+            assert!(
+                snapshot(&browser, 60, 14)
+                    .0
+                    .join("\n")
+                    .contains("> ⚬ hidden:")
+            );
+            key(&mut browser, Up);
+            key(&mut browser, BackTab);
+            assert_eq!(browser.focus, Focus::Outline);
+            for _ in 0..25 {
+                key(&mut browser, Char('j'));
+            }
+            for (w, h) in [(60, 14), (28, 7)] {
+                assert!(
+                    snapshot(&browser, w, h)
+                        .0
+                        .join("\n")
+                        .contains("> ⚬ extra-19: value")
+                );
+            }
+            key(&mut browser, Char('k'));
+            key(&mut browser, PageDown);
+            assert!(
+                snapshot(&browser, 60, 14)
+                    .0
+                    .join("\n")
+                    .contains("> ⚬ extra-18: value")
+            );
+            key(&mut browser, Esc);
+            assert_eq!(snapshot(&browser, 60, 14).0, before);
+            assert!(
+                matches!(browser.screen(), Some(Screen::Outline(p)) if p.tree.properties_open(1) == inline_open)
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_read_only_property_wraps_and_pages_without_moving_selection() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let row = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node")[0];
+            row.name = format!("name{}", "長".repeat(20));
+            row.value = format!("value{}SUFFIX", "👩‍💻".repeat(27));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let wide = snapshot(&browser, 160, 30).0.join("\n");
+        assert!(wide.contains("SUFFIX"), "{wide}");
+        assert!(wide.contains("👩‍💻"));
+        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        let (initial, first_page) = screen(&browser);
+        assert!(initial.join("\n").contains("> ⚬ name"));
+        assert!(first_page.more);
+        let page = |browser: &mut Browser, key, viewport: &Paging| {
+            browser.key(key, viewport.page_height, viewport.more, &load);
+        };
+        page(&mut browser, PageDown, &first_page);
+        let (last, last_page) = screen(&browser);
+        assert!(last.join("\n").contains("SUFFIX"), "{last:?}");
+        assert!(!last_page.more);
+        page(&mut browser, PageUp, &last_page);
+        assert_eq!(screen(&browser).0, initial);
+        page(&mut browser, PageDown, &first_page);
+        for key in [Down, Up] {
+            browser.key(key, 0, false, &load);
+        }
+        assert_eq!(screen(&browser).0, initial);
+    }
+
+    #[test]
+    fn refresh_keeps_a_read_only_row_and_rewraps_its_changed_value() {
+        let version = Cell::new(0);
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            rows[0].name = "type".into();
+            rows[0].value = if version.get() == 2 {
+                "updated".into()
+            } else {
+                "0123456789".repeat(400)
+            };
+            if version.get() == 1 {
+                rows[0].inline = true;
+                rows.swap(0, 1);
+            }
+            // A writable row from another entry can have the same display name.
+            rows[2].name = "type".into();
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        for _ in 0..34 {
+            let (_, page) = screen(&browser);
+            assert!(page.more);
+            browser.key(PageDown, page.page_height, page.more, &load);
+        }
+        let (before, _) = screen(&browser);
+        version.set(1);
+        browser.refresh(files(None), &load);
+        assert_eq!(browser.property_cursor().expect("modal").row, 1);
+        assert_eq!(screen(&browser).0, before);
+        version.set(2);
+        browser.refresh(files(None), &load);
+        assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));
+        assert!(!screen(&browser).1.more);
+    }
+
+    #[test]
+    fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
+        let prefs = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}, properties: {next: n, edit: x}}}",
+        ).expect("test bindings");
+        for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
+            let value = RefCell::new(String::from("123"));
+            let load = |_: &str| {
+                let mut doc = editing_document(&value.borrow())?;
+                let rows = Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("node");
+                rows[1].name = "deadline".into();
+                rows[2].inline = false;
+                doc.edits.get_mut(&(1, 2)).expect("writable row").kind = kind;
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+            browser.enter(&load);
+            let key = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
+            for code in [Down, Char('o'), Char('n'), Char('x')] {
+                key(&mut browser, code);
+            }
+            assert!(!browser.typing());
+            key(&mut browser, Char('n'));
+            key(&mut browser, Char('x'));
+            assert!(browser.typing());
+            let mut terminal = Terminal::new(TestBackend::new(74, 18)).expect("test terminal");
+            terminal
+                .draw(|frame| {
+                    draw(frame, &browser);
+                })
+                .expect("test frame");
+            assert!(
+                terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .any(|c| c.modifier.contains(Modifier::REVERSED))
+            );
+            let screen = snapshot(&browser, 74, 18).0.join("\n");
+            assert!(screen.contains("123"));
+            assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
+
+            key(&mut browser, Char('4'));
+            key(&mut browser, Enter);
+            for (width, height) in [(100, 30), (80, 4)] {
+                let rejected = snapshot(&browser, width, height).0.join("\n");
+                assert_eq!(
+                    rejected.matches("no save callback").count(),
+                    1,
+                    "{rejected}"
+                );
+                assert!(rejected.contains("1234"), "{rejected}");
+            }
+            assert!(browser.typing());
+            browser.handle_key(
+                Enter.into(),
+                &Paging::default(),
+                &load,
+                |target, text, _| {
+                    assert_eq!(
+                        (target.kind, target.entry.as_str(), target.field.as_str()),
+                        (kind, "abc", "deadline")
+                    );
+                    text.clone_into(&mut value.borrow_mut());
+                    let (tx, rx) = mpsc::channel();
+                    tx.send(Ok(())).expect("pending save");
+                    Ok(rx)
+                },
+            );
+            assert!(browser.poll_save(&load));
+            assert!(
+                snapshot(&browser, 74, 18)
+                    .0
+                    .join("\n")
+                    .contains("> ⚬ deadline: 1234")
+            );
+            key(&mut browser, Char('x'));
+            key(&mut browser, Char('5'));
+            key(&mut browser, Esc);
+            assert!(!browser.typing());
+            assert_eq!(value.borrow().as_str(), "1234");
+            assert_eq!(browser.property_cursor().expect("modal").row, 2);
+
+            key(&mut browser, Char('x'));
+            browser.refresh(files(None), &|path| {
+                let mut doc = load(path)?;
+                doc.edits.clear();
+                Ok(doc)
+            });
+            assert!(!browser.typing());
+            assert!(
+                snapshot(&browser, 74, 18)
+                    .0
+                    .join("\n")
+                    .contains("selected field is no longer available")
+            );
+        }
+        Ok(())
+    }
+}

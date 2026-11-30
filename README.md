@@ -174,6 +174,12 @@ them. You can keep several nodes’ properties open while you read. For example,
 visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
 and preview that part of its signature.
 
+Press `p` on a node to see all its properties, including those its plugins hide inline. Use `j` / `k` or Down / Up to
+move through the window. If a refresh reorders the list, the selection follows the property when Ardent can identify it.
+Long names and values wrap on the selected row. Use Page Down and Page Up to read the rest when the row fills the
+window. Press `e` to edit a writable property. Read-only properties appear in gray. Saving or canceling an edit returns
+you to the same row. Press Esc from the list to return to the node. Its inline rows stay as you left them.
+
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
@@ -221,7 +227,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Explorer | Enter | Toggle a directory or open the selected file. |
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
-| Property rows | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
+| Outline node | `p` | Open all properties in a modal. |
+| Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
 | Source | Ctrl+u / Ctrl+d | Move up / down half the visible source height. |
 | Source, Outline or Explorer | Page Up / Page Down | Page through the passage or displayed diagnostics. |
@@ -331,7 +338,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

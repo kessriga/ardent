@@ -468,7 +468,7 @@ impl ViewPlugin {
         })
     }
 
-    /// Maps this entry's visible rows to declared fields with existing stored text.
+    /// Maps this entry's property rows to declared fields with existing stored text.
     pub fn edit_bindings(
         &mut self,
         fields: &Fields,
@@ -504,7 +504,7 @@ fn checked_bindings(
 ) -> Result<BTreeMap<usize, String>, RuntimeError> {
     let mut result = BTreeMap::new();
     for (index, field) in bindings {
-        if !rows.get(index).is_some_and(|row| row.inline)
+        if index >= rows.len()
             || !declared.contains_key(&field)
             || !matches!(fields.get(&field), Some(FieldValue::Text(_)))
             || result.insert(index, field).is_some()
@@ -761,7 +761,7 @@ mod tests {
         let rows = ["deadline", "Due"].map(|name| Property {
             name: name.into(),
             value: "Friday".into(),
-            inline: true,
+            inline: name != "Due",
         });
         let binding = (1, String::from("deadline"));
         let result = checked_bindings(vec![binding.clone()], &declared, &fields, &rows)?;
@@ -773,7 +773,12 @@ mod tests {
         ] {
             assert!(checked_bindings(invalid, &declared, &fields, &rows).is_err());
         }
-        assert!(checked_bindings(vec![binding], &declared, &Fields::new(), &rows).is_err());
+        for invalid in [
+            Fields::new(),
+            Fields::from([("deadline".into(), FieldValue::Flag(false))]),
+        ] {
+            assert!(checked_bindings(vec![binding.clone()], &declared, &invalid, &rows).is_err());
+        }
         Ok(())
     }
 

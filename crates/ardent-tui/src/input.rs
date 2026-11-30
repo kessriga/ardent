@@ -6,6 +6,7 @@ use std::sync::{Weak, mpsc::Receiver};
 use ardent_core::properties::EditTarget;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::{self, Action, Context};
 use crate::render::{Paging, source};
 use crate::{Browser, Document, Focus, Screen};
@@ -37,18 +38,23 @@ impl Browser {
         {
             return true;
         }
-        let modal = self
-            .property_cursor()
+        let cursor = self.property_cursor();
+        let list_modal = cursor.is_some_and(|c| c.list == PropertyList::Modal);
+        let formula = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.formula_name().is_some());
-        if modal && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
+        if formula && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
             self.edit_key(KeyCode::Char('\n'), submit);
             return false;
         }
         let action = self
             .keymap
             .resolve(context, key)
-            .filter(|action| !modal || matches!(action, Action::PageUp | Action::PageDown));
+            .filter(|action| match action {
+                Action::Previous | Action::Next | Action::Edit => !formula,
+                Action::PageUp | Action::PageDown => true,
+                _ => !formula && !list_modal,
+            });
         match action {
             Some(Action::FocusExplorer) => self.set_focus(Focus::Explorer),
             Some(Action::FocusLastRight) => self.set_focus(self.last_right),
@@ -153,6 +159,13 @@ impl Browser {
                 return;
             }
         };
+        if action == Action::ShowProperties {
+            page.cursor = Some(PropertyCursor {
+                list: PropertyList::Modal,
+                ..PropertyCursor::default()
+            });
+            return;
+        }
         if let Some(cursor) = &mut page.cursor
             && cursor.error.is_some()
         {
@@ -163,6 +176,13 @@ impl Browser {
             if self.focus == Focus::Source {
                 return;
             }
+        }
+        if paging
+            && let Some(cursor) = &mut page.cursor
+            && cursor.list == PropertyList::Modal
+        {
+            scroll(&mut cursor.value.scroll, action, frame);
+            return;
         }
         if self.focus == Focus::Source {
             let motion = match action {
