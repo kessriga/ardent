@@ -398,6 +398,7 @@ pub(crate) fn properties(
                     edits.insert(
                         (index, values.len() + position),
                         EditTarget {
+                            kind: ardent_core::properties::EditKind::Stored,
                             file: path.to_owned(),
                             node: structure.outline.nodes[index].path.clone(),
                             plugin: plugin.name.clone(),

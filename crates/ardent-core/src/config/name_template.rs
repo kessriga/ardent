@@ -11,11 +11,11 @@ enum Part {
     Property(String),
 }
 
-/// A parsed outline name. Substituted values are always displayed literally.
+/// A parsed string property template. Substituted values are always displayed literally.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameTemplate(Vec<Part>);
 
-/// Why a configured outline name could not be parsed or rendered.
+/// Why a string property template could not be parsed or rendered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameTemplateError {
     UnclosedPlaceholder,
@@ -27,12 +27,14 @@ pub enum NameTemplateError {
 impl fmt::Display for NameTemplateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnclosedPlaceholder => f.write_str("unclosed placeholder in name template"),
+            Self::UnclosedPlaceholder => f.write_str("unclosed placeholder in string template"),
             Self::InvalidPlaceholder(name) => {
-                write!(f, "invalid placeholder {name:?} in name template")
+                write!(f, "invalid placeholder {name:?} in string template")
             }
-            Self::MissingProperty(name) => write!(f, "missing property {name:?} in name template"),
-            Self::NameTooLong => f.write_str("outline name exceeds 64 KiB"),
+            Self::MissingProperty(name) => {
+                write!(f, "missing property {name:?} in string template")
+            }
+            Self::NameTooLong => f.write_str("expanded string exceeds 64 KiB"),
         }
     }
 }
@@ -75,6 +77,14 @@ impl NameTemplate {
             parts.push(Part::Text(text.to_owned()));
         }
         Ok(Self(parts))
+    }
+
+    /// Other properties needed to display this template. The ordinary label is supplied separately.
+    pub fn references(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().filter_map(|part| match part {
+            Part::Property(name) => Some(name.as_str()),
+            _ => None,
+        })
     }
 
     pub fn render(

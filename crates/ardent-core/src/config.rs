@@ -235,7 +235,8 @@ mod tests {
 
     #[test]
     fn computed_rules_are_project_settings() -> Result<(), ConfigError> {
-        let yaml = "schema: 1\ncomputed: {markdown: {heading: {properties: {total: '1'}}}}";
+        let yaml =
+            "schema: 1\ncomputed: {markdown: {'notes.md#Tasks': {properties: {total: '1'}}}}";
         let settings = Config::from_yaml(yaml)?;
         assert_eq!(Config::browse_settings(yaml)?.computed, settings.computed);
         assert!(settings.computed.is_some());
@@ -243,7 +244,11 @@ mod tests {
         assert!(Config::from_yaml(&yaml.replace("total: '1'", "total: '1', total: '2'")).is_err());
         let error =
             Config::from_yaml(&yaml.replace("total:", "label:")).expect_err("reserved name");
-        assert!(error.to_string().contains("computed.markdown.heading"));
+        assert!(
+            error
+                .to_string()
+                .contains("computed.markdown.notes.md#Tasks")
+        );
         assert!(Config::from_yaml("schema: 1")?.computed.is_none());
         Ok(())
     }

@@ -140,7 +140,7 @@ fn load(
     ));
     let details = plugins.details(&structure.stamp, &bytes, structure.outline.nodes.len());
     let mut stored = sync::views::StoredInputs::default();
-    let (mut properties, edits) = sync::views::properties(
+    let (mut properties, mut edits) = sync::views::properties(
         &mut plugins.views,
         &root.join(ARDENT_DIR),
         path,
@@ -162,6 +162,7 @@ fn load(
         inputs,
         &mut properties,
     );
+    edits.extend(presentation.edits);
     Ok(Document {
         names: presentation.names,
         diagnostics: presentation.diagnostics,

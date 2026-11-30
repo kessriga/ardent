@@ -6,19 +6,19 @@ Let readers calculate values from the current outline and its stored view fields
 
 ## ADDED Requirements
 
-### Requirement: Evaluate properties for matching nodes
+### Requirement: Evaluate properties for the configured node
 
-For each matching node, Ardent SHALL expose `node` and its `descendants` in document order to each named formula. Each
-input node SHALL expose its kind, ordinary label, source properties by name, and resolved stored entries grouped by
-enabled view plugin. A successful expression yielding text, an integer, a finite floating-point number or a boolean
-SHALL supply a read-only inline property. Formulas SHALL evaluate independently.
+For the node at the configured path, Ardent SHALL expose `node` and its `descendants` in document order to each named
+formula. Each input node SHALL expose its kind, ordinary label, source properties by name, and resolved stored entries
+grouped by enabled view plugin. A successful expression yielding text, an integer, a finite floating-point number or a
+boolean SHALL supply the value displayed in its inline row. Formulas SHALL evaluate independently.
 
 #### Scenario: Count checkbox items in a section
 
-- **WHEN** a heading contains three checked and two unchecked items, including one checked item under a subheading, plus
-  an ordinary item, and its following sibling contains another checkbox
-- **THEN** its checked count is 3 and its task count is 5, even with the markdown-task view plugin disabled
-- **AND** the subheading counts only its own descendants and an empty heading shows two zeros
+- **WHEN** a heading contains two checked items, one unchecked item and a plain item, and its subheading contains one
+  checked and one unchecked item
+- **THEN** a count on the heading filtered by `in_section` shows 2/3, with the Markdown format plugin alone
+- **AND** the subheading contributes to a formula using all `descendants`, which can count 3/5 across both sections
 
 #### Scenario: Find deadlines from a particular view
 
@@ -69,8 +69,8 @@ failed result for that node and keep independent successful properties available
 
 #### Scenario: Bound work across a document
 
-- **WHEN** a costly property uses its share of the document work limit across several matching nodes
-- **THEN** the browser identifies the property, skips its remaining evaluations and displays independent counts
+- **WHEN** a costly formula on one node uses its share of the document work limit
+- **THEN** the browser names the property and the limit and displays independent counts
 - **AND** the next document refresh starts with a fresh allowance
 
 #### Scenario: Exceed the execution limit

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 12:05'
+updated_date: '2026-11-30 12:36'
 labels: []
 dependencies:
   - TASK-23
@@ -28,13 +28,16 @@ inputs, examples and open design questions.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [x] #1 Users can name a CEL property, choose its nodes and see its value on each matching node in the outline.
-- [x] #2 Heading counts include nested checked items, skip plain items and show zero for an empty heading.
+- [x] #1 Users can define a CEL property on one exact node path and see it only on that node.
+- [x] #2 Heading counts include checkbox items under their nearest heading, skip plain items and subheadings, and show
+      zero for an empty section.
 - [x] #3 A formula can count unfinished items with a stored deadline and refresh after a deadline-only edit.
 - [x] #4 Changing the checkbox or the formula refreshes the computed value.
 - [x] #5 Syntax errors, evaluation errors and execution limits identify the failed property and yield no valid result.
 - [x] #6 Project documentation shows how to define and use the two heading counts from decision-11.
 - [x] #7 The name template refreshes progress in the outline and preserves the source heading and node path.
+- [x] #8 Users edit string templates inline and CEL formulas in a floating editor. Saving or canceling on one node
+      preserves other nodes’ definitions.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -48,23 +51,15 @@ inputs, examples and open design questions.
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Follow the linked OpenSpec checklist. First qualify an evaluator with an enforceable work limit. Then load project
-rules, evaluate current source and stored inputs, and render read-only properties and the optional name template.
-
-Fix the review findings by tracking which views each formula reads, sharing a bounded evaluation allowance across a
-document, validating format selectors, and returning typed errors. Exercise provider failure and recovery, budget
-exhaustion, and configuration validation before updating PR 39.
-
-Keep outline navigation active when a node has no inline property rows. Enable checked and total counts in the existing
-shift-log example and verify the example in the terminal.
+Bind definitions to the exact node path. Use the existing inline editor for string templates and a floating editor for
+CEL. Verify section-local counts and persistence in the Evening shift / East ladder example.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The browser displays checked and total counts from the Markdown format plugin alone. Checkbox, deadline and formula
-edits refresh computed values. The full just check passed on c0dd238 before the property navigation fix. On the revised
-branch, just check-fast passed all 120 tests. In the terminal, pressing e on the shift-log file kept outline navigation
-active, and checking a fourth task changed Evening shift [3/5] to [4/5] with its Markdown heading intact. The
-maintainer’s full check on these changes is pending.
+Only Evening shift / East ladder has the progress example. The terminal browser showed local counts, edited name and
+another string inline, and saved and repaired CEL in the floating editor. The changes survived a fresh process and left
+Morning shift / East ladder and the source heading untouched. All 121 fast tests passed. The maintainer’s full just
+check remains pending on this revision.
 <!-- SECTION:FINAL_SUMMARY:END -->

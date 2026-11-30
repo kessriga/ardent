@@ -243,44 +243,55 @@ if it still exists.
 
 ### Show progress beside a heading
 
-Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand the top heading to see `Evening shift [3/5]`. In a
-text editor, check “Measure the distance from the tag.” and save the file. The outline updates to `Evening shift [4/5]`.
-The Markdown heading still reads `## Evening shift`.
+Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand **North Pier shift log** and **Evening shift**.
+Only the evening **East ladder** has a count. In a text editor, check “Copy the late reading when the spray clears.” and
+save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
+`### East ladder`.
 
-In `.ardent/config.yaml`, select the format and node kind under `computed`. Give each property a name and a Common
-Expression Language (CEL) formula. This rule displays `Installation steps [3/5]` when three of the five checkboxes under
-that heading are checked. The Markdown format plugin supplies checkbox state, including for nested items. Enable the
-`markdown-task` view plugin if you also want to count unfinished items with a stored deadline.
+Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
+`$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
+floating editor. Alt+Enter inserts a line break in the formula. Enter saves the definition for this node. In the
+standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a property to
+repair a formula or template that failed.
+
+To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
+For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
+tasks with a stored deadline. The Markdown format plugin supplies checkbox state. The optional `markdown-task` view
+plugin supplies deadlines.
 
 ```yaml
 computed:
   markdown:
-    heading:
+    'notes.md#Installation steps':
       properties:
         checked_count: >-
-          descendants.filter(n, n.kind == "item" && has(n.properties.checked) && n.properties.checked == "true").size()
+          descendants.filter(n, n.in_section && n.kind == "item" &&
+            has(n.properties.checked) && n.properties.checked == "true").size()
         task_count: >-
-          descendants.filter(n, n.kind == "item" && has(n.properties.checked)).size()
+          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
         unfinished_with_deadline: >-
-          descendants.filter(n, n.kind == "item" && has(n.properties.checked) && n.properties.checked == "false" &&
+          descendants.filter(n, n.in_section && n.kind == "item" &&
+            has(n.properties.checked) && n.properties.checked == "false" &&
             "markdown-task" in n.views &&
             n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")).size()
       name: '$label [$checked_count/$task_count]'
 ```
 
-`node` is the selected formula target. `descendants` contains every node below it in document order. Each has a `kind`,
-an ordinary `label`, a map of source `properties`, and a `views` map from plugin names to lists of stored field maps.
-The Markdown format supplies checkbox state as the text `"true"` or `"false"`. Plain items omit the field. Each formula
-returns text, a number or a boolean. Press Tab to inspect successful values as read-only rows.
+Each value in `properties` is a Common Expression Language (CEL) formula that returns text, a number or a boolean.
+`node` is the selected node. `descendants` contains all nodes beneath it in document order. Each has a `kind`, an
+ordinary `label`, source `properties`, and a `views` map from plugin names to lists of stored field maps. Test
+`n.in_section` to skip nested nodes of the selected kind and everything beneath them. On a heading this counts
+checkboxes in its lists and stops at subheadings. Plain list items have no `checked` property.
 
-The optional `name` template formats the outline row. `$label` inserts its ordinary text, including any sibling
-position. Use `$property` for a computed value, `${total-checked}` for a name with a hyphen and `$$` for a literal
-dollar sign. The browser expands each placeholder once and limits the result to 64 KiB. An empty section displays
-`[0/0]`. If a formula fails or exceeds its work limit, the browser names the failed property in the diagnostics. If the
-template needs a missing value, the row displays its ordinary label. A failed view affects formulas that read that view.
-Each formula gets a share of the work budget for the open document. When a formula uses its share, the browser skips
-that property on later nodes and continues with the other formulas. Edits to checkboxes, stored deadlines or the rule
-refresh the display and reset the budget.
+Use `strings` beside `properties` to define other string properties, for example
+`strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.
+`$label` gives the ordinary outline label, including any sibling position. Use `$property` for a property of the same
+node, `${total-checked}` for a name with a hyphen, and `$$` for a dollar sign. The browser expands each placeholder once
+and limits the result to 64 KiB. If the name cannot expand, the outline shows the ordinary label.
+
+An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
+failed formula and continues evaluating independent formulas within the document's work limit. If a source edit changes
+the node path itself, update that key in `.ardent/config.yaml` to point to the renamed or moved node.
 
 ### Customize browser keys
 

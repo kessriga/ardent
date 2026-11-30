@@ -10,23 +10,27 @@
 
 ## 2. Read project rules and document inputs
 
-- [x] 2.1 Add the optional format/kind rule mapping to project configuration. Test a schema-1 config with and without
+- [x] 2.1 Add the optional format/node-path mapping to project configuration. Test a schema-1 config with and without
   the setting, duplicate or reserved names, and a plugin picker save that preserves the rules.
-- [x] 2.2 Supply the current node, descendants, format properties and typed stored entries to CEL. Test nested headings,
-      empty sections, plain items, duplicate deadlines, orphans and a disabled plugin. Verify an unavailable input
-      produces a diagnostic when a formula needs it.
+- [x] 2.2 Supply the current node, descendants, section membership, format properties and typed stored entries to CEL.
+      Test nested headings, empty sections, plain items, duplicate deadlines, orphans and a disabled plugin. Verify an
+      unavailable input produces a diagnostic when a formula needs it.
 - [x] 2.3 Add working README examples for checked, total and unfinished-with-deadline counts. Load those rules in a test
       and verify the three values against a Markdown document with a stored deadline.
 
 ## 3. Show and refresh the results
 
-- [x] 3.1 Add the read-only property rows. Test edits to source, formula, view data and plugin availability and verify
-  values refresh, failed values disappear, and existing writable rows still address their original fields.
-- [x] 3.2 Parse the name template and substitute scalar values once. Test bare and braced names, literal dollars,
-  missing values, malformed placeholders and a label containing dollar signs.
+- [x] 3.1 List the definitions and their current values on the selected node. Test edits to source, formula, view data
+      and plugin availability and verify values refresh, failed definitions can be reopened, and existing writable rows
+      still address their original fields.
+- [x] 3.2 Expand string properties, including `name`, with one pass over their placeholders. Test bare and braced names,
+      literal dollars, missing values, malformed placeholders and a label containing dollar signs.
 - [x] 3.3 Render the optional name and document the interpolation syntax in the README. Exercise the documented progress
-      template in the browser, including a transition from 3/5 to 4/5, an empty section, ordinary-label fallback,
+      template in the browser, including a transition from 2/3 to 3/3, an empty section, ordinary-label fallback,
       sibling positions, and selection of the same node path and source range after refresh.
+
+- [x] 3.4 Edit a string template inline and a CEL formula in a modal. Verify that saving affects only the selected node,
+      canceling keeps the old definition, and reopening the document shows the saved values.
 
 ## 4. Verify the change
 

@@ -48,10 +48,10 @@ its properties open.
 
 ### Requirement: Format the outline row with a name template
 
-The browser SHALL expand `name` once, substituting the ordinary label for `$label` and the rule's successful values for
-named placeholders. It SHALL accept `$identifier`, braced names such as `${total-checked}`, and `$$` for a literal
-dollar sign. The result SHALL affect only the outline row text. A malformed placeholder or a missing value SHALL produce
-a diagnostic and display the entire ordinary label.
+The browser SHALL expand string properties, including `name`, once. Each placeholder SHALL refer to the ordinary label
+or a property of the same node. It SHALL accept `$identifier`, braced names such as `${total-checked}`, and `$$` for a
+literal dollar sign. A custom name SHALL appear in its property row and as the outline label. A malformed placeholder or
+a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordinary outline label visible.
 
 #### Scenario: Follow progress without renaming a heading
 
@@ -63,7 +63,7 @@ a diagnostic and display the entire ordinary label.
 
 #### Scenario: Read an empty section
 
-- **WHEN** the same rule matches a heading with no checkbox descendants
+- **WHEN** a heading with its own progress name has no checkbox items in its section
 - **THEN** its outline row ends in `[0/0]`
 
 #### Scenario: Expand data once
@@ -83,12 +83,20 @@ a diagnostic and display the entire ordinary label.
 - **THEN** the browser identifies the missing name and shows the ordinary label
 - **AND** valid computed properties remain available under the node
 
-### Requirement: Inspect computed properties
+### Requirement: Edit property definitions on the selected node
 
-The browser SHALL show successful computed values with the matching node's inline properties whether or not the rule
-specifies a name template. These rows SHALL be read-only.
+The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
+`e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
+Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL discard the draft.
 
-#### Scenario: Inspect a count with the ordinary label
+#### Scenario: Edit a heading name in place
 
-- **WHEN** a reader opens the properties of a heading with a checked count of 3 and no name template
-- **THEN** the heading keeps its ordinary label and shows a read-only `checked_count: 3` row
+- **WHEN** the reader presses `e` on the `name` row for the evening East ladder
+- **THEN** the row shows its template with editable placeholders
+- **AND** saving a different template changes the evening heading's display and leaves the morning heading's name intact
+
+#### Scenario: Repair a formula
+
+- **WHEN** a configured count has a CEL error and the reader presses `e` on its row
+- **THEN** a floating editor opens with the formula that failed
+- **AND** saving a valid formula refreshes its value and any name that uses it

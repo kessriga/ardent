@@ -7,13 +7,13 @@ individual checkboxes and their stored deadlines to answer those questions.
 
 ## What Changes
 
-- Let projects select nodes by format and kind and define read-only properties with Common Expression Language (CEL).
-  Decision 11 chooses CEL and describes the checked-item and unfinished-with-deadline counts.
+- Let a project author define properties for one exact node path with Common Expression Language (CEL). Decision 11
+  chooses CEL and describes the checked-item and unfinished-with-deadline counts.
 - Add an optional presentation template, `name: '$label [$checked_count/$task_count]'`. A checkbox edit updates the
   outline row. The Markdown heading, node path and anchor retain their meanings.
 - Refresh results when source, stored fields or rules change. Identify failed formulas and enforce an evaluation budget.
-- Document working rules for all three counts. Source editing, writable computed properties, and plugin interfaces are
-  outside the scope of this change.
+- Show checked and total counts only on the evening East ladder in the example. Let readers edit a string template in
+  place or open a formula in a floating editor.
 
 ## Capabilities
 
@@ -29,5 +29,5 @@ individual checkboxes and their stored deadlines to answer those questions.
 ## Impact
 
 The project configuration gains an optional setting. The CLI evaluates formulas for the open document and supplies
-read-only values and display names to the terminal browser. Implementation needs a CEL evaluator with an enforceable
+values, names and editable definitions to the terminal browser. Implementation needs a CEL evaluator with an enforceable
 work limit. The existing Markdown format plugin already supplies checkbox state.

@@ -92,11 +92,11 @@ impl Inputs<'_> {
             node: needs
                 .node
                 .as_ref()
-                .map(|facts| Fact(self, node, index, facts)),
+                .map(|facts| Fact(self, node, index, facts, true)),
             descendants: needs
                 .descendants
                 .as_ref()
-                .map(|facts| Descendants(self, &tail[..length], index + 1, facts)),
+                .map(|facts| Descendants(self, &tail[..length], index + 1, facts, &node.kind)),
         };
         serde_json::to_writer(buffer, &context).map_err(|e| e.to_string())
     }
@@ -115,11 +115,12 @@ impl Inputs<'_> {
     }
 }
 
-struct Fact<'a>(&'a Inputs<'a>, &'a Node, usize, &'a FactInputs);
+struct Fact<'a>(&'a Inputs<'a>, &'a Node, usize, &'a FactInputs, bool);
 impl Serialize for Fact<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("kind", &self.1.kind)?;
+        map.serialize_entry("in_section", &self.4)?;
         map.serialize_entry("label", &self.1.label)?;
         let source = self.0.properties.get(&self.2).filter(|_| self.3.properties);
         map.serialize_entry(
@@ -159,12 +160,27 @@ impl Serialize for SourceFields<'_> {
     }
 }
 
-struct Descendants<'a>(&'a Inputs<'a>, &'a [Node], usize, &'a FactInputs);
+struct Descendants<'a>(&'a Inputs<'a>, &'a [Node], usize, &'a FactInputs, &'a str);
 impl Serialize for Descendants<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.1.len()))?;
+        let mut nested_root: Option<&str> = None;
         for (i, node) in self.1.iter().enumerate() {
-            seq.serialize_element(&Fact(self.0, node, self.2 + i, self.3))?;
+            let within_nested = nested_root.is_some_and(|path| {
+                node.path
+                    .strip_prefix(path)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+            });
+            if !within_nested {
+                nested_root = (node.kind == self.4).then_some(node.path.as_str());
+            }
+            seq.serialize_element(&Fact(
+                self.0,
+                node,
+                self.2 + i,
+                self.3,
+                nested_root.is_none(),
+            ))?;
         }
         seq.end()
     }

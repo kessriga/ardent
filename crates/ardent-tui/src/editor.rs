@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -48,6 +48,10 @@ impl Draft {
             lifetime: Arc::new(()),
             pending: None,
         }
+    }
+
+    pub(super) fn formula_name(&self) -> Option<&str> {
+        (self.target.kind == EditKind::Formula).then_some(&self.target.row_name)
     }
 
     pub(super) fn accepts_text(&self) -> bool {
@@ -91,8 +95,42 @@ impl Draft {
             .map_or(self.caret, |g| self.caret + g.len())
     }
 
+    fn move_on_lines(&mut self, key: KeyCode) {
+        let line_at = |offset: usize| {
+            let start = self.text[..offset].rfind('\n').map_or(0, |i| i + 1);
+            let end = self.text[offset..]
+                .find('\n')
+                .map_or(self.text.len(), |i| offset + i);
+            start..end
+        };
+        let current = line_at(self.caret);
+        let line = match key {
+            KeyCode::Home => {
+                self.caret = current.start;
+                return;
+            }
+            KeyCode::End => {
+                self.caret = current.end;
+                return;
+            }
+            KeyCode::Up if current.start > 0 => line_at(current.start - 1),
+            KeyCode::Down if current.end < self.text.len() => line_at(current.end + 1),
+            _ => return,
+        };
+        let column = self.text[current.start..self.caret].graphemes(true).count();
+        self.caret = self.text[line.clone()]
+            .grapheme_indices(true)
+            .nth(column)
+            .map_or(line.end, |(i, _)| line.start + i);
+    }
+
     fn type_key(&mut self, key: KeyCode) {
         match key {
+            KeyCode::Home | KeyCode::End | KeyCode::Up | KeyCode::Down
+                if self.formula_name().is_some() =>
+            {
+                self.move_on_lines(key)
+            }
             KeyCode::Left => self.caret = self.previous(),
             KeyCode::Right => self.caret = self.next(),
             KeyCode::Home => self.caret = 0,
@@ -107,7 +145,7 @@ impl Draft {
                 self.text.replace_range(self.caret..self.next(), "");
                 self.repair_caret();
             }
-            KeyCode::Char(c) if !c.is_control() => {
+            KeyCode::Char(c) if !c.is_control() || (c == '\n' && self.formula_name().is_some()) => {
                 self.text.insert(self.caret, c);
                 self.caret += c.len_utf8();
                 self.repair_caret();
@@ -134,7 +172,8 @@ impl Page {
                     .edits
                     .get(&(selected, index))
                     .is_some_and(|new| {
-                        new.file == target.file
+                        new.kind == target.kind
+                            && new.file == target.file
                             && new.node == target.node
                             && new.plugin == target.plugin
                             && new.entry == target.entry

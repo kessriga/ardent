@@ -521,6 +521,7 @@ mod tests {
         doc.edits.insert(
             (1, 2),
             EditTarget {
+                kind: ardent_core::properties::EditKind::Stored,
                 file: "notes.md".into(),
                 node: doc.outline.nodes[1].path.clone(),
                 plugin: "markdown-task".into(),

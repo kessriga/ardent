@@ -1,0 +1,192 @@
+//! Save a property definition on its owning node while the project edit lock is held.
+
+use std::io;
+use std::path::Path;
+
+use ardent_core::config::{self, Config};
+use ardent_core::layout;
+use ardent_core::properties::{EditKind, EditTarget};
+use tempfile::NamedTempFile;
+use yaml_edit::{ScalarValue, YamlFile};
+
+use super::source;
+use crate::staging::Stage;
+use crate::update;
+
+pub(super) fn commit(
+    root: &Path,
+    target: &EditTarget,
+    value: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let path = root.join(config::FILE_NAME);
+    let original = read_config(&path)?;
+    let edited = edit(&original, target, value)?;
+    let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
+    layout::write_atomic_checked(
+        root,
+        config::FILE_NAME,
+        edited.as_bytes(),
+        |_| {
+            let candidate = NamedTempFile::new_in(stage.path())?;
+            update::prepare_access(candidate.path(), &path).map_err(io::Error::other)?;
+            Ok(candidate)
+        },
+        || {
+            if !active() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "The edit closed.",
+                ));
+            }
+            if read_config(&path)? != original {
+                return Err(stale());
+            }
+            Ok(())
+        },
+    )
+}
+
+fn read_config(path: &Path) -> io::Result<String> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::Error::other(
+            "expected a regular project configuration file",
+        ));
+    }
+    io::read_to_string(source::open_regular(path)?)
+}
+
+fn stale() -> io::Error {
+    io::Error::other("The property definition changed. Reopen it to edit its current value.")
+}
+
+fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> {
+    let mut expected = Config::from_yaml(original).map_err(io::Error::other)?;
+    let rule = expected
+        .computed
+        .as_mut()
+        .and_then(|formats| formats.get_mut(&target.plugin))
+        .and_then(|nodes| nodes.get_mut(&target.node))
+        .ok_or_else(stale)?;
+    let (field, section) = match target.kind {
+        EditKind::Formula => (rule.properties.get_mut(&target.field), Some("properties")),
+        EditKind::String if target.field == "name" => (rule.name.as_mut(), None),
+        EditKind::String => (rule.strings.get_mut(&target.field), Some("strings")),
+        EditKind::Stored => return Err(stale()),
+    };
+    let field = field
+        .filter(|field| **field == target.original)
+        .ok_or_else(stale)?;
+    value.clone_into(field);
+
+    let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
+    let mut mapping = file
+        .document()
+        .and_then(|doc| doc.get_mapping("computed"))
+        .and_then(|formats| formats.get_mapping(target.plugin.as_str()))
+        .and_then(|nodes| nodes.get_mapping(target.node.as_str()))
+        .ok_or_else(stale)?;
+    if let Some(section) = section {
+        mapping = mapping.get_mapping(section).ok_or_else(stale)?;
+    }
+    mapping.set(target.field.as_str(), ScalarValue::double_quoted(value));
+    let rendered = file.to_string();
+    if Config::from_yaml(&rendered).map_err(io::Error::other)? != expected {
+        return Err(io::Error::other(
+            "Editing this YAML definition would change other settings.",
+        ));
+    }
+    Ok(rendered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const EVENING: &str = "notes.md#Evening/East ladder";
+    const ORIGINAL: &str = "\
+schema: 1
+theme: 'night' # keep my theme
+computed:
+  markdown:
+    'notes.md#Morning/East ladder':
+      name: 'Morning' # keep the morning
+      properties: {checked_count: '3'}
+    'notes.md#Evening/East ladder':
+      name: '$label [$checked_count]'
+      strings: {status: 'value: $label'}
+      properties:
+        checked_count: >-
+          descendants.size()
+";
+
+    fn target(kind: EditKind, field: &str, original: &str) -> EditTarget {
+        EditTarget {
+            kind,
+            file: "notes.md".into(),
+            node: EVENING.into(),
+            plugin: "markdown".into(),
+            entry: String::new(),
+            field: field.into(),
+            row_name: field.into(),
+            original: original.into(),
+        }
+    }
+
+    #[test]
+    fn edits_only_the_definition_on_the_selected_node() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(config::FILE_NAME);
+        fs::write(&path, ORIGINAL)?;
+        for (kind, key, original, new) in [
+            (
+                EditKind::String,
+                "name",
+                "$label [$checked_count]",
+                "# $label",
+            ),
+            (EditKind::String, "status", "value: $label", "A: '$label'"),
+            (
+                EditKind::Formula,
+                "checked_count",
+                "descendants.size()",
+                "1 +\n2",
+            ),
+        ] {
+            let target = target(kind, key, original);
+            commit(dir.path(), &target, new, &|| true)?;
+            let saved = fs::read_to_string(&path)?;
+            assert!(
+                saved.starts_with(
+                    ORIGINAL
+                        .split("    'notes.md#Evening")
+                        .next()
+                        .expect("prefix")
+                )
+            );
+            assert!(commit(dir.path(), &target, "stale input", &|| true).is_err());
+            assert_eq!(fs::read_to_string(&path)?, saved);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_and_external_edits_preserve_the_file() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(config::FILE_NAME);
+        fs::write(&path, ORIGINAL)?;
+        let target = target(EditKind::Formula, "checked_count", "descendants.size()");
+        let err = commit(dir.path(), &target, "0", &|| false).expect_err("canceled save");
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(fs::read_to_string(&path)?, ORIGINAL);
+        let external = format!("{ORIGINAL}# from another editor\n");
+        let result = commit(dir.path(), &target, "0", &|| {
+            fs::write(&path, &external).expect("simulate an external edit");
+            true
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path)?, external);
+        Ok(())
+    }
+}

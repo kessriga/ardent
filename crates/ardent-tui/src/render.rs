@@ -1,5 +1,6 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
+mod formula;
 pub(super) mod source;
 use source::styled_rows;
 
@@ -26,6 +27,17 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
+    let paging = draw_panes(frame, browser);
+    if let Some(cursor) = browser.property_cursor()
+        && let Some(draft) = &cursor.draft
+        && let Some(name) = draft.formula_name()
+    {
+        return formula::draw(frame, draft, name, cursor);
+    }
+    paging
+}
+
+fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let area = frame.area();
     let (status, diagnostic) = match browser.list.update_notice.as_deref() {
         Some(text) if text.len() <= usize::from(area.width) && area.height >= 8 => {
@@ -318,6 +330,7 @@ fn outline_line(
         if let Some(cursor) = &open.cursor {
             let target = open.document.edits.get(&(index, row));
             if let Some(draft) = &cursor.draft
+                && draft.formula_name().is_none()
                 && index == open.tree.selected
                 && open
                     .visible_properties(index)

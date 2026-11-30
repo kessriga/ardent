@@ -28,7 +28,4 @@ An old paint line sits a handspan above the brass plate. Mira tied a tag to the 
 
 The tag is still in place. At 18:40, the water reached the bottom edge of the plate.
 
-- [x] Record the water level at the plate.
-- [ ] Measure the distance from the tag.
-
 > “Just below the tag” was too vague to compare across shifts. Tomorrow we will measure from the plate.

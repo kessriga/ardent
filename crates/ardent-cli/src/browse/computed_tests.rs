@@ -13,6 +13,7 @@ use super::{DocumentPlugins, load};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const HEADING: &str = "notes.md#Installation steps";
 const FILE: &str = "notes.md";
 const SOURCE: &str = "\
 # Installation steps
@@ -96,6 +97,11 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
         format!("{label} [{checked}/{total}]")
     );
     let properties = &document.properties[&index];
+    assert!(
+        properties
+            .iter()
+            .any(|p| p.name == "name" && p.value == document.names[&index])
+    );
     for (name, value) in [
         ("checked_count", checked),
         ("task_count", total),
@@ -107,7 +113,10 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
             .expect("documented computed property");
         assert_eq!(properties[position].value, value.to_string());
         assert!(properties[position].inline);
-        assert!(!document.edits.contains_key(&(index, position)));
+        assert_eq!(
+            document.edits[&(index, position)].kind,
+            ardent_core::properties::EditKind::Formula
+        );
     }
 }
 
@@ -126,9 +135,26 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let open = |plugins: &mut DocumentPlugins| load(root, FILE, plugins, |_| {});
 
     let document = open(&mut plugins)?;
-    check_heading(&document, "Installation steps", 3, 5, 0);
-    check_heading(&document, "Verify", 1, 2, 0);
-    check_heading(&document, "Empty", 0, 0, 0);
+    check_heading(&document, "Installation steps", 2, 3, 0);
+    assert_eq!(document.names.len(), 1);
+
+    let configured = readme_rules()?.computed.ok_or("missing README rules")?;
+    let mut more = configured.clone();
+    let nodes = more
+        .get_mut("markdown")
+        .ok_or("missing Markdown definitions")?;
+    let rule = nodes
+        .get(HEADING)
+        .ok_or("missing heading definition")?
+        .clone();
+    nodes.insert(format!("{HEADING}/Verify"), rule.clone());
+    nodes.insert("notes.md#Empty".into(), rule);
+    plugins.computed.configure(more, None);
+    let selected = open(&mut plugins)?;
+    check_heading(&selected, "Installation steps", 2, 3, 0);
+    check_heading(&selected, "Verify", 1, 2, 0);
+    check_heading(&selected, "Empty", 0, 0, 0);
+    plugins.computed.configure(configured, None);
     let pending = document
         .outline
         .nodes
@@ -183,11 +209,12 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
     let with_deadline = open(&mut plugins)?;
     assert_eq!(with_deadline.bytes, document.bytes);
-    check_heading(&with_deadline, "Installation steps", 3, 5, 1);
-    check_heading(&with_deadline, "Verify", 1, 2, 0);
+    check_heading(&with_deadline, "Installation steps", 2, 3, 1);
+    assert_eq!(with_deadline.names.len(), 1);
     let (&(item, row), edit) = with_deadline
         .edits
-        .first_key_value()
+        .iter()
+        .find(|(_, target)| target.field == "deadline")
         .ok_or("missing deadline editor")?;
     assert_eq!(with_deadline.outline.nodes[item].path, pending.path);
     assert_eq!(with_deadline.properties[&item][row].name, "deadline");
@@ -195,12 +222,12 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
 
     let probe_file = "views/notes.md/test-view.yaml";
     layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
-    check_heading(&open(&mut plugins)?, "Installation steps", 3, 5, 1);
+    check_heading(&open(&mut plugins)?, "Installation steps", 2, 3, 1);
 
     let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
     let heading_rule = rules
         .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut("heading"))
+        .and_then(|kinds| kinds.get_mut(HEADING))
         .ok_or("missing heading rule")?;
     heading_rule.properties.insert(
         "all_views".into(),
@@ -223,7 +250,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
             .iter()
             .any(|e| e.contains("lookup:") && e.contains("test-view"))
     );
-    assert_eq!(broken.names[&1], "Installation steps [3/5]");
+    assert_eq!(broken.names[&1], "Installation steps [2/3]");
     // Only the child entry fails validation; the heading's own view map is still complete.
     let bad_entry = format!(
         "schema: 1\nentries:\n  - anchor: {anchor}\n    fields: {{expect-label: missing}}\n"
@@ -247,9 +274,13 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert!(
         heading
             .iter()
-            .any(|p| p.name == "checked_count" && p.value == "3")
+            .any(|p| p.name == "checked_count" && p.value == "2")
     );
-    assert!(!heading.iter().any(|p| p.name == "unfinished_with_deadline"));
+    assert!(
+        heading
+            .iter()
+            .any(|p| p.name == "unfinished_with_deadline" && p.value == "<error>")
+    );
     assert!(
         incomplete
             .diagnostics
@@ -261,7 +292,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let updated = SOURCE.replace("- [ ] Apply", "- [x] Apply");
     scan(root, &mut plugins.formats[0], &updated)?;
     let checked = open(&mut plugins)?;
-    check_heading(&checked, "Installation steps", 4, 5, 0);
+    check_heading(&checked, "Installation steps", 3, 3, 0);
     assert_eq!(
         checked.outline.nodes[1].path,
         document.outline.nodes[1].path
@@ -273,12 +304,12 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
     rules
         .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut("heading"))
+        .and_then(|kinds| kinds.get_mut(HEADING))
         .ok_or("missing heading rule")?
         .properties
         .insert("checked_count".into(), "9".into());
     plugins.computed.configure(rules, None);
-    assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/5]");
+    assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/3]");
     plugins.computed.configure(Default::default(), None);
     let removed = open(&mut plugins)?;
     assert!(removed.names.is_empty());

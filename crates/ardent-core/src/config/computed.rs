@@ -4,13 +4,16 @@ use serde::Deserialize;
 
 use super::ConfigError;
 
-/// Project rules indexed by format plugin name and then node kind.
+/// Project rules indexed by format plugin name and then exact node path.
 pub type ComputedRules = BTreeMap<String, BTreeMap<String, ComputedRule>>;
 
-/// CEL expressions for one kind of node and its optional outline name template.
+/// CEL expressions for one node and its optional outline name template.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputedRule {
+    #[serde(default)]
+    pub strings: BTreeMap<String, String>,
+    #[serde(default)]
     pub properties: BTreeMap<String, String>,
     pub name: Option<String>,
 }
@@ -18,16 +21,26 @@ pub struct ComputedRule {
 pub(super) fn validate(rules: &ComputedRules) -> Result<(), ConfigError> {
     for (format, kinds) in rules {
         super::check_plugin_name(format)?;
-        for (kind, rule) in kinds {
-            for name in rule.properties.keys() {
+        for (path, rule) in kinds {
+            for name in rule.properties.keys().chain(rule.strings.keys()) {
+                if rule.strings.contains_key(name) && rule.properties.contains_key(name) {
+                    return Err(ConfigError::InvalidComputed(format!(
+                        "computed.{format}.{path}: {name:?} has two definitions"
+                    )));
+                }
+                if name == "name" {
+                    return Err(ConfigError::InvalidComputed(format!(
+                        "computed.{format}.{path}: use the name field to format the outline row"
+                    )));
+                }
                 if name == "label" {
                     return Err(ConfigError::InvalidComputed(format!(
-                        "computed.{format}.{kind}: property name 'label' is reserved for the ordinary outline label"
+                        "computed.{format}.{path}: property name 'label' is reserved for the ordinary outline label"
                     )));
                 }
                 if !valid_property_name(name) {
                     return Err(ConfigError::InvalidComputed(format!(
-                        "computed.{format}.{kind}: invalid property name {name:?}"
+                        "computed.{format}.{path}: invalid property name {name:?}"
                     )));
                 }
             }

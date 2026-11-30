@@ -318,7 +318,7 @@ mod tests {
             ),
         ] {
             let source = format!(
-                "# header\nschema: 1\n{body}theme: 'night' # presentation\ncomputed: {{markdown: {{heading: {{properties: {{total: '1'}}}}}}}}\n"
+                "# header\nschema: 1\n{body}theme: 'night' # presentation\ncomputed: {{markdown: {{'notes.md#Tasks': {{properties: {{total: '1'}}}}}}}}\n"
             );
             let before = Config::from_yaml(&source)?;
             let mut after = before.clone();

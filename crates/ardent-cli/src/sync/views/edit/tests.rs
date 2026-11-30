@@ -48,6 +48,7 @@ fn a_pending_move_protects_the_edit_until_sync_recovers_the_duplicate() -> Resul
     let view = ViewFile::from_yaml(VIEW)?;
     let entry = &view.entries[0];
     let target = EditTarget {
+        kind: ardent_core::properties::EditKind::Stored,
         file: "notes.md".into(),
         node: entry.anchor.link.path.clone(),
         plugin: "markdown-task".into(),
