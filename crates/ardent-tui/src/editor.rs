@@ -73,23 +73,21 @@ impl Draft {
 
     pub(super) fn formula_status(&self, width: usize) -> String {
         if self.saving() {
-            return "Saving…".into();
+            return String::new();
         }
-        let (mode, hints): (&str, &[&str]) = match self.mode {
-            Mode::Standard => (
-                "STANDARD",
-                &["Enter save", "Esc cancel", "Alt+Enter newline"],
-            ),
-            Mode::Insert => ("INSERT", &["Esc normal", "Enter save", "Alt+Enter newline"]),
-            Mode::Normal(None) => ("NORMAL", &["i insert", "Esc cancel", "Enter save"]),
-            Mode::Normal(Some(_)) => ("NORMAL", &["w/e/b motion", "Esc cancel operator"]),
+        let hints: &[&str] = match self.mode {
+            Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
+            Mode::Insert => &["Esc normal", "Enter save", "Alt+Enter newline"],
+            Mode::Normal(None) => &["i insert", "Esc cancel", "Enter save"],
+            Mode::Normal(Some(_)) => &["w/e/b motion", "Esc cancel operator"],
         };
-        let mut status = mode.to_owned();
-        for hint in hints {
-            if status.len() + 3 + hint.len() > width {
+        let mut status = String::new();
+        for &hint in hints {
+            let separator = if status.is_empty() { "" } else { " | " };
+            if status.len() + separator.len() + hint.len() > width {
                 break;
             }
-            status.push_str(" | ");
+            status.push_str(separator);
             status.push_str(hint);
         }
         status

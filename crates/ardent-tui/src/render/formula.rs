@@ -111,7 +111,7 @@ mod tests {
     use crate::{Browser, Focus};
 
     #[test]
-    fn formula_window_uses_the_preset_and_centers_its_mode_hint() {
+    fn formula_window_uses_the_preset_and_shows_only_shortcuts_in_its_border() {
         use KeyCode::{Char, Down, Esc};
         let load = |_: &str| {
             let mut doc = editing_document("0")?;
@@ -127,7 +127,13 @@ mod tests {
             assert_eq!(screen[7].chars().nth(56), Some('┐'));
             assert_eq!(screen[15].chars().nth(22), Some('└'));
             assert_eq!(screen[15].chars().nth(56), Some('┘'));
-            screen[15].chars().skip(23).take(33).collect::<String>()
+            screen[15]
+                .chars()
+                .skip(23)
+                .take(33)
+                .collect::<String>()
+                .trim_end_matches('─')
+                .to_owned()
         };
         for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
             let mut browser = Browser::new(files(None));
@@ -138,16 +144,16 @@ mod tests {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
-                assert!(footer(&browser).contains("STANDARD | Enter save"));
+                assert_eq!(footer(&browser), "Enter save | Esc cancel");
                 press(&mut browser, Char('3'));
             } else {
-                assert!(footer(&browser).contains("NORMAL | i insert"));
+                assert_eq!(footer(&browser), "i insert | Esc cancel");
                 for c in ['j', 'k', 'A', '3'] {
                     press(&mut browser, Char(c));
                 }
-                assert!(footer(&browser).contains("INSERT | Esc normal"));
+                assert_eq!(footer(&browser), "Esc normal | Enter save");
                 press(&mut browser, Esc);
-                assert!(footer(&browser).contains("NORMAL | i insert"));
+                assert_eq!(footer(&browser), "i insert | Esc cancel");
                 for c in ['j', 'I', '4'] {
                     press(&mut browser, Char(c));
                 }

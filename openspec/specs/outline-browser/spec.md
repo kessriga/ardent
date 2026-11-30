@@ -535,9 +535,9 @@ a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordina
 
 The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
 `e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
-The browser SHALL center the formula editor, apply the configured property editing preset, and show its current mode and
-controls inside the window. Saving SHALL persist only that definition on that node and refresh its values. Canceling
-SHALL discard the draft.
+The browser SHALL center the formula editor, apply the configured property editing preset, and show editing shortcuts in
+its bottom border. Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL
+discard the draft.
 
 #### Scenario: Edit a heading name in place
 

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 12:46'
+updated_date: '2026-11-30 12:57'
 labels: []
 dependencies:
   - TASK-23
@@ -56,6 +56,9 @@ CEL. Verify section-local counts and persistence in the Evening shift / East lad
 
 Halve the formula window dimensions, show the active editing mode in the window, and verify Standard and Vim editing on
 multiline formulas.
+
+Show editing shortcuts in the formula window border and verify the personal Vim preference through the normal browser
+startup.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -64,6 +67,8 @@ multiline formulas.
 Only Evening shift / East ladder has the progress example. The terminal browser showed local counts, edited name and
 another string inline, and saved and repaired CEL in the floating editor. The changes survived a fresh process and left
 Morning shift / East ladder and the source heading untouched. The centered formula window measures 35 by 9 cells on an
-80 by 24 terminal. Verified saving in Standard and Vim, mode-specific controls and multiline Vim motion. All 122 fast
-tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains pending on this revision.
+80 by 24 terminal. Verified both presets and multiline Vim motion. With the personal Vim preference loaded at startup, a
+terminal session entered Insert, returned to Normal, and saved a formula. The window border showed shortcuts only. All
+122 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains pending on this
+revision.
 <!-- SECTION:FINAL_SUMMARY:END -->
