@@ -7,7 +7,8 @@ use ardent_core::config::{self, Config};
 use ardent_core::layout;
 use ardent_core::properties::{EditKind, EditTarget};
 use tempfile::NamedTempFile;
-use yaml_edit::{ScalarValue, YamlFile};
+use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
+use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 
 use super::source;
 use crate::staging::Stage;
@@ -61,7 +62,7 @@ fn stale() -> io::Error {
 }
 
 fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> {
-    let mut expected = Config::from_yaml(original).map_err(io::Error::other)?;
+    let mut expected = Config::browse_settings(original).map_err(io::Error::other)?;
     let rule = expected
         .computed
         .as_mut()
@@ -80,23 +81,66 @@ fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> 
     value.clone_into(field);
 
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
-    let mut mapping = file
-        .document()
-        .and_then(|doc| doc.get_mapping("computed"))
-        .and_then(|formats| formats.get_mapping(target.plugin.as_str()))
-        .and_then(|nodes| nodes.get_mapping(target.node.as_str()))
-        .ok_or_else(stale)?;
-    if let Some(section) = section {
-        mapping = mapping.get_mapping(section).ok_or_else(stale)?;
+    let doc = file.document().ok_or_else(stale)?;
+    let mut mapping = doc.as_mapping().ok_or_else(stale)?;
+    // A top-level merge can supply the entire computed section.
+    if !mapping.contains_key("computed") {
+        let inherited = mapping
+            .merged(&doc.build_anchor_registry())
+            .map_err(io::Error::other)?
+            .get("computed")
+            .ok_or_else(stale)?;
+        mapping.set("computed", inherited);
     }
+    let computed = doc
+        .get_resolved("computed")
+        .map_err(io::Error::other)?
+        .ok_or_else(stale)?;
+    let mut original_value = &computed;
+    mapping = local_mapping(&doc, &mapping, "computed", original_value)?;
+    for key in [
+        Some(target.plugin.as_str()),
+        Some(target.node.as_str()),
+        section,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        original_value = original_value
+            .as_mapping()
+            .and_then(|m| m.get(key))
+            .ok_or_else(stale)?;
+        mapping = local_mapping(&doc, &mapping, key, original_value)?;
+    }
+    crate::config_edit::detach_aliases(&doc, &mapping, &target.field, || {
+        Ok(YamlValue::from(ScalarValue::double_quoted(
+            &target.original,
+        )))
+    })
+    .map_err(io::Error::other)?;
     mapping.set(target.field.as_str(), ScalarValue::double_quoted(value));
     let rendered = file.to_string();
-    if Config::from_yaml(&rendered).map_err(io::Error::other)? != expected {
+    if Config::browse_settings(&rendered).map_err(io::Error::other)? != expected {
         return Err(io::Error::other(
             "Editing this YAML definition would change other settings.",
         ));
     }
     Ok(rendered)
+}
+
+fn local_mapping(
+    doc: &Document,
+    parent: &Mapping,
+    key: &str,
+    original: &YamlValue,
+) -> io::Result<Mapping> {
+    crate::config_edit::detach_aliases(doc, parent, key, || Ok(original.clone()))
+        .map_err(io::Error::other)?;
+    if parent.get_mapping(key).is_none() {
+        // Writing an explicit value overrides an inherited mapping on this node alone.
+        parent.set(key, original);
+    }
+    parent.get_mapping(key).ok_or_else(stale)
 }
 
 #[cfg(test)]
@@ -167,6 +211,29 @@ computed:
             );
             assert!(commit(dir.path(), &target, "stale input", &|| true).is_err());
             assert_eq!(fs::read_to_string(&path)?, saved);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn saves_a_local_formula_on_either_side_of_an_alias_or_merge() -> io::Result<()> {
+        let morning = "notes.md#Morning/East ladder";
+        for evening in ["*rule", "{<<: *rule}", "{properties: *props}"] {
+            let original = format!(
+                "schema: 1\ntheme: [night] # keep selector\ncomputed:\n  markdown:\n    '{morning}': &rule {{properties: &props {{checked_count: '21'}}}}\n    '{EVENING}': {evening}\n"
+            );
+            for (selected, other) in [(morning, EVENING), (EVENING, morning)] {
+                let mut target = target(EditKind::Formula, "checked_count", "21");
+                target.node = selected.to_owned();
+                let saved = edit(&original, &target, "4")?;
+                assert!(saved.contains("theme: [night] # keep selector\n"));
+                let rules = Config::browse_settings(&saved)
+                    .map_err(io::Error::other)?
+                    .computed
+                    .expect("computed rules");
+                assert_eq!(rules["markdown"][selected].properties["checked_count"], "4");
+                assert_eq!(rules["markdown"][other].properties["checked_count"], "21");
+            }
         }
         Ok(())
     }
