@@ -1,11 +1,11 @@
 ---
 id: TASK-26
 title: Let users define computed node properties with CEL
-status: Done
+status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 11:46'
+updated_date: '2026-11-30 12:05'
 labels: []
 dependencies:
   - TASK-23
@@ -41,7 +41,7 @@ inputs, examples and open design questions.
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
 - [x] #2 OpenSpec change archived in the same PR when the task has one
-- [x] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
+- [ ] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
 - [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
 
@@ -54,14 +54,17 @@ rules, evaluate current source and stored inputs, and render read-only propertie
 Fix the review findings by tracking which views each formula reads, sharing a bounded evaluation allowance across a
 document, validating format selectors, and returning typed errors. Exercise provider failure and recovery, budget
 exhaustion, and configuration validation before updating PR 39.
+
+Keep outline navigation active when a node has no inline property rows. Enable checked and total counts in the existing
+shift-log example and verify the example in the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The browser displays checked and total counts from the Markdown format plugin alone. Checkbox, deadline and formula
-edits refresh the heading. A broken view leaves independent counts visible. A costly formula can use its document
-allowance while other values still render. At the maintainer’s request, the full just check passed on c0dd238, including
-formatting, Clippy, 369 workspace tests, the build and 11 recipe tests. All 84 native guest tests, both packaging tests
-and all 11 strict OpenSpec checks also passed.
+edits refresh computed values. The full just check passed on c0dd238 before the property navigation fix. On the revised
+branch, just check-fast passed all 120 tests. In the terminal, pressing e on the shift-log file kept outline navigation
+active, and checking a fourth task changed Evening shift [3/5] to [4/5] with its Markdown heading intact. The
+maintainer’s full check on these changes is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

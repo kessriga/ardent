@@ -5,3 +5,12 @@ formats:
 views:
   markdown-task: {}
 exclude: []
+computed:
+  markdown:
+    heading:
+      properties:
+        checked_count: >-
+          descendants.filter(n, n.kind == "item" && has(n.properties.checked) && n.properties.checked == "true").size()
+        task_count: >-
+          descendants.filter(n, n.kind == "item" && has(n.properties.checked)).size()
+      name: '$label [$checked_count/$task_count]'

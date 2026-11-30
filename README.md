@@ -177,7 +177,7 @@ and preview that part of its signature.
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
-its own state.
+its own state. Pressing `e` on a node with no inline properties keeps the outline keys active.
 
 To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
 first row. Press `j` to move from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value
@@ -242,6 +242,10 @@ read the full message. The browser shows the diagnostic until the file parses ag
 if it still exists.
 
 ### Show progress beside a heading
+
+Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand the top heading to see `Evening shift [3/5]`. In a
+text editor, check “Measure the distance from the tag.” and save the file. The outline updates to `Evening shift [4/5]`.
+The Markdown heading still reads `## Evening shift`.
 
 In `.ardent/config.yaml`, select the format and node kind under `computed`. Give each property a name and a Common
 Expression Language (CEL) formula. This rule displays `Installation steps [3/5]` when three of the five checkboxes under
