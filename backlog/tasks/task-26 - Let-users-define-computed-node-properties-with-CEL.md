@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 14:21'
+updated_date: '2026-11-30 15:04'
 labels: []
 dependencies:
   - TASK-23
@@ -84,6 +84,6 @@ deleted a character, r replaced one, and Insert switched the block cursor to a v
 restored the terminal cursor. After the PR review, the browser preserved a literal $5 in a formula and its heading. A
 conditional lookup succeeded with an unrelated view broken. A saved formula reopened immediately and accepted a second
 save. Editing an aliased heading preserved its sibling’s value, and an invalid theme selector survived a successful
-property edit. All 124 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains
-pending on this revision.
+property edit. All 124 fast tests and all 11 strict OpenSpec checks passed. The full `just check` passed on `adab242`,
+including formatting, Clippy, the workspace build, 380 Rust tests and 11 recipe tests.
 <!-- SECTION:FINAL_SUMMARY:END -->
