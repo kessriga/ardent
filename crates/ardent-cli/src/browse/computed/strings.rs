@@ -4,13 +4,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use ardent_core::config::NameTemplate;
 use ardent_core::properties::Property;
 
-pub(super) fn is_template(value: &str) -> bool {
-    value.contains('$') || value.len() > 64 * 1024
-}
-
 pub(super) fn expand(
     label: &str,
     rows: &[Property],
+    template_start: usize,
     failed: &BTreeSet<String>,
 ) -> BTreeMap<usize, Result<String, String>> {
     let by_name: BTreeMap<_, _> = rows
@@ -25,7 +22,7 @@ pub(super) fn expand(
     let mut pending = vec![0; rows.len()];
     let mut ready = VecDeque::new();
     for (index, row) in rows.iter().enumerate() {
-        if !is_template(&row.value) {
+        if index < template_start {
             if by_name.get(row.name.as_str()) == Some(&index) {
                 values.insert(row.name.clone(), row.value.clone());
             }
@@ -34,7 +31,7 @@ pub(super) fn expand(
         let parsed = NameTemplate::parse(&row.value);
         if let Ok(template) = &parsed {
             for dependency in template.references().filter_map(|name| by_name.get(name)) {
-                if is_template(&rows[*dependency].value) {
+                if *dependency >= template_start {
                     pending[index] += 1;
                     users[*dependency].push(index);
                 }
@@ -79,9 +76,9 @@ mod tests {
     #[test]
     fn strings_can_reference_the_name_and_cycles_do_not_hide_independent_values() {
         let rows = [
+            ("count", "$5"),
             ("status", "Now $name"),
             ("name", "$label [$count]"),
-            ("count", "2"),
             ("left", "$right"),
             ("right", "$left"),
             ("other", "$$5"),
@@ -91,9 +88,10 @@ mod tests {
             value: value.into(),
             inline: true,
         });
-        let values = expand("Pay $HOME", &rows, &BTreeSet::new());
-        assert_eq!(values[&0].as_deref(), Ok("Now Pay $HOME [2]"));
-        assert_eq!(values[&1].as_deref(), Ok("Pay $HOME [2]"));
+        let values = expand("Pay $HOME", &rows, 1, &BTreeSet::new());
+        assert!(!values.contains_key(&0));
+        assert_eq!(values[&1].as_deref(), Ok("Now Pay $HOME [$5]"));
+        assert_eq!(values[&2].as_deref(), Ok("Pay $HOME [$5]"));
         assert!(values[&3].is_err());
         assert!(values[&4].is_err());
         assert_eq!(values[&5].as_deref(), Ok("$5"));

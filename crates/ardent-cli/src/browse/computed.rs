@@ -122,7 +122,7 @@ impl Rules {
 }
 
 fn evaluate_document(
-    mut rules: Option<&mut BTreeMap<String, Rule>>,
+    rules: Option<&mut BTreeMap<String, Rule>>,
     format: &str,
     outline: &Outline,
     inputs: Inputs<'_>,
@@ -130,25 +130,21 @@ fn evaluate_document(
     budget: u64,
 ) -> Presentation {
     let mut presentation = Presentation::default();
+    let Some(rules) = rules else {
+        return presentation;
+    };
     let count: usize = outline
         .nodes
         .iter()
-        .filter_map(|node| rules.as_deref()?.get(&node.path))
+        .filter_map(|node| rules.get(&node.path))
         .flat_map(|rule| rule.properties.values())
         .filter(|formula| formula.program.is_ok())
         .count();
     let allowance = budget / count.max(1) as u64;
     for (index, node) in outline.nodes.iter().enumerate() {
-        let rule = rules
-            .as_deref_mut()
-            .and_then(|rules| rules.get_mut(&node.path));
-        if rule.is_none()
-            && !rows
-                .get(&index)
-                .is_some_and(|props| props.iter().any(|p| strings::is_template(&p.value)))
-        {
+        let Some(rule) = rules.get_mut(&node.path) else {
             continue;
-        }
+        };
         let mut display = NodeRows {
             index,
             node,
@@ -158,30 +154,26 @@ fn evaluate_document(
             presentation: &mut presentation,
             failed: BTreeSet::new(),
         };
-        let custom_name = rule
-            .as_deref()
-            .is_some_and(|r| r.definitions.name.is_some());
-        if let Some(rule) = rule {
-            let mut encoded = BTreeMap::new();
-            for (name, formula) in &mut rule.properties {
-                let result = formula.evaluate(allowance, &inputs, outline, index, &mut encoded);
-                let value = display.result(name, result);
-                display.add(
-                    name,
-                    &rule.definitions.properties[name],
-                    value,
-                    EditKind::Formula,
-                );
-            }
-            for (name, raw) in &rule.definitions.strings {
-                display.add(name, raw, raw.clone(), EditKind::String);
-            }
-            if let Some(raw) = &rule.definitions.name {
-                display.add("name", raw, raw.clone(), EditKind::String);
-            }
+        let mut encoded = BTreeMap::new();
+        for (name, formula) in &mut rule.properties {
+            let result = formula.evaluate(allowance, &inputs, outline, index, &mut encoded);
+            let value = display.result(name, result);
+            display.add(
+                name,
+                &rule.definitions.properties[name],
+                value,
+                EditKind::Formula,
+            );
         }
-        display.interpolate();
-        if custom_name
+        let template_start = display.properties.len();
+        for (name, raw) in &rule.definitions.strings {
+            display.add(name, raw, raw.clone(), EditKind::String);
+        }
+        if let Some(raw) = &rule.definitions.name {
+            display.add("name", raw, raw.clone(), EditKind::String);
+        }
+        display.interpolate(template_start);
+        if rule.definitions.name.is_some()
             && !display.failed.contains("name")
             && let Some(name) = display.properties.last()
         {
@@ -233,15 +225,16 @@ impl NodeRows<'_> {
         });
     }
 
-    fn interpolate(&mut self) {
-        if !self
-            .properties
-            .iter()
-            .any(|p| strings::is_template(&p.value))
-        {
+    fn interpolate(&mut self, template_start: usize) {
+        if template_start == self.properties.len() {
             return;
         }
-        for (index, result) in strings::expand(&self.node.label, self.properties, &self.failed) {
+        for (index, result) in strings::expand(
+            &self.node.label,
+            self.properties,
+            template_start,
+            &self.failed,
+        ) {
             let field = self.properties[index].name.clone();
             self.properties[index].value = self.result(&field, result);
         }

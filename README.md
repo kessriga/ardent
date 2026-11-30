@@ -289,7 +289,8 @@ Use `strings` beside `properties` to define other string properties, for example
 `strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.
 `$label` gives the ordinary outline label, including any sibling position. Use `$property` for a property of the same
 node, `${total-checked}` for a name with a hyphen, and `$$` for a dollar sign. The browser expands each placeholder once
-and limits the result to 64 KiB. If the name cannot expand, the outline shows the ordinary label.
+and limits the result to 64 KiB. Text returned by a CEL formula stays literal, so a result such as `$5` appears as `$5`
+in the row and in any template that references it. If the name cannot expand, the outline shows the ordinary label.
 
 An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
 failed formula and continues evaluating independent formulas within the document's work limit. If a source edit changes
