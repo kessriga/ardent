@@ -1,4 +1,5 @@
 //! Reuse the open document's plugin results across syncs that supply fresh plugin handles.
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ardent_core::highlight::Highlight;
@@ -10,6 +11,7 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 pub(super) struct DocumentPlugins {
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,
+    pub(super) compilation_dir: Option<PathBuf>,
     pub(super) computed: super::computed::Rules,
     cached: Option<Cached>,
 }

@@ -9,7 +9,7 @@ use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::{FormatPlugin, InstalledPackages};
 use ardent_tui::Document;
 
-use super::{DocumentPlugins, load};
+use super::{DocumentPlugins, load, open_document};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -118,6 +118,38 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
             ardent_core::properties::EditKind::Formula
         );
     }
+}
+
+#[test]
+fn reopening_a_definition_reads_the_latest_save_without_a_watcher_update() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, &mut markdown, SOURCE)?;
+    let mut plugins = DocumentPlugins::new(vec![markdown]);
+
+    for formula in ["21", "4", "6"] {
+        fs::write(
+            dir.join("config.yaml"),
+            format!(
+                "schema: 1\ncomputed:\n  markdown:\n    '{HEADING}':\n      properties: {{count: '{formula}'}}\n      name: '$label [$count]'\n"
+            ),
+        )?;
+        let reopened = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert_eq!(
+            reopened.names[&1],
+            format!("Installation steps [{formula}]")
+        );
+        let count = reopened
+            .edits
+            .values()
+            .find(|row| row.field == "count")
+            .ok_or("missing count definition")?;
+        assert_eq!(count.original, formula);
+    }
+    Ok(())
 }
 
 #[test]
