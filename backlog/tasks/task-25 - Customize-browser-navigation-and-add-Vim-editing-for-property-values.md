@@ -1,11 +1,11 @@
 ---
 id: TASK-25
 title: Customize browser navigation and add Vim editing for property values
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-29 20:49'
-updated_date: '2026-11-30 07:55'
+updated_date: '2026-11-30 08:26'
 labels: []
 dependencies: []
 references:
@@ -93,7 +93,7 @@ same starting position lets the reader replace `pay` while keeping the space bef
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
 - [x] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 Record the maintainer’s final `just check` pass for code changes, or passing docs checks for prose.
+- [x] #4 Record the maintainer’s final `just check` pass for code changes, or passing docs checks for prose.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -147,3 +147,12 @@ Fixed all four third-review findings. The fast gate passed 111 tests, including 
 pseudo-terminal check confirmed that the focused title uses the default foreground and a one-row editor shows the value
 and caret. Native Windows and the maintainer’s full suite remain unverified.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented customizable pane and tree navigation, a read-only Source cursor, and standard and Vim property editing. The
+final macOS run of `just check` passed formatting, Clippy, 360 Rust tests, the workspace build, and 11 recipe tests. All
+28 browser integration tests passed. All 10 OpenSpec specs passed strict validation. Windows keyboard behavior was
+covered by simulated events. Native Windows execution remains unverified.
+<!-- SECTION:FINAL_SUMMARY:END -->
