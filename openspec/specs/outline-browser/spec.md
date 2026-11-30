@@ -556,5 +556,6 @@ discard the draft.
 #### Scenario: Repair a formula
 
 - **WHEN** a configured count has a CEL error and the reader presses `e` on its row
-- **THEN** a floating editor opens with the formula that failed
+- **THEN** a floating editor opens with the formula that failed and only the property name in its title
+- **AND** in Vim, the bottom border shows one dash after the left corner, then `NORMAL` or `INSERT` before the shortcuts
 - **AND** saving a valid formula refreshes its value and any name that uses it

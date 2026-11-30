@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 13:11'
+updated_date: '2026-11-30 13:23'
 labels: []
 dependencies:
   - TASK-23
@@ -74,8 +74,9 @@ Only Evening shift / East ladder has the progress example. The terminal browser 
 another string inline, and saved and repaired CEL in the floating editor. The changes survived a fresh process and left
 Morning shift / East ladder and the source heading untouched. The centered formula window measures 35 by 9 cells on an
 80 by 24 terminal. Verified both presets and multiline Vim motion. With the personal Vim preference loaded at startup, a
-terminal session entered Insert, returned to Normal, and saved a formula. The window border showed shortcuts only. In
-both editors, x deleted a character, r replaced one, and Insert switched the block cursor to a vertical bar. Exiting
-during Insert restored the terminal cursor. All 124 fast tests and all 11 strict OpenSpec checks passed. The
-maintainer’s full just check remains pending on this revision.
+terminal session entered Insert, returned to Normal, and saved a formula. The formula title showed the property name. In
+the bottom border, one dash separated the left corner from NORMAL or INSERT, followed by shortcuts. In both editors, x
+deleted a character, r replaced one, and Insert switched the block cursor to a vertical bar. Exiting during Insert
+restored the terminal cursor. All 124 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just
+check remains pending on this revision.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -36,8 +36,11 @@ pub(super) fn draw(
     let body = if area.height >= 3 && area.width >= 3 {
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
-            .title(format!(" CEL · {} ", printable(name)))
-            .title_bottom(draft.formula_status(area.width.saturating_sub(2).into()));
+            .title(format!("─ {} ", printable(name)))
+            .title_bottom(format!(
+                "─{}",
+                draft.formula_status(area.width.saturating_sub(3).into())
+            ));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner
@@ -111,7 +114,7 @@ mod tests {
     use crate::{Browser, Focus};
 
     #[test]
-    fn formula_window_uses_the_preset_and_shows_only_shortcuts_in_its_border() {
+    fn formula_footer_shows_the_active_vim_mode_before_the_shortcuts() {
         use KeyCode::{Char, Down, Esc};
         let load = |_: &str| {
             let mut doc = editing_document("0")?;
@@ -144,16 +147,16 @@ mod tests {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
-                assert_eq!(footer(&browser), "Enter save | Esc cancel");
+                assert_eq!(footer(&browser), "─Enter save | Esc cancel");
                 press(&mut browser, Char('3'));
             } else {
-                assert_eq!(footer(&browser), "i insert | Esc cancel");
+                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'k', 'A', '3'] {
                     press(&mut browser, Char(c));
                 }
-                assert_eq!(footer(&browser), "Esc normal | Enter save");
+                assert_eq!(footer(&browser), "─INSERT | Enter save");
                 press(&mut browser, Esc);
-                assert_eq!(footer(&browser), "i insert | Esc cancel");
+                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'I', '4'] {
                     press(&mut browser, Char(c));
                 }
@@ -197,7 +200,7 @@ mod tests {
         assert_eq!(browser.focus, Focus::Outline);
         for width in [45, 90] {
             let (screen, _) = snapshot(&browser, width, 10);
-            assert!(screen.iter().any(|s| s.contains("CEL · count")));
+            assert!(screen.iter().any(|s| s.contains("┌─ count ")));
             assert!(screen.iter().any(|s| s.contains("last")));
             let mut terminal = Terminal::new(TestBackend::new(width, 10))?;
             terminal.draw(|frame| {
@@ -240,7 +243,7 @@ mod tests {
         );
         browser.key(Esc, 4, false, &load);
         let (screen, _) = snapshot(&browser, 90, 18);
-        assert!(screen.iter().all(|line| !line.contains("CEL · count")));
+        assert!(screen.iter().all(|line| !line.contains("┌─ count ")));
         assert_eq!(browser.property_cursor().expect("selected property").row, 1);
         Ok(())
     }

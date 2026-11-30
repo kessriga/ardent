@@ -84,12 +84,12 @@ impl Draft {
         }
         let hints: &[&str] = match self.mode {
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
-            Mode::Insert => &["Esc normal", "Enter save", "Alt+Enter newline"],
-            Mode::Normal(None) => &["i insert", "Esc cancel", "Enter save"],
+            Mode::Insert => &["Enter save", "Alt+Enter newline"],
+            Mode::Normal(None) => &["Esc cancel", "Enter save"],
             Mode::Normal(Some(Operator::Replace)) => &["Type replacement", "Esc cancel"],
             Mode::Normal(Some(_)) => &["w/e/b motion", "Esc cancel operator"],
         };
-        let mut status = String::new();
+        let mut status = self.mode_label().unwrap_or_default().to_owned();
         for &hint in hints {
             let separator = if status.is_empty() { "" } else { " | " };
             if status.len() + separator.len() + hint.len() > width {
