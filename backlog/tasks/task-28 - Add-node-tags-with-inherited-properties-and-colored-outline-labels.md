@@ -1,12 +1,15 @@
 ---
 id: TASK-28
 title: Add node tags with inherited properties and colored outline labels
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-11-30 21:59'
+updated_date: '2026-11-30 23:14'
 labels: []
 dependencies: []
+references:
+  - openspec/changes/task-28-node-tags
 type: feature
 ordinal: 28000
 ---
@@ -30,9 +33,10 @@ already present on a node. Creating, assigning, and listing custom tags belong t
 - [ ] #5 Markdown headings have type `markdown.heading` with a `level` property.
 - [ ] #6 Markdown checkboxes have type `markdown.checkbox` with a boolean `checked` property.
 - [ ] #7 Rust functions have type `rust.fn` with a `visibility` property.
-- [ ] #8 Every tag has a `color` property.
-- [ ] #9 The outline appends each additional tag in its own color, as in `item.1 #urgent #review`.
-- [ ] #10 The outline always omits the type tag. A node with no additional tags has no tag suffix.
+- [ ] #8 The outline appends each additional tag in its own color, as in `item.1 #urgent #review`.
+- [ ] #9 The outline always omits the type tag. A node with no additional tags has no tag suffix.
+- [ ] #10 Only custom tags have color. They inherit its definition from #tag.
+- [ ] #11 A node has one value per declaration. Separate priorities use the shortest distinguishing labels.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -44,3 +48,10 @@ already present on a node. Creating, assigning, and listing custom tags belong t
       fix.
 - [ ] #5 For prose or planning changes alone, the documentation checks pass.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Prepare the OpenSpec proposal, design, spec changes, and implementation checklist. Validate the proposal against the
+agreed tag model and the two-tag example.
+<!-- SECTION:PLAN:END -->
