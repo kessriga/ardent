@@ -27,12 +27,25 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let paging = draw_panes(frame, browser);
+    let mut paging = draw_panes(frame, browser);
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
-        && let Some(name) = draft.formula_name()
     {
-        return formula::draw(frame, draft, name, cursor);
+        if let Some(name) = draft.formula_name() {
+            paging = formula::draw(frame, draft, name, cursor);
+        }
+        if draft.vim_insert() {
+            // Both editors mark the visible caret cell after scrolling and wrapping.
+            let area = frame.area();
+            let buffer = frame.buffer_mut();
+            if let Some(pos) = area
+                .positions()
+                .find(|&pos| buffer[pos].modifier.contains(Modifier::REVERSED))
+            {
+                buffer[pos].modifier.remove(Modifier::REVERSED);
+                frame.set_cursor_position(pos);
+            }
+        }
     }
     paging
 }
@@ -654,7 +667,10 @@ mod tests {
     fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
         use crate::tests::{editing_document, files};
         use crossterm::event::KeyCode::{Char, Down};
-        use ratatui::{Terminal, backend::TestBackend};
+        use ratatui::{
+            Terminal,
+            backend::{Backend, TestBackend},
+        };
         let load = |_: &str| editing_document("first");
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
@@ -667,13 +683,12 @@ mod tests {
             terminal.draw(|frame| {
                 draw(frame, &browser);
             })?;
+            let pos = terminal.backend_mut().get_cursor_position()?;
             let buffer = terminal.backend().buffer();
             let row: String = (0..width).map(|x| buffer[(x, 0)].symbol()).collect();
             assert!(row.contains("Xfirst"), "{row}");
-            assert!((0..width).any(|x| {
-                let cell = &buffer[(x, 0)];
-                cell.symbol() == "f" && cell.modifier.contains(Modifier::REVERSED)
-            }));
+            assert_eq!(buffer[pos].symbol(), "f");
+            assert!(!buffer[pos].modifier.contains(Modifier::REVERSED));
         }
         Ok(())
     }

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 12:57'
+updated_date: '2026-11-30 13:11'
 labels: []
 dependencies:
   - TASK-23
@@ -59,6 +59,12 @@ multiline formulas.
 
 Show editing shortcuts in the formula window border and verify the personal Vim preference through the normal browser
 startup.
+
+Add Vim Normal commands x and r to both property editors. Verify Unicode characters, line boundaries, replacement
+cancellation and saving.
+
+Use a vertical terminal cursor in Vim Insert and keep the block caret in Normal. Verify both editor surfaces and
+terminal restoration.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -68,7 +74,8 @@ Only Evening shift / East ladder has the progress example. The terminal browser 
 another string inline, and saved and repaired CEL in the floating editor. The changes survived a fresh process and left
 Morning shift / East ladder and the source heading untouched. The centered formula window measures 35 by 9 cells on an
 80 by 24 terminal. Verified both presets and multiline Vim motion. With the personal Vim preference loaded at startup, a
-terminal session entered Insert, returned to Normal, and saved a formula. The window border showed shortcuts only. All
-122 fast tests and all 11 strict OpenSpec checks passed. The maintainer’s full just check remains pending on this
-revision.
+terminal session entered Insert, returned to Normal, and saved a formula. The window border showed shortcuts only. In
+both editors, x deleted a character, r replaced one, and Insert switched the block cursor to a vertical bar. Exiting
+during Insert restored the terminal cursor. All 124 fast tests and all 11 strict OpenSpec checks passed. The
+maintainer’s full just check remains pending on this revision.
 <!-- SECTION:FINAL_SUMMARY:END -->

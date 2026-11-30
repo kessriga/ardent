@@ -467,10 +467,10 @@ the selected passage and leave all source bytes intact.
 
 ### Requirement: Use a fixed Vim preset for property values
 
-The Vim preset SHALL open a value in Normal mode and indicate the active mode. Normal mode SHALL support word motions
-`w`, `e` and `b`, insert commands `i`, `I`, `a` and `A`, and the change and delete operators `c` and `d` with those
-motions. Enter SHALL submit in either mode. Esc from Insert SHALL preserve the draft. Esc from idle Normal SHALL discard
-it. A rejected value SHALL remain available for correction.
+Both Vim property editors SHALL open in Normal, indicate the active mode, and show a block cursor in Normal and a
+vertical bar in Insert. Normal SHALL support `w`, `e`, `b`, `i`, `I`, `a`, `A`, `c`, `d`, `x` and `r` as described
+below. Enter SHALL submit in either mode and keep rejected values editable. Esc SHALL leave Insert, cancel a pending
+command, or discard the draft from idle Normal.
 
 #### Scenario: Insert at the intended position
 
@@ -493,6 +493,14 @@ it. A rejected value SHALL remain available for correction.
 
 - **WHEN** the reader types `d` or `c` in Normal mode and presses Esc before a motion
 - **THEN** the pending operation clears and the draft stays open in Normal mode
+
+#### Scenario: Correct one character
+
+- **WHEN** a reader opens the formula `21` in Vim Normal mode and types `xr4`
+- **THEN** the draft contains `4` and the block cursor rests on it
+- **AND** pressing `i` shows a vertical bar before `4` and Esc restores the block cursor
+- **AND** `x` and `r` operate on one grapheme and preserve line breaks
+- **AND** pressing Esc after `r` leaves the text intact and the draft open in Normal mode
 
 ### Requirement: Format the outline row with a name template
 

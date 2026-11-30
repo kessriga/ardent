@@ -342,7 +342,9 @@ restores the built-in controls for that session. For example, assigning Ctrl+h t
 The optional `vim` preset opens each value in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e`
 and `b` for the next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first
 nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its
-text.
+text. Use `x` to delete the character under the cursor, or `r` followed by a character to replace it. Esc cancels a
+pending replacement. Inline fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert
+mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value

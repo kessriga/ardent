@@ -7,6 +7,7 @@ use super::Draft;
 pub(super) enum Operator {
     Change,
     Delete,
+    Replace,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +72,14 @@ impl Draft {
             return;
         };
         self.mode = Mode::Normal(None);
+        if operator == Some(Operator::Replace) {
+            if let KeyCode::Char(c) = key
+                && !c.is_control()
+            {
+                self.replace_character(&c.to_string());
+            }
+            return;
+        }
         if operator.is_none() && self.formula_name().is_some() && self.formula_motion(key) {
             return;
         }
@@ -92,9 +101,27 @@ impl Draft {
                 };
                 self.mode = Mode::Insert;
             }
+            'x' => self.replace_character(""),
+            'r' => self.mode = Mode::Normal(Some(Operator::Replace)),
             'c' => self.mode = Mode::Normal(Some(Operator::Change)),
             'd' => self.mode = Mode::Normal(Some(Operator::Delete)),
             _ => {}
+        }
+    }
+
+    fn replace_character(&mut self, replacement: &str) {
+        let line = self.line_at(self.caret);
+        if self.caret >= line.end {
+            return;
+        }
+        let start = self.caret;
+        self.text.replace_range(start..self.next(), replacement);
+        self.repair_caret();
+        // A replacement can join the preceding grapheme. Keep the Normal cursor on a character.
+        if self.caret > start
+            || (self.caret > line.start && self.caret == self.line_at(self.caret).end)
+        {
+            self.caret = self.previous();
         }
     }
 

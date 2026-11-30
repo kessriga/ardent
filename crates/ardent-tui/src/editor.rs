@@ -16,7 +16,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
 use crate::{Browser, Document, Focus, Page, Screen};
-use vim::Mode;
+use vim::{Mode, Operator};
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
@@ -56,7 +56,14 @@ impl Draft {
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        matches!(self.mode, Mode::Standard | Mode::Insert)
+        matches!(
+            self.mode,
+            Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
+        )
+    }
+
+    pub(super) fn vim_insert(&self) -> bool {
+        matches!(self.mode, Mode::Insert)
     }
 
     pub(super) fn saving(&self) -> bool {
@@ -79,6 +86,7 @@ impl Draft {
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
             Mode::Insert => &["Esc normal", "Enter save", "Alt+Enter newline"],
             Mode::Normal(None) => &["i insert", "Esc cancel", "Enter save"],
+            Mode::Normal(Some(Operator::Replace)) => &["Type replacement", "Esc cancel"],
             Mode::Normal(Some(_)) => &["w/e/b motion", "Esc cancel operator"],
         };
         let mut status = String::new();
