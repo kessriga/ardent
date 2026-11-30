@@ -1,11 +1,11 @@
 ---
 id: TASK-26
 title: Let users define computed node properties with CEL
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 09:20'
-updated_date: '2026-11-30 15:04'
+updated_date: '2026-11-30 15:14'
 labels: []
 dependencies:
   - TASK-23
@@ -44,7 +44,7 @@ inputs, examples and open design questions.
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
 - [x] #2 OpenSpec change archived in the same PR when the task has one
-- [ ] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
+- [x] #3 Record the maintainer’s final just check for code changes, or passing documentation checks for prose.
 - [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
 
