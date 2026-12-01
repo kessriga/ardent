@@ -20,6 +20,7 @@ pub(super) fn finish(
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
         let mut order = BTreeMap::new();
+        let mut local_names = BTreeMap::new();
         let mut include = |key: &str| {
             let position = order.len();
             order.entry(key.to_owned()).or_insert(position);
@@ -42,7 +43,11 @@ pub(super) fn finish(
                 .declarations
                 .get(&(node, row))
                 .cloned()
-                .unwrap_or_else(|| format!("{}.{}", item.type_tag, property.name));
+                .unwrap_or_else(|| {
+                    let key = format!("{}.{}", item.type_tag, property.name);
+                    local_names.insert(key.clone(), property.name.clone());
+                    key
+                });
             include(&key);
             declarations.insert((node, row), key);
         }
@@ -56,14 +61,15 @@ pub(super) fn finish(
             inline: false,
         });
 
-        let mut label_keys: Vec<_> = order.keys().cloned().collect();
         let mut entries = Vec::with_capacity(rows.len());
         for (index, row) in rows.drain(..).enumerate() {
             let position = (node, index);
             let key = declarations.remove(&position);
             let rank = key.as_ref().and_then(|key| order.get(key)).copied();
-            if rank.is_none() {
-                label_keys.push(row.name.clone());
+            if let Some(key) = &key
+                && rank.is_none()
+            {
+                local_names.insert(key.clone(), row.name.clone());
             }
             entries.push((
                 rank.unwrap_or(usize::MAX),
@@ -72,11 +78,18 @@ pub(super) fn finish(
                 edits.remove(&position),
             ));
         }
-        label_keys.sort_unstable();
-        label_keys.dedup();
-        let labels = tags::distinct_labels(&label_keys);
+        for key in order.keys() {
+            local_names
+                .entry(key.clone())
+                .or_insert_with(|| key.rsplit('.').next().unwrap_or(key).to_owned());
+        }
+        let labels = tags::label_suffixes(
+            local_names
+                .iter()
+                .map(|(key, local)| (key.as_str(), local.as_str())),
+        );
         entries.sort_by_key(|(rank, ..)| *rank);
-        for (rank, mut row, key, edit) in entries {
+        for (_, mut row, key, edit) in entries {
             let position = (node, rows.len());
             if let Some(key) = key {
                 definitions.entry(key.clone()).or_insert_with(|| {
@@ -95,9 +108,7 @@ pub(super) fn finish(
                             PropertyDefinition::new(kind, row.inline)
                         })
                 });
-                if rank != usize::MAX {
-                    row.name = labels[key.as_str()].to_owned();
-                }
+                row.name = labels[key.as_str()].to_owned();
                 declarations.insert(position, key);
             }
             if let Some(edit) = edit {

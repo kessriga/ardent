@@ -1,6 +1,59 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  external: {base: [tag, probe.text], color: '#123456'}\n  review: {base: [external], color: '#0000ff', properties: {priority: integer}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    let affected = ".ardent/views/README.md/@tags.yaml";
+    let entry = "schema: 1\nentries:\n  - anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review], review.priority: 4}\n";
+    project.write(affected, entry)?;
+    let independent = ".ardent/views/docs/spec.md/@tags.yaml";
+    let description = entry.replace("README.md", "docs/spec.md").replace(
+        "tags: [review], review.priority: 4",
+        "root.description: Independent",
+    );
+    project.write(independent, &description)?;
+    let waiting = project.sync()?;
+    waiting.assert_success();
+    assert!(waiting.stderr().contains("probe"));
+    assert!(project.structure("README.md")?.contains("markdown.file"));
+    assert_eq!(fs::read_to_string(project.path(affected))?, entry);
+    assert!(
+        ViewFile::from_yaml(&fs::read_to_string(project.path(independent))?)?.entries[0]
+            .id
+            .is_some()
+    );
+
+    project.install_probe()?;
+    project.write("restart.probe", "existing")?;
+    project.sync()?.assert_success();
+    let resolved = ViewFile::from_yaml(&fs::read_to_string(project.path(affected))?)?;
+    assert!(resolved.entries[0].id.is_some());
+    assert_eq!(
+        resolved.entries[0].fields,
+        ViewFile::from_yaml(entry)?.entries[0].fields
+    );
+    project.write("restart.probe", "trap")?;
+    let interrupted = project.sync()?;
+    assert_eq!(interrupted.code(), Some(1));
+    assert!(interrupted.stderr().contains("restart.probe"));
+    assert!(!interrupted.stderr().contains("unknown format tag base"));
+    project.write("restart.probe", "existing")?;
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("probe.text", "probe.nonexistent"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(invalid.stderr().contains("unknown format tag base"));
+    Ok(())
+}
+
+#[test]
 fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     use ardent_core::view::{Status, ViewFile};
     use std::fs;

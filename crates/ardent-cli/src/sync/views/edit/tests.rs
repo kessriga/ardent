@@ -2,8 +2,8 @@ use std::error::Error;
 use std::fs;
 use std::sync::Arc;
 
-use ardent_core::properties::EditKind;
 use ardent_core::structure::Structure;
+use ardent_core::tags::ValueType;
 use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
@@ -86,7 +86,10 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 
     let entry = &ViewFile::from_yaml(&invalid)?.entries[0];
     let target = EditTarget {
-        kind: EditKind::Stored,
+        kind: EditKind::Tag {
+            declaration: ValueType::Integer,
+            original: FieldValue::Integer(1),
+        },
         file: "notes.md".into(),
         node: entry.anchor.link.path.clone(),
         plugin: TAG_VIEW.into(),
@@ -180,7 +183,26 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert!(save_edit(root, target, "6", &|| true).is_err());
     let mut refreshed = target.clone();
     refreshed.original = "4".into();
+    refreshed.kind = EditKind::Tag {
+        declaration: ValueType::Integer,
+        original: FieldValue::Integer(4),
+    };
     assert!(save_edit(root, &refreshed, "wrong", &|| true).is_err());
+    fs::write(
+        dir.join("config.yaml"),
+        CONFIG.replacen("value-type: integer", "value-type: string", 1),
+    )?;
+    let retyped = saved.replace("issue.priority: 4", "issue.priority: \"4\"");
+    fs::write(dir.join(TAG_PATH), &retyped)?;
+    assert!(
+        save_edit(root, &refreshed, "5", &|| true)
+            .expect_err("retyped field")
+            .to_string()
+            .contains("changed")
+    );
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, retyped);
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    fs::write(dir.join(TAG_PATH), &saved)?;
     let conflicting = TAGS.replace("8m2tw4g6kp", "4m2tw4g6kp");
     layout::write_atomic(&dir, "views/old.md/@tags.yaml", conflicting.as_bytes())?;
     let rejected = save_edit(root, &refreshed, "5", &|| true).expect_err("ambiguous owner");

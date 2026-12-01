@@ -421,9 +421,9 @@ pub(crate) fn properties(
             }
             for row in contribution.rows {
                 let key = format!(
-                    "@view/{}#{}/{}",
-                    plugin.name,
+                    "@view.{}.{}.{}",
                     entry.id.as_deref().unwrap_or_default(),
+                    plugin.name,
                     row.name
                 );
                 declarations.insert((index, values.len()), key);

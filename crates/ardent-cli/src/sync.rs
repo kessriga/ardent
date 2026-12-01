@@ -277,7 +277,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
-            EditKind::Stored => views::commit(
+            EditKind::Stored | EditKind::Tag { .. } => views::commit(
                 &ardent_dir,
                 &report,
                 format,

@@ -73,7 +73,7 @@ fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> 
         EditKind::Formula => (rule.properties.get_mut(&target.field), Some("properties")),
         EditKind::String if target.field == "name" => (rule.name.as_mut(), None),
         EditKind::String => (rule.strings.get_mut(&target.field), Some("strings")),
-        EditKind::Stored => return Err(stale()),
+        EditKind::Stored | EditKind::Tag { .. } => return Err(stale()),
     };
     let field = field
         .filter(|field| **field == target.original)

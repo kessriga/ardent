@@ -385,7 +385,7 @@ mod tests {
                     .expect("node");
                 rows[1].name = "deadline".into();
                 rows[2].inline = false;
-                doc.edits.get_mut(&(1, 2)).expect("writable row").kind = kind;
+                doc.edits.get_mut(&(1, 2)).expect("writable row").kind = kind.clone();
                 Ok(doc)
             };
             let mut browser = Browser::new(files(None));
@@ -435,8 +435,8 @@ mod tests {
                 &load,
                 |target, text, _| {
                     assert_eq!(
-                        (target.kind, target.entry.as_str(), target.field.as_str()),
-                        (kind, "abc", "deadline")
+                        (&target.kind, target.entry.as_str(), target.field.as_str()),
+                        (&kind, "abc", "deadline")
                     );
                     text.clone_into(&mut value.borrow_mut());
                     let (tx, rx) = mpsc::channel();

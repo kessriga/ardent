@@ -1,4 +1,21 @@
-use super::{PROPERTY, PropertyDefinition, ROOT, TAG};
+use super::{MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType};
+
+/// Root identity and tag color have dedicated storage. These inherited values belong to the node.
+pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {
+    match tag {
+        PROPERTY => &[
+            (
+                "property.value-type",
+                MemberDefinition::Type(ValueType::TypeReference),
+            ),
+            (
+                "property.visible",
+                MemberDefinition::Type(ValueType::Boolean),
+            ),
+        ],
+        _ => &[],
+    }
+}
 
 pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
     match id {

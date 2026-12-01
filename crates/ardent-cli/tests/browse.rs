@@ -983,7 +983,10 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
     fs::write(
         root.join(".ardent/config.yaml"),
-        include_str!("../../../examples/.ardent/config.yaml"),
+        include_str!("../../../examples/.ardent/config.yaml").replace(
+            "computed:\n  markdown:\n",
+            "computed:\n  markdown:\n    'notes.md#list.1/item.2': {strings: {deadline: Friday}}\n",
+        ),
     )?;
     let mut example = ardent_core::view::ViewFile::from_yaml(include_str!(
         "../../../examples/.ardent/views/notes.md/@tags.yaml"
@@ -1010,7 +1013,8 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_screen(
             &[
                 "checked: false",
-                "deadline: 2026-12-01",
+                "markdown-task.deadline: 2026-12-01",
+                "@computed.deadline: Friday",
                 "issue.priority: 3",
                 "review.priority:",
             ],

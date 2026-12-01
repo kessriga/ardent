@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -169,13 +169,24 @@ fn replace_tag_field(
 ) -> io::Result<()> {
     let assignment = tags::assignment(definitions, index.node_type(&target.node), &entry.fields)
         .map_err(io::Error::other)?;
+    let EditKind::Tag {
+        declaration,
+        original,
+    } = &target.kind
+    else {
+        return Err(stale());
+    };
     if target.row_name != target.field
+        || entry.fields.get(&target.field) != Some(original)
         || !assignment
             .properties
             .iter()
-            .any(|p| p.key == target.field && p.value == target.original)
+            .any(|p| p.key == target.field && p.kind == *declaration && p.value == target.original)
     {
         return Err(stale());
+    }
+    if draft == target.original {
+        return Ok(());
     }
     let value = definitions
         .parse_edit(&entry.fields, &target.field, draft)

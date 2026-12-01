@@ -28,6 +28,8 @@ pub struct TagDefinitions {
     custom: BTreeMap<String, CustomTag>,
     #[serde(skip)]
     formats: BTreeMap<String, FormatTag>,
+    #[serde(skip)]
+    deferred_bases: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -55,11 +57,14 @@ pub enum ValueType {
     Boolean,
     Integer,
     Number,
+    #[serde(skip)]
+    TypeReference,
 }
 
 impl ValueType {
     fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
+            (Self::TypeReference, FieldValue::Text(v)) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
@@ -78,18 +83,34 @@ impl ValueType {
                 .ok()
                 .map(FieldValue::Integer)
                 .or_else(|| draft.parse().ok().map(FieldValue::Unsigned)),
-            Self::Number => draft
-                .parse::<f64>()
-                .ok()
-                .filter(|v| v.is_finite())
-                .map(FieldValue::Number),
+            Self::Number => Self::Integer.parse(draft).or_else(|| {
+                draft
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .map(FieldValue::Number)
+            }),
+            Self::TypeReference => [
+                "String",
+                "Boolean",
+                "Integer",
+                "Number",
+                "ValueType",
+                "Tag",
+                "List<Tag>",
+                "Color",
+                "Dyn",
+            ]
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(draft))
+            .then(|| FieldValue::Text(draft.to_owned())),
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagProperty {
-    kind: ValueType,
+    pub kind: ValueType,
     pub inline: bool,
     pub key: String,
     pub label: String,
@@ -103,6 +124,25 @@ pub struct TagAssignment {
     /// Includes inherited declarations whose values have not been set on this node.
     pub member_keys: Vec<String>,
 }
+
+#[derive(Debug)]
+pub enum AssignmentError {
+    Invalid(String),
+    UnavailableBase(String),
+}
+
+impl std::fmt::Display for AssignmentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(reason) => f.write_str(reason),
+            Self::UnavailableBase(base) => {
+                write!(f, "format tag base {base:?} is unavailable")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AssignmentError {}
 
 impl TagDefinitions {
     pub fn is_empty(&self) -> bool {
@@ -120,15 +160,20 @@ impl TagDefinitions {
     }
 
     /// Attach declarations checked by the format host after project configuration has loaded.
-    pub fn resolve_formats(&mut self, formats: BTreeMap<String, FormatTag>) -> Result<(), String> {
+    pub fn resolve_formats(
+        &mut self,
+        formats: BTreeMap<String, FormatTag>,
+        deferred_bases: BTreeSet<String>,
+    ) -> Result<(), String> {
         if let Some(base) = self
             .format_bases()
             .into_iter()
-            .find(|id| !formats.contains_key(*id))
+            .find(|id| !formats.contains_key(*id) && !deferred_bases.contains(*id))
         {
             return Err(format!("unknown format tag base {base:?}"));
         }
         self.formats = formats;
+        self.deferred_bases = deferred_bases;
         Ok(())
     }
 
@@ -268,17 +313,25 @@ impl TagDefinitions {
     fn node_members<'a>(
         &'a self,
         ids: &[String],
-    ) -> Result<IndexMap<String, &'a MemberDefinition>, String> {
+    ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
         let mut members = IndexMap::from([("root.description".to_string(), &DESCRIPTION)]);
         let mut pending: Vec<_> = ids.iter().rev().map(|id| (id.as_str(), false)).collect();
         let mut seen = BTreeSet::new();
         while let Some((id, bases_visited)) = pending.pop() {
             if builtins::tag(id).is_some() {
+                if seen.insert(id) {
+                    for (key, declaration) in builtins::node_members(id) {
+                        members.insert((*key).into(), declaration);
+                    }
+                }
                 continue;
+            }
+            if self.deferred_bases.contains(id) {
+                return Err(AssignmentError::UnavailableBase(id.into()));
             }
             let (bases, properties) = self
                 .declaration(id)
-                .ok_or_else(|| format!("unresolved tag base {id:?}"))?;
+                .ok_or_else(|| AssignmentError::Invalid(format!("unresolved tag base {id:?}")))?;
             if bases_visited {
                 members.extend(
                     properties
@@ -294,11 +347,15 @@ impl TagDefinitions {
     }
 
     /// Resolve an assignment in display order. Member keys retain the declaring tag through every base.
-    pub fn assignment(&self, fields: &Fields) -> Result<TagAssignment, String> {
+    pub fn assignment(&self, fields: &Fields) -> Result<TagAssignment, AssignmentError> {
         let ids = match fields.get("tags") {
             Some(FieldValue::Texts(ids)) => ids.as_slice(),
             None => &[],
-            _ => return Err("tags must be a list of custom tag IDs".into()),
+            _ => {
+                return Err(AssignmentError::Invalid(
+                    "tags must be a list of custom tag IDs".into(),
+                ));
+            }
         };
         let mut assignment = TagAssignment::default();
         let mut applied = BTreeSet::new();
@@ -306,7 +363,7 @@ impl TagDefinitions {
             let tag = self
                 .custom
                 .get(id)
-                .ok_or_else(|| format!("unknown custom tag {id:?}"))?;
+                .ok_or_else(|| AssignmentError::Invalid(format!("unknown custom tag {id:?}")))?;
             if applied.insert(id.as_str()) {
                 assignment.tags.push((id.clone(), tag.color));
             }
@@ -316,7 +373,9 @@ impl TagDefinitions {
             .keys()
             .find(|key| key.as_str() != "tags" && !declarations.contains_key(*key))
         {
-            return Err(format!("undeclared or read-only property {key:?}"));
+            return Err(AssignmentError::Invalid(format!(
+                "undeclared or read-only property {key:?}"
+            )));
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
         label_keys.extend(["root.type".to_string(), "root.tags".to_string()]);
@@ -328,7 +387,7 @@ impl TagDefinitions {
             let (ty, inline) = declaration.settings();
             let value = ty
                 .display(value)
-                .ok_or_else(|| format!("{key}: expected {ty:?}"))?;
+                .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
             assignment.properties.push(TagProperty {
                 kind: ty,
                 inline,
@@ -348,7 +407,7 @@ impl TagDefinitions {
         key: &str,
         draft: &str,
     ) -> Result<FieldValue, String> {
-        let assignment = self.assignment(fields)?;
+        let assignment = self.assignment(fields).map_err(|error| error.to_string())?;
         let ty = assignment
             .properties
             .iter()
@@ -362,21 +421,37 @@ impl TagDefinitions {
 
 /// Shortest distinguishing suffixes among the supplied declaration keys.
 pub fn distinct_labels(keys: &[String]) -> BTreeMap<&str, &str> {
+    label_suffixes(keys.iter().map(|key| {
+        let local = key.rsplit('.').next().unwrap_or(key);
+        (key.as_str(), local)
+    }))
+}
+
+/// A legacy provider's local name may itself contain dots. Keep it intact when shortening its path.
+pub fn label_suffixes<'a>(
+    paths: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> BTreeMap<&'a str, &'a str> {
+    let paths: Vec<_> = paths.into_iter().collect();
+    let suffixes = |path: &'a str, local: &str| {
+        path.strip_suffix(local)
+            .unwrap_or("")
+            .rmatch_indices('.')
+            .map(move |(dot, _)| &path[dot + 1..])
+            .chain(std::iter::once(path))
+    };
     let mut counts = BTreeMap::<&str, usize>::new();
-    for key in keys {
-        for (dot, _) in key.match_indices('.') {
-            *counts.entry(&key[dot + 1..]).or_default() += 1;
+    for &(path, local) in &paths {
+        for suffix in suffixes(path, local) {
+            *counts.entry(suffix).or_default() += 1;
         }
-        *counts.entry(key).or_default() += 1;
     }
-    keys.iter()
-        .map(|key| {
-            let label = key
-                .rmatch_indices('.')
-                .map(|(dot, _)| &key[dot + 1..])
+    paths
+        .into_iter()
+        .map(|(path, local)| {
+            let label = suffixes(path, local)
                 .find(|suffix| counts[suffix] == 1)
-                .unwrap_or(key);
-            (key.as_str(), label)
+                .unwrap_or(path);
+            (path, label)
         })
         .collect()
 }

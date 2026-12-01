@@ -186,7 +186,7 @@ fn load(
     for (&position, target) in &presentation.edits {
         declarations.insert(
             position,
-            format!("@computed/{}#{}", target.node, target.field),
+            format!("@node/{}.@computed.{}", target.node, target.field),
         );
     }
     edits.extend(presentation.edits);

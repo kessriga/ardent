@@ -267,7 +267,8 @@ impl Page {
                         .edits
                         .get(&(selected, index))
                         .is_some_and(|new| {
-                            new.kind == target.kind
+                            std::mem::discriminant(&new.kind)
+                                == std::mem::discriminant(&target.kind)
                                 && new.file == target.file
                                 && new.node == target.node
                                 && new.plugin == target.plugin

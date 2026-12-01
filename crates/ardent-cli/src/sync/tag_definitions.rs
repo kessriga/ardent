@@ -24,6 +24,7 @@ pub(super) fn resolve(
     if required.is_empty() {
         return Ok(());
     }
+    let mut deferred = required.clone();
     let mut schemas = BTreeMap::new();
     for (index, plugin) in plugins.iter_mut().enumerate() {
         let mut missing: BTreeSet<_> = required
@@ -34,17 +35,23 @@ pub(super) fn resolve(
         if missing.is_empty() {
             continue;
         }
+        deferred.retain(|id| !missing.contains(id));
         schemas.extend(
             plugin
                 .tag_definitions()
                 .map_err(|error| format!("{}: {error}", plugin.name))?,
         );
         missing.retain(|id| !schemas.contains_key(*id));
+        let mut incomplete = false;
         for (file, (_, error)) in tracked.iter().zip(files) {
             if missing.is_empty() {
                 break;
             }
-            if file.format != index || error.is_some() {
+            if file.format != index {
+                continue;
+            }
+            if error.is_some() {
+                incomplete = true;
                 continue;
             }
             let path = dir.join(layout::structure_path(&file.path));
@@ -65,6 +72,10 @@ pub(super) fn resolve(
                 }
             }
         }
+        // A failed scanner-only file may be the only source of an implicit kind.
+        if incomplete {
+            deferred.extend(missing);
+        }
     }
-    definitions.resolve_formats(schemas)
+    definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
 }

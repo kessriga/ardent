@@ -231,6 +231,10 @@ a property in its member declaration. To describe an individual node, add `root.
 `#root` and declares `value-type` and `visible`. Older projects can still use the member keys `type` and `inline`.
 
 Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
+For example, if a computed property and the Markdown task view both supply a deadline, their labels are
+`@computed.deadline` and `markdown-task.deadline`. If a tag inherits from an uninstalled format, sync preserves its
+assignment until the package is available. You can still browse files from installed formats.
+
 The entry's anchor follows the node through sync, just like the deadline entry. To try other assignments, edit the
 project YAML by hand.
 

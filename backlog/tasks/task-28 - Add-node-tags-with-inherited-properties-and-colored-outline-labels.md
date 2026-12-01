@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 09:51'
+updated_date: '2026-12-01 10:17'
 labels: []
 dependencies: []
 references:
@@ -73,25 +73,22 @@ Show the selected node and open declarations on the bottom border. Verify enteri
 
 Route q from property navigation to the selected node. Exercise both entry points and verify value entry and browser
 quit.
+
+Fix the five review cases. Preserve numeric values and typed edit targets, distinguish property labels across providers,
+inherit built-in property declarations, and isolate missing format packages. Verify with regression tests and the
+example browser.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Each node has a format type and its own values. The example uses two colored custom tags, one shared issue priority and
-a separate review priority. Root supplies description. Property declarations supply value type and inline visibility.
-The browser orders declarations by inheritance and inspects a selected row with p.
+Each node has a format type and its own values. The example shows two colored tags, one shared issue priority and a
+separate review priority. The property viewer orders inherited declarations, shows their metadata and tracks nested
+inspection with breadcrumbs. Esc returns one level and q returns to the selected node.
 
-A terminal run verified both inspector entry points, the descriptions, inherited row order and returning to the selected
-property with Esc. Editing the review priority preserved the issue priority, node description, deadline and Markdown
-source. The rebuilt Markdown and Rust guests supply documented declarations. The final just check-fast passed 143 tests.
-The maintainer’s full just check remains pending.
+Terminal checks covered both inspector entry points, qualified deadlines from stored and computed providers, exact
+numeric saves and rejection of a stale draft after its declaration changed type. Sync tests cover inheritance from
+#property, preservation of entries while a format is unavailable, and recovery after reinstalling it.
 
-The property viewer shows the inspection path on its bottom border. A terminal run followed the example checkbox through
-review.priority and value-type, then returned through both levels with Esc. Render tests covered the same path from
-inline selection and the modal, including a narrow border. All 143 fast tests passed after this change.
-
-In property navigation, q now closes all levels and returns to the selected node. A terminal run verified this from the
-modal and inline row selection, then quit with a second q from the node. The final just check-fast passed 144 tests. The
-maintainer’s full just check is pending.
+All 147 fast tests and 12 OpenSpec checks passed. The maintainer’s full just check remains pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

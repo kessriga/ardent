@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{TAG_VIEW, TagAssignment, TagDefinitions};
+use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
 use ardent_core::theme::Rgb;
 use ardent_core::view::{AnchorIndex, Fields, ViewEntry};
 
@@ -21,15 +21,15 @@ pub(super) fn assignment(
     definitions: &TagDefinitions,
     type_tag: Option<&str>,
     fields: &Fields,
-) -> Result<TagAssignment, String> {
+) -> Result<TagAssignment, AssignmentError> {
     if let Some(type_tag) = type_tag
         && let Some(key) = fields
             .keys()
             .find(|key| definitions.is_format_member(type_tag, key))
     {
-        return Err(format!(
+        return Err(AssignmentError::Invalid(format!(
             "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
-        ));
+        )));
     }
     definitions.assignment(fields)
 }
@@ -55,6 +55,10 @@ pub(super) fn validate(
             let node = &entry.anchor.link.path;
             if let Err(error) = assignment(definitions, index.node_type(node), &entry.fields) {
                 candidate.valid = false;
+                // Sync already reports the missing package or failed scan that prevents validation.
+                if matches!(error, AssignmentError::UnavailableBase(_)) {
+                    continue;
+                }
                 let message = format!("{}: {}: {error}", path.display(), entry.anchor.link.path);
                 if !errors.contains(&message) {
                     errors.push(message);
@@ -156,7 +160,10 @@ pub(crate) fn tag_properties(
                 edits.insert(
                     (node, rows.len()),
                     EditTarget {
-                        kind: EditKind::Stored,
+                        kind: EditKind::Tag {
+                            declaration: property.kind,
+                            original: entry.fields[&property.key].clone(),
+                        },
                         file: path.to_owned(),
                         node: node_path.clone(),
                         plugin: TAG_VIEW.to_owned(),

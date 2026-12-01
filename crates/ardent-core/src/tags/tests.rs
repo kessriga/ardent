@@ -100,26 +100,32 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
     fields.insert("markdown.item.done".into(), FieldValue::Flag(true));
     assert!(defs.assignment(&fields).is_err());
-    assert!(defs.resolve_formats(BTreeMap::new()).is_err());
-    defs.resolve_formats(BTreeMap::from([
-        (
-            "markdown.checkbox".into(),
-            FormatTag {
-                base: vec!["markdown.item".into()],
-                ..FormatTag::default()
-            },
-        ),
-        (
-            "markdown.item".into(),
-            FormatTag {
-                base: vec!["root".into()],
-                properties: [("done".into(), MemberDefinition::Type(ValueType::Boolean))]
-                    .into_iter()
-                    .collect(),
-                description: None,
-            },
-        ),
-    ]))?;
+    assert!(
+        defs.resolve_formats(BTreeMap::new(), BTreeSet::new())
+            .is_err()
+    );
+    defs.resolve_formats(
+        BTreeMap::from([
+            (
+                "markdown.checkbox".into(),
+                FormatTag {
+                    base: vec!["markdown.item".into()],
+                    ..FormatTag::default()
+                },
+            ),
+            (
+                "markdown.item".into(),
+                FormatTag {
+                    base: vec!["root".into()],
+                    properties: [("done".into(), MemberDefinition::Type(ValueType::Boolean))]
+                        .into_iter()
+                        .collect(),
+                    description: None,
+                },
+            ),
+        ]),
+        BTreeSet::new(),
+    )?;
     let node = defs.assignment(&fields)?;
     assert_eq!(
         node.member_keys,
@@ -309,5 +315,61 @@ tag-definitions:
             .collect::<Vec<_>>(),
         expected
     );
+    Ok(())
+}
+
+#[test]
+fn number_edits_preserve_exact_integers_and_finite_fractions() -> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml(&with_issue_priority("number"))?.tag_definitions;
+    let entry = ViewFile::from_yaml(ENTRY)?;
+    let fields = &entry.entries[0].fields;
+    for (draft, expected) in [
+        ("9007199254740993", FieldValue::Integer(9007199254740993)),
+        ("-9007199254740993", FieldValue::Integer(-9007199254740993)),
+        ("18446744073709551615", FieldValue::Unsigned(u64::MAX)),
+        ("0.125", FieldValue::Number(0.125)),
+        ("1e-2", FieldValue::Number(0.01)),
+    ] {
+        assert_eq!(defs.parse_edit(fields, "issue.priority", draft)?, expected);
+    }
+    assert!(defs.parse_edit(fields, "issue.priority", "inf").is_err());
+    Ok(())
+}
+
+#[test]
+fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), Box<dyn Error>> {
+    let config = CONFIG.replace("base: [tag]", "base: [tag, property]");
+    let defs = Config::from_yaml(&config)?.tag_definitions;
+    let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
+    fields.insert("property.visible".into(), FieldValue::Flag(true));
+    fields.insert(
+        "property.value-type".into(),
+        FieldValue::Text("Integer".into()),
+    );
+    let node = defs.assignment(&fields)?;
+    assert_eq!(
+        node.member_keys,
+        [
+            "root.description",
+            "property.value-type",
+            "property.visible",
+            "issue.priority",
+            "review.priority"
+        ]
+    );
+    assert_eq!(
+        defs.parse_edit(&fields, "property.visible", "false")?,
+        FieldValue::Flag(false)
+    );
+    assert_eq!(
+        defs.parse_edit(&fields, "property.value-type", "Boolean")?,
+        FieldValue::Text("Boolean".into())
+    );
+    assert!(
+        defs.parse_edit(&fields, "property.value-type", "unknown")
+            .is_err()
+    );
+    fields.insert("property.visible".into(), FieldValue::Integer(1));
+    assert!(defs.assignment(&fields).is_err());
     Ok(())
 }

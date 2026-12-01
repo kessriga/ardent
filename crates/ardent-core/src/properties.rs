@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::tags::ValueType;
+use crate::view::FieldValue;
+
 /// A named display value. Its provider chooses whether it may appear beneath a node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Property {
@@ -14,15 +17,19 @@ pub struct Property {
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 
 /// Which definition receives the edited text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
     Stored,
+    Tag {
+        declaration: ValueType,
+        original: FieldValue,
+    },
     String,
     Formula,
 }
 
 /// Identifies a writable field and the value the reader saw before starting an edit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EditTarget {
     pub kind: EditKind,
     pub file: String,
