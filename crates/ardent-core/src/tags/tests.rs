@@ -808,3 +808,24 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn a_shortened_property_label_uses_the_color_of_its_declaring_tag() -> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  review: {base: [tag], color: '#ff1122'}\n  team.review: {base: [review], color: '#334455', properties: {priority: integer}}",
+    )?.tag_definitions;
+    let key = "team.review.priority";
+    let color = Rgb(0x33, 0x44, 0x55);
+    assert_eq!(defs.property_owner_color(key, key), Some((0..11, color)));
+    assert_eq!(
+        defs.property_owner_color(key, "review.priority"),
+        Some((0..6, color))
+    );
+    assert_eq!(defs.property_owner_color(key, "priority"), None);
+    assert_eq!(defs.property_owner_color(key, "view.priority"), None);
+    assert_eq!(
+        defs.property_owner_color("review.unrelated", "review.unrelated"),
+        None
+    );
+    Ok(())
+}

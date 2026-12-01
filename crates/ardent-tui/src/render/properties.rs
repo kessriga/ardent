@@ -6,11 +6,15 @@ use ardent_core::properties::{DeclarationField, Property};
 use ardent_core::theme::Rgb;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
+use super::property_style::{PropertyStyle, tag_label};
 use super::source::{self, RowIndex};
+
+#[cfg(test)]
+mod tag_color_tests;
 use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
 use crate::Page;
 use crate::editor::PropertyCursor;
@@ -43,7 +47,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
     let body = if error.is_some() && area.height < 4 {
         area
     } else {
-        let body = pane(frame, area, &title, true);
+        let tag =
+            inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
+        let body = pane(frame, area, tag_label(&title, tag), true);
         if area.height >= 3 && area.width >= 3 {
             let border = Rect::new(body.x, body.bottom(), body.width, 1);
             breadcrumb(frame, border, open, cursor);
@@ -91,19 +97,26 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
                 } else {
                     row.edit_target(&open.document, node).is_none()
                 };
+                let value_tags = if draft.is_none() {
+                    row.value_tag_colors(&open.document)
+                } else {
+                    Vec::new()
+                };
+                let style = PropertyStyle::new(
+                    read_only,
+                    &prefix,
+                    property,
+                    row.name_tag_color(&open.document.tag_definitions),
+                    value_tags,
+                );
                 let width = usize::from(list.width);
                 if index == selected && cursor.draft.is_none() && error.is_none() {
-                    let style = if read_only {
-                        Style::from(Color::DarkGray)
-                    } else {
-                        Style::default()
-                    };
                     let (text, page) =
-                        value.page(&prefix, property, style, width.saturating_sub(2), height);
+                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
-                    Text::from(property_line(&prefix, property, read_only, draft, width))
+                    Text::from(property_line(&prefix, property, &style, draft, width))
                 }
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
@@ -118,18 +131,18 @@ fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &Propert
         .names
         .get(&node)
         .unwrap_or(&open.document.outline.nodes[node].label);
-    let mut trail = printable(label);
+    let mut line = Line::styled(printable(label), Color::Reset);
     for depth in 0..cursor.inspections.len() {
         let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
         let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
         let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.source()), folds);
         if let Some(row) = rows.get(folds.position(&rows, root)) {
-            trail.push_str(" › ");
-            trail.push_str(&printable(&row.property.name));
+            line.spans.push(Span::raw(" › "));
+            let tag = row.name_tag_color(&open.document.tag_definitions);
+            line.spans.extend(tag_label(&row.property.name, tag).spans);
         }
     }
 
-    let line = Line::styled(trail, Color::Reset);
     if line.width() <= usize::from(border.width) {
         frame.render_widget(line, border);
     } else {
@@ -170,7 +183,7 @@ impl PropertyValue {
         &self,
         prefix: &str,
         property: &Property,
-        style: Style,
+        style: &PropertyStyle,
         width: usize,
         height: usize,
     ) -> (Text<'static>, Paging) {
@@ -184,13 +197,13 @@ impl PropertyValue {
         }
         let text = &rendered.text;
         if text.len() <= width {
-            return (Text::styled(text.clone(), style), Paging::default());
+            return (Text::from(style.line(text.clone(), 0)), Paging::default());
         }
         let mut rows = source::visible_rows(&rendered.index, text, width, self.scroll);
         let visible: Vec<_> = rows
             .by_ref()
             .take(height)
-            .map(|row| row.styled(&mut |_| style))
+            .map(|row| row.styled(&mut |offset| style.at(offset)))
             .collect();
         (
             Text::from(visible),
@@ -231,11 +244,11 @@ mod tests {
         };
         for marker in ["  ▸ ", "  ▾ ", "  ⚬ "] {
             let expected = format!("{marker}tags: {}", property.value);
-            let line = property_line(marker, &property, true, None, 60);
+            let line = property_line(marker, &property, &PropertyStyle::default(), None, 60);
             assert_eq!(line.to_string(), expected);
-            let (wide, _) = value.page(marker, &property, Style::default(), 60, 2);
+            let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60, 2);
             assert_eq!(wide.lines[0].to_string(), expected);
-            let (wrapped, page) = value.page(marker, &property, Style::default(), 12, 2);
+            let (wrapped, page) = value.page(marker, &property, &PropertyStyle::default(), 12, 2);
             assert!(page.more);
             assert!(
                 wrapped.lines[0]
@@ -255,14 +268,14 @@ mod tests {
             inline: false,
         };
         let prefix = "⚬ ";
-        let _ = value.page(prefix, &property, Style::default(), 25, 4);
+        let _ = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         value.scroll = 40;
         value.refresh_text(prefix, &property);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
         value.refresh_text(prefix, &property);
         assert_eq!(value.scroll, 0);
-        let (page, _) = value.page(prefix, &property, Style::default(), 25, 4);
+        let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
     }
 

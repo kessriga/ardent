@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 17:53'
+updated_date: '2026-12-01 18:08'
 labels: []
 dependencies:
   - TASK-28
@@ -22,6 +22,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-edit-property-visibility
   - openspec/changes/archive/2026-12-01-task-29-edit-tag-presentation
   - openspec/changes/archive/2026-12-01-task-29-remove-declaration-hints
+  - openspec/changes/archive/2026-12-01-task-29-color-tag-references
 type: feature
 ordinal: 29000
 ---
@@ -56,6 +57,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #17 All source-backed node previews handle indentation independently of their format or tag.
 - [x] #18 Editing visible on a project-owned declaration persists and updates inline rows across the project.
 - [x] #19 Edit descriptions, colors and empty-node defaults. The example reviewer appears inline.
+- [x] #20 Use assigned tag colors in the viewer and keep read-only inline properties gray.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -102,6 +104,8 @@ verify editing, save, refresh and reopening.
 
 Extend declaration editing to descriptions, tag colors and empty-node defaults. Verify ownership, project overrides,
 live presentation and the example reviewer.
+
+Color tag references throughout the property viewer and match inline property styling to editability.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -130,6 +134,7 @@ attribute, declaration and closing brace aligned at column zero, with its fields
 two spaces of continuation indentation. Both file previews kept their original layout. The example shows Ada inline by
 default. Editing the declaration changes inline visibility across the project. Readers can add or clear descriptions,
 preview and save a tag color and override empty-node defaults. A project override on rust.params revealed the empty
-parameter list after reopening. A node-specific false value kept the other list hidden. All 187 fast tests passed. The
-maintainer’s manual run of just check is pending.
+parameter list after reopening. A node-specific false value kept the other list hidden. Tag references now keep their
+color in the property viewer, including children and wrapped lists. Markdown checkboxes appear gray as soon as inline
+properties open. All 192 fast tests passed. The maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

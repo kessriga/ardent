@@ -1,6 +1,7 @@
 //! Effective tag declarations used for outline presentation and property inspection.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use indexmap::IndexSet;
 
@@ -37,6 +38,27 @@ pub struct TagMetadata {
 }
 
 impl TagDefinitions {
+    pub fn tag_color(&self, id: &str) -> Option<Rgb> {
+        self.custom.get(id).map(|tag| tag.color)
+    }
+
+    /// The displayed owner in a qualified member name, including a shortened dotted tag ID.
+    pub fn property_owner_color(
+        &self,
+        key: &str,
+        display_name: &str,
+    ) -> Option<(Range<usize>, Rgb)> {
+        let (owner, _) = key.rsplit_once('.')?;
+        let color = self.tag_color(owner)?;
+        self.project_property_source(key)?;
+        let prefix = key.strip_suffix(display_name)?;
+        if !prefix.is_empty() && !prefix.ends_with('.') {
+            return None;
+        }
+        let (displayed_owner, _) = display_name.rsplit_once('.')?;
+        Some((0..displayed_owner.len(), color))
+    }
+
     /// Include the opened component's declarations alongside the project's resolved format bases.
     pub fn extend_format_metadata(&mut self, formats: BTreeMap<String, FormatTag>) {
         self.deferred_bases.retain(|id| !formats.contains_key(id));

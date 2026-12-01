@@ -1,7 +1,10 @@
 //! Inspect a property declaration while retaining the cursor in its enclosing list.
 
+use std::ops::Range;
+
 use ardent_core::properties::{EditKind, Property};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
+use ardent_core::theme::Rgb;
 
 #[cfg(test)]
 mod declaration_edit_tests;
@@ -49,15 +52,33 @@ pub(super) struct Inspection {
     pub value: PropertyValue,
 }
 
+const TAG_TITLE: &str = "Tag definition: ";
+
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
         self.kind.source(&self.key, &self.rows)
     }
 
+    pub(crate) fn title_tag_color(
+        &self,
+        definitions: &TagDefinitions,
+    ) -> Option<(Range<usize>, Rgb)> {
+        match self.kind {
+            InspectionKind::Property => definitions.property_owner_color(&self.key, &self.key),
+            InspectionKind::Tag => {
+                let start = TAG_TITLE.len();
+                Some((
+                    start..start + self.key.len(),
+                    definitions.tag_color(&self.key)?,
+                ))
+            }
+        }
+    }
+
     pub(crate) fn title(&self) -> String {
         match self.kind {
             InspectionKind::Property => self.key.clone(),
-            InspectionKind::Tag => format!("Tag definition: {}", self.key),
+            InspectionKind::Tag => format!("{TAG_TITLE}{}", self.key),
         }
     }
 }

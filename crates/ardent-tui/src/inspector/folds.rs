@@ -6,12 +6,13 @@ use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
 use ardent_core::tags::{TagDefinitions, TagMetadata};
 
+mod colors;
 mod values;
 use super::InspectionRows;
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::Action;
 use crate::{Document, Page};
-use values::NodeGroups;
+use values::{NamedChild, NodeGroups};
 
 #[derive(Default)]
 pub(crate) struct Folds {
@@ -31,10 +32,11 @@ pub(crate) struct Row<'a> {
 enum Contents {
     Scalar,
     Definition(String, DeclarationField),
-    TagLeaf(String),
-    Children(Vec<usize>),
+    TagLeaf(String, Option<usize>),
+    ChildName(String),
+    Children(Vec<NamedChild>),
     Tag(String, Option<usize>),
-    Node(usize),
+    Node(NamedChild),
     List(Items, Vec<String>),
     Declaration(String),
 }
@@ -55,7 +57,7 @@ impl Items {
                 Some(id.into()),
                 Contents::Declaration(id.into()),
             ),
-            Self::Children => ("child", None, Contents::Scalar),
+            Self::Children => ("child", None, Contents::ChildName(id.into())),
         };
         (id.into(), property(name, id.into()), declaration, contents)
     }
@@ -104,7 +106,7 @@ impl<'a> Row<'a> {
 impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
-            Contents::Tag(id, _) | Contents::TagLeaf(id) => Some(id),
+            Contents::Tag(id, _) | Contents::TagLeaf(id, _) => Some(id),
             _ => None,
         }
     }
@@ -146,7 +148,10 @@ impl Row<'_> {
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
-            Contents::Scalar | Contents::Definition(..) | Contents::TagLeaf(_)
+            Contents::Scalar
+                | Contents::Definition(..)
+                | Contents::TagLeaf(..)
+                | Contents::ChildName(_)
         )
     }
 
@@ -330,7 +335,9 @@ impl Page {
                 .direct_children(parent)
                 .find(|&index| nodes[index].path == child_path)?;
             let groups = NodeGroups::new(self, parent);
-            let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
+            let root = groups.owner_path(&mut path, |group| {
+                group.children.iter().any(|entry| entry.index == child)
+            })?;
             outer_root.get_or_insert(root);
             path.push("children".into());
             path.push(child_path.to_owned());
@@ -436,7 +443,7 @@ impl<'a> Projection<'a, '_> {
                 let group = groups.and_then(|groups| groups.tags.get(id));
                 let Some(group) = group.filter(|g| !g.values.is_empty() || !g.children.is_empty())
                 else {
-                    row.contents = Contents::TagLeaf(id.clone());
+                    row.contents = Contents::TagLeaf(id.clone(), Some(node));
                     self.rows.push(row);
                     return;
                 };
@@ -451,7 +458,7 @@ impl<'a> Projection<'a, '_> {
                         let labels = group
                             .children
                             .iter()
-                            .map(|&i| doc.outline.nodes[i].label.as_str())
+                            .map(|child| doc.outline.nodes[child.index].label.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
                         self.field(
@@ -470,10 +477,10 @@ impl<'a> Projection<'a, '_> {
                 }
                 return;
             }
-            Contents::Node(node) => {
-                let node = *node;
+            Contents::Node(child) => {
+                let node = child.index;
                 if self.page.properties(node).is_empty() {
-                    row.contents = Contents::Scalar;
+                    row.contents = Contents::ChildName(child.name.clone());
                 }
                 self.rows.push(row);
                 if open {
@@ -500,19 +507,19 @@ impl<'a> Projection<'a, '_> {
                     vec![]
                 }
             }
-            Contents::Tag(id, _) => {
-                row.contents = Contents::TagLeaf(id.clone());
+            Contents::Tag(id, node) => {
+                row.contents = Contents::TagLeaf(id.clone(), *node);
                 vec![]
             }
             Contents::Children(nodes) if open => nodes
                 .iter()
-                .map(|&node| {
-                    let child = &doc.outline.nodes[node];
+                .map(|entry| {
+                    let child = &doc.outline.nodes[entry.index];
                     (
                         child.path.clone(),
                         property("child", child.label.clone()),
                         None,
-                        Contents::Node(node),
+                        Contents::Node(entry.clone()),
                     )
                 })
                 .collect(),

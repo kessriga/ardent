@@ -489,3 +489,63 @@ fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Resu
     );
     Ok(())
 }
+
+#[test]
+fn colored_child_names_keep_the_declaration_identity_of_numbered_siblings() -> io::Result<()> {
+    use ardent_core::config::Config;
+
+    let color = Rgb(0x12, 0x34, 0x56);
+    let mut doc = function_document(false);
+    doc.tag_definitions = Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  helper: {base: [tag], color: '#123456', children: ['🍎, note', helper]}",
+    ).map_err(io::Error::other)?.tag_definitions;
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            "rust.fn".into(),
+            FormatTag {
+                base: vec!["root".into()],
+                children: vec!["where".into(), "helper".into()],
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    page.navigate_property(Action::Unfold);
+    let colored = |page: &Page, name: &str, value: &str| {
+        let visible = rows(page);
+        let row = visible
+            .iter()
+            .find(|row| row.property.name == name && row.property.value == value)
+            .expect("visible row");
+        row.value_tag_colors(&page.document)
+    };
+    assert_eq!(
+        colored(&page, "children", "where, helper.1, helper.2"),
+        [(7..13, color), (17..23, color)]
+    );
+    select(&mut page, "children", "where, helper.1, helper.2");
+    page.navigate_property(Action::Unfold);
+    assert_eq!(colored(&page, "child", "helper.2"), [(0..6, color)]);
+    select(&mut page, "child", "helper.2");
+    page.navigate_property(Action::Unfold);
+    assert!(colored(&page, "description", "second helper").is_empty());
+
+    let catalog = page.fold_rows(
+        PropertyList::Modal,
+        Some(InspectionRows::Tag("helper")),
+        &Folds::default(),
+    );
+    let children = catalog
+        .iter()
+        .find(|row| row.property.name == "children")
+        .expect("required child names");
+    let start = "🍎, note, ".len();
+    assert_eq!(
+        children.value_tag_colors(&page.document),
+        [(start..start + "helper".len(), color)]
+    );
+    Ok(())
+}

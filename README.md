@@ -220,8 +220,9 @@ permissions. Esc takes you back to the row you selected.
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
 `property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
 path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
-selected. Use `e` there to edit a writable value. Read-only rows appear in gray. Use Page Down and Page Up to read long
-values.
+selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown checkbox's
+`checked` field when you press Tab. Tag names keep their assigned colors in the viewer, including in `children` and
+`child` rows. Use Page Down and Page Up to read long values.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
 in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
