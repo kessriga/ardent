@@ -46,23 +46,10 @@ pub(in crate::sync) fn commit(
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     let format = format.ok_or_else(stale)?;
-    let context = Context::read(root, &report.files)?;
+    let (context, mut files) = snapshot(root, report, plugins, target)?;
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
-    let index = AnchorIndex::new(
-        context
-            .outlines
-            .iter()
-            .map(|(path, outline)| (path.as_str(), outline)),
-    );
+    let index = context.index();
     let path = view_path(&target.file, &target.plugin);
-    let mut files = snapshot(
-        root,
-        &context,
-        &index,
-        plugins,
-        target,
-        report.outlines_complete,
-    )?;
     let mut owners = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -95,12 +82,19 @@ pub(in crate::sync) fn commit(
             .iter_mut()
             .find(|plugin| plugin.name == target.plugin)
             .ok_or_else(stale)?;
-        let source = format
-            .properties(&bytes, outline.nodes.len())
-            .map_err(io::Error::other)?;
-        let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
+        let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
+        let properties =
+            if let Some(i) = source_nodes().position(|n| n.path == outline.nodes[node].path) {
+                format
+                    .properties(&bytes, source_nodes().count())
+                    .map_err(io::Error::other)?
+                    .remove(&i)
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
         let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
-        let contribution = Contribution::load(plugin, &checked, &format.name, properties)
+        let contribution = Contribution::load(plugin, &checked, &format.name, &properties)
             .map_err(io::Error::other)?;
         if !contribution.bindings.iter().any(|(&row, field)| {
             field == &target.field && contribution.rows[row].name == target.row_name
@@ -120,15 +114,21 @@ pub(in crate::sync) fn commit(
 
 fn snapshot(
     root: &Path,
-    context: &Context,
-    index: &AnchorIndex<'_>,
+    report: &Report,
     plugins: &mut [ViewPlugin],
     target: &EditTarget,
-    outlines_complete: bool,
-) -> io::Result<files::Files> {
-    let path = view_path(&target.file, &target.plugin);
+) -> io::Result<(Context, files::Files)> {
+    let mut context = Context::read(root, &report.files)?;
     let mut errors = Vec::new();
     let (files, mut unreadable) = files::discover(root, CacheNames::default(), &mut errors)?;
+    super::children::project(
+        &mut context,
+        &files,
+        &report.tag_definitions,
+        report.outlines_complete,
+    )?;
+    let index = context.index();
+    let path = view_path(&target.file, &target.plugin);
     let pending = files::pending_endpoints(root)?;
     if super::blocked(root, &path, &pending) {
         return Err(io::Error::other(
@@ -139,8 +139,8 @@ fn snapshot(
     let candidates = resolve::entries(
         root,
         &files,
-        context,
-        index,
+        &context,
+        &index,
         false,
         &mut unreadable,
         &mut errors,
@@ -155,7 +155,7 @@ fn snapshot(
             .flat_map(|(_, file)| &file.view.entries)
             .filter(|entry| {
                 let mut link = entry.anchor.link.clone();
-                resolve::anchor(index, &mut link, outlines_complete).is_some()
+                resolve::anchor(&index, &mut link, report.outlines_complete).is_some()
                     && link.path == target.node
             });
         if assignments.next().is_none() {
@@ -165,8 +165,8 @@ fn snapshot(
             return Err(io::Error::other(tags::duplicate(&target.node)));
         }
     }
-    context::install(context, &candidates, plugins, &mut errors)?;
-    Ok(files)
+    context::install(&context, &candidates, plugins, &mut errors)?;
+    Ok((context, files))
 }
 
 fn replace_tag_field(
@@ -197,9 +197,9 @@ fn replace_tag_field(
     if draft == target.original {
         return Ok(());
     }
-    let value = definitions
-        .parse_edit(&entry.fields, &target.field, draft)
-        .map_err(io::Error::other)?;
+    let value = declaration
+        .parse(draft)
+        .ok_or_else(|| io::Error::other(format!("{}: expected {declaration:?}", target.field)))?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {
         index.update_refs_after_edit(entry);

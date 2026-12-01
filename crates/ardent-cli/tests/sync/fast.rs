@@ -1,6 +1,83 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn nested_tag_children_follow_a_renamed_parent_before_links_are_rewritten() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag], color: '#0000ff', children: [review]}\n  signoff: {base: [tag], color: '#0000ff', children: [approval]}\n")?;
+    let tags = ".ardent/views/README.md/@tags.yaml";
+    project.write(tags, "schema: 1\nentries:\n  - anchor: {path: README.md#Readme, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n  - anchor: {path: README.md#Readme/review, fingerprint: 'af1349b9f5f9a1a6', status: confirmed}\n    fields: {tags: [signoff]}\n")?;
+    let note = ".ardent/views/docs/spec.md/notes.yaml";
+    project.write(note, "schema: 1\nentries:\n  - anchor: {path: docs/spec.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {text: 'See @[README.md#Readme/review/approval]'}\n")?;
+    project.sync()?.assert_success();
+    for heading in ["Readme", "Renamed"] {
+        project.write("README.md", &format!("# {heading}\n\nRead me.\n"))?;
+        project.sync()?.assert_success();
+        let comments = ViewFile::from_yaml(&fs::read_to_string(project.path(note))?)?;
+        assert_eq!(
+            comments.entries[0].refs[0].path,
+            format!("README.md#{heading}/review/approval")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> TestResult {
+    use ardent_core::{outline::parent_path, structure::Structure, view::ViewFile};
+    use std::fs;
+
+    const SOURCE: &str = include_str!("../../../../examples/rust/gauge.rs");
+    const TAGS: &str = include_str!("../../../../examples/.ardent/views/rust/gauge.rs/@tags.yaml");
+    const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
+    const FUNCTION: &str = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe";
+    let project = Project::new()?;
+    project.write("rust/gauge.rs", SOURCE)?;
+    project.write(
+        ".ardent/config.yaml",
+        &CONFIG.replace("  markdown-task: {}", "  {}"),
+    )?;
+    let assignment = ".ardent/views/rust/gauge.rs/@tags.yaml";
+    let note = ".ardent/views/README.md/comments.yaml";
+    let path = format!("{FUNCTION}/review");
+    let comment = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: README.md, fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{text: 'See @[{path}]'}}\n"
+    );
+    for (enabled, rebuild) in [(false, false), (true, false), (true, true), (false, false)] {
+        if enabled {
+            project.write(assignment, TAGS)?;
+        } else if project.path(assignment).exists() {
+            fs::remove_file(project.path(assignment))?;
+        }
+        if rebuild {
+            fs::remove_dir_all(project.path(".ardent/cache"))?;
+        }
+        project.write(note, &comment)?;
+        project.sync()?.assert_success();
+        project.sync()?.assert_success();
+        let comments = ViewFile::from_yaml(&fs::read_to_string(project.path(note))?)?;
+        let references = &comments.entries[0].refs;
+        assert_eq!(references.iter().any(|link| link.path == path), enabled);
+        let structure = Structure::from_yaml(&project.structure("rust/gauge.rs")?)?;
+        let children: Vec<_> = structure
+            .outline
+            .nodes
+            .iter()
+            .filter(|n| parent_path(&n.path) == Some(FUNCTION))
+            .map(|n| n.label.as_str())
+            .collect();
+        assert_eq!(
+            children,
+            ["generic-params", "params", "return", "where", "body"]
+        );
+        assert_eq!(fs::read(project.path("rust/gauge.rs"))?, SOURCE.as_bytes());
+    }
+    Ok(())
+}
+
+#[test]
 fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult {
     use ardent_core::view::ViewFile;
     use std::fs;
@@ -118,6 +195,40 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     assert!(result.stdout().contains("0 scanned"));
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+    Ok(())
+}
+
+#[test]
+fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> TestResult {
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {base: [tag, rust.fn], color: '#123456'}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+
+    let cache = ".ardent/cache/verified/tags/rust.yaml";
+    let current = fs::read_to_string(project.path(cache))?;
+    let old = current.replacen("schema: 2", "schema: 1", 1).replace(
+        "allow_custom_children: false",
+        "allow_custom_children: true",
+    );
+    assert_ne!(old, current);
+    project.write(cache, &old)?;
+    let extended = format!("{config}tag-extensions: {{rust.fn: {{children: [review]}}}}\n");
+    project.write(".ardent/config.yaml", &extended)?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert!(
+        result.stderr().contains("rust.fn") && result.stderr().contains("review"),
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(cache))?, current);
+    assert_eq!(
+        fs::read_to_string(project.path(".ardent/config.yaml"))?,
+        extended
+    );
     Ok(())
 }
 

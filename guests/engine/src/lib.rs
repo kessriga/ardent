@@ -32,6 +32,7 @@ pub mod highlighting {
 }
 
 pub mod tag_descriptions;
+pub mod tag_layouts;
 pub mod tags;
 
 pub mod properties {

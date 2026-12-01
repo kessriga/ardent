@@ -503,12 +503,22 @@ mod tests {
         let text: String = (0..30).map(|n| format!("line {n}\n")).collect();
         let entry = ScannedNode {
             kind: "paragraph".into(),
+            declared_name: false,
             label: "passage".into(),
             range: 0..text.len(),
             label_ranges: vec![],
             children: vec![],
         };
-        Ok(Document {
+        Ok(scanned_document("markdown", "notes.md", text, &[entry]))
+    }
+
+    pub(super) fn scanned_document(
+        format: &str,
+        file: &str,
+        text: String,
+        entries: &[ScannedNode],
+    ) -> Document {
+        Document {
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
@@ -517,9 +527,9 @@ mod tests {
             edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
-            outline: Outline::build("markdown", "notes.md", text.as_bytes(), &[entry]),
+            outline: Outline::build(format, file, text.as_bytes(), entries),
             bytes: text.into_bytes(),
-        })
+        }
     }
 
     pub(super) fn editing_document(value: &str) -> io::Result<Document> {

@@ -85,7 +85,12 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
     let node = defs.assignment(&fields)?;
     assert_eq!(
         node.member_keys,
-        ["root.description", "issue.priority", "review.priority"]
+        [
+            "root.description",
+            "issue.priority",
+            "review.reviewer",
+            "review.priority"
+        ]
     );
     assert_eq!(node.properties.len(), 1);
     assert_eq!(node.properties[0].label, "review.priority");
@@ -120,7 +125,7 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
                     properties: [("done".into(), MemberDefinition::Type(ValueType::Boolean))]
                         .into_iter()
                         .collect(),
-                    description: None,
+                    ..FormatTag::default()
                 },
             ),
         ]),
@@ -133,6 +138,7 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
             "root.description",
             "issue.priority",
             "markdown.item.done",
+            "review.reviewer",
             "review.priority"
         ]
     );
@@ -354,6 +360,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
             "property.value-type",
             "property.visible",
             "issue.priority",
+            "review.reviewer",
             "review.priority"
         ]
     );
@@ -371,5 +378,143 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
     );
     fields.insert("property.visible".into(), FieldValue::Integer(1));
     assert!(defs.assignment(&fields).is_err());
+    Ok(())
+}
+
+#[test]
+fn required_names_and_extension_members_follow_declaration_order() -> Result<(), Box<dyn Error>> {
+    let yaml = r##"schema: 1
+tag-definitions:
+  shared: {base: [tag], color: "#aaaaaa", children: [one]}
+  left: {base: [shared], color: "#aaaaaa", children: [two]}
+  right: {base: [shared], color: "#aaaaaa", children: [three]}
+  both: {base: [right, left], color: "#aaaaaa", children: [one]}
+tag-extensions:
+  both: {children: [review], properties: {reviewer: string}}
+"##;
+    let defs = Config::from_yaml(yaml)?.tag_definitions;
+    let tags = vec!["both".into(), "right".into()];
+    assert_eq!(
+        defs.required_children("rust.fn", &tags)?,
+        ["one", "three", "two", "review"]
+    );
+    let fields = Fields::from([
+        ("tags".into(), FieldValue::Texts(tags)),
+        ("both.reviewer".into(), FieldValue::Text("Ada".into())),
+    ]);
+    assert_eq!(defs.assignment(&fields)?.properties[0].value, "Ada");
+    assert_eq!(
+        defs.property_definition("tag.allow-custom-properties")
+            .ok_or("permission declaration")?
+            .value_type,
+        "Boolean"
+    );
+    Ok(())
+}
+
+#[test]
+fn permissions_control_additions_to_their_owner_independently() {
+    let config = r##"schema: 1
+tag-definitions:
+  review: {base: [tag], color: "#4477aa", allow-custom-properties: false, children: [review]}
+tag-extensions:
+  review: {children: [approval]}
+"##;
+    assert!(Config::from_yaml(config).is_ok());
+    for (yaml, expected) in [
+        (
+            config.replace("allow-custom-properties", "allow-custom-children"),
+            "approval",
+        ),
+        (
+            config.replace("children: [approval]", "properties: {reviewer: string}"),
+            "reviewer",
+        ),
+        (config.replace("[approval]", "[review]"), "already declared"),
+        (config.replace("[approval]", "[' ']"), "blank"),
+        (
+            config.replace(
+                "review: {children: [approval]}",
+                "unknown: {children: [approval]}",
+            ),
+            "unknown",
+        ),
+    ] {
+        let error = Config::from_yaml(&yaml).expect_err("invalid extension");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    let properties_only = config
+        .replace("allow-custom-properties", "allow-custom-children")
+        .replace("children: [approval]", "properties: {reviewer: string}");
+    assert!(Config::from_yaml(&properties_only).is_ok());
+    assert!(ConfigScope::User.parse(config).is_err());
+}
+
+#[test]
+fn format_extensions_require_the_owner_permission_and_preserve_source_members()
+-> Result<(), Box<dyn Error>> {
+    let config = "schema: 1\nformats: {rust: {}}\ntag-extensions: {rust.fn: {properties: {reviewer: string}}}\n";
+    let mut defs = Config::from_yaml(config)?.tag_definitions;
+    assert_eq!(defs.format_bases(), BTreeSet::from(["rust.fn"]));
+    let mut tag = FormatTag {
+        base: vec!["root".into()],
+        children: vec!["params".into()],
+        properties: [(
+            "visibility".into(),
+            MemberDefinition::Type(ValueType::String),
+        )]
+        .into_iter()
+        .collect(),
+        ..FormatTag::default()
+    };
+    assert!(
+        defs.resolve_formats(
+            BTreeMap::from([("rust.fn".into(), tag.clone())]),
+            BTreeSet::new()
+        )
+        .is_err()
+    );
+    tag.allow_custom_properties = true;
+    defs.resolve_formats(BTreeMap::from([("rust.fn".into(), tag)]), BTreeSet::new())?;
+    assert_eq!(defs.required_children("rust.fn", &[])?, ["params"]);
+    let mut fields = Fields::from([("rust.fn.reviewer".into(), FieldValue::Text("Ada".into()))]);
+    assert_eq!(
+        defs.assignment_for_type(Some("rust.fn"), &fields)?
+            .properties[0]
+            .value,
+        "Ada"
+    );
+    assert!(
+        defs.assignment_for_type(Some("rust.trait"), &fields)
+            .is_err()
+    );
+    fields.insert("rust.fn.visibility".into(), FieldValue::Text("pub".into()));
+    assert!(defs.assignment_for_type(Some("rust.fn"), &fields).is_err());
+    Ok(())
+}
+
+#[test]
+fn extending_a_derived_tag_leaves_its_inherited_declaration_owned_by_the_base()
+-> Result<(), Box<dyn Error>> {
+    let yaml = r##"schema: 1
+tag-definitions:
+  issue: {base: [tag], color: "#aaaaaa", properties: {priority: integer}}
+  review: {base: [issue], color: "#123456"}
+tag-extensions:
+  review: {properties: {priority: string}}
+"##;
+    let defs = Config::from_yaml(yaml)?.tag_definitions;
+    let fields = Fields::from([
+        ("tags".into(), FieldValue::Texts(vec!["review".into()])),
+        ("issue.priority".into(), FieldValue::Integer(3)),
+        ("review.priority".into(), FieldValue::Text("high".into())),
+    ]);
+    let values = defs.assignment(&fields)?;
+    assert_eq!(values.properties[0].kind, ValueType::Integer);
+    assert_eq!(values.properties[1].kind, ValueType::String);
+    let qualified = yaml.replace("priority: string", "issue.priority: string");
+    let error =
+        Config::from_yaml(&qualified).expect_err("cannot modify a base declaration through review");
+    assert!(error.to_string().contains("issue.priority"), "{error}");
     Ok(())
 }

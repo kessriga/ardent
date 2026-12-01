@@ -12,9 +12,10 @@ wasmtime::component::bindgen!({ path: "../../wit", world: "source-tags" });
 use exports::ardent::format::node_tags::{Declaration, Group, Member, Value, ValueType};
 
 mod descriptions;
+mod layouts;
 
 #[derive(Default)]
-struct Tags {
+pub(super) struct Tags {
     declarations: Vec<Declaration>,
     types: BTreeMap<usize, String>,
     rows: NodeProperties,
@@ -47,12 +48,13 @@ impl Runtime {
         path: &str,
         source: &[u8],
     ) -> Result<Outline, RuntimeError> {
-        let scanned = self.scan(path, source)?;
+        let nodes = self.scan_nodes(source, CALL_FUEL)?;
+        let tags = self.tags(source, nodes.len() + 1)?.unwrap_or_default();
+        let named = tags.declared_names(self.tag_layouts()?, &nodes)?;
+        let scanned = super::nodes::tree(nodes, path, source.len(), &named)?;
         let mut outline = Outline::build(format, path, source, &scanned);
-        if let Some(tags) = self.tags(source, outline.nodes.len())? {
-            for (index, tag) in tags.types {
-                outline.nodes[index].type_tag = format!("{format}.{tag}");
-            }
+        for (index, tag) in tags.types {
+            outline.nodes[index].type_tag = format!("{format}.{tag}");
         }
         Ok(outline)
     }
@@ -145,12 +147,14 @@ impl Runtime {
         })?;
         let registry = Registry::new(&declarations)?;
         let descriptions = self.descriptions(&registry)?;
+        let layouts = layouts::checked(self.tag_layouts()?, &registry)?;
         let mut types = BTreeMap::from([(
             format!("{format}.file"),
             FormatTag {
                 base: vec!["root".into()],
                 properties: Default::default(),
                 description: descriptions.tag("file"),
+                ..FormatTag::default()
             },
         )]);
         for decl in declarations {
@@ -179,13 +183,26 @@ impl Runtime {
                     base,
                     properties,
                     description: descriptions.tag(&decl.name),
+                    ..FormatTag::default()
                 },
             );
+        }
+        for (name, layout) in layouts {
+            let tag = types
+                .get_mut(&format!("{format}.{name}"))
+                .ok_or(RuntimeError::Invalid("layout for an unknown format tag"))?;
+            tag.children = layout.children;
+            tag.allow_custom_children = layout.allow_custom_children;
+            tag.allow_custom_properties = layout.allow_custom_properties;
         }
         Ok(types)
     }
 
-    fn tags(&mut self, source: &[u8], outline_len: usize) -> Result<Option<Tags>, RuntimeError> {
+    pub(super) fn tags(
+        &mut self,
+        source: &[u8],
+        outline_len: usize,
+    ) -> Result<Option<Tags>, RuntimeError> {
         if source.len() > MAX_SOURCE_BYTES {
             return Err(RuntimeError::Invalid("source exceeds tag input limit"));
         }
@@ -605,10 +622,24 @@ mod tests {
         let mut runtime = Runtime::compile(include_bytes!("../../../../plugins/rust/format.wasm"))?;
         let source = b"fn private() {}";
         let outline = runtime.outline("rust", "lib.rs", source)?;
+        let scanned = runtime.scan("lib.rs", source)?;
+        assert_eq!(Outline::build("rust", "lib.rs", source, &scanned), outline);
+        assert!(
+            outline
+                .nodes
+                .iter()
+                .any(|n| n.path == "lib.rs#fn private/return")
+        );
         let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
         assert_eq!(rows.members[&1], ["rust.fn.visibility"]);
         assert!(rows.properties.is_empty());
         let schema = runtime.tag_definitions("rust")?;
+        assert_eq!(
+            schema["rust.fn"].children,
+            ["generic-params", "params", "return", "where", "body"]
+        );
+        assert!(!schema["rust.fn"].allow_custom_children);
+        assert!(!schema["rust.fn"].allow_custom_properties);
         assert_eq!(
             schema["rust.fn"].properties["visibility"],
             MemberDefinition::Detailed {
@@ -631,6 +662,10 @@ mod tests {
             "../../../ardent-cli/tests/components/test-scanner.wasm"
         ))?;
         let outline = runtime.outline("demo", "file", b"existing")?;
+        let schema = runtime.tag_definitions("demo")?;
+        assert!(schema["demo.file"].children.is_empty());
+        assert!(!schema["demo.file"].allow_custom_children);
+        assert!(!schema["demo.file"].allow_custom_properties);
         assert_eq!(outline.nodes[0].type_tag, "demo.file");
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(

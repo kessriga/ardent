@@ -42,6 +42,35 @@ pub(super) struct Details {
     pub(super) property_error: Option<String>,
 }
 
+impl Details {
+    pub(super) fn remap(&mut self, outline: &Outline) {
+        let indices: Vec<_> = outline
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, node)| node.source_range().map(|_| i))
+            .collect();
+        self.properties = Arc::new(
+            self.properties
+                .iter()
+                .map(|(i, rows)| (indices[*i], rows.clone()))
+                .collect(),
+        );
+        self.members = Arc::new(
+            self.members
+                .iter()
+                .map(|(i, rows)| (indices[*i], rows.clone()))
+                .collect(),
+        );
+        self.declarations = Arc::new(
+            self.declarations
+                .iter()
+                .map(|((i, j), key)| ((indices[*i], *j), key.clone()))
+                .collect(),
+        );
+    }
+}
+
 impl DocumentPlugins {
     pub(super) fn new(formats: Vec<FormatPlugin>) -> Self {
         Self {

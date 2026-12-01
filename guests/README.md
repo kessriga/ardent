@@ -115,6 +115,13 @@ once, then displays the tag's own members in declaration order. The optional `so
 text to the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a
 local member name to describe that property. Each tag or member can have one description.
 
+Export `source-tag-layouts` to publish required direct child names. Each `layouts` entry names a tag from your
+`source-tags` declarations or the host-supplied `file` tag and lists its required children. A node of that type,
+including a type derived from it, must supply each name once in its scanner result. A declared name has a named node
+path even when its part is empty. Set `allow-custom-children` and `allow-custom-properties` independently to allow
+project extensions to that tag. Both default to false when the plugin omits the layout. Project tags can supply their
+own children and properties on the same node.
+
 The host checks references, inheritance, types and indices before accepting a result. The browser, stored views and CEL
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.

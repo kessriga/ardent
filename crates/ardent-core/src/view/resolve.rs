@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 
 use super::{FieldValue, Reference, Status, ViewEntry};
-use crate::outline::{Node, Outline};
+use crate::outline::{self, Node, Outline};
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
@@ -15,6 +15,7 @@ struct Target<'a> {
 /// Lookup across the successfully scanned outlines of the project at one sync.
 pub struct AnchorIndex<'a> {
     paths: HashMap<&'a str, Target<'a>>,
+    moved_parents: Option<&'a BTreeMap<String, String>>,
     fingerprints: HashMap<&'a str, Vec<Target<'a>>>,
 }
 
@@ -44,7 +45,23 @@ impl<'a> AnchorIndex<'a> {
         Self {
             paths,
             fingerprints,
+            moved_parents: None,
         }
+    }
+
+    /// Reuse confirmed parent relocations for project children, which all have the fingerprint of empty content.
+    pub fn with_moved_parents(mut self, moves: &'a BTreeMap<String, String>) -> Self {
+        self.moved_parents = Some(moves);
+        self
+    }
+
+    fn exact_target(&self, path: &str) -> Option<&Target<'a>> {
+        self.paths.get(path).or_else(|| {
+            let path = outline::relocated_child(path, self.moved_parents?)?;
+            self.paths
+                .get(path.as_str())
+                .filter(|target| target.node.source_range().is_none())
+        })
     }
 
     /// The source byte range for an already resolved node path.
@@ -60,7 +77,8 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
-        let target = self.paths.get(link.path.as_str())?;
+        let target = self.exact_target(link.path.as_str())?;
+        link.path.clone_from(&target.node.path);
         link.fingerprint.clone_from(&target.node.fingerprint);
         if link.status == Status::Orphan {
             link.status = Status::Confirmed;
@@ -165,9 +183,9 @@ impl<'a> AnchorIndex<'a> {
             scan = end + 1;
             let link = if let Some(link) = previous.get(path) {
                 link.clone()
-            } else if let Some(target) = self.paths.get(path) {
+            } else if let Some(target) = self.exact_target(path) {
                 Reference {
-                    path: path.to_owned(),
+                    path: target.node.path.clone(),
                     fingerprint: target.node.fingerprint.clone(),
                     status: Status::Confirmed,
                     was: None,

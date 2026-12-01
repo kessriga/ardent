@@ -77,16 +77,16 @@ fn long_signature_annotations_fit_the_scan_and_property_budgets() -> Result<(), 
     let docs = "/// T is a value.\n".repeat(256);
     let src = format!("pub fn f<\n{docs}T: Copy>(arg: T) {{}}");
     let outline = rust.outline("api.rs", src.as_bytes())?;
-    let generic = &outline.nodes[2];
+    let generic = &outline.nodes[3];
     assert_eq!(generic.label, "T");
     assert_eq!(&src[generic.range.clone()], format!("{docs}T: Copy"));
     let props = rust.properties(src.as_bytes(), outline.nodes.len())?;
-    assert_eq!(props[&2][0].value, "Copy");
+    assert_eq!(props[&3][0].value, "Copy");
 
     let inputs = vec!["_"; 1024].join(", ");
     let src = format!("#[cfg(any())] trait Legacy {{ fn f(#[cfg(any())] _, {inputs}); }}");
     let roots = rust.scan("legacy.rs", src.as_bytes())?;
-    let parameters = &roots[0].children[0].children;
+    let parameters = &roots[0].children[0].children[1].children;
     assert_eq!(parameters.len(), 1025);
     assert_eq!(&src[parameters[0].range.clone()], "#[cfg(any())] _");
     assert!(parameters[1..].iter().all(|p| &src[p.range.clone()] == "_"));

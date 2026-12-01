@@ -269,6 +269,7 @@ mod tests {
 
         let heading = |label| ScannedNode {
             kind: "heading".into(),
+            declared_name: false,
             label,
             range: 0..0,
             label_ranges: vec![],

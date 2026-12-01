@@ -35,12 +35,14 @@ expression: "outline_yaml(\"guide.md\")?"
 - path: guide.md#Guide/Install.1/list.1
   label: list.1
   kind: list
+  named-sibling: false
   type: markdown.list
   range: 114..299
   fingerprint: 2055c801699a468b
 - path: guide.md#Guide/Install.1/list.1/item.1
   label: item.1
   kind: item
+  named-sibling: false
   type: markdown.item
   range: 114..137
   fingerprint: 44329fa20b146711
@@ -59,6 +61,7 @@ expression: "outline_yaml(\"guide.md\")?"
 - path: guide.md#Guide/Install.1/list.1/item.2/list.1/item.1
   label: item.1
   kind: item
+  named-sibling: false
   type: markdown.item
   range: 163..191
   fingerprint: 78eaf6dae582d0b5
@@ -89,6 +92,7 @@ expression: "outline_yaml(\"guide.md\")?"
 - path: guide.md#Guide/Install.1/list.2/item.1
   label: item.1
   kind: item
+  named-sibling: false
   type: markdown.item
   range: 299..308
   fingerprint: 505a4fcfb817d529
@@ -101,6 +105,7 @@ expression: "outline_yaml(\"guide.md\")?"
 - path: guide.md#Guide/Install.1/code.1
   label: code.1
   kind: code
+  named-sibling: false
   type: markdown.code
   range: 319..350
   fingerprint: 626977d0f1527d7b

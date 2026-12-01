@@ -144,6 +144,7 @@ nodes:
             .collect();
         ScannedNode {
             kind: kind.to_string(),
+            declared_name: false,
             label: label.to_string(),
             range,
             label_ranges,
@@ -171,7 +172,7 @@ nodes:
     }
 
     #[test]
-    fn writes_the_rust_example_of_the_spec() -> Result<(), Box<dyn Error>> {
+    fn writes_source_ranges_and_types_in_document_order() -> Result<(), Box<dyn Error>> {
         assert_eq!(engine_structure()?.to_yaml()?, ENGINE_STRUCTURE);
         Ok(())
     }

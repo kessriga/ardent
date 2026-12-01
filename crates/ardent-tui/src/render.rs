@@ -571,6 +571,63 @@ mod tests {
     use ardent_core::highlight::{Category, Highlight};
 
     #[test]
+    fn selecting_a_project_child_clears_the_previous_source() {
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+        use crossterm::event::KeyCode::{Down, Right, Up};
+
+        let load = |file: &str| {
+            let signature = "fn ping() ";
+            let body = "{ work(); }";
+            let source = format!("{signature}{body}");
+            let function = ScannedNode {
+                kind: "fn".into(),
+                declared_name: false,
+                label: "fn ping".into(),
+                range: 0..source.len(),
+                label_ranges: vec![],
+                children: vec![ScannedNode {
+                    kind: "body".into(),
+                    declared_name: true,
+                    label: "body".into(),
+                    range: signature.len()..source.len(),
+                    label_ranges: vec![],
+                    children: vec![],
+                }],
+            };
+            let mut document = scanned_document("rust", file, source, &[function]);
+            document
+                .outline
+                .add_required_children(|n| {
+                    if n.kind == "fn" {
+                        vec!["review"]
+                    } else {
+                        vec![]
+                    }
+                })
+                .map_err(std::io::Error::other)?;
+            Ok(document)
+        };
+        let mut browser = Browser::new(crate::FileList {
+            files: vec![("ping.rs".into(), None)],
+            messages: vec![],
+            update_notice: None,
+        });
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.key(Right, 4, false, &load);
+        for (key, has_source) in [(Down, true), (Down, false), (Up, true)] {
+            browser.key(key, 4, false, &load);
+            let (rows, _) = snapshot(&browser, 90, 24);
+            assert_eq!(
+                rows.iter().any(|row| row.contains("{ work(); }")),
+                has_source,
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn opening_prompt_follows_the_explorer_binding() {
         use crate::keymap::Keymap;
         use ardent_core::config::BrowserPreferences;
@@ -599,6 +656,7 @@ mod tests {
         for _ in 0..12 {
             children = vec![ScannedNode {
                 kind: "section".into(),
+                declared_name: false,
                 label: "section".into(),
                 range: 0..1,
                 label_ranges: vec![],
@@ -903,6 +961,7 @@ mod tests {
         bytes.extend_from_slice("界e\u{301}xy\r\nz".as_bytes());
         let child = ScannedNode {
             kind: "heading".into(),
+            declared_name: false,
             label: "H".into(),
             range: 5..bytes.len(),
             label_ranges: vec![],

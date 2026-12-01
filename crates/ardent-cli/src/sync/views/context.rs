@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::Outline;
 use ardent_core::structure::Structure;
-use ardent_core::view::{Status, ViewEntry};
+use ardent_core::view::{AnchorIndex, Status, ViewEntry};
 use ardent_core::{layout, yaml};
 use ardent_format::{Backlink, MAX_SOURCE_BYTES, ViewHost, ViewPlugin};
 use serde::{Deserialize, Serialize};
@@ -14,16 +14,26 @@ use serde::{Deserialize, Serialize};
 use super::{Candidates, Files, plugin_name, read_regular};
 use crate::sync::{Report, hash_part, source};
 
-const RECORD_SCHEMA: u32 = 2;
+const RECORD_SCHEMA: u32 = 3;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
 pub(super) struct Context {
     pub outlines: Arc<BTreeMap<String, Outline>>,
     pub source_hashes: BTreeMap<String, String>,
+    pub moved_parents: BTreeMap<String, String>,
 }
 
 impl Context {
+    pub fn index(&self) -> AnchorIndex<'_> {
+        AnchorIndex::new(
+            self.outlines
+                .iter()
+                .map(|(path, outline)| (path.as_str(), outline)),
+        )
+        .with_moved_parents(&self.moved_parents)
+    }
+
     pub fn read(root: &Path, sources: &[(String, Option<String>)]) -> io::Result<Self> {
         let mut outlines = BTreeMap::new();
         let mut source_hashes = BTreeMap::new();
@@ -43,6 +53,7 @@ impl Context {
         Ok(Self {
             outlines: Arc::new(outlines),
             source_hashes,
+            moved_parents: BTreeMap::new(),
         })
     }
 }
@@ -314,6 +325,7 @@ entries:
         let context = Context {
             outlines: Arc::default(),
             source_hashes: BTreeMap::new(),
+            moved_parents: BTreeMap::new(),
         };
         let mut errors = Vec::new();
         install(

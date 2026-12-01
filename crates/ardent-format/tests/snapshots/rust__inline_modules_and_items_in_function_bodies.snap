@@ -38,36 +38,84 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.fn
   range: 286..457
   fingerprint: 4f42649ee5473773
-- path: modules.rs#fn run/paths
+- path: modules.rs#fn run/generic-params
+  label: generic-params
+  kind: generic-params
+  type: rust.generic-params
+  range: 323..323
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#fn run/params
+  label: params
+  kind: params
+  type: rust.params
+  range: 323..339
+  fingerprint: 396de3d0cf47021e
+- path: modules.rs#fn run/params/paths
   label: paths
   kind: parameter
   type: rust.parameter
   range: 324..338
   fingerprint: 230c10446bc91b1e
-- path: modules.rs#fn run/return.1
+- path: modules.rs#fn run/return
   label: return
   kind: return
   type: rust.return
   range: 340..348
   fingerprint: c97e6f25010f9074
-- path: modules.rs#fn run/fn count
+- path: modules.rs#fn run/where
+  label: where
+  kind: where
+  type: rust.where
+  range: 348..348
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#fn run/body
+  label: body
+  kind: body
+  type: rust.body
+  range: 349..457
+  fingerprint: 7c8a33fbe703a8a1
+- path: modules.rs#fn run/body/fn count
   label: fn count
   kind: fn
   type: rust.fn
   range: 355..416
   fingerprint: 2c4e15268f9b7ccb
-- path: modules.rs#fn run/fn count/paths
+- path: modules.rs#fn run/body/fn count/generic-params
+  label: generic-params
+  kind: generic-params
+  type: rust.generic-params
+  range: 363..363
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#fn run/body/fn count/params
+  label: params
+  kind: params
+  type: rust.params
+  range: 363..379
+  fingerprint: 396de3d0cf47021e
+- path: modules.rs#fn run/body/fn count/params/paths
   label: paths
   kind: parameter
   type: rust.parameter
   range: 364..378
   fingerprint: 230c10446bc91b1e
-- path: modules.rs#fn run/fn count/return.1
+- path: modules.rs#fn run/body/fn count/return
   label: return
   kind: return
   type: rust.return
   range: 380..388
   fingerprint: c97e6f25010f9074
+- path: modules.rs#fn run/body/fn count/where
+  label: where
+  kind: where
+  type: rust.where
+  range: 388..388
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#fn run/body/fn count/body
+  label: body
+  kind: body
+  type: rust.body
+  range: 389..416
+  fingerprint: 8c37c04c352d6b45
 - path: modules.rs#mod walk
   label: mod walk
   kind: mod
@@ -86,12 +134,42 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.fn
   range: 532..585
   fingerprint: d036df5a5422e636
-- path: modules.rs#mod walk/fn walk/root
+- path: modules.rs#mod walk/fn walk/generic-params
+  label: generic-params
+  kind: generic-params
+  type: rust.generic-params
+  range: 543..543
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/fn walk/params
+  label: params
+  kind: params
+  type: rust.params
+  range: 543..555
+  fingerprint: d9148d11ca35c646
+- path: modules.rs#mod walk/fn walk/params/root
   label: root
   kind: parameter
   type: rust.parameter
   range: 544..554
   fingerprint: fed88a4b687de05b
+- path: modules.rs#mod walk/fn walk/return
+  label: return
+  kind: return
+  type: rust.return
+  range: 555..555
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/fn walk/where
+  label: where
+  kind: where
+  type: rust.where
+  range: 555..555
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/fn walk/body
+  label: body
+  kind: body
+  type: rust.body
+  range: 556..585
+  fingerprint: 6f27374add96ec51
 - path: modules.rs#mod walk/mod tests
   label: mod tests
   kind: mod
@@ -104,3 +182,33 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.fn
   range: 651..712
   fingerprint: 3dfdbab197cb166e
+- path: modules.rs#mod walk/mod tests/fn walks/generic-params
+  label: generic-params
+  kind: generic-params
+  type: rust.generic-params
+  range: 675..675
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/mod tests/fn walks/params
+  label: params
+  kind: params
+  type: rust.params
+  range: 675..677
+  fingerprint: 622be36e2f51ac6c
+- path: modules.rs#mod walk/mod tests/fn walks/return
+  label: return
+  kind: return
+  type: rust.return
+  range: 677..677
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/mod tests/fn walks/where
+  label: where
+  kind: where
+  type: rust.where
+  range: 677..677
+  fingerprint: af1349b9f5f9a1a6
+- path: modules.rs#mod walk/mod tests/fn walks/body
+  label: body
+  kind: body
+  type: rust.body
+  range: 678..712
+  fingerprint: 519a241e4068ef64

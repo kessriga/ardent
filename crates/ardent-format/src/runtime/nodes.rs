@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use ardent_core::outline::ScannedNode;
@@ -20,6 +21,7 @@ pub(super) fn tree(
     nodes: Vec<Node>,
     source_path: &str,
     source_len: usize,
+    named: &BTreeSet<usize>,
 ) -> Result<Vec<ScannedNode>, RuntimeError> {
     let mut roots = Vec::new();
     let mut open: Vec<OpenNode> = Vec::new();
@@ -52,7 +54,8 @@ pub(super) fn tree(
             .ok_or(RuntimeError::Invalid(
                 "node paths exceed the format host's size limit",
             ))?;
-        let node = checked_node(node, &parent_span, siblings)?;
+        let mut node = checked_node(node, &parent_span, siblings)?;
+        node.declared_name = named.contains(&(index + 1));
         // Core checks each byte against the label ranges when computing a fingerprint.
         let work = node.range.len().saturating_mul(1 + node.label_ranges.len());
         fingerprint_work = fingerprint_work
@@ -95,6 +98,7 @@ fn checked_node(
     Ok(ScannedNode {
         kind: node.kind,
         label: node.label,
+        declared_name: false,
         range,
         label_ranges,
         children: Vec::new(),
@@ -142,6 +146,7 @@ mod tests {
             vec![node(None, 0, 4), node(Some(0), 0, 4), node(None, 4, 8)],
             "a",
             8,
+            &BTreeSet::new(),
         )?;
         assert_eq!(roots.len(), 2);
         assert_eq!(roots[0].children.len(), 1);
@@ -155,7 +160,7 @@ mod tests {
         let mut nodes = vec![parent];
         nodes.extend((0..1024).map(|_| node(Some(0), 0, 0)));
         assert!(matches!(
-            tree(nodes, "a", 1),
+            tree(nodes, "a", 1, &BTreeSet::new()),
             Err(RuntimeError::Invalid(
                 "node paths exceed the format host's size limit"
             ))
@@ -172,7 +177,7 @@ mod tests {
             })
             .collect();
         assert!(matches!(
-            tree(vec![leaf], "file", 1 << 20),
+            tree(vec![leaf], "file", 1 << 20, &BTreeSet::new()),
             Err(RuntimeError::Invalid(
                 "fingerprints exceed the format host's work limit"
             ))
@@ -193,7 +198,7 @@ mod tests {
             vec![node(None, 4, 8), node(None, 0, 4)],
             vec![node(None, 0, 4), node(None, 4, 8), node(Some(0), 1, 2)],
         ] {
-            assert!(tree(invalid, "a", 8).is_err());
+            assert!(tree(invalid, "a", 8, &BTreeSet::new()).is_err());
         }
     }
 }

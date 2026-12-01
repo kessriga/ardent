@@ -37,6 +37,14 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
             "Additional custom tags assigned to this entity.",
         ),
         "root.description" => ("String", "A description of this entity."),
+        "tag.allow-custom-children" => (
+            "Boolean",
+            "Whether users can add children to this tag definition.",
+        ),
+        "tag.allow-custom-properties" => (
+            "Boolean",
+            "Whether users can add properties to this tag definition.",
+        ),
         "tag.color" => ("Color", "The color of the custom tag's label."),
         "property.value-type" => ("ValueType", "The type of values this property accepts."),
         "property.visible" => (

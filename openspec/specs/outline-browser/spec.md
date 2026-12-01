@@ -84,9 +84,10 @@ selection.
 
 ### Requirement: Read the selected source range
 
-The browser SHALL display the selected node's half-open byte range from source bytes matching the structure's content
-hash. The reader SHALL be able to scroll a passage that exceeds the preview area. The browser SHALL render control
-characters in source text and labels safely.
+For a source-backed node, the browser SHALL display its half-open byte range from source bytes matching the structure’s
+content hash. Selecting a child with no corresponding source SHALL leave the preview empty. The reader SHALL be able to
+scroll a passage that exceeds the preview area. The browser SHALL render control characters in source text and labels
+safely.
 
 #### Scenario: Select one of two passages
 
@@ -100,6 +101,12 @@ characters in source text and labels safely.
 - **THEN** the browser identifies the file and reports the error, withholds its stale preview, and lets the reader open
   another tracked file
 - **AND** the reader can page through the full diagnostic on a narrow terminal
+
+#### Scenario: Select a project child after reading the function body
+
+- **WHEN** a reader selects `body` and then the adjacent `review` child contributed by a project tag
+- **THEN** the browser selects `review` and clears the source preview
+- **AND** selecting `body` again restores its Rust source
 
 ### Requirement: Refresh after source changes
 

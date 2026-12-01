@@ -171,8 +171,10 @@ minimized line when you visit Explorer.
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
-and preview that part of its signature.
+visibility and types where they apply. Expand a function to see `generic-params`, `params`, `return`, `where` and
+`body`. Select a part to preview its source. An omitted part has an empty preview. In `examples/rust/gauge.rs`, the
+`observe` method under `impl Observe for Gauge` also has a `review` child and a reviewer named Ada. The project supplies
+both through its `review` tag. Removing the assignment leaves the five Rust children and the source text intact.
 
 Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
 integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
@@ -216,6 +218,26 @@ The [example project config](examples/.ardent/config.yaml) declares the tags und
 gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
 `priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
 custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+
+A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
+node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
+leaves the source preview empty. A child required through more than one tag appears once.
+
+The Boolean properties `allow-custom-children` and `allow-custom-properties` control additions to each tag definition.
+Both default to true for project tags. To extend an existing tag, add a `tag-extensions` entry in project config. This
+example gives each node carrying `review` an `approval` child and declares a string property named `review.decision`.
+
+```yaml
+tag-extensions:
+  review:
+    children: [approval]
+    properties:
+      decision: string
+```
+
+Set either permission to false in the owner's definition to close that part of the definition. The Rust plugin sets both
+to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
+tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 

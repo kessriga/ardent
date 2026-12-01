@@ -156,6 +156,19 @@
   type: (_) @node
   (#set! kind "field"))
 
+; Named function parts contain their declarations and nested items.
+((_ "fn" name: (_) type_parameters: (type_parameters) @node)
+  (#set! kind "generic-params"))
+
+((_ "fn" name: (_) parameters: (parameters) @node)
+  (#set! kind "params"))
+
+((_ "fn" name: (_) (where_clause) @node)
+  (#set! kind "where"))
+
+((function_item body: (block) @node)
+  (#set! kind "body"))
+
 ; A named function owns its signature. Function-pointer types and closures can also have parameter lists.
 ((_ "fn" name: (_) type_parameters: (type_parameters
   [

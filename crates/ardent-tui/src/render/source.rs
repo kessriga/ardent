@@ -49,7 +49,10 @@ pub(super) fn draw(
     focused: bool,
 ) -> Paging {
     let node = &open.document.outline.nodes[open.tree.selected];
-    let Some(bytes) = open.document.bytes.get(node.range.clone()) else {
+    let Some(range) = node.source_range() else {
+        return page(frame, area, std::iter::empty());
+    };
+    let Some(bytes) = open.document.bytes.get(range) else {
         return page(
             frame,
             area,

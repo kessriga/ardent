@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
+use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
 use super::source::read_relative as read_regular;
 use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
+pub(crate) mod children;
 mod context;
 mod edit;
 pub(super) use edit::commit;
@@ -95,13 +96,9 @@ pub(super) fn sync(
     if verified && matches!(mode, super::Run::Once) {
         return Ok(());
     }
-    let context = Context::read(root, &report.files)?;
-    let index = AnchorIndex::new(
-        context
-            .outlines
-            .iter()
-            .map(|(file, outline)| (file.as_str(), outline)),
-    );
+    let mut context = Context::read(root, &report.files)?;
+    children::project(&mut context, &files, &report.tag_definitions, complete)?;
+    let index = context.index();
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {
         let mut candidates = resolve::entries(

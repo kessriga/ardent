@@ -122,7 +122,7 @@ fn load(
     observed: impl FnOnce(Preview),
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
-    let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
+    let mut structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
         .map_err(io::Error::other)?;
     if !structure.outline.matches_source_path(path) {
         return Err(io::Error::other(
@@ -157,7 +157,18 @@ fn load(
         path,
         Revision::from_source(&metadata, hash),
     ));
-    let details = plugins.details(&structure.stamp, &bytes, &structure.outline);
+    let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
+    let source_count = structure.outline.nodes.len();
+    sync::views::children::document(
+        &root.join(ARDENT_DIR),
+        path,
+        &mut structure.outline,
+        &plugins.tag_definitions,
+        &plugins.conflicting_tag_nodes,
+    )?;
+    if source_count != structure.outline.nodes.len() {
+        details.remap(&structure.outline);
+    }
     let mut stored = sync::views::StoredInputs::default();
     let mut declarations = BTreeMap::new();
     let (mut properties, mut edits) = sync::views::properties(
@@ -356,6 +367,7 @@ mod tests {
         let source = "é\nhello";
         let child = ScannedNode {
             kind: "paragraph".into(),
+            declared_name: false,
             label: "hello".into(),
             range: 3..8,
             label_ranges: vec![],

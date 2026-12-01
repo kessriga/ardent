@@ -136,3 +136,18 @@ interface tag-descriptions {
 world source-tag-descriptions {
     export tag-descriptions;
 }
+
+interface tag-layouts {
+    record layout {
+        tag: string,
+        children: list<string>,
+        allow-custom-children: bool,
+        allow-custom-properties: bool,
+    }
+
+    layouts: func() -> list<layout>;
+}
+
+world source-tag-layouts {
+    export tag-layouts;
+}
