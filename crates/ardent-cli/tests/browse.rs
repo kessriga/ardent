@@ -1020,15 +1020,33 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             ],
             &["type: markdown.checkbox", "tags: #urgent", "Properties"],
         )?;
+        session.keys(b"\t")?;
+        session.wait_screen(&["Send the report"], &["review.priority:"])?;
         session.keys(b"p")?;
-        session.wait_for("> ▸ ⚬ type: markdown.checkbox")?;
-        session.wait_for("tags: #urgent #review")?;
+        session.wait_for("> ▸ type: markdown.checkbox")?;
+        session.wait_screen(
+            &[
+                "tags: #urgent #review",
+                "⚬ issue.priority: 3",
+                "⚬ review.priority:",
+            ],
+            &[],
+        )?;
+        session.keys(b"jljj")?;
+        session.wait_for(">   ▸ tag: review")?;
+        session.keys(b"t")?;
+        session.wait_for("allow-custom-properties: true")?;
+        session.keys(b"\x1b")?;
+        session.wait_for(">   ▸ tag: review")?;
+        session.keys(b"lj")?;
+        session.wait_for(">     ⚬ review.priority:")?;
         Ok(session)
     };
     let mut session = open()?;
-    session.wait_for("review.priority: 1")?;
-    session.keys(b"jjjjj")?;
-    session.wait_for("> ⚬ review.priority: 1")?;
+    session.wait_until("show both copies of the review priority", |screen| {
+        screen.contents().matches("⚬ review.priority: 1").count() == 2
+    })?;
+    session.wait_for(">     ⚬ review.priority: 1")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
@@ -1040,17 +1058,18 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         &[],
     )?;
     session.keys(b"\x1b")?;
-    session.wait_for("> ⚬ review.priority: 1")?;
+    session.wait_for(">     ⚬ review.priority: 1")?;
     session.keys(b"e\x1b[F\x7f2\r")?;
-    session.wait_until("save the new review priority", |screen| {
-        screen.contents().contains("issue.priority: 3")
-            && fs::read_to_string(&tags).is_ok_and(|text| text.contains("review.priority: 2"))
+    session.wait_until("save the new review priority", |_| {
+        fs::read_to_string(&tags).is_ok_and(|text| {
+            text.contains("issue.priority: 3") && text.contains("review.priority: 2")
+        })
     })?;
     session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     let mut reopened = open()?;
-    reopened.wait_for("review.priority: 2")?;
+    reopened.wait_for(">     ⚬ review.priority: 2")?;
     reopened.keys(b"q")?;
     reopened.wait_screen(
         &["item.2 #urgent #review", "Send the report"],

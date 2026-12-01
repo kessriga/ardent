@@ -28,20 +28,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
     let node = open.tree.selected;
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (entry.key.as_str(), entry.row, &entry.value, &entry.folds),
-        None => ("Properties", cursor.row, &cursor.value, &cursor.folds),
+        Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
+        None => (
+            "Properties".to_string(),
+            cursor.row,
+            &cursor.value,
+            &cursor.folds,
+        ),
     };
-    let rows = open.fold_rows(
-        cursor.list,
-        inspection.map(|entry| entry.rows.as_slice()),
-        folds,
-    );
+    let rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
     let selected = folds.position(&rows, root);
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
     } else {
-        let body = pane(frame, area, title, true);
+        let body = pane(frame, area, &title, true);
         if area.height >= 3 && area.width >= 3 {
             let border = Rect::new(body.x, body.bottom(), body.width, 1);
             breadcrumb(frame, border, open, cursor);
@@ -61,11 +62,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .take(height)
             .map(|(index, row)| {
                 let property = &row.property;
-                let indent = row.indent(folds);
+                let prefix = row.prefix(folds);
                 let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only = row.nested()
-                    || inspection.is_some()
-                    || !open.document.edits.contains_key(&(node, row.root));
+                let read_only =
+                    inspection.is_some() || row.edit_target(&open.document, node).is_none();
                 let width = usize::from(list.width);
                 if index == selected && cursor.draft.is_none() && error.is_none() {
                     let style = if read_only {
@@ -74,11 +74,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
                         Style::default()
                     };
                     let (text, page) =
-                        value.page(&indent, property, style, width.saturating_sub(2), height);
+                        value.page(&prefix, property, style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
-                    Text::from(property_line(&indent, property, read_only, draft, width))
+                    Text::from(property_line(&prefix, property, read_only, draft, width))
                 }
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
@@ -97,7 +97,7 @@ fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &Propert
     for depth in 0..cursor.inspections.len() {
         let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
         let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
-        let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.rows.as_slice()), folds);
+        let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.source()), folds);
         if let Some(row) = rows.get(folds.position(&rows, root)) {
             trail.push_str(" › ");
             trail.push_str(&printable(&row.property.name));
@@ -125,25 +125,35 @@ pub(crate) struct PropertyValue {
 
 #[derive(Default)]
 struct RenderedValue {
-    indent: String,
+    prefix: String,
     text: String,
     index: RefCell<RowIndex>,
 }
 
 impl PropertyValue {
+    /// Preserve the reading position on refresh while the selected property's text stays the same.
+    pub(crate) fn refresh_text(&mut self, prefix: &str, property: &Property) {
+        let rendered = self.rendered.get_mut();
+        if !rendered.text.is_empty()
+            && rendered.text != property_text(prefix, &property.name, &property.value)
+        {
+            *self = Self::default();
+        }
+    }
+
     fn page(
         &self,
-        indent: &str,
+        prefix: &str,
         property: &Property,
         style: Style,
         width: usize,
         height: usize,
     ) -> (Text<'static>, Paging) {
         let mut rendered = self.rendered.borrow_mut();
-        if rendered.text.is_empty() || rendered.indent != indent {
+        if rendered.text.is_empty() || rendered.prefix != prefix {
             *rendered = RenderedValue {
-                indent: indent.into(),
-                text: property_text(indent, &property.name, &property.value),
+                prefix: prefix.into(),
+                text: property_text(prefix, &property.name, &property.value),
                 index: RefCell::default(),
             };
         }
@@ -185,6 +195,51 @@ mod tests {
     use crate::render::{draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus, Screen};
+
+    #[test]
+    fn selected_and_wrapped_properties_use_the_same_marker_as_single_line_rows() {
+        let value = PropertyValue::default();
+        let property = Property {
+            name: "tags".into(),
+            value: "#one #two #three #four #five #six".into(),
+            inline: false,
+        };
+        for marker in ["  ▸ ", "  ▾ ", "  ⚬ "] {
+            let expected = format!("{marker}tags: {}", property.value);
+            let line = property_line(marker, &property, true, None, 60);
+            assert_eq!(line.to_string(), expected);
+            let (wide, _) = value.page(marker, &property, Style::default(), 60, 2);
+            assert_eq!(wide.lines[0].to_string(), expected);
+            let (wrapped, page) = value.page(marker, &property, Style::default(), 12, 2);
+            assert!(page.more);
+            assert!(
+                wrapped.lines[0]
+                    .to_string()
+                    .starts_with(&format!("{marker}tags:"))
+            );
+            assert!(!wrapped.lines[1].to_string().contains(['▸', '▾', '⚬']));
+        }
+    }
+
+    #[test]
+    fn refresh_preserves_scroll_only_while_the_rendered_value_matches() {
+        let mut value = PropertyValue::default();
+        let mut property = Property {
+            name: "description".into(),
+            value: "A long description. ".repeat(100),
+            inline: false,
+        };
+        let prefix = "⚬ ";
+        let _ = value.page(prefix, &property, Style::default(), 25, 4);
+        value.scroll = 40;
+        value.refresh_text(prefix, &property);
+        assert_eq!(value.scroll, 40);
+        property.value = "This updated description fits on two rows.".into();
+        value.refresh_text(prefix, &property);
+        assert_eq!(value.scroll, 0);
+        let (page, _) = value.page(prefix, &property, Style::default(), 25, 4);
+        assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
+    }
 
     #[test]
     fn scrolling_and_closing_the_list_preserve_the_underlying_panes() {
@@ -424,6 +479,9 @@ mod tests {
             let screen = snapshot(&browser, 74, 18).0.join("\n");
             assert!(screen.contains("123"));
             assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
+            if kind != EditKind::Formula {
+                assert!(screen.contains("> ⚬ deadline: 123"), "{screen}");
+            }
 
             key(&mut browser, Char('4'));
             key(&mut browser, Enter);

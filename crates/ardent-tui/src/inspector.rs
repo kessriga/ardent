@@ -10,12 +10,54 @@ use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
 use crate::{Document, Page};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InspectionKind {
+    Property,
+    Tag,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum InspectionRows<'a> {
+    Property(&'a [Property]),
+    Tag(&'a str),
+}
+
+impl InspectionKind {
+    pub(crate) fn source<'a>(self, key: &'a str, rows: &'a [Property]) -> InspectionRows<'a> {
+        match self {
+            Self::Property => InspectionRows::Property(rows),
+            Self::Tag => InspectionRows::Tag(key),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum InspectionOrigin {
+    NodeProperty { node: String, key: String },
+    Fold(Vec<String>),
+}
+
 pub(super) struct Inspection {
+    pub kind: InspectionKind,
+    origin: InspectionOrigin,
     pub folds: Folds,
     pub key: String,
     pub rows: Vec<Property>,
     pub row: usize,
     pub value: PropertyValue,
+}
+
+impl Inspection {
+    pub(crate) fn source(&self) -> InspectionRows<'_> {
+        self.kind.source(&self.key, &self.rows)
+    }
+
+    pub(crate) fn title(&self) -> String {
+        match self.kind {
+            InspectionKind::Property => self.key.clone(),
+            InspectionKind::Tag => format!("Tag definition: {}", self.key),
+        }
+    }
 }
 
 fn metadata(definition: PropertyDefinition) -> Vec<Property> {
@@ -74,54 +116,87 @@ impl Document {
 }
 
 impl Page {
-    fn selected_declaration(
+    fn selected_inspection(
         &self,
+        kind: InspectionKind,
         list: PropertyList,
-        entry: Option<&Inspection>,
+        source: Option<InspectionRows<'_>>,
         root: usize,
         folds: &Folds,
-    ) -> Option<(String, PropertyDefinition)> {
-        let rows = self.fold_rows(list, entry.map(|e| e.rows.as_slice()), folds);
+    ) -> Option<Inspection> {
+        let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
-        let key = row.declaration.as_deref()?;
-        let definition = if let Some((node, index)) = row.node_property {
-            self.document.property_definition(node, index)?.1
-        } else {
-            self.document.definition(key)?
+        let (key, fields) = match kind {
+            InspectionKind::Property => {
+                let key = row.declaration.as_deref()?;
+                let definition = if let Some((node, index)) = row.node_property {
+                    self.document.property_definition(node, index)?.1
+                } else {
+                    self.document.definition(key)?
+                };
+                (key, metadata(definition))
+            }
+            InspectionKind::Tag => {
+                let tag = row.tag_value()?;
+                self.document.tag_definitions.inspect_tag(tag)?;
+                (tag, Vec::new())
+            }
         };
-        Some((key.into(), definition))
+        let origin = match (row.node_property, &row.declaration) {
+            (Some((node, _)), Some(key)) => InspectionOrigin::NodeProperty {
+                node: self.document.outline.nodes.get(node)?.path.clone(),
+                key: key.clone(),
+            },
+            _ => InspectionOrigin::Fold(row.path.clone()),
+        };
+        Some(Inspection {
+            kind,
+            key: key.to_owned(),
+            origin,
+            folds: Folds::default(),
+            rows: fields,
+            row: 0,
+            value: PropertyValue::default(),
+        })
     }
 
     pub(super) fn show_properties(&mut self) {
-        let Some(cursor) = &self.cursor else {
+        if self.cursor.is_none() {
             self.cursor = Some(PropertyCursor {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()
             });
             return;
+        }
+        self.open_inspection(InspectionKind::Property);
+    }
+
+    pub(super) fn show_tag(&mut self) {
+        self.open_inspection(InspectionKind::Tag);
+    }
+
+    fn open_inspection(&mut self, kind: InspectionKind) {
+        let Some(cursor) = &self.cursor else {
+            return;
         };
         if cursor.error.is_some() {
             return;
         }
-        let declaration = match cursor.inspections.last() {
-            Some(entry) => {
-                self.selected_declaration(cursor.list, Some(entry), entry.row, &entry.folds)
-            }
-            None => self.selected_declaration(cursor.list, None, cursor.row, &cursor.folds),
+        let (source, root, folds) = match cursor.inspections.last() {
+            Some(entry) => (Some(entry.source()), entry.row, &entry.folds),
+            None => (None, cursor.row, &cursor.folds),
         };
-        let Some((key, definition)) = declaration else {
+        let Some(inspection) = self.selected_inspection(kind, cursor.list, source, root, folds)
+        else {
             return;
         };
-        if cursor.inspections.iter().any(|entry| entry.key == key) {
+        if cursor
+            .inspections
+            .iter()
+            .any(|entry| entry.kind == kind && entry.key == inspection.key)
+        {
             return;
         }
-        let inspection = Inspection {
-            key,
-            folds: Folds::default(),
-            rows: metadata(definition),
-            row: 0,
-            value: PropertyValue::default(),
-        };
         if let Some(cursor) = &mut self.cursor {
             cursor.inspections.push(inspection);
         }
@@ -132,43 +207,52 @@ impl Page {
             cursor.inspections.clear();
             return;
         }
-        let mut declaration =
-            self.selected_declaration(cursor.list, None, cursor.row, &cursor.folds);
+        let mut source = None;
+        let mut root = cursor.row;
+        let mut folds = &cursor.folds;
         let mut retained = 0;
         for inspection in &mut cursor.inspections {
-            let Some((key, definition)) = declaration else {
+            let Some(current) =
+                self.selected_inspection(inspection.kind, cursor.list, source, root, folds)
+            else {
                 break;
             };
-            if key != inspection.key {
+            if current.key != inspection.key || current.origin != inspection.origin {
                 break;
             }
-            let rows = metadata(definition);
-            if rows != inspection.rows {
+            if current.rows != inspection.rows {
                 let old = inspection.rows.get(inspection.row);
                 inspection.row = old
-                    .and_then(|old| rows.iter().position(|row| row.name == old.name))
-                    .unwrap_or_else(|| inspection.row.min(rows.len().saturating_sub(1)));
-                if rows.get(inspection.row) != old {
+                    .and_then(|old| current.rows.iter().position(|row| row.name == old.name))
+                    .unwrap_or_else(|| inspection.row.min(current.rows.len().saturating_sub(1)));
+                if current.rows.get(inspection.row) != old {
                     inspection.value = PropertyValue::default();
                 }
-                inspection.rows = rows;
+                inspection.rows = current.rows;
+            }
+            let metadata = inspection.kind.source(&inspection.key, &inspection.rows);
+            let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
+            let selected = rows
+                .iter()
+                .find(|row| row.path == inspection.folds.selected)
+                .or_else(|| rows.get(inspection.folds.position(&rows, inspection.row)));
+            if let Some(selected) = selected {
+                inspection.row = selected.root;
+                if !inspection.folds.selected.is_empty()
+                    && inspection.folds.selected != selected.path
+                {
+                    inspection.value = PropertyValue::default();
+                } else {
+                    inspection
+                        .value
+                        .refresh_text(&selected.prefix(&inspection.folds), &selected.property);
+                }
+                inspection.folds.selected.clone_from(&selected.path);
             }
             retained += 1;
-            if inspection.folds.selected_nested() {
-                inspection.folds.selected = self.restore_folds(
-                    cursor.list,
-                    Some(&inspection.rows),
-                    inspection.row,
-                    &inspection.folds,
-                );
-                inspection.value = PropertyValue::default();
-            }
-            declaration = self.selected_declaration(
-                cursor.list,
-                Some(inspection),
-                inspection.row,
-                &inspection.folds,
-            );
+            source = Some(inspection.source());
+            root = inspection.row;
+            folds = &inspection.folds;
         }
         cursor.inspections.truncate(retained);
     }
@@ -199,7 +283,7 @@ mod tests {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
             doc.tag_definitions = Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  urgent: {base: [tag], color: '#ff0000'}\n  review: {base: [tag], color: '#123456', description: Read this, children: [notes]}",
+                "schema: 1\ntag-definitions:\n  urgent: {base: [tag], color: '#ff0000'}\n  review: {base: [tag], color: '#123456', description: Read this, children: [notes], properties: {reviewer: string}}",
             ).expect("review tag").tag_definitions;
             doc.tag_definitions.extend_format_metadata(
                 [(
@@ -243,57 +327,90 @@ mod tests {
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
+        let prefs = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {properties: {show_tag: g}}}",
+        )
+        .expect("remap tag definition");
+        browser.keymap = Keymap::new(&prefs).expect("valid bindings");
         browser.enter(&load);
         let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
         let screen = |browser: &Browser| snapshot(browser, 104, 35).0.join("\n");
         for key in [Down, Char('p'), Right] {
             press(&mut browser, key);
         }
-        let visible = screen(&browser);
-        assert!(visible.contains("> ▾ ⚬ type: rust.fn"), "{visible}");
+        let values = screen(&browser);
+        assert!(!values.contains("allow-custom-children"), "{values}");
+        press(&mut browser, Char('t'));
+        assert_eq!(screen(&browser), values);
+        press(&mut browser, Char('g'));
+        let definition = screen(&browser);
         for text in [
+            "Tag definition: rust.fn",
             "allow-custom-children: false",
             "allow-custom-properties: false",
             "children: generic-params, params, return, where, body",
+            "properties:",
         ] {
-            assert!(visible.contains(text), "{visible}");
+            assert!(definition.contains(text), "{definition}");
         }
-        // The root property still opens its own declaration while its value is unfolded.
+        // The tag's type is itself a tag, and opening that same definition twice must terminate.
+        press(&mut browser, Char('g'));
+        let cycle = screen(&browser);
+        assert!(cycle.contains("Tag definition: tag"), "{cycle}");
+        press(&mut browser, Char('g'));
+        assert_eq!(screen(&browser), cycle);
+        press(&mut browser, Esc);
         press(&mut browser, Char('p'));
         assert!(screen(&browser).contains("┌─root.type"));
         press(&mut browser, Esc);
-        for key in [Right, Right, Right] {
+        assert_eq!(screen(&browser), definition);
+        press(&mut browser, Esc);
+        assert_eq!(screen(&browser), values);
+        press(&mut browser, Char('p'));
+        assert!(screen(&browser).contains("┌─root.type"));
+        press(&mut browser, Esc);
+        for key in [Left, Down, Right, Right, Down] {
             press(&mut browser, key);
         }
-        let cycle = screen(&browser);
-        assert!(cycle.contains(">     ⚬ type: tag"), "{cycle}");
-        press(&mut browser, Right);
-        assert_eq!(screen(&browser), cycle);
-        for key in [Left, Left, Left, Left] {
-            press(&mut browser, key);
-        }
-        press(&mut browser, Down);
-        for key in [Char('l'), Right, Down, Char('l')] {
-            press(&mut browser, key);
-        }
+        let tags = screen(&browser);
+        assert!(
+            tags.contains("tag: urgent") && tags.contains("tag: review"),
+            "{tags}"
+        );
+        press(&mut browser, Char('g'));
         let review = screen(&browser);
-        let (_, after_urgent) = review
-            .split_once("tag: urgent")
-            .expect("first assigned tag");
-        assert!(after_urgent.contains(">   ▾ ⚬ tag: review"), "{review}");
+        assert!(review.contains("Tag definition: review"), "{review}");
         assert!(review.contains("description: Read this"), "{review}");
         assert!(review.contains("color: #123456"), "{review}");
-        press(&mut browser, Down);
-        press(&mut browser, Down);
+        let page = browser
+            .screen()
+            .and_then(|screen| match screen {
+                crate::Screen::Outline(page) => Some(page),
+                crate::Screen::Unavailable { .. } => None,
+            })
+            .expect("outline page");
+        let cursor = page.cursor.as_ref().expect("property viewer");
+        let entry = cursor.inspections.last().expect("review definition");
+        let catalog = page.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
+        let declarations = catalog
+            .iter()
+            .find(|row| row.property.name == "properties")
+            .expect("declaration list");
+        assert!(
+            declarations
+                .property
+                .value
+                .split(", ")
+                .any(|key| key == "review.reviewer")
+        );
+
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
-        press(&mut browser, Char('p'));
-        assert!(screen(&browser).contains("┌─root.description"));
         press(&mut browser, Esc);
-        press(&mut browser, Left);
-        assert!(screen(&browser).contains(">   ▾ ⚬ tag: review"));
+        assert_eq!(screen(&browser), tags);
+        press(&mut browser, Char('g'));
         browser.refresh(files(None), &load);
-        assert!(screen(&browser).contains(">   ▾ ⚬ tag: review"));
+        assert!(screen(&browser).contains("Tag definition: review"));
         removed.set(true);
         browser.refresh(files(None), &load);
         let refreshed = screen(&browser);
@@ -302,13 +419,13 @@ mod tests {
             "{refreshed}"
         );
         press(&mut browser, Down);
-        press(&mut browser, Right); // Scalar editor targets retain their original property row.
+        press(&mut browser, Right);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
     }
 
     #[test]
-    fn refresh_updates_the_disclosure_marker_when_a_type_definition_disappears_or_returns() {
+    fn tag_inspection_of_a_leaf_closes_when_the_schema_disappears() {
         use ardent_core::tags::FormatTag;
         use std::sync::Arc;
         let available = Cell::new(true);
@@ -343,14 +460,100 @@ mod tests {
             browser.key(key, 5, false, &load);
         }
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
-        assert!(screen(&browser).contains("> ▾ ⚬ type: rust.fn"));
+        let leaf = screen(&browser);
+        assert!(leaf.contains("> ⚬ type: rust.fn"), "{leaf}");
+        browser.key(Char('t'), 5, false, &load);
+        assert!(screen(&browser).contains("Tag definition: rust.fn"));
         available.set(false);
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
-        assert!(missing.contains("> ⚬ type: rust.fn"), "{missing}");
+        assert!(
+            missing.contains("> ⚬ type: rust.fn") && !missing.contains("Tag definition:"),
+            "{missing}"
+        );
+        browser.key(Char('t'), 5, false, &load);
+        assert_eq!(screen(&browser), missing);
         available.set(true);
         browser.refresh(files(None), &load);
-        assert!(screen(&browser).contains("> ▾ ⚬ type: rust.fn"));
+        browser.key(Char('t'), 5, false, &load);
+        assert!(screen(&browser).contains("Tag definition: rust.fn"));
+    }
+
+    #[test]
+    fn inspection_returns_to_the_same_copy_of_an_editable_value_after_refresh() {
+        use ardent_core::tags::ValueType;
+        use ardent_core::view::FieldValue;
+        use std::sync::Arc;
+
+        for (steps, expected) in [
+            (1, vec!["root.type", "root.description"]),
+            (2, vec!["root.description"]),
+        ] {
+            let reordered = Cell::new(false);
+            let load = |_: &str| {
+                let mut doc = editing_document("authored description")?;
+                let rows = Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("properties");
+                rows[0] = Property {
+                    name: "type".into(),
+                    value: "markdown.paragraph".into(),
+                    inline: false,
+                };
+                if !reordered.get() {
+                    rows.remove(1);
+                }
+                let index = rows.len() - 1;
+                rows[index].name = "description".into();
+                doc.declarations.insert((1, 0), "root.type".into());
+                doc.declarations
+                    .insert((1, index), "root.description".into());
+                let mut edit = doc.edits.remove(&(1, 2)).expect("stored edit");
+                edit.field = "root.description".into();
+                edit.row_name = "description".into();
+                edit.plugin = "@tags".into();
+                edit.kind = EditKind::Tag {
+                    declaration: ValueType::String,
+                    original: FieldValue::Text(edit.original.clone()),
+                };
+                doc.edits.insert((1, index), edit);
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
+            for key in [Down, Char('p'), Char('l')] {
+                press(&mut browser, key);
+            }
+            for _ in 0..steps {
+                press(&mut browser, Down);
+            }
+            assert_eq!(
+                browser.property_cursor().expect("viewer").folds.selected,
+                expected
+            );
+            press(&mut browser, Char('p'));
+            reordered.set(true);
+            browser.refresh(files(None), &load);
+            assert_eq!(
+                browser
+                    .property_cursor()
+                    .and_then(|c| c.inspections.last())
+                    .map(|e| e.key.as_str()),
+                Some("root.description")
+            );
+            press(&mut browser, Esc);
+            assert_eq!(
+                browser.property_cursor().expect("viewer").folds.selected,
+                expected
+            );
+            press(&mut browser, Char('e'));
+            let draft = browser
+                .property_cursor()
+                .and_then(|cursor| cursor.draft.as_ref())
+                .expect("editable description");
+            assert_eq!(draft.text, "authored description");
+        }
     }
 
     #[test]

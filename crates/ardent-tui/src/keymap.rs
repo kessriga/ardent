@@ -58,6 +58,7 @@ pub(crate) enum Action {
     FirstChild,
     ToggleProperties,
     ShowProperties,
+    ShowTag,
     Edit,
     MinimizeNeighbor,
     HalfPageUp,
@@ -334,6 +335,7 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
+        "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],
         "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
         "previous" => Previous [key(Char('k')), key(Up)],

@@ -371,7 +371,7 @@ fn outline_line(
         .min(width / 2)
         .min(max_indent.saturating_sub(1));
     if let Some((row, property)) = property {
-        let indent = " ".repeat((node_indent + 2).min(max_indent));
+        let prefix = format!("{}⚬ ", " ".repeat((node_indent + 2).min(max_indent)));
         let cursor = open
             .cursor
             .as_ref()
@@ -387,7 +387,7 @@ fn outline_line(
                 .then_some(draft)
         });
         let read_only = cursor.is_some() && !open.document.edits.contains_key(&(index, row));
-        return property_line(&indent, property, read_only, draft, width);
+        return property_line(&prefix, property, read_only, draft, width);
     }
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
@@ -412,18 +412,18 @@ fn outline_line(
 }
 
 fn property_line(
-    indent: &str,
+    row_prefix: &str,
     property: &Property,
     read_only: bool,
     draft: Option<&Draft>,
     width: usize,
 ) -> Line<'static> {
     if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
-        let label = format!("{indent}⚬ {}: ", printable(&property.name));
+        let label = format!("{row_prefix}{}: ", printable(&property.name));
         return draft_line(label, draft, width.saturating_sub(2));
     }
     let text = property_text(
-        indent,
+        row_prefix,
         prefix(&property.name, width),
         prefix(&property.value, width),
     );
@@ -434,8 +434,8 @@ fn property_line(
     }
 }
 
-fn property_text(indent: &str, name: &str, value: &str) -> String {
-    format!("{indent}⚬ {}: {}", printable(name), printable(value))
+fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
+    format!("{row_prefix}{}: {}", printable(name), printable(value))
 }
 
 // Ratatui clips single-line rows. Only format the part that can reach the window.

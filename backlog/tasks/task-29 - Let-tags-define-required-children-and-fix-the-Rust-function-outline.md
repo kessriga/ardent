@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 13:36'
+updated_date: '2026-12-01 14:34'
 labels: []
 dependencies:
   - TASK-28
@@ -14,6 +14,7 @@ references:
   - >-
     openspec/changes/archive/2026-12-01-task-29-outline-visibility-and-property-values
   - openspec/changes/archive/2026-12-01-task-29-inspect-required-children
+  - openspec/changes/archive/2026-12-01-task-29-group-node-properties
 type: feature
 ordinal: 29000
 ---
@@ -38,6 +39,10 @@ children and properties, including children with no corresponding Rust source.
 - [x] #8 Empty Rust parts can be hidden while their node paths remain available.
 - [x] #9 The property viewer unfolds a type value and each assigned tag with l and folds them with h.
 - [x] #10 Unfolding a declared child shows its effective properties even when the outline hides it.
+- [x] #11 Unfolding a node tag shows its contributed values and children. The t key inspects the tag definition.
+- [x] #12 Foldable property rows use one arrow and scalar leaves use one circle.
+
+- [x] #13 The top-level row and tag-group row show and edit the same supplied value.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -61,6 +66,12 @@ values in the property inspector. Verify navigation, source previews and stable 
 
 Resolve declared children against the selected node, expose their properties in the viewer, document what the two lists
 mean, and verify a hidden Rust child in the terminal.
+
+Group effective node values by contributing tag, move tag definitions to a dedicated t action and use one disclosure
+marker per row. Verify folding, editing and returning from definitions.
+
+Keep every supplied value in the top-level list. Show the same value again when its type or tag is unfolded, and verify
+that editing from either row persists.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -81,9 +92,9 @@ containing a comment or a visible child still has content.
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Each tag controls extensions to its children and properties. Rust functions have five stable part paths. The browser
-hides empty Rust parts, while readers can unfold their rows under the function type in the property viewer. Each child
-shows its own values, including visibility overrides. In the terminal, unfolding the omitted where clause on fn ping()
-{} showed type rust.where and show-when-empty false. Pressing p opened the Boolean declaration on root. All 169 fast
-tests passed. The maintainer’s manual run of just check is pending.
+Each tag controls extensions to its own children and properties. Rust functions have five stable part paths. The browser
+hides empty parts and shows their effective visibility when inspecting a child. The property viewer lists every supplied
+value and also shows it under the tag that supplied it. The t key opens the tag definition. In the terminal, edits from
+both rows updated the same review priority and persisted after reopening. The issue priority, deadline and source stayed
+intact. All 175 fast tests passed. The maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

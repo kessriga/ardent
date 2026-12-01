@@ -191,22 +191,21 @@ integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`
 shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
 previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
 
-Press `p` on a node to see all its properties. The list starts with `type`, then `tags` and `description` when supplied.
-The list also shows the effective `show-when-empty` value. Next come properties from the node’s type, then from each
-additional tag in assignment order. A base contributes its properties before the tag that inherits them. A shared
-declaration appears once. View and computed properties follow. Tab shows the visible rows in the same order.
+Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
+marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent.
 
-Use `j` / `k` or Down / Up to select a property. On `type: rust.fn`, press `l` to unfold the Rust function tag and see
-its declared children and extension permissions. On `tags`, press `l` to list the assigned tags, one per row. Select a
-tag and press `l` again to see its definition. Press `h` to fold a row or move to its parent.
+On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
+visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
+`type: rust.where` and its effective `show-when-empty: false`.
 
-Inside `type: rust.fn`, the viewer groups the tag definition into two lists:
+Unfold `tags` to list the node's additional tags. For example, `reviewer: Ada` appears at the top level and under
+`review`. Editing either row updates the same value. A shared inherited property appears in the first tag group that
+supplies it, starting with the node's type. Stored view and computed values stay at the top level. Tab on the outline
+node shows visible values in a flat list.
 
-- **Properties** lists what a function can have. For example, `root.show-when-empty` comes from the base tag, and
-  `rust.fn.visibility` comes from the Rust plugin. Unfold an entry to read its declaration.
-- **Children** lists the direct children the tag requires. Unfold `children`, select `where`, then press `l` to see
-  `type: rust.where` and `show-when-empty: false`. This works even on `fn ping() {}`, where the outline hides the child.
-  If the project overrides the setting for that child, the viewer shows the override.
+Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
+`rust.fn`, this is where you can read the full list of declared properties and children and the two extension
+permissions. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
 `property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
@@ -233,8 +232,9 @@ the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
 label. Both priorities appear inline because each tag declares `value-type: integer` and `visible: true`. The short form
-`priority: integer` shows the value only in the property modal. Press `p` to open the modal and edit either priority.
-Editing the review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
+`priority: integer` shows the value only in the property modal. Press `p`, unfold `tags`, then unfold `urgent` for the
+inherited issue priority or `review` for the review priority. Select the value and press `e` to edit it. Editing the
+review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
@@ -315,6 +315,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
+| Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
@@ -428,7 +429,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `fold`, `unfold`, `edit` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and

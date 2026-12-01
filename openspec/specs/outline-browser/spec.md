@@ -574,29 +574,29 @@ discard the draft.
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
-On a node, `p` SHALL open a modal showing each supplied name and value, including its non-inline immutable type and
-effective `show-when-empty`, and select the first row. Both lists SHALL visit the type first, then tags in assignment
-order, visiting bases left to right before their own members. Each declaration appears once. Stored view and computed
-rows follow. Esc SHALL return to the same node and preserve inline expansion, branch folds and source reading position.
+
+On a node, `p` SHALL open the full list of supplied values with the immutable type selected. Unfolding a type or tag
+SHALL also show the values it contributes. A shared inherited value SHALL have one top-level row and one grouped row
+under its first contributing tag in type-then-assignment order. Both rows SHALL show and edit the same value. Closing
+the viewer SHALL preserve the outline selection, folds and source reading position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
-- **WHEN** the reader presses `p` on a node with one inline property, its type and its visibility default
-- **THEN** the modal shows all three rows in order and selects the first
-- **AND** closing the modal leaves the inline rows closed and the same node selected
+- **WHEN** a reader opens properties on a node with a type-supplied value and an effective visibility default
+- **THEN** the top-level list shows the supplied value and visibility default, and unfolding its type also shows both
+- **AND** closing the viewer leaves the inline rows closed and the same node selected
 
 #### Scenario: Inspect a node with no properties
 
-- **WHEN** the reader opens the modal on a node with only its type and visibility default and presses the edit key
-- **THEN** the modal shows the read-only type and visibility default, the edit key keeps it selected and Esc returns to
-  the node
+- **WHEN** the reader opens the viewer on a node with only its type and visibility default
+- **THEN** the type row can be unfolded to show the default and pressing the edit key on the type keeps the selection
 
 #### Scenario: Trace the example checkbox's property order
 
-- **WHEN** the reader opens the property list for the example checkbox with urgent and review tags
-- **THEN** the rows show type, tags, show-when-empty, checked, issue priority, review priority and deadline in that
-  order
-- **AND** the inline list shows the visible rows in the same relative order
+- **WHEN** the reader opens properties on the checkbox tagged `urgent` and `review`
+- **THEN** the type contributes its checkbox state, `urgent` contributes the shared issue priority, and `review`
+  contributes its separately declared review priority
+- **AND** the stored deadline remains available and an edit to one priority preserves the other
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -725,44 +725,56 @@ references, computed inputs and source ranges.
 
 ### Requirement: Unfold values in the property viewer
 
-In the property viewer, the reader SHALL be able to unfold a tag reference to its definition or a list of tags to its
-members in assignment order. Right or `l` SHALL unfold a row and left or `h` SHALL fold it or move to its parent. The
-declaration inspection action SHALL continue to open the selected property's declaration. Plain scalar values SHALL be
-leaves. Traversal SHALL terminate when following a tag would revisit an ancestor.
+Right or `l` SHALL unfold a type or assigned tag to show its values and concrete children on this node. The declaration
+catalog and extension permissions SHALL appear only in definition inspection. Left or `h` SHALL fold an open row or move
+to its parent. A value in a group SHALL retain its declaration and edit target. An expandable row SHALL display one
+arrow for its fold state. A leaf SHALL display one circle.
 
 #### Scenario: Inspect the value of the type property
 
-- **WHEN** a reader selects `type: rust.fn` in the property viewer and presses `l`
-- **THEN** the viewer shows the Rust function tag's metadata, including both extension permissions and its declared
+- **WHEN** a reader unfolds `type: rust.fn` on a public function
+- **THEN** the viewer shows `visibility: pub`, the effective visibility of empty nodes and the function's contributed
   children
-- **AND** pressing `p` on the type row still opens the declaration of `root.type`
+- **AND** pressing `p` on the type row opens the declaration of `root.type`
 
 #### Scenario: Follow two applied tags
 
-- **WHEN** a node carries `urgent` and `review` and a reader unfolds its tags
-- **THEN** each tag occupies a separate row in assignment order and unfolding `review` shows that tag's own definition
-- **AND** folding the list returns to one tags row without changing the node selection
+- **WHEN** a reader unfolds the assigned tags and selects `review` on a node with `review.reviewer` set to `Ada`
+- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations supply
+  no value row
+- **AND** folding the list returns to one tags row without changing the selected outline node
 
 ### Requirement: Inspect children contributed by a node’s tags
 
-When the reader unfolds a node's type or an assigned tag, the property viewer SHALL list the tag’s effective property
-declarations under `properties` and its required direct children under `children`. A matching child SHALL unfold to its
-own property values, including its type and effective `show-when-empty`. The reader SHALL be able to inspect a child
-that the outline hides. Selection and source preview SHALL stay on the original node.
+When the reader unfolds a node's type or an assigned tag, the property viewer SHALL provide its concrete required
+children under `children`. A matching child SHALL give access to its own type, property values and effective
+`show-when-empty`, including when the outline hides it. Selection and source preview SHALL stay on the original node.
 
 #### Scenario: Inspect an omitted Rust clause
 
-- **WHEN** a reader opens properties on `fn ping() {}` and unfolds `type: rust.fn`, `children` and `where`
-- **THEN** the viewer shows `type: rust.where` and `show-when-empty: false` for the hidden child
-- **AND** if the project overrides that value for this child, the viewer shows the effective value
+- **WHEN** a reader follows `type: rust.fn` through `children` to `where` on `fn ping() {}`
+- **THEN** the child has type `rust.where` and its type group shows `show-when-empty: false`
+- **AND** a project override for this child changes the displayed effective value
 
 #### Scenario: Inspect a project contribution
 
 - **WHEN** a function carries `review` and the reader follows that assigned tag to its source-less `review` child
-- **THEN** the child shows type `root` and its own visibility value
+- **THEN** the reader can inspect the child's type `root` and its own visibility value
 
 #### Scenario: Match a child by its declared name
 
 - **WHEN** the outline identifies a numbered group of direct siblings as satisfying a required name
 - **THEN** the reader can distinguish those nodes by their numbered labels and inspect each one's properties
 - **AND** a group whose members all have anonymous fallback labels does not satisfy the declaration
+
+### Requirement: Open a tag definition explicitly
+
+The `properties.show_tag` action (default `t`) SHALL open the definition of the selected type or individual tag,
+including tags with no values on the node. The definition SHALL show its description when present, extension
+permissions, and declared properties and children. Esc SHALL restore the selection and folds.
+
+#### Scenario: Switch between a value and its tag definition
+
+- **WHEN** a reader presses `t` on the `review` tag
+- **THEN** the definition shows which properties `review` declares, including declarations with no value on this node
+- **AND** Esc restores the selected `review` row and its open or closed state

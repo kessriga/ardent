@@ -60,7 +60,11 @@ impl Browser {
             .keymap
             .resolve(context, key)
             .filter(|action| match action {
-                Action::Previous | Action::Next | Action::ShowProperties | Action::Edit => !formula,
+                Action::Previous
+                | Action::Next
+                | Action::ShowProperties
+                | Action::ShowTag
+                | Action::Edit => !formula,
                 Action::Fold | Action::Unfold if context == Context::Properties => {
                     list_modal && !formula
                 }
@@ -84,6 +88,8 @@ impl Browser {
             };
             if action == Some(Action::ShowProperties) {
                 page.show_properties();
+            } else if action == Some(Action::ShowTag) {
+                page.show_tag();
             } else if let Some(cursor) = &mut page.cursor
                 && let Some(inspection) = cursor.inspections.last_mut()
             {
@@ -203,9 +209,16 @@ impl Browser {
                 return;
             }
         };
-        if action == Action::ShowProperties {
-            page.show_properties();
-            return;
+        match action {
+            Action::ShowProperties => {
+                page.show_properties();
+                return;
+            }
+            Action::ShowTag => {
+                page.show_tag();
+                return;
+            }
+            _ => {}
         }
         if let Some(cursor) = &mut page.cursor
             && cursor.error.is_some()

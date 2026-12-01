@@ -24,6 +24,7 @@ fn function_document(show_where: bool) -> Document {
         scanned("where", "where", vec![]),
         scanned("fn", "helper", vec![]),
         scanned("fn", "helper", vec![]),
+        scanned("annotation", "note", vec![]),
     ];
     let mut doc = scanned_document(
         "rust",
@@ -41,7 +42,7 @@ fn function_document(show_where: bool) -> Document {
             ("rust.base".into(), schema(&["root"], &["where"])),
             ("rust.fn".into(), schema(&["rust.base"], &["helper"])),
             ("rust.where".into(), schema(&["root"], &[])),
-            ("layout".into(), schema(&["tag"], &["where"])),
+            ("layout".into(), schema(&["tag"], &["note"])),
             ("review".into(), schema(&["tag"], &["helper"])),
         ]
         .into(),
@@ -77,6 +78,14 @@ fn function_document(show_where: bool) -> Document {
                 ("root.description", "second helper"),
             ],
         ),
+        (
+            5,
+            vec![
+                ("root.type", "root"),
+                ("root.tags", "#review"),
+                ("root.show-when-empty", "true"),
+            ],
+        ),
     ] {
         let properties = Arc::make_mut(&mut doc.properties).entry(node).or_default();
         for (index, (key, value)) in rows.into_iter().enumerate() {
@@ -88,6 +97,7 @@ fn function_document(show_where: bool) -> Document {
         }
     }
     doc.tags.insert(1, vec![("layout".into(), Rgb(0, 0, 0))]);
+    doc.tags.insert(5, vec![("review".into(), Rgb(0, 0, 0))]);
     doc.tags.insert(2, vec![("review".into(), Rgb(0, 0, 0))]);
     doc
 }
@@ -123,14 +133,12 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
     let mut page = function_view(false)?;
     page.tree.navigate(Action::Unfold);
     assert!(!page.tree.visible().any(|i| i == 2));
-    select(&mut page, "children", "where, helper");
+    select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
     select(&mut page, "child", "where");
     page.navigate_property(Action::Unfold);
     select(&mut page, "type", "rust.where");
-    select(&mut page, "tags", "#review");
     page.navigate_property(Action::Unfold);
-    select(&mut page, "tag", "review");
     select(&mut page, "show-when-empty", "false");
     assert_eq!(page.tree.selected, 1);
     // Keep the open child and its selected property through a change to the child's own value.
@@ -167,21 +175,13 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
 }
 
 #[test]
-fn repeated_children_keep_their_own_rows_and_metadata_only_references_have_no_owner()
--> io::Result<()> {
+fn repeated_children_keep_their_own_rows_without_tag_definition_metadata() -> io::Result<()> {
     let mut page = function_view(false)?;
-    select(&mut page, "base", "rust.base");
-    page.navigate_property(Action::Unfold);
-    select(&mut page, "tag", "rust.base");
-    page.navigate_property(Action::Unfold);
-    select(&mut page, "children", "where");
-    page.navigate_property(Action::Unfold);
-    select(&mut page, "child", "where");
-    let old_len = rows(&page).len();
-    page.navigate_property(Action::Unfold);
-    assert_eq!(rows(&page).len(), old_len);
-
-    select(&mut page, "children", "where, helper");
+    assert!(!rows(&page).iter().any(|r| matches!(
+        r.property.name.as_str(),
+        "base" | "properties" | "allow-custom-children"
+    )));
+    select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
     for (index, helper, description) in [
         (3, "helper.1", "first helper"),
@@ -193,7 +193,7 @@ fn repeated_children_keep_their_own_rows_and_metadata_only_references_have_no_ow
         page.navigate_property(Action::Unfold);
         assert!(rows(&page).iter().any(|row| {
             row.path.contains(&page.document.outline.nodes[index].path)
-                && row.property.name == "allow-custom-children"
+                && row.property.value == description
         }));
         select(&mut page, "description", description);
     }
@@ -207,19 +207,285 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
     for (name, value) in [
         ("tags", "#layout"),
         ("tag", "layout"),
-        ("children", "where"),
-        ("child", "where"),
+        ("children", "note"),
+        ("child", "note"),
         ("tags", "#review"),
         ("tag", "review"),
-        ("children", "helper"),
     ] {
         select(&mut page, name, value);
         page.navigate_property(Action::Unfold);
     }
-    // The function has two helpers. Its where node has no such child.
-    select(&mut page, "child", "helper");
-    let count = rows(&page).len();
+    // The function has two helpers. The review tag on its note has no concrete helper child.
+    assert!(
+        !rows(&page)
+            .iter()
+            .any(|r| r.property.value.starts_with("helper"))
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_refresh()
+-> io::Result<()> {
+    use ardent_core::config::Config;
+    use ardent_core::properties::EditKind;
+    let document = |order: [&str; 2]| {
+        let mut doc = function_document(false);
+        doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {base: [tag], color: '#dddddd', properties: {priority: integer}}\n  urgent: {base: [issue], color: '#ff0000'}\n  review: {base: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
+        doc.tags
+            .insert(1, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
+        let properties = Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("function");
+        properties[1].value = order.map(|id| format!("#{id}")).join(" ");
+        for (key, name, value) in [
+            ("root.show-when-empty", "show-when-empty", "true"),
+            ("rust.fn.modifier.visibility", "visibility", "pub"),
+            ("issue.priority", "issue.priority", "3"),
+            ("review.priority", "review.priority", "1"),
+            ("@computed.deadline", "deadline", "Friday"),
+        ] {
+            let at = (1, properties.len());
+            properties.push(property(name, value.into()));
+            doc.declarations.insert(at, key.into());
+            if key.ends_with(".priority") {
+                doc.edits.insert(
+                    at,
+                    EditTarget {
+                        kind: EditKind::Stored,
+                        file: "sample.rs".into(),
+                        node: doc.outline.nodes[1].path.clone(),
+                        plugin: "@tags".into(),
+                        entry: "example".into(),
+                        field: key.into(),
+                        row_name: name.into(),
+                        original: value.into(),
+                    },
+                );
+            }
+        }
+        doc
+    };
+    let mut page = Page::new(document(["urgent", "review"]))?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    assert_eq!(
+        rows(&page)
+            .iter()
+            .map(|r| r.property.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "type",
+            "tags",
+            "show-when-empty",
+            "visibility",
+            "issue.priority",
+            "review.priority",
+            "deadline"
+        ]
+    );
     page.navigate_property(Action::Unfold);
-    assert_eq!(rows(&page).len(), count);
+    assert_eq!(
+        rows(&page)
+            .iter()
+            .filter(|row| row.root == 0)
+            .map(|row| row.property.value.as_str())
+            .collect::<Vec<_>>(),
+        ["rust.fn", "true", "pub"]
+    );
+    for (name, value) in [
+        ("tags", "#urgent #review"),
+        ("tag", "urgent"),
+        ("tag", "review"),
+    ] {
+        select(&mut page, name, value);
+        page.navigate_property(Action::Unfold);
+    }
+    let visible = rows(&page);
+    for (key, owner) in [("issue.priority", "urgent"), ("review.priority", "review")] {
+        let matches = visible
+            .iter()
+            .filter(|row| row.declaration.as_deref() == Some(key))
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].path, ["root.tags", owner, key]);
+        assert_eq!(matches[1].path, [key]);
+        let target = matches[0]
+            .edit_target(&page.document, 1)
+            .expect("editable grouped value");
+        assert_eq!(target.field, key);
+        assert_eq!(matches[1].edit_target(&page.document, 1), Some(target));
+    }
+    page.navigate_property(Action::Previous);
+    assert_eq!(
+        page.cursor.as_ref().expect("selected value").folds.selected,
+        ["root.tags", "urgent", "issue.priority"]
+    );
+    let mut reordered = Page::new(document(["review", "urgent"]))?;
+    reordered.restore(page);
+    let cursor = reordered.cursor.as_ref().expect("restored selection");
+    assert_eq!(
+        cursor.folds.selected,
+        ["root.tags", "review", "issue.priority"]
+    );
+    assert_eq!(reordered.selected_node_property(cursor), Some((1, 4)));
+    let count = rows(&reordered).len();
+    for _ in 0..count {
+        if reordered
+            .cursor
+            .as_ref()
+            .expect("flat cursor")
+            .folds
+            .selected
+            == ["issue.priority"]
+        {
+            break;
+        }
+        reordered.navigate_property(Action::Next);
+    }
+    assert_eq!(
+        reordered
+            .cursor
+            .as_ref()
+            .expect("flat cursor")
+            .folds
+            .selected,
+        ["issue.priority"]
+    );
+    let mut again = Page::new(document(["urgent", "review"]))?;
+    again.restore(reordered);
+    let cursor = again.cursor.as_ref().expect("flat selection");
+    assert_eq!(cursor.folds.selected, ["issue.priority"]);
+    assert_eq!(again.selected_node_property(cursor), Some((1, 4)));
+    Ok(())
+}
+
+#[test]
+fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
+    use ardent_core::tags::{MemberDefinition, ValueType};
+    let document = |order: [&str; 2]| {
+        let mut doc = function_document(false);
+        let shared = FormatTag {
+            base: vec!["tag".into()],
+            properties: [(
+                "priority".into(),
+                MemberDefinition::Type(ValueType::Integer),
+            )]
+            .into_iter()
+            .collect(),
+            ..FormatTag::default()
+        };
+        let inheritor = FormatTag {
+            base: vec!["shared".into()],
+            ..FormatTag::default()
+        };
+        doc.tag_definitions.extend_format_metadata(
+            [
+                ("shared".into(), shared),
+                ("urgent".into(), inheritor.clone()),
+                ("later".into(), inheritor),
+            ]
+            .into(),
+        );
+        let properties = Arc::make_mut(&mut doc.properties)
+            .get_mut(&2)
+            .expect("where node");
+        doc.declarations
+            .insert((2, properties.len()), "shared.priority".into());
+        properties.push(property("priority", "2".into()));
+        properties[1].value = order.map(|id| format!("#{id}")).join(" ");
+        doc.tags
+            .insert(2, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
+        doc
+    };
+    let mut page = Page::new(document(["urgent", "later"]))?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    for (name, value) in [
+        ("type", "rust.fn"),
+        ("children", "where, helper.1, helper.2"),
+        ("child", "where"),
+        ("tags", "#urgent #later"),
+        ("tag", "urgent"),
+    ] {
+        select(&mut page, name, value);
+        page.navigate_property(Action::Unfold);
+    }
+    select(&mut page, "priority", "2");
+    let mut refreshed = Page::new(document(["later", "urgent"]))?;
+    refreshed.restore(page);
+    let cursor = refreshed.cursor.as_ref().expect("retained cursor");
+    assert_eq!(refreshed.selected_node_property(cursor), Some((2, 4)));
+    assert!(
+        cursor
+            .folds
+            .selected
+            .ends_with(&["later".into(), "shared.priority".into()])
+    );
+    let child_path = refreshed.document.outline.nodes[2].path.clone();
+    let count = rows(&refreshed).len();
+    for _ in 0..count {
+        if refreshed
+            .cursor
+            .as_ref()
+            .expect("child")
+            .folds
+            .selected
+            .ends_with(&[child_path.clone(), "shared.priority".into()])
+        {
+            break;
+        }
+        refreshed.navigate_property(Action::Next);
+    }
+    let flat = refreshed
+        .cursor
+        .as_ref()
+        .expect("child")
+        .folds
+        .selected
+        .clone();
+    assert!(flat.ends_with(&[child_path, "shared.priority".into()]));
+    let mut again = Page::new(document(["urgent", "later"]))?;
+    again.restore(refreshed);
+    let cursor = again.cursor.as_ref().expect("child's flat selection");
+    assert_eq!(cursor.folds.selected, flat);
+    assert_eq!(again.selected_node_property(cursor), Some((2, 4)));
+    Ok(())
+}
+
+#[test]
+fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Result<()> {
+    let mut page = function_view(false)?;
+    for (name, value) in [("tags", "#layout"), ("tag", "layout")] {
+        select(&mut page, name, value);
+        page.navigate_property(Action::Unfold);
+    }
+    let mut doc = function_document(false);
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            "layout".into(),
+            FormatTag {
+                base: vec!["tag".into()],
+                ..FormatTag::default()
+            },
+        )]
+        .into(),
+    );
+    let mut refreshed = Page::new(doc)?;
+    refreshed.restore(page);
+    let cursor = refreshed.cursor.as_ref().expect("selected tag");
+    assert_eq!(cursor.folds.selected, ["root.tags", "layout"]);
+    let visible = rows(&refreshed);
+    assert!(!visible[cursor.folds.position(&visible, cursor.row)].expandable());
+    refreshed.navigate_property(Action::Fold);
+    assert_eq!(
+        refreshed
+            .cursor
+            .as_ref()
+            .expect("selected list")
+            .folds
+            .selected,
+        ["root.tags"]
+    );
     Ok(())
 }
