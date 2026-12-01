@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 10:17'
+updated_date: '2026-12-01 10:40'
 labels: []
 dependencies: []
 references:
@@ -77,6 +77,10 @@ quit.
 Fix the five review cases. Preserve numeric values and typed edit targets, distinguish property labels across providers,
 inherit built-in property declarations, and isolate missing format packages. Verify with regression tests and the
 example browser.
+
+Repair anchor conflict checks and reserve IDs for preserved entries. Isolate declaration and discovery failures, cache
+verified format declarations, and read inspector visibility from the selected legacy property. Recheck all six cases and
+run the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -86,9 +90,13 @@ Each node has a format type and its own values. The example shows two colored ta
 separate review priority. The property viewer orders inherited declarations, shows their metadata and tracks nested
 inspection with breadcrumbs. Esc returns one level and q returns to the selected node.
 
-Terminal checks covered both inspector entry points, qualified deadlines from stored and computed providers, exact
-numeric saves and rejection of a stale draft after its declaration changed type. Sync tests cover inheritance from
-#property, preservation of entries while a format is unavailable, and recovery after reinstalling it.
+Terminal checks covered both inspector entry points, qualified deadlines, exact numeric saves and rejection of stale
+edits. A legacy plugin with opposite visibility settings on two nodes showed the right value on each. An edit on a
+healthy file succeeded while an identical file had a syntax error.
 
-All 147 fast tests and 12 OpenSpec checks passed. The maintainer’s full just check remains pending.
+Sync preserved deferred assignments, repaired a writable duplicate ID and processed unrelated entries when a directory
+was unreadable or a format declaration failed. Restoring access or the plugin recovered the deferred entries. An
+unchanged sync reused verified declarations without starting a component runtime.
+
+All 150 fast tests and 12 OpenSpec checks passed. The maintainer’s full just check remains pending.
 <!-- SECTION:FINAL_SUMMARY:END -->
