@@ -12,6 +12,7 @@ use super::details::Details;
 pub(super) fn hidden_empty_nodes(
     outline: &Outline,
     bytes: &[u8],
+    authored_view_nodes: &BTreeSet<String>,
     schema: &TagDefinitions,
     properties: &NodeProperties,
     authored: &BTreeMap<(usize, usize), String>,
@@ -32,7 +33,7 @@ pub(super) fn hidden_empty_nodes(
                 _ => has_authored_data = true,
             }
         }
-        if show_empty || has_authored_data {
+        if show_empty || has_authored_data || authored_view_nodes.contains(&node.path) {
             continue;
         }
         let source = node.source_range().and_then(|range| bytes.get(range));

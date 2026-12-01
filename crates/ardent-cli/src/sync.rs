@@ -79,6 +79,7 @@ pub struct Report {
     pub(crate) views: Vec<ViewPlugin>,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
+    pub(crate) authored_view_nodes: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 18:49'
+updated_date: '2026-12-01 19:24'
 labels: []
 dependencies:
   - TASK-28
@@ -107,6 +107,10 @@ Extend declaration editing to descriptions, tag colors and empty-node defaults. 
 live presentation and the example reviewer.
 
 Color tag references throughout the property viewer and match inline property styling to editability.
+
+Keep anchors and references stable while tag assignments are unreadable and when source-backed parents with empty
+fingerprints move. Track authored view fields when filtering empty nodes. Cover all three review cases with regression
+tests.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -137,6 +141,9 @@ default. Editing the declaration changes inline visibility across the project. R
 preview and save a tag color and override empty-node defaults. A project override on rust.params revealed the empty
 parameter list after reopening. A node-specific false value kept the other list hidden. Tag references now keep their
 color in the property viewer, including wrapped lists. Child names use the ordinary row color even when they match a
-tag. Markdown checkboxes appear gray as soon as inline properties open. All 192 fast tests passed. The maintainer’s
-manual run of just check is pending.
+tag. Markdown checkboxes appear gray as soon as inline properties open. Sync preserves child anchors and references when
+tag assignments are unreadable or invalid. A note on a renamed Rust predicate keeps its child path through a cache
+rebuild. Ambiguous moves keep their previous paths for confirmation. In the terminal, an empty body appeared with a
+stored deadline or note and disappeared when the entry was removed. All 194 fast tests passed. The maintainer’s manual
+run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -367,6 +367,57 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
 }
 
 #[test]
+fn stored_fields_keep_an_empty_body_visible_without_a_display_row() -> TestResult {
+    use crate::sync::{self, Run};
+
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "markdown-task", "view.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {rust: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    fs::write(root.join("lib.rs"), "fn ping() {}")?;
+    let views = dir.join("views/lib.rs");
+    fs::create_dir_all(&views)?;
+    let deadline = views.join("markdown-task.yaml");
+    fs::write(
+        &deadline,
+        "schema: 1
+entries:
+- anchor: {path: 'lib.rs#fn ping/body', fingerprint: '0000000000000000', status: confirmed}
+  fields: {deadline: Friday}
+",
+    )?;
+    for visible in [true, true, false] {
+        if !visible {
+            fs::remove_file(&deadline)?;
+        }
+        let report = sync::run_at(root, Run::Browse { verify: None })?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let mut plugins = DocumentPlugins::new(report.browse_formats);
+        plugins.views = report.views;
+        plugins.authored_view_nodes = report.authored_view_nodes;
+        let document = load(root, "lib.rs", &mut plugins, |_| {})?;
+        let body = document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.label == "body")
+            .ok_or("missing body")?;
+        assert_eq!(!document.hidden_empty_nodes.contains(&body), visible);
+        assert!(
+            document.properties[&body]
+                .iter()
+                .all(|row| row.name != "deadline")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn rust_parts_keep_their_paths_and_computed_inputs_when_hidden() -> TestResult {
     let project = tempfile::tempdir()?;
     let root = project.path();

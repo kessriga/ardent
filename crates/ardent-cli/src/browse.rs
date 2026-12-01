@@ -41,6 +41,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut plugins = DocumentPlugins::new(initial.formats);
     plugins.views = initial.views;
     plugins.conflicting_tag_nodes = initial.conflicting_tag_nodes;
+    plugins.authored_view_nodes = initial.authored_view_nodes;
     plugins.tag_definitions = initial.tag_definitions;
     plugins.compilation_dir = initial.compilation_dir;
     let plugins = RefCell::new(plugins);
@@ -69,6 +70,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 plugins.formats = update.formats;
                 plugins.views = update.views;
                 plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
+                plugins.authored_view_nodes = update.authored_view_nodes;
                 plugins.tag_definitions = update.tag_definitions;
                 plugins.compilation_dir = update.compilation_dir;
                 themes.recheck();
@@ -220,6 +222,7 @@ fn load(
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
+        &plugins.authored_view_nodes,
         &tag_definitions,
         &properties,
         &declarations,

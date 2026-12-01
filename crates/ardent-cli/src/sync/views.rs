@@ -117,23 +117,38 @@ pub(super) fn sync(
             &mut unreadable,
             &mut report.errors,
         )?;
+        if !verified {
+            report.conflicting_tag_nodes = tags::validate(
+                &mut candidates,
+                &report.tag_definitions,
+                &index,
+                &mut report.errors,
+            );
+            resolve::normalize(
+                &context,
+                &index,
+                complete,
+                &mut candidates,
+                plugins,
+                &mut report.errors,
+            )?;
+        }
+        if matches!(mode, super::Run::Browse { .. }) {
+            report.authored_view_nodes = candidates
+                .iter()
+                .filter(|(path, _)| !tags::is_tag_file(path))
+                .flat_map(|(_, entries)| entries)
+                .filter(|candidate| {
+                    candidate.valid
+                        && !candidate.entry.fields.is_empty()
+                        && candidate.entry.anchor.link.status != view::Status::Orphan
+                })
+                .map(|candidate| candidate.entry.anchor.link.path.clone())
+                .collect();
+        }
         if verified {
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
-        report.conflicting_tag_nodes = tags::validate(
-            &mut candidates,
-            &report.tag_definitions,
-            &index,
-            &mut report.errors,
-        );
-        resolve::normalize(
-            &context,
-            &index,
-            complete,
-            &mut candidates,
-            plugins,
-            &mut report.errors,
-        )?;
         reconcile(
             root,
             &mut files,
