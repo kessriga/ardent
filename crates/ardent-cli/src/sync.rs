@@ -261,8 +261,9 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         &mut report.tag_definitions,
         &mut plugins,
         &ardent_dir,
-        &walk.files,
+        &walk,
         &report.files,
+        &mut report.errors,
     )
     .map_err(|reason| SyncError::Config {
         path: ardent_dir.join(config::FILE_NAME),

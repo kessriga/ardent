@@ -37,6 +37,24 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
         resolved.entries[0].fields,
         ViewFile::from_yaml(entry)?.entries[0].fields
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = project.path("hidden");
+        fs::create_dir(&dir)?;
+        fs::rename(project.path("restart.probe"), dir.join("restart.probe"))?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0))?;
+        let inaccessible = fs::read_dir(&dir).is_err();
+        let during = project.sync();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+        if inaccessible {
+            let during = during?;
+            assert_eq!(during.code(), Some(1));
+            assert!(during.stderr().contains("hidden"), "{}", during.stderr());
+            assert!(!during.stderr().contains("unknown format tag base"));
+        }
+        fs::rename(dir.join("restart.probe"), project.path("restart.probe"))?;
+    }
     project.write("restart.probe", "trap")?;
     let interrupted = project.sync()?;
     assert_eq!(interrupted.code(), Some(1));
@@ -50,6 +68,26 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
     let invalid = project.sync()?;
     assert_eq!(invalid.code(), Some(1));
     assert!(invalid.stderr().contains("unknown format tag base"));
+    Ok(())
+}
+
+#[test]
+fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
+    use super::{Run, common};
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag, markdown.checkbox], color: '#0000ff'}\n")?;
+    project.sync()?.assert_success();
+    let empty_cache = common::temp_dir()?;
+    let result = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .env("XDG_CACHE_HOME", empty_cache.path())
+        .arg("sync")
+        .current_dir(project.root())
+        .output()?);
+    result.assert_success();
+    assert!(result.stdout().contains("0 scanned"));
+    let files = snapshot(empty_cache.path())?;
+    assert!(files.values().all(Option::is_none), "{files:?}");
     Ok(())
 }
 

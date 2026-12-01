@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Deref, Index};
 
 use indexmap::IndexMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::ValueType;
 
@@ -24,7 +24,7 @@ impl PropertyDefinition {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum MemberDefinition {
     Type(ValueType),
@@ -57,7 +57,7 @@ impl MemberDefinition {
 }
 
 /// Member order is part of the schema, including its sync verification signature.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Members(IndexMap<String, MemberDefinition>);
 

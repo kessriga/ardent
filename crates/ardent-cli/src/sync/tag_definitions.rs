@@ -9,16 +9,19 @@ use ardent_core::{
 };
 use ardent_format::FormatPlugin;
 
+mod cache;
+
 use super::source;
-use crate::tracked::TrackedFile;
+use crate::tracked::Walk;
 
 /// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
     plugins: &mut [FormatPlugin],
     dir: &Path,
-    tracked: &[TrackedFile],
+    walk: &Walk,
     files: &[(String, Option<String>)],
+    errors: &mut Vec<String>,
 ) -> Result<(), String> {
     let required = definitions.format_bases();
     if required.is_empty() {
@@ -35,15 +38,18 @@ pub(super) fn resolve(
         if missing.is_empty() {
             continue;
         }
+        let declarations = match cache::declarations(dir, plugin, errors) {
+            Ok(declarations) => declarations,
+            Err(error) => {
+                errors.push(format!("format plugin {}: {error}", plugin.name));
+                continue;
+            }
+        };
         deferred.retain(|id| !missing.contains(id));
-        schemas.extend(
-            plugin
-                .tag_definitions()
-                .map_err(|error| format!("{}: {error}", plugin.name))?,
-        );
+        schemas.extend(declarations);
         missing.retain(|id| !schemas.contains_key(*id));
-        let mut incomplete = false;
-        for (file, (_, error)) in tracked.iter().zip(files) {
+        let mut incomplete = !walk.errors.is_empty();
+        for (file, (_, error)) in walk.files.iter().zip(files) {
             if missing.is_empty() {
                 break;
             }
@@ -55,11 +61,17 @@ pub(super) fn resolve(
                 continue;
             }
             let path = dir.join(layout::structure_path(&file.path));
-            let yaml = source::open_regular(&path)
+            let structure = source::open_regular(&path)
                 .and_then(io::read_to_string)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let structure = Structure::from_yaml(&yaml)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
+                .and_then(|yaml| Structure::from_yaml(&yaml).map_err(io::Error::other));
+            let structure = match structure {
+                Ok(structure) => structure,
+                Err(error) => {
+                    errors.push(format!("{}: {error}", path.display()));
+                    incomplete = true;
+                    continue;
+                }
+            };
             for node in structure.outline.nodes {
                 if missing.remove(node.type_tag.as_str()) {
                     schemas.insert(
@@ -72,7 +84,7 @@ pub(super) fn resolve(
                 }
             }
         }
-        // A failed scanner-only file may be the only source of an implicit kind.
+        // An undiscovered or unreadable file may be the only source of an implicit kind.
         if incomplete {
             deferred.extend(missing);
         }

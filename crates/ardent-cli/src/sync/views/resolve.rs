@@ -6,9 +6,9 @@ use ardent_core::structure;
 use ardent_core::view::{AnchorIndex, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
-use super::{
-    Candidate, Candidates, Context, Files, blocked, context, plugin_name, source, view_path,
-};
+use super::{Candidate, Candidates, Context, Files, blocked, context, plugin_name, view_path};
+
+use crate::sync::source;
 
 struct Quotes<'a> {
     project: &'a Path,

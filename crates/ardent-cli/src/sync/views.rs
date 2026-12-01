@@ -9,9 +9,10 @@ use std::sync::Arc;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
-use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
+use ardent_format::{RuntimeError, ViewPlugin};
 
-use super::{CacheNames, Report, source};
+use super::source::read_relative as read_regular;
+use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
 mod context;
@@ -256,27 +257,6 @@ fn reconcile(
 fn parse(bytes: &[u8]) -> io::Result<ViewFile> {
     let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
     ViewFile::from_yaml(text).map_err(io::Error::other)
-}
-
-fn read_regular(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
-    // View files can arrive in a clone. Only traverse real directories inside .ardent.
-    let mut path = root.to_owned();
-    for part in relative.parent().into_iter().flat_map(Path::components) {
-        path.push(part);
-        if !path.symlink_metadata()?.is_dir() {
-            return Err(io::Error::other(format!(
-                "{} is not a directory",
-                path.display()
-            )));
-        }
-    }
-    let path = root.join(relative);
-    if !path.symlink_metadata()?.is_file() {
-        return Err(io::Error::other("expected a regular view file"));
-    }
-    let file = source::open_regular(&path)?;
-    let size = file.metadata()?.len();
-    source::read(file, size, MAX_SOURCE_BYTES)
 }
 
 struct Contribution {
