@@ -75,7 +75,7 @@ impl Row<'_> {
     }
 }
 
-pub(super) fn rows(text: &str, width: usize) -> impl Iterator<Item = Row<'_>> {
+pub(super) fn rows(text: &str, width: usize, indent: usize) -> impl Iterator<Item = Row<'_>> {
     let mut graphemes = text.grapheme_indices(true).peekable();
     std::iter::from_fn(move || {
         if width == 0 {
@@ -87,6 +87,15 @@ pub(super) fn rows(text: &str, width: usize) -> impl Iterator<Item = Row<'_>> {
         while let Some(&(offset, grapheme)) = graphemes.peek() {
             if matches!(grapheme, "\n" | "\r\n") {
                 graphemes.next();
+                // Only a physical newline starts a new indentation prefix. Soft wraps keep their spaces.
+                for _ in 0..indent {
+                    if graphemes
+                        .next_if(|(_, g)| matches!(*g, " " | "\t"))
+                        .is_none()
+                    {
+                        break;
+                    }
+                }
                 break;
             }
             let cells = glyph(grapheme, width).1;
@@ -110,6 +119,7 @@ const ROW_INTERVAL: usize = 64;
 
 #[derive(Default)]
 pub(in crate::render) struct RowIndex {
+    pub(super) indent: usize,
     width: usize,
     checkpoints: Vec<usize>,
 }
@@ -142,7 +152,7 @@ pub(super) fn indexed_rows<'a>(
     position: Position,
 ) -> impl Iterator<Item = (usize, Row<'a>)> {
     let (first, offset) = index.borrow_mut().checkpoint(width, position);
-    rows(&text[offset..], width)
+    rows(&text[offset..], width, index.borrow().indent)
         .enumerate()
         .map(move |(i, mut row)| {
             row.start += offset;
@@ -173,7 +183,7 @@ pub(in crate::render) fn styled_rows<'a>(
     width: usize,
     mut style_at: impl FnMut(usize) -> Style + 'a,
 ) -> impl Iterator<Item = Line<'static>> + 'a {
-    rows(text, width).map(move |row| row.styled(&mut style_at))
+    rows(text, width, 0).map(move |row| row.styled(&mut style_at))
 }
 
 #[cfg(test)]
@@ -181,10 +191,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn indentation_is_removed_after_newlines_and_preserved_at_soft_wraps_and_checkpoints() {
+        let text = "{\n    ab  cd\n    }";
+        let index = RefCell::new(RowIndex {
+            indent: 4,
+            ..Default::default()
+        });
+        let lines: Vec<_> = visible_rows(&index, text, 2, 0)
+            .map(|row| row.text)
+            .collect();
+        assert_eq!(lines, ["{", "ab", "  ", "cd", "}"]);
+
+        let long = "x\n    y\n".repeat(80);
+        let index = RefCell::new(RowIndex {
+            indent: 4,
+            ..Default::default()
+        });
+        assert_eq!(visible_rows(&index, &long, 2, 0).count(), 160);
+        assert_eq!(
+            visible_rows(&index, &long, 2, 129)
+                .next()
+                .map(|row| row.text),
+            Some("y")
+        );
+    }
+
+    #[test]
     fn seeks_by_row_or_byte_from_nearby_checkpoints_and_reflows_on_resize() {
         let text = "abc界def\n".repeat(500);
         let width = 4;
-        let all: Vec<_> = rows(&text, width).map(|row| row.start).collect();
+        let all: Vec<_> = rows(&text, width, 0).map(|row| row.start).collect();
         let index = RefCell::new(RowIndex::default());
         assert_eq!(
             indexed_rows(&index, &text, width, Position::Row(0)).count(),

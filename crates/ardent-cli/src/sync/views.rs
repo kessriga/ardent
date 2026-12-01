@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
+use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
 use super::source::read_relative as read_regular;
 use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
+pub(crate) mod children;
 mod context;
 mod edit;
 pub(super) use edit::commit;
@@ -95,13 +96,16 @@ pub(super) fn sync(
     if verified && matches!(mode, super::Run::Once) {
         return Ok(());
     }
-    let context = Context::read(root, &report.files)?;
-    let index = AnchorIndex::new(
-        context
-            .outlines
-            .iter()
-            .map(|(file, outline)| (file.as_str(), outline)),
-    );
+    let mut context = Context::read(root, &report.files)?;
+    children::project(
+        root,
+        &mut context,
+        &files,
+        &unreadable,
+        &report.tag_definitions,
+        complete,
+    )?;
+    let index = context.index();
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {
         let mut candidates = resolve::entries(
@@ -113,23 +117,38 @@ pub(super) fn sync(
             &mut unreadable,
             &mut report.errors,
         )?;
+        if !verified {
+            report.conflicting_tag_nodes = tags::validate(
+                &mut candidates,
+                &report.tag_definitions,
+                &index,
+                &mut report.errors,
+            );
+            resolve::normalize(
+                &context,
+                &index,
+                complete,
+                &mut candidates,
+                plugins,
+                &mut report.errors,
+            )?;
+        }
+        if matches!(mode, super::Run::Browse { .. }) {
+            report.authored_view_nodes = candidates
+                .iter()
+                .filter(|(path, _)| !tags::is_tag_file(path))
+                .flat_map(|(_, entries)| entries)
+                .filter(|candidate| {
+                    candidate.valid
+                        && !candidate.entry.fields.is_empty()
+                        && candidate.entry.anchor.link.status != view::Status::Orphan
+                })
+                .map(|candidate| candidate.entry.anchor.link.path.clone())
+                .collect();
+        }
         if verified {
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
-        report.conflicting_tag_nodes = tags::validate(
-            &mut candidates,
-            &report.tag_definitions,
-            &index,
-            &mut report.errors,
-        );
-        resolve::normalize(
-            &context,
-            &index,
-            complete,
-            &mut candidates,
-            plugins,
-            &mut report.errors,
-        )?;
         reconcile(
             root,
             &mut files,

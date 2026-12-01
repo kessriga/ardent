@@ -4,6 +4,7 @@
 mod tests;
 mod vim;
 
+use std::borrow::Cow;
 use std::io;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -14,7 +15,7 @@ use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::inspector::Inspection;
+use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
@@ -30,6 +31,7 @@ pub(super) enum PropertyList {
 #[derive(Default)]
 pub(super) struct PropertyCursor {
     pub inspections: Vec<Inspection>,
+    pub folds: Folds,
     pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
@@ -218,11 +220,19 @@ impl Draft {
 }
 
 impl Page {
-    fn row_target(&self, cursor: &PropertyCursor) -> Option<&EditTarget> {
-        let (index, _) = self
-            .property_rows(self.tree.selected, cursor.list)
-            .nth(cursor.row)?;
-        self.document.edits.get(&(self.tree.selected, index))
+    fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
+        if let Some(entry) = cursor.inspections.last() {
+            let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
+            return rows
+                .get(entry.folds.position(&rows, entry.row))?
+                .declaration_edit_target(&self.document, self.tree.selected)
+                .map(Cow::Owned);
+        }
+        let position = self.selected_node_property(cursor)?;
+        (position.0 == self.tree.selected)
+            .then(|| self.document.edits.get(&position))
+            .flatten()
+            .map(Cow::Borrowed)
     }
 
     fn read_only_named<'a>(
@@ -258,8 +268,82 @@ impl Page {
             return;
         };
         let selected = self.tree.selected;
+        let concrete = previous.selected_node_property(&cursor);
+        let selected_field = concrete.filter(|&(node, _)| node == previous.tree.selected);
+        let child_restored = concrete
+            .filter(|&(node, _)| node != previous.tree.selected)
+            .and_then(|(node, index)| {
+                let key = previous.document.declarations.get(&(node, index))?;
+                self.restore_child_property(
+                    &mut cursor,
+                    &previous.document.outline.nodes[node].path,
+                    key,
+                )
+            })
+            .is_some();
+        if !child_restored {
+            // An inspected value may have just been hidden inline. Its modal row still anchors the declaration.
+            if cursor.list == PropertyList::Inline
+                && !cursor.inspections.is_empty()
+                && let Some(key) = selected_field
+                    .and_then(|position| previous.document.declarations.get(&position))
+                && self
+                    .properties(selected)
+                    .iter()
+                    .enumerate()
+                    .any(|(i, row)| {
+                        !row.inline && self.document.declarations.get(&(selected, i)) == Some(key)
+                    })
+            {
+                cursor.list = PropertyList::Modal;
+            }
+            self.restore_root_row(previous, &mut cursor, selected_field);
+        }
+        let rows = self.property_rows(selected, cursor.list).count();
+        if rows == 0 && cursor.error.is_none() && cursor.list == PropertyList::Inline {
+            return;
+        }
+        cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if cursor.list == PropertyList::Modal {
+            let visible = self.fold_rows(cursor.list, None, &cursor.folds);
+            if let Some(row) = visible.get(cursor.folds.position(&visible, cursor.row)) {
+                cursor
+                    .value
+                    .refresh_text(&row.prefix(&cursor.folds), &row.property);
+                cursor.folds.selected.clone_from(&row.path);
+                cursor.row = row.root;
+            }
+        }
+        if !cursor.inspections.is_empty() {
+            self.restore_inspections(&mut cursor);
+        }
+        if let Some(draft) = cursor.draft.as_ref()
+            && matches!(draft.target.kind, EditKind::Declaration { .. })
+            && !self.row_target(&cursor).is_some_and(|target| {
+                matches!((&target.kind, &draft.target.kind), (EditKind::Declaration {field: new, ..}, EditKind::Declaration {field: old, ..}) if new == old)
+                    && target.field == draft.target.field
+                    && target.entry == draft.target.entry
+            })
+        {
+            cursor.draft = None;
+            cursor.error =
+                Some("The declaration is no longer available for editing.".into());
+            cursor.error_scroll = 0;
+        }
+        self.cursor = Some(cursor);
+    }
+
+    fn restore_root_row(
+        &self,
+        previous: &Self,
+        cursor: &mut PropertyCursor,
+        selected_field: Option<(usize, usize)>,
+    ) {
         let old_row = cursor.row;
-        if let Some(target) = previous.row_target(&cursor) {
+        let selected = self.tree.selected;
+        if let Some(target) =
+            selected_field.and_then(|position| previous.document.edits.get(&position))
+        {
             let row = self
                 .property_rows(selected, cursor.list)
                 .position(|(index, _)| {
@@ -278,19 +362,21 @@ impl Page {
                         })
                 });
             if let Some(row) = row {
-                cursor.row = row;
+                self.select_node_property(cursor, row);
             } else {
                 cursor.draft = None;
                 cursor.error = Some("The selected field is no longer available.".into());
                 cursor.error_scroll = 0;
             }
-        } else if let Some((old_index, _)) = previous
-            .property_rows(previous.tree.selected, cursor.list)
-            .nth(old_row)
-            && let Some(key) = previous
-                .document
-                .declarations
-                .get(&(previous.tree.selected, old_index))
+        } else if let Some(old_index) = selected_field.map(|(_, i)| i).or_else(|| {
+            previous
+                .property_rows(previous.tree.selected, cursor.list)
+                .nth(old_row)
+                .map(|(i, _)| i)
+        }) && let Some(key) = previous
+            .document
+            .declarations
+            .get(&(previous.tree.selected, old_index))
         {
             if let Some(row) = self
                 .property_rows(selected, cursor.list)
@@ -298,7 +384,11 @@ impl Page {
                     self.document.declarations.get(&(selected, index)) == Some(key)
                 })
             {
-                cursor.row = row;
+                if selected_field.is_some() {
+                    self.select_node_property(cursor, row);
+                } else {
+                    cursor.row = row;
+                }
             } else {
                 cursor.error = Some("The selected property is no longer available.".into());
                 cursor.error_scroll = 0;
@@ -308,24 +398,6 @@ impl Page {
         {
             cursor.row = row;
         }
-        let rows = self.property_rows(selected, cursor.list).count();
-        if rows == 0 && cursor.error.is_none() && cursor.list == PropertyList::Inline {
-            return;
-        }
-        cursor.row = cursor.row.min(rows.saturating_sub(1));
-        if !cursor.inspections.is_empty() {
-            self.restore_inspections(&mut cursor);
-        }
-        if cursor.list == PropertyList::Modal
-            && previous
-                .properties(previous.tree.selected)
-                .get(old_row)
-                .zip(self.properties(selected).get(cursor.row))
-                .is_none_or(|(old, new)| old.name != new.name || old.value != new.value)
-        {
-            cursor.value = PropertyValue::default();
-        }
-        self.cursor = Some(cursor);
     }
 }
 
@@ -458,7 +530,7 @@ impl Browser {
                 KeyCode::Char('e') => {
                     cursor.draft = page
                         .row_target(&cursor)
-                        .map(|target| Draft::new(target, self.property_editor));
+                        .map(|target| Draft::new(&target, self.property_editor));
                 }
                 KeyCode::Esc => return true,
                 _ => {}

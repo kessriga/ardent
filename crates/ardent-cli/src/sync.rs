@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::patterns::{self, PatternError};
@@ -79,6 +79,7 @@ pub struct Report {
     pub(crate) views: Vec<ViewPlugin>,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
+    pub(crate) authored_view_nodes: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
@@ -258,8 +259,24 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     report.outlines_complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
     report.tag_definitions = config.tag_definitions;
+    // A first visibility override can target a format tag the project has never referenced.
+    let edited_format_tag = match &mode {
+        Run::Edit { target, .. }
+            if matches!(
+                target.kind,
+                EditKind::Declaration {
+                    field: DeclarationField::TagShowWhenEmpty,
+                    ..
+                }
+            ) && target.field.contains('.') =>
+        {
+            Some(target.field.as_str())
+        }
+        _ => None,
+    };
     tag_definitions::resolve(
         &mut report.tag_definitions,
+        edited_format_tag,
         &mut plugins,
         &ardent_dir,
         &walk,
@@ -288,14 +305,25 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                 value,
                 active,
             ),
+            EditKind::Declaration { .. } => {
+                definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
+            }
             EditKind::String | EditKind::Formula => {
                 let valid = format.is_some_and(|format| format.name == target.plugin)
                     && report
                         .files
                         .iter()
                         .any(|(path, err)| path == &target.file && err.is_none());
-                validate_definition_node(root, &ardent_dir, target, valid)
-                    .and_then(|()| definition_edit::commit(&ardent_dir, target, value, active))
+                validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
+                    .and_then(|()| {
+                        definition_edit::commit(
+                            &ardent_dir,
+                            target,
+                            value,
+                            active,
+                            &report.tag_definitions,
+                        )
+                    })
             }
         }
         .map_err(|source| SyncError::Io {
@@ -327,13 +355,22 @@ fn validate_definition_node(
     dir: &Path,
     target: &EditTarget,
     tracked: bool,
+    definitions: &TagDefinitions,
 ) -> io::Result<()> {
     let stale = || io::Error::other("The selected node is no longer available.");
     if !tracked {
         return Err(stale());
     }
     let cached = source::open_regular(&dir.join(layout::structure_path(&target.file)))?;
-    let structure = Structure::from_yaml(&io::read_to_string(cached)?).map_err(io::Error::other)?;
+    let mut structure =
+        Structure::from_yaml(&io::read_to_string(cached)?).map_err(io::Error::other)?;
+    views::children::document(
+        dir,
+        &target.file,
+        &mut structure.outline,
+        definitions,
+        &Default::default(),
+    )?;
     let file = source::open_regular(&root.join(&target.file))?;
     let size = file.metadata()?.len();
     let bytes = source::read(file, size, MAX_SOURCE_BYTES)?;
@@ -552,7 +589,10 @@ fn sync_file(
     // The cache directory can have its new spelling while the last good outline still has its old path.
     let previous = cached.and_then(|(text, written)| {
         let old = Structure::from_yaml(&text).ok()?;
-        if !built_by(&old.stamp, plugin) || !old.outline.matches_source_path(path) {
+        if !built_by(&old.stamp, plugin)
+            || !old.outline.matches_source_path(path)
+            || old.outline.needs_name_rescan()
+        {
             return None;
         }
         let stamp_matches = is_unchanged(&old.stamp, size, mtime, written);

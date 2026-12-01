@@ -84,9 +84,10 @@ selection.
 
 ### Requirement: Read the selected source range
 
-The browser SHALL display the selected node's half-open byte range from source bytes matching the structure's content
-hash. The reader SHALL be able to scroll a passage that exceeds the preview area. The browser SHALL render control
-characters in source text and labels safely.
+For a source-backed node, the browser SHALL display its half-open byte range from source bytes matching the structure’s
+content hash. Selecting a child with no corresponding source SHALL leave the preview empty. The reader SHALL be able to
+scroll a passage that exceeds the preview area. The browser SHALL render control characters in source text and labels
+safely.
 
 #### Scenario: Select one of two passages
 
@@ -100,6 +101,12 @@ characters in source text and labels safely.
 - **THEN** the browser identifies the file and reports the error, withholds its stale preview, and lets the reader open
   another tracked file
 - **AND** the reader can page through the full diagnostic on a narrow terminal
+
+#### Scenario: Select a project child after reading the function body
+
+- **WHEN** a reader selects `body` and then the adjacent `review` child contributed by a project tag
+- **THEN** the browser selects `review` and clears the source preview
+- **AND** selecting `body` again restores its Rust source
 
 ### Requirement: Refresh after source changes
 
@@ -567,27 +574,29 @@ discard the draft.
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
-On a node, `p` SHALL open a modal showing each supplied name and value, including its non-inline immutable type, and
-select the first row. Both lists SHALL visit the type first, then tags in assignment order, visiting bases left to right
-before their own members. Each declaration appears once. Stored view and computed rows follow. Esc SHALL return to the
-same node and preserve inline expansion, branch folds and source reading position.
+
+On a node, `p` SHALL open the full list of supplied values with the immutable type selected. Unfolding a type or tag
+SHALL also show the values it contributes. A shared inherited value SHALL have one top-level row and one grouped row
+under its first contributing tag in type-then-assignment order. Both rows SHALL show and edit the same value. Closing
+the viewer SHALL preserve the outline selection, folds and source reading position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
-- **WHEN** the reader presses `p` on a node with one inline property and two non-inline properties including its type
-- **THEN** the modal shows all three rows in order and selects the first
-- **AND** closing the modal leaves the inline rows closed and the same node selected
+- **WHEN** a reader opens properties on a node with a type-supplied value and an effective visibility default
+- **THEN** the top-level list shows the supplied value and visibility default, and unfolding its type also shows both
+- **AND** closing the viewer leaves the inline rows closed and the same node selected
 
 #### Scenario: Inspect a node with no properties
 
-- **WHEN** the reader opens the modal on a node with only its type and presses the edit key
-- **THEN** the modal shows the read-only type, the edit key keeps it selected and Esc returns to the node
+- **WHEN** the reader opens the viewer on a node with only its type and visibility default
+- **THEN** the type row can be unfolded to show the default and pressing the edit key on the type keeps the selection
 
 #### Scenario: Trace the example checkbox's property order
 
-- **WHEN** the reader opens the property list for the example checkbox with urgent and review tags
-- **THEN** the rows show type, tags, checked, issue priority, review priority and deadline in that order
-- **AND** the inline list shows the visible rows in the same relative order
+- **WHEN** the reader opens properties on the checkbox tagged `urgent` and `review`
+- **THEN** the type contributes its checkbox state, `urgent` contributes the shared issue priority, and `review`
+  contributes its separately declared review priority
+- **AND** the stored deadline remains available and an edit to one priority preserves the other
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -696,3 +705,191 @@ part of the path.
 - **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
 - **THEN** the bottom border reads `item.2 › review.priority › value-type`
 - **AND** pressing Esc removes the last segment and returns to the preceding list
+
+### Requirement: Omit empty rows from outline navigation
+
+The browser SHALL omit an empty node when its effective `show-when-empty` value is false. A node with source content, an
+assigned tag, an authored value other than the visibility control, or a visible child SHALL remain reachable. The tree
+and its navigation actions SHALL use the same visible rows. Filtering SHALL preserve the underlying node paths,
+references, computed inputs and source ranges.
+
+#### Scenario: Navigate a function containing only a return type
+
+- **WHEN** a reader unfolds a function with a written return type, empty parameter list and empty body
+- **THEN** the first visible child is `return` and sibling navigation skips the hidden parts
+
+#### Scenario: Reach a project contribution on an empty part
+
+- **WHEN** a project tag on an otherwise empty `body` adds a visible child
+- **THEN** the browser shows `body` and the reader can reach that child
+
+### Requirement: Unfold values in the property viewer
+
+Right or `l` SHALL unfold a type or assigned tag to show its values and concrete children on this node. The declaration
+catalog and extension permissions SHALL appear only in definition inspection. Left or `h` SHALL fold an open row or move
+to its parent. A value in a group SHALL retain its declaration and edit target. An expandable row SHALL display one
+arrow for its fold state. A leaf SHALL display one circle.
+
+#### Scenario: Inspect the value of the type property
+
+- **WHEN** a reader unfolds `type: rust.fn` on a public function
+- **THEN** the viewer shows `visibility: pub`, the effective visibility of empty nodes and the function's contributed
+  children
+- **AND** pressing `p` on the type row opens the declaration of `root.type`
+
+#### Scenario: Follow two applied tags
+
+- **WHEN** a reader unfolds the assigned tags and selects `review` on a node with `review.reviewer` set to `Ada`
+- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations supply
+  no value row
+- **AND** folding the list returns to one tags row without changing the selected outline node
+
+### Requirement: Inspect children contributed by a node’s tags
+
+When the reader unfolds a node's type or an assigned tag, the property viewer SHALL provide its concrete required
+children under `children`. A matching child SHALL give access to its own type, property values and effective
+`show-when-empty`, including when the outline hides it. Selection and source preview SHALL stay on the original node.
+
+#### Scenario: Inspect an omitted Rust clause
+
+- **WHEN** a reader follows `type: rust.fn` through `children` to `where` on `fn ping() {}`
+- **THEN** the child has type `rust.where` and its type group shows `show-when-empty: false`
+- **AND** a project override for this child changes the displayed effective value
+
+#### Scenario: Inspect a project contribution
+
+- **WHEN** a function carries `review` and the reader follows that assigned tag to its source-less `review` child
+- **THEN** the reader can inspect the child's type `root` and its own visibility value
+
+#### Scenario: Match a child by its declared name
+
+- **WHEN** the outline identifies a numbered group of direct siblings as satisfying a required name
+- **THEN** the reader can distinguish those nodes by their numbered labels and inspect each one's properties
+- **AND** a group whose members all have anonymous fallback labels does not satisfy the declaration
+
+### Requirement: Open a tag definition explicitly
+
+The `properties.show_tag` action (default `t`) SHALL open the definition of the selected type or individual tag,
+including tags with no values on the node. The definition SHALL show its description when present, extension
+permissions, and declared properties and children. Esc SHALL restore the selection and folds.
+
+#### Scenario: Switch between a value and its tag definition
+
+- **WHEN** a reader presses `t` on the `review` tag
+- **THEN** the definition shows which properties `review` declares, including declarations with no value on this node
+- **AND** Esc restores the selected `review` row and its open or closed state
+
+### Requirement: Display node source relative to its indentation
+
+For every source-backed node, the Source pane SHALL omit from later physical lines up to the leading spaces and tabs
+omitted before the start of its range. A delimited group with its matching closer on its own line SHALL use that line's
+indentation. File previews SHALL keep their original indentation. Wrapping, highlights and cursor positions SHALL follow
+the displayed text and its original bytes.
+
+#### Scenario: Select a documented struct
+
+- **WHEN** a reader selects `Gauge` in the Rust gauge example
+- **THEN** the doc comment, attribute, declaration and closing brace start in the first column and the fields are four
+  spaces further right
+
+#### Scenario: Select a nested Markdown item
+
+- **WHEN** a reader selects a bullet whose marker starts two spaces into a line and whose continuation lines start four
+  spaces in
+- **THEN** the marker starts at column zero and the continuation lines start at column two
+- **AND** selecting the file shows the original indentation
+
+#### Scenario: Select an inline range
+
+- **WHEN** a selection starts after code on an indented line
+- **THEN** the preceding code contributes no indentation
+- **AND** indentation already inside the first line of the selected range stays visible
+
+#### Scenario: Select a delimited group
+
+- **WHEN** a range starts with an opening brace, bracket or parenthesis and ends with its matching delimiter on a line
+  of its own
+- **THEN** the closer aligns with the opener and the interior keeps its indentation relative to the closer
+- **AND** soft wraps preserve leading spaces and cursor movement and highlights stay aligned
+
+### Requirement: Edit inline visibility on a project-declared property
+
+The browser SHALL allow the reader to edit the Boolean `visible` field when inspecting a property declared in the
+project's tag definitions or tag extensions. It SHALL resolve inherited properties by their declaring tag. Built-in and
+plugin declarations SHALL remain read-only.
+
+#### Scenario: Show a project property inline
+
+- **WHEN** the reader presses `p` on a project-declared property, selects `visible`, edits it to true and saves
+- **THEN** the browser shows that property's existing values inline wherever the declaration applies, including after
+  reopening the project
+- **AND** the declaration retains its value type and other metadata and the stored node values are preserved
+
+#### Scenario: Edit through a tag definition
+
+- **WHEN** the reader inspects a tag using `t` and edits visibility on a member's declaration
+- **THEN** the browser updates the same project declaration as it would through a node's property viewer
+- **AND** other declarations with the same short name retain their own visibility
+
+#### Scenario: Hide a property while inspecting it
+
+- **WHEN** the reader changes `visible` to false
+- **THEN** the browser removes the affected inline rows, keeps the property accessible in the full viewer and retains a
+  valid selection
+
+#### Scenario: Cancel or reject a draft
+
+- **WHEN** the reader cancels, enters an invalid Boolean or saves after another edit has changed the declaration's
+  visibility
+- **THEN** the browser leaves the project configuration untouched by that draft and reports any validation or save
+  conflict
+
+### Requirement: Edit tag presentation in the declaration viewer
+
+The browser SHALL allow readers to edit descriptions on project-defined tags and properties, colors on project-defined
+tags, and the empty-node default on a selected tag. It SHALL preserve project changes after reopening. The gauge example
+SHALL show its assigned reviewer inline by default. The property list SHALL omit hints about declaration ownership and
+the scope of edits.
+
+#### Scenario: Write the first description
+
+- **WHEN** a reader inspects a project tag or one of its declared properties and edits its empty description
+- **THEN** the browser shows the saved text on the declaration, including when a derived tag supplies the property
+- **AND** clearing the description leaves the declaration available for another edit
+
+#### Scenario: Preview a tag color
+
+- **WHEN** a reader edits the color on a project tag and enters a valid six-digit hex color
+- **THEN** the viewer previews that color before saving, and saving updates the tag labels
+- **AND** cancelling or attempting to save an invalid color leaves the saved color intact
+
+#### Scenario: Override an inherited or format-provided empty-node default
+
+- **WHEN** the reader inspects a tag's empty-node default
+- **THEN** the viewer shows the effective Boolean in the selected row without a declaration hint below the list
+- **AND** saving a new Boolean sets the selected tag's default in the project configuration and refreshes the outline
+- **AND** the source file, installed format package and node-specific overrides retain their original contents
+
+#### Scenario: Show the reviewer in the example
+
+- **WHEN** the reader opens the gauge example and shows inline properties on the reviewed function
+- **THEN** they see `reviewer: Ada` without editing any project settings
+
+### Requirement: Use assigned colors for tag references
+
+The browser SHALL use assigned tag colors for tag references in the outline and property viewer, including tag lists,
+base tags and displayed owners of qualified properties. Selected and wrapped rows SHALL preserve these colors. Child
+names SHALL use the row's base style in collapsed and expanded lists. Inline rows SHALL use their read-only or writable
+base style as soon as the reader opens them with Tab.
+
+#### Scenario: Follow a tag and its child
+
+- **WHEN** a reader follows a colored tag from a node into its definition and inspects a child named for that tag
+- **THEN** the tag uses its assigned color and the child name uses the ordinary row color in collapsed and expanded rows
+- **AND** ordinary text with the same spelling retains the property's base style
+
+#### Scenario: Read a Markdown checkbox inline
+
+- **WHEN** a reader presses Tab on a Markdown checkbox
+- **THEN** its source-backed `checked` field appears gray in the outline and when selected with `e` or opened with `p`
+- **AND** a nearby writable property retains its writable style

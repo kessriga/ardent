@@ -20,7 +20,9 @@ tag-definitions:
     description: "Work waiting for a review."
     base: [issue]
     color: "#0000ff"
+    children: [review]
     properties:
+      reviewer: {value-type: string, visible: true}
       priority: {value-type: integer, visible: true, description: "Priority of the review."}
 computed:
   markdown:

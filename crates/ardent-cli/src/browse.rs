@@ -41,6 +41,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut plugins = DocumentPlugins::new(initial.formats);
     plugins.views = initial.views;
     plugins.conflicting_tag_nodes = initial.conflicting_tag_nodes;
+    plugins.authored_view_nodes = initial.authored_view_nodes;
     plugins.tag_definitions = initial.tag_definitions;
     plugins.compilation_dir = initial.compilation_dir;
     let plugins = RefCell::new(plugins);
@@ -69,6 +70,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 plugins.formats = update.formats;
                 plugins.views = update.views;
                 plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
+                plugins.authored_view_nodes = update.authored_view_nodes;
                 plugins.tag_definitions = update.tag_definitions;
                 plugins.compilation_dir = update.compilation_dir;
                 themes.recheck();
@@ -122,7 +124,7 @@ fn load(
     observed: impl FnOnce(Preview),
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
-    let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
+    let mut structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
         .map_err(io::Error::other)?;
     if !structure.outline.matches_source_path(path) {
         return Err(io::Error::other(
@@ -157,7 +159,23 @@ fn load(
         path,
         Revision::from_source(&metadata, hash),
     ));
-    let details = plugins.details(&structure.stamp, &bytes, &structure.outline);
+    let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
+    let (tag_definitions, metadata_error) =
+        match plugins.document_tags(&structure.stamp, &structure.outline) {
+            Ok(definitions) => (definitions, None),
+            Err(error) => (plugins.tag_definitions.clone(), Some(error.to_string())),
+        };
+    let source_count = structure.outline.nodes.len();
+    sync::views::children::document(
+        &root.join(ARDENT_DIR),
+        path,
+        &mut structure.outline,
+        &tag_definitions,
+        &plugins.conflicting_tag_nodes,
+    )?;
+    if source_count != structure.outline.nodes.len() {
+        details.remap(&structure.outline);
+    }
     let mut stored = sync::views::StoredInputs::default();
     let mut declarations = BTreeMap::new();
     let (mut properties, mut edits) = sync::views::properties(
@@ -194,22 +212,33 @@ fn load(
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        (&plugins.tag_definitions, &plugins.conflicting_tag_nodes),
+        (&tag_definitions, &plugins.conflicting_tag_nodes),
         &mut properties,
         &mut edits,
         &mut declarations,
     );
     presentation.diagnostics.extend(diagnostics);
+    presentation.diagnostics.extend(metadata_error);
+    let hidden_empty_nodes = properties::hidden_empty_nodes(
+        &structure.outline,
+        &bytes,
+        &plugins.authored_view_nodes,
+        &tag_definitions,
+        &properties,
+        &declarations,
+    );
     let property_definitions = properties::finish(
         &structure,
         &details,
         &custom_members,
-        &plugins.tag_definitions,
+        &tag_definitions,
         Arc::make_mut(&mut properties),
         &mut declarations,
         &mut edits,
     );
     Ok(Document {
+        hidden_empty_nodes,
+        tag_definitions,
         property_definitions,
         tags,
         declarations,
@@ -292,10 +321,22 @@ mod tests {
                 document.outline.nodes[index - 1].range
             );
             assert_eq!(properties[0].name, "type");
-            assert_eq!(properties[1].name, "checked");
-            properties[1].value.clone()
+            assert_eq!(properties[1].name, "show-when-empty");
+            assert_eq!(properties[1].value, "true");
+            assert_eq!(properties[2].name, "checked");
+            properties[2].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
+        let checkbox_tag = first
+            .tag_definitions
+            .inspect_tag("markdown.checkbox")
+            .expect("opened format tag");
+        assert!(
+            checkbox_tag
+                .properties
+                .iter()
+                .any(|key| key == "markdown.checkbox.checked")
+        );
         // An unrelated save replaces the installed formats with freshly verified handles.
         plugins.formats = FormatPlugin::load(&dir, "markdown")?.into_iter().collect();
         let refreshed = preview(&structure, &mut plugins)?;
@@ -306,13 +347,15 @@ mod tests {
         assert!(Arc::ptr_eq(&cached.properties, &reused.properties));
         let formats = std::mem::take(&mut plugins.formats);
         let absent = preview(&structure, &mut plugins)?;
+        let only_root_properties = |document: &Document| {
+            document.properties.values().all(|rows| {
+                rows.iter()
+                    .map(|row| row.name.as_str())
+                    .eq(["type", "show-when-empty"])
+            })
+        };
         assert!(absent.highlights.is_empty());
-        assert!(
-            absent
-                .properties
-                .values()
-                .all(|rows| rows.len() == 1 && rows[0].name == "type")
-        );
+        assert!(only_root_properties(&absent));
         plugins.formats = formats;
         let changed = b"A `code`\n\n- [x] One\n";
         fs::write(project.path().join(path), changed)?;
@@ -332,12 +375,7 @@ mod tests {
         plugins.formats = FormatPlugin::load(&dir, "markdown")?.into_iter().collect();
         let plain = preview(&structure, &mut plugins)?;
         assert!(plain.highlights.is_empty());
-        assert!(
-            plain
-                .properties
-                .values()
-                .all(|rows| rows.len() == 1 && rows[0].name == "type")
-        );
+        assert!(only_root_properties(&plain));
         assert_eq!(plain.bytes, changed);
         structure.stamp.format_hash = structure::content_hash(&rebuilt);
         let refreshed = preview(&structure, &mut plugins)?;
@@ -356,6 +394,7 @@ mod tests {
         let source = "é\nhello";
         let child = ScannedNode {
             kind: "paragraph".into(),
+            declared_name: false,
             label: "hello".into(),
             range: 3..8,
             label_ranges: vec![],

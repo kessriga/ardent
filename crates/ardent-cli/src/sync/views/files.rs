@@ -52,6 +52,7 @@ pub(super) fn discover(
                     Ok(entry) => entry,
                     Err(err) => {
                         errors.push(format!("{}: {err}", dir.display()));
+                        unreadable.insert(relative.clone());
                         continue;
                     }
                 };

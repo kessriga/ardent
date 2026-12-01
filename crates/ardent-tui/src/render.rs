@@ -2,7 +2,9 @@
 
 mod formula;
 mod properties;
+mod property_style;
 pub(super) use properties::PropertyValue;
+use property_style::PropertyStyle;
 pub(super) mod source;
 use source::styled_rows;
 
@@ -103,7 +105,7 @@ fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
 }
 
-fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
+fn pane<'a>(frame: &mut Frame<'_>, area: Rect, title: impl Into<Line<'a>>, focused: bool) -> Rect {
     if area.height == 0 {
         return area;
     }
@@ -112,10 +114,8 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, focused: bool) -> Rect {
     } else {
         Style::default()
     };
-    let label = Line::from(vec![
-        Span::styled("─", style),
-        Span::styled(title, Color::Reset),
-    ]);
+    let mut label = title.into().style(Color::Reset);
+    label.spans.insert(0, Span::styled("─", style));
     if area.height < 3 || area.width < 3 {
         if area.height == 1 {
             return area;
@@ -216,7 +216,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         |path| format!("Outline  {}", printable(path)),
     );
     let Some(Screen::Outline(open)) = browser.screen() else {
-        let body = pane(frame, area, &title, browser.focus == Focus::Outline);
+        let body = pane(frame, area, title.as_str(), browser.focus == Focus::Outline);
         if let Some(Screen::Unavailable {
             message, scroll, ..
         }) = browser.screen()
@@ -266,7 +266,12 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     if minimized == Some(Focus::Outline) {
         minimized_pane(frame, nodes, "Outline (minimized)");
     } else {
-        let nodes = pane(frame, nodes, &title, browser.focus == Focus::Outline);
+        let nodes = pane(
+            frame,
+            nodes,
+            title.as_str(),
+            browser.focus == Focus::Outline,
+        );
         outline_rows(frame, nodes, open, &browser.theme.colors);
     }
     if minimized == Some(Focus::Source) {
@@ -371,7 +376,7 @@ fn outline_line(
         .min(width / 2)
         .min(max_indent.saturating_sub(1));
     if let Some((row, property)) = property {
-        let indent = " ".repeat((node_indent + 2).min(max_indent));
+        let prefix = format!("{}⚬ ", " ".repeat((node_indent + 2).min(max_indent)));
         let cursor = open
             .cursor
             .as_ref()
@@ -386,8 +391,18 @@ fn outline_line(
                     == row)
                 .then_some(draft)
         });
-        let read_only = cursor.is_some() && !open.document.edits.contains_key(&(index, row));
-        return property_line(&indent, property, read_only, draft, width);
+        let read_only = !open.document.edits.contains_key(&(index, row));
+        let name_tag = open
+            .document
+            .declarations
+            .get(&(index, row))
+            .and_then(|key| {
+                open.document
+                    .tag_definitions
+                    .property_owner_color(key, &property.name)
+            });
+        let style = PropertyStyle::new(read_only, &prefix, property, name_tag, vec![]);
+        return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
@@ -412,30 +427,27 @@ fn outline_line(
 }
 
 fn property_line(
-    indent: &str,
+    row_prefix: &str,
     property: &Property,
-    read_only: bool,
+    style: &PropertyStyle,
     draft: Option<&Draft>,
     width: usize,
 ) -> Line<'static> {
     if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
-        let label = format!("{indent}⚬ {}: ", printable(&property.name));
-        return draft_line(label, draft, width.saturating_sub(2));
+        let label = format!("{row_prefix}{}: ", printable(&property.name));
+        return draft_line(label, draft, width.saturating_sub(2), style);
     }
-    let text = property_text(
-        indent,
-        prefix(&property.name, width),
-        prefix(&property.value, width),
-    );
-    if read_only {
-        Line::styled(text, Color::DarkGray)
+    let name = prefix(&property.name, width);
+    let text = if name.len() == property.name.len() {
+        property_text(row_prefix, name, prefix(&property.value, width))
     } else {
-        Line::raw(text)
-    }
+        format!("{row_prefix}{}", printable(name))
+    };
+    style.line(text, 0)
 }
 
-fn property_text(indent: &str, name: &str, value: &str) -> String {
-    format!("{indent}⚬ {}: {}", printable(name), printable(value))
+fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
+    format!("{row_prefix}{}: {}", printable(name), printable(value))
 }
 
 // Ratatui clips single-line rows. Only format the part that can reach the window.
@@ -458,7 +470,12 @@ fn prefix(text: &str, width: usize) -> &str {
 }
 
 /// Scroll the editable row horizontally so the cell under the caret stays in the pane.
-fn draft_line(label: String, draft: &crate::editor::Draft, width: usize) -> Line<'static> {
+fn draft_line(
+    label: String,
+    draft: &crate::editor::Draft,
+    width: usize,
+    style: &PropertyStyle,
+) -> Line<'static> {
     let before = label + &printable(&draft.text[..draft.caret]);
     let after = printable(&draft.text[draft.caret..]);
     let mut tail = after.graphemes(true);
@@ -473,11 +490,11 @@ fn draft_line(label: String, draft: &crate::editor::Draft, width: usize) -> Line
         available -= cells;
         start = index;
     }
-    Line::from(vec![
-        Span::raw(before[start..].to_owned()),
-        Span::styled(caret.to_owned(), Modifier::REVERSED),
-        Span::raw(tail.as_str().to_owned()),
-    ])
+    let mut line = style.line(before[start..].to_owned(), start);
+    line.spans
+        .push(Span::styled(caret.to_owned(), Modifier::REVERSED));
+    line.spans.push(Span::raw(tail.as_str().to_owned()));
+    line
 }
 
 fn rgb(&Rgb(r, g, b): &Rgb) -> Color {
@@ -571,6 +588,63 @@ mod tests {
     use ardent_core::highlight::{Category, Highlight};
 
     #[test]
+    fn selecting_a_project_child_clears_the_previous_source() {
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+        use crossterm::event::KeyCode::{Down, Right, Up};
+
+        let load = |file: &str| {
+            let signature = "fn ping() ";
+            let body = "{ work(); }";
+            let source = format!("{signature}{body}");
+            let function = ScannedNode {
+                kind: "fn".into(),
+                declared_name: false,
+                label: "fn ping".into(),
+                range: 0..source.len(),
+                label_ranges: vec![],
+                children: vec![ScannedNode {
+                    kind: "body".into(),
+                    declared_name: true,
+                    label: "body".into(),
+                    range: signature.len()..source.len(),
+                    label_ranges: vec![],
+                    children: vec![],
+                }],
+            };
+            let mut document = scanned_document("rust", file, source, &[function]);
+            document
+                .outline
+                .add_required_children(|n| {
+                    if n.kind == "fn" {
+                        vec!["review"]
+                    } else {
+                        vec![]
+                    }
+                })
+                .map_err(std::io::Error::other)?;
+            Ok(document)
+        };
+        let mut browser = Browser::new(crate::FileList {
+            files: vec![("ping.rs".into(), None)],
+            messages: vec![],
+            update_notice: None,
+        });
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.key(Right, 4, false, &load);
+        for (key, has_source) in [(Down, true), (Down, false), (Up, true)] {
+            browser.key(key, 4, false, &load);
+            let (rows, _) = snapshot(&browser, 90, 24);
+            assert_eq!(
+                rows.iter().any(|row| row.contains("{ work(); }")),
+                has_source,
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn opening_prompt_follows_the_explorer_binding() {
         use crate::keymap::Keymap;
         use ardent_core::config::BrowserPreferences;
@@ -599,6 +673,7 @@ mod tests {
         for _ in 0..12 {
             children = vec![ScannedNode {
                 kind: "section".into(),
+                declared_name: false,
                 label: "section".into(),
                 range: 0..1,
                 label_ranges: vec![],
@@ -607,9 +682,11 @@ mod tests {
         }
         let page = Page::new(Document {
             outline: Outline::build("test", "a", b"a", &children),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -630,6 +707,61 @@ mod tests {
             let bullet = row.find('⚬').expect("property marker");
             assert_eq!(bullet, marker + extra_indent);
             assert!(2 + bullet < usize::from(width));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn checked_rows_stay_dim_and_writable_rows_stay_bright_in_each_property_list()
+    -> std::io::Result<()> {
+        use crate::tests::{editing_document, files};
+        use crossterm::event::KeyCode::{Char, Down, Tab};
+        use ratatui::{Terminal, backend::TestBackend};
+        use std::sync::Arc;
+
+        for value in ["false", "true"] {
+            let load = |_: &str| {
+                let mut doc = editing_document("Friday")?;
+                let rows = Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("properties");
+                rows[1].value = value.into();
+                assert!(!doc.edits.contains_key(&(1, 1)));
+                assert!(doc.edits.contains_key(&(1, 2)));
+                Ok(doc)
+            };
+            for mode in [Tab, Char('e'), Char('p')] {
+                let mut browser = Browser::new(files(None));
+                browser.enter(&load);
+                browser.key(Down, 10, false, &load);
+                browser.key(mode, 10, false, &load);
+                if mode == Char('p') {
+                    browser.key(Down, 10, false, &load);
+                }
+                let mut terminal = Terminal::new(TestBackend::new(80, 26)).expect("test terminal");
+                terminal
+                    .draw(|frame| {
+                        draw(frame, &browser);
+                    })
+                    .expect("draw frame");
+                let buffer = terminal.backend().buffer();
+                for (text, color) in [
+                    (format!("checked: {value}"), Color::DarkGray),
+                    ("deadline: Friday".into(), Color::Reset),
+                ] {
+                    let cells = buffer
+                        .content()
+                        .windows(text.len())
+                        .find(|cells| {
+                            cells
+                                .iter()
+                                .flat_map(|cell| cell.symbol().bytes())
+                                .eq(text.bytes())
+                        })
+                        .expect("rendered property name and value");
+                    assert!(cells.iter().all(|cell| cell.fg == color), "{mode:?} {text}");
+                }
+            }
         }
         Ok(())
     }
@@ -832,9 +964,11 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                tag_definitions: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -872,9 +1006,11 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                tag_definitions: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -903,6 +1039,7 @@ mod tests {
         bytes.extend_from_slice("界e\u{301}xy\r\nz".as_bytes());
         let child = ScannedNode {
             kind: "heading".into(),
+            declared_name: false,
             label: "H".into(),
             range: 5..bytes.len(),
             label_ranges: vec![],
@@ -910,9 +1047,11 @@ mod tests {
         };
         let mut open = Page::new(crate::Document {
             outline: Outline::build("test", "a", &bytes, &[child]),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

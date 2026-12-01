@@ -142,10 +142,17 @@ digits.
 
 ### Requirement: Structure nodes
 
-A structure file SHALL list the nodes of the outline under `nodes`, in document order, root first. Each node SHALL have
+A structure file SHALL list the source scan’s nodes under `nodes`, in document order, root first. Each node SHALL have
 `path`, `label`, `kind`, `type`, `range`, and `fingerprint`. The immutable `type` names the format tag for that node.
 The label SHALL contain the unescaped display text, including a position for repeated siblings. The file node SHALL
 display the source path. The root node SHALL have the kind `file` and the range of the whole file.
+
+#### Scenario: A repeated name equals the node kind
+
+- **WHEN** a set of siblings shares a display label and its first member's original label equals its kind
+- **THEN** the first member's structure entry records `named-sibling: true` if any sibling in that set supplies the name
+  from a label or a tag declaration, and `false` if all use the generic fallback
+- **AND** other structure entries omit the field
 
 #### Scenario: Markdown example
 
@@ -233,7 +240,7 @@ nodes:
 
 #### Scenario: Rust example
 
-- **WHEN** a format plugin with the Rust example query of decision-3 scans `src/engine.rs` with this content:
+- **WHEN** the packaged Rust format plugin scans `src/engine.rs` with this content:
 
 ```rust
 pub struct Engine {
@@ -251,8 +258,8 @@ impl Engine {
 }
 ```
 
-- **THEN** `.ardent/cache/files/src/engine.rs/structure.yaml` contains, with example values for `mtime` and
-  `format_hash`:
+- **THEN** `.ardent/cache/files/src/engine.rs/structure.yaml` contains the following structure (the timestamp is
+  illustrative):
 
 ```yaml
 schema: 3
@@ -262,7 +269,7 @@ stamp:
   hash: bc0644bb4c4483bf81dfa058498edb35826be58d2bd29f040f0607b59aee46a0
   format: rust
   format_version: 0.1.0
-  format_hash: 657afc1b346ceeac0ae244c175c42108bbd218969077353426ade6eb6b5f6f52
+  format_hash: feae036ed23248b999bdb87cfa9a64920ae906a49a47dd686e03e102913493e4
 nodes:
   - path: src/engine.rs
     label: src/engine.rs
@@ -270,6 +277,18 @@ nodes:
     type: rust.file
     range: 0..188
     fingerprint: 174add0298423e83
+  - path: src/engine.rs#struct Engine
+    label: struct Engine
+    kind: struct
+    type: rust.struct
+    range: 0..45
+    fingerprint: 7da00149c93556a9
+  - path: src/engine.rs#struct Engine/files
+    label: files
+    kind: field
+    type: rust.field
+    range: 24..42
+    fingerprint: 38ab4f7b1d1050e4
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
@@ -282,13 +301,90 @@ nodes:
     type: rust.fn
     range: 65..124
     fingerprint: a33b27c3382d2785
+  - path: src/engine.rs#impl Engine/fn run/generic-params
+    label: generic-params
+    kind: generic-params
+    type: rust.generic-params
+    range: 75..75
+    fingerprint: af1349b9f5f9a1a6
+  - path: src/engine.rs#impl Engine/fn run/params
+    label: params
+    kind: params
+    type: rust.params
+    range: 75..82
+    fingerprint: 9d0ec9efa983c213
+  - path: src/engine.rs#impl Engine/fn run/params/self
+    label: self
+    kind: parameter
+    type: rust.parameter
+    range: 76..81
+    fingerprint: bbc6cff39d3a4de6
+  - path: src/engine.rs#impl Engine/fn run/return
+    label: return
+    kind: return
+    type: rust.return
+    range: 83..91
+    fingerprint: c97e6f25010f9074
+  - path: src/engine.rs#impl Engine/fn run/where
+    label: where
+    kind: where
+    type: rust.where
+    range: 91..91
+    fingerprint: af1349b9f5f9a1a6
+  - path: src/engine.rs#impl Engine/fn run/body
+    label: body
+    kind: body
+    type: rust.body
+    range: 92..124
+    fingerprint: 987ed036e1b76613
   - path: src/engine.rs#impl Engine/fn reset
     label: fn reset
     kind: fn
     type: rust.fn
     range: 130..185
     fingerprint: 0c3892e426b726a6
+  - path: src/engine.rs#impl Engine/fn reset/generic-params
+    label: generic-params
+    kind: generic-params
+    type: rust.generic-params
+    range: 138..138
+    fingerprint: af1349b9f5f9a1a6
+  - path: src/engine.rs#impl Engine/fn reset/params
+    label: params
+    kind: params
+    type: rust.params
+    range: 138..149
+    fingerprint: 2f9c18545a0d2fe5
+  - path: src/engine.rs#impl Engine/fn reset/params/self
+    label: self
+    kind: parameter
+    type: rust.parameter
+    range: 139..148
+    fingerprint: 15df0aa17af27a7f
+  - path: src/engine.rs#impl Engine/fn reset/return
+    label: return
+    kind: return
+    type: rust.return
+    range: 149..149
+    fingerprint: af1349b9f5f9a1a6
+  - path: src/engine.rs#impl Engine/fn reset/where
+    label: where
+    kind: where
+    type: rust.where
+    range: 149..149
+    fingerprint: af1349b9f5f9a1a6
+  - path: src/engine.rs#impl Engine/fn reset/body
+    label: body
+    kind: body
+    type: rust.body
+    range: 150..185
+    fingerprint: cb3dc2716547454b
 ```
+
+- **AND** the direct named children of each function, in order, are `generic-params`, `params`, `return`, `where`, and
+  `body`
+- **AND** `src/engine.rs#impl Engine/fn run/params/self` previews `&self`, and `src/engine.rs#impl Engine/fn run/return`
+  previews `-> usize`
 
 ### Requirement: View file
 
@@ -606,3 +702,52 @@ Ardent SHALL validate references and value types and preserve invalid user data 
 - **THEN** Ardent reads them as `value-type` and `visible`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
   per-source entry as `root.description`
+
+### Requirement: Store tag child declarations and extension permissions
+
+Project `tag-definitions` SHALL accept an ordered `children` list of nonblank direct names and two optional Boolean
+fields, `allow-custom-children` and `allow-custom-properties`. Both default to true for project definitions. Project
+`tag-extensions` SHALL accept additions under an existing tag ID, checked against that tag’s permissions. An extension
+SHALL preserve the owner’s identity, base list, permissions and existing declarations.
+
+#### Scenario: Assign an authored tag with a required child
+
+- **WHEN** project config contains the following definition and an anchored `@tags.yaml` entry for a Rust function
+  contains `fields: {tags: [review], review.reviewer: Ada}`
+
+```yaml
+tag-definitions:
+  review:
+    base: [tag]
+    color: "#4477aa"
+    children: [review]
+    properties:
+      reviewer: string
+```
+
+- **THEN** reopening the project after a cache rebuild restores the same child and reviewer value
+- **AND** the config and entry suffice to reconstruct the empty child
+
+#### Scenario: Extend a tag through project config
+
+- **WHEN** `tag-extensions` contains `review: {children: [approval]}` and the definition permits custom children
+- **THEN** each node carrying `review` also has an `approval` child
+
+#### Scenario: Diagnose invalid additions
+
+- **WHEN** an extension names an unknown tag, attempts to replace an owned declaration, supplies a non-Boolean
+  permission in a definition, or adds a member that its owner forbids
+- **THEN** sync identifies the invalid field and tag, preserves the authored YAML and leaves the invalid addition
+  unapplied
+
+### Requirement: Store visibility defaults and values
+
+Project tag definitions and tag extensions MAY supply a Boolean `show-when-empty` default. A stored tag assignment MAY
+supply `root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a Boolean and
+preserve authored files when reporting an invalid value.
+
+#### Scenario: Show empty parameter lists in one project
+
+- **WHEN** a project sets `tag-extensions.rust.params.show-when-empty` to true
+- **THEN** functions in that project show their empty parameter list while other Rust parts retain their visibility
+  defaults

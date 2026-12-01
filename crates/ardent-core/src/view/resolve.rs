@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 
 use super::{FieldValue, Reference, Status, ViewEntry};
-use crate::outline::{Node, Outline};
+use crate::outline::{self, Node, Outline};
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
@@ -12,9 +12,40 @@ struct Target<'a> {
     node: &'a Node,
 }
 
+/// Source assignments recovered before their project children are composed.
+#[derive(Default)]
+pub struct ParentMoves(BTreeMap<String, Reference>);
+
+impl ParentMoves {
+    pub fn record(&mut self, original: &str, recovered: &Reference) {
+        if original != recovered.path && recovered.status != Status::Orphan {
+            self.0.insert(original.into(), recovered.clone());
+        }
+    }
+
+    /// Follow the nearest moved ancestor, carrying uncertainty over to its descendants.
+    pub fn child(&self, path: &str) -> Option<(String, Status)> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let mut parent = outline::parent_path(path)?;
+        loop {
+            if let Some(link) = self.0.get(parent) {
+                return Some((
+                    format!("{}{}", link.path, &path[parent.len()..]),
+                    link.status,
+                ));
+            }
+            parent = outline::parent_path(parent)?;
+        }
+    }
+}
+
 /// Lookup across the successfully scanned outlines of the project at one sync.
 pub struct AnchorIndex<'a> {
     paths: HashMap<&'a str, Target<'a>>,
+    moved_parents: Option<&'a ParentMoves>,
+    deferred_fingerprint: Option<String>,
     fingerprints: HashMap<&'a str, Vec<Target<'a>>>,
 }
 
@@ -44,7 +75,31 @@ impl<'a> AnchorIndex<'a> {
         Self {
             paths,
             fingerprints,
+            moved_parents: None,
+            deferred_fingerprint: None,
         }
+    }
+
+    /// Reuse source parent relocations for project children, which all have the fingerprint of empty content.
+    pub fn with_moved_parents(mut self, moves: &'a ParentMoves) -> Self {
+        self.moved_parents = Some(moves);
+        self
+    }
+
+    /// Keep a missing empty-content target pending while some tag-defined children are unavailable.
+    pub fn defer_missing_empty_nodes(&mut self) {
+        self.deferred_fingerprint = Some(outline::fingerprint(&[], 0..0, &[]));
+    }
+
+    fn exact_target(&self, path: &str, fingerprint: Option<&str>) -> Option<(&Target<'a>, Status)> {
+        if let Some(target) = self.paths.get(path) {
+            return Some((target, Status::Confirmed));
+        }
+        let (path, status) = self.moved_parents?.child(path)?;
+        let target = self.paths.get(path.as_str())?;
+        (target.node.source_range().is_none()
+            || fingerprint == Some(target.node.fingerprint.as_str()))
+        .then_some((target, status))
     }
 
     /// The source byte range for an already resolved node path.
@@ -60,7 +115,18 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
-        let target = self.paths.get(link.path.as_str())?;
+        let (target, status) = self
+            .exact_target(&link.path, Some(&link.fingerprint))
+            .or_else(|| {
+                let moved = self.moved_parents?.0.get(&link.path)?;
+                let target = self.paths.get(moved.path.as_str())?;
+                (target.node.fingerprint == link.fingerprint).then_some((target, moved.status))
+            })?;
+        if status == Status::Unconfirmed && link.status != Status::Unconfirmed {
+            link.was = Some(link.path.clone());
+            link.status = Status::Unconfirmed;
+        }
+        link.path.clone_from(&target.node.path);
         link.fingerprint.clone_from(&target.node.fingerprint);
         if link.status == Status::Orphan {
             link.status = Status::Confirmed;
@@ -72,6 +138,9 @@ impl<'a> AnchorIndex<'a> {
     pub fn resolve(&self, link: &mut Reference) -> Option<&'a str> {
         if let Some(file) = self.resolve_exact(link) {
             return Some(file);
+        }
+        if self.deferred_fingerprint.as_deref() == Some(&link.fingerprint) {
+            return None;
         }
         let Some(matches) = self.fingerprints.get(link.fingerprint.as_str()) else {
             link.status = Status::Orphan;
@@ -165,12 +234,12 @@ impl<'a> AnchorIndex<'a> {
             scan = end + 1;
             let link = if let Some(link) = previous.get(path) {
                 link.clone()
-            } else if let Some(target) = self.paths.get(path) {
+            } else if let Some((target, status)) = self.exact_target(path, None) {
                 Reference {
-                    path: path.to_owned(),
+                    path: target.node.path.clone(),
                     fingerprint: target.node.fingerprint.clone(),
-                    status: Status::Confirmed,
-                    was: None,
+                    status,
+                    was: (status == Status::Unconfirmed).then(|| path.to_owned()),
                 }
             } else {
                 continue;

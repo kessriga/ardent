@@ -1,5 +1,24 @@
 # Rust format plugin
 
+A Rust function has five named parts in source order: `generic-params`, `params`, `return`, `where` and `body`. Expand a
+function to see the parts that contain code. Expand `generic-params` for one `rust.generic` node per type, lifetime or
+const parameter. Expand `params` for one `rust.parameter` node per input, including a method's receiver. Select `return`
+to preview the arrow and its single written type.
+
+Expand `where` for one `rust.where-predicate` node per constraint, in source order. For example,
+`where T: Read + Send, U: Write` has two children. Select either to preview its source. A local item declared inside a
+predicate appears under that predicate. Items declared in the body appear under `body`.
+
+All five parts set `show-when-empty` to false. The outline hides omitted clauses, empty parameter lists and empty
+blocks. For example, `fn ping() {}` has no visible parts, while `fn ping() -> () { /* ready */ }` shows `return` and
+`body`. Each part keeps its node path and source range. A project can show empty parts by setting
+`show-when-empty: true` on their type in `tag-extensions`.
+
+Both extension permissions on `rust.fn` are false. A project can add a child or a property to a function through an
+additional tag.
+
+## Parser limitation
+
 This component uses tree-sitter-rust 0.24.2. Its grammar rejects Rust 2024 items marked `safe` inside an `unsafe extern`
 block, including the valid declaration `unsafe extern "C" { pub safe fn f(); }`.
 

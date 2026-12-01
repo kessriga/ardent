@@ -14,7 +14,17 @@ impl Guest for Component {
         for kind in ["field", "static", "const", "type"] {
             declarations.push(tags::declaration(kind, &[visibility, ty]));
         }
-        for kind in ["impl", "macro", "extern", "variant"] {
+        for kind in [
+            "impl",
+            "macro",
+            "extern",
+            "variant",
+            "generic-params",
+            "params",
+            "where",
+            "where-predicate",
+            "body",
+        ] {
             declarations.push(tags::declaration(kind, &[]));
         }
         declarations.extend([
@@ -70,6 +80,17 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ("variant", "An enumeration variant."),
             ("parameter", "An input to a function."),
             ("return", "The return type of a function."),
+            (
+                "generic-params",
+                "The generic parameter list of a function.",
+            ),
+            ("params", "The input parameter list of a function."),
+            ("where", "The where clause of a function."),
+            (
+                "where-predicate",
+                "A predicate in the where clause of a function.",
+            ),
+            ("body", "The body of a function."),
             ("generic", "A generic parameter of a function."),
         ]
         .into_iter()

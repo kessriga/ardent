@@ -39,7 +39,7 @@ at any depth SHALL be a node, also an item inside a function body.
 #### Scenario: Function inside a function body
 
 - **WHEN** the function `fn run` in `src/lib.rs` defines a function `fn step` in its body
-- **THEN** `fn step` has the node path `src/lib.rs#fn run/fn step`
+- **THEN** `fn step` has the node path `src/lib.rs#fn run/body/fn step`
 
 ### Requirement: Item labels
 
@@ -103,7 +103,7 @@ file SHALL be a child of the root node.
 #### Scenario: A constant in a function parameter's type
 
 - **WHEN** `src/lib.rs` contains `fn f(input: [u8; { const N: usize = 1; N }]) {}`
-- **THEN** the constant has the node path `src/lib.rs#fn f/input/const N`
+- **THEN** the constant has the node path `src/lib.rs#fn f/params/input/const N`
 
 ### Requirement: Fields and variants
 
@@ -157,7 +157,8 @@ NOT be nodes. Their text SHALL stay in the range of the node that contains them.
 #### Scenario: Imports and statements
 
 - **WHEN** `src/main.rs` has `use std::fs;` and `fn main() { let text = fs::read_to_string("a").unwrap(); }`
-- **THEN** the outline has two nodes, `src/main.rs` and `src/main.rs#fn main`
+- **THEN** the function has its five named children, and the statement is visible in the preview of
+  `src/main.rs#fn main/body`
 
 ### Requirement: Documented parser limit
 
@@ -200,23 +201,38 @@ SHALL omit absent or inapplicable values. A function’s return type belongs to 
 
 ### Requirement: Selectable function signature children
 
-A function definition or signature SHALL have a child for each of its own generic parameters and inputs, in declaration
-order, followed by a child labeled `return` if it has a written return clause. Selecting a child SHALL preview its
-declaration, including the arrow for a return clause. Each child SHALL have a node path under the function and use the
-outline’s existing sibling naming rules.
+Every function definition or signature SHALL contribute five named direct children in this order: `generic-params`,
+`params`, `return`, `where`, and `body`. Each child SHALL preview its written syntax, including delimiters or return
+arrow. Omitted parts SHALL have an empty preview. The `rust.fn` definition SHALL set both extension permissions to
+false.
 
 #### Scenario: Inspect a generic function
 
 - **WHEN** the reader expands `pub fn find<T: Lookup>(key: &str) -> Option<T> { todo!() }`
-- **THEN** the signature children are `T`, `key` and `return` in that order
-- **AND** they preview `T: Lookup`, `key: &str` and `-> Option<T>` respectively
-- **AND** their inline properties are `bound: Lookup`, `declared-type: &str` and `declared-type: Option<T>` respectively
-- **AND** the function itself shows `visibility: pub` and its immutable `type` is `rust.fn`
+- **THEN** `generic-params/T` previews `T: Lookup` and shows its bound, and `params/key` previews `key: &str` and shows
+  its declared type
+- **AND** `return` previews `-> Option<T>` and shows `declared-type: Option<T>`
+- **AND** `body` previews `{ todo!() }`, and the function retains its visibility and type
 
 #### Scenario: Explicit unit return
 
 - **WHEN** a trait declares `fn first() -> ();` and `fn second();`
-- **THEN** only `fn first` has a `return` child and that child shows `declared-type: ()`
+- **THEN** both functions have a `return` child and an empty `body` child
+- **AND** only the first return previews `-> ()` and shows `declared-type: ()`
+
+#### Scenario: Empty function
+
+- **WHEN** the reader opens an untagged `fn ping() {}`
+- **THEN** its only direct children are `generic-params`, `params`, `return`, `where`, and `body`
+- **AND** their previews are respectively empty, `()`, empty, empty and `{}`
+
+#### Scenario: An item in a where clause
+
+- **WHEN** the function is `fn f() where [(); { const N: usize = 1; N }]: Sized {}`
+- **THEN** its `where` child contains one predicate and selecting the predicate previews
+  `[(); { const N: usize = 1; N }]: Sized`
+- **AND** the `const N` node is a direct child of that predicate
+- **AND** its `body` previews only `{}`
 
 ### Requirement: Written properties of signature parameters
 
@@ -227,11 +243,49 @@ SHALL label a receiver `self` and omit its `declared-type` property for shorthan
 #### Scenario: Compare receivers
 
 - **WHEN** the reader inspects methods declared with `&mut self` and `self: Box<Self>`
-- **THEN** each has a `self` child that previews the entire receiver declaration
+- **THEN** each has a `params/self` node that previews the entire receiver declaration
 - **AND** only the second receiver shows `declared-type: Box<Self>`
 
 #### Scenario: Lifetime and const generic
 
 - **WHEN** a function declares `<'a, const N: usize>`
-- **THEN** its signature contains selectable children labeled `'a` and `N`
+- **THEN** its `generic-params` child contains selectable children labeled `'a` and `N`
 - **AND** `'a` has no inline properties and `N` shows `declared-type: usize`
+
+### Requirement: Visibility defaults for function parts
+
+The Rust format SHALL set `show-when-empty` to false for `generic-params`, `params`, `return`, `where` and `body`. An
+omitted part, an empty parameter list and an empty block SHALL count as empty. Spaces and line breaks between empty
+delimiters SHALL preserve emptiness. A written return type, comment or statement SHALL count as source content.
+
+#### Scenario: Plain function
+
+- **WHEN** the source is `fn ping() {}` and none of its parts has additional content
+- **THEN** the browser shows the function without any part rows and its outline model still contains all five part nodes
+
+#### Scenario: Written unit, parameters and a constraint
+
+- **WHEN** the source is `fn ping<T>(x: T) -> () where T: Copy { /* deliberate */ }`
+- **THEN** all five part rows appear, including the unit return and the comment-only body
+
+#### Scenario: Hide only empty parts of a signature
+
+- **WHEN** the source is `trait C { fn ping( ) -> (); }`
+- **THEN** the browser shows the `return` child and hides the other four parts
+
+### Requirement: Select individual function where predicates
+
+For each predicate in a function definition or signature's where clause, the Rust format SHALL emit one direct
+`rust.where-predicate` child in source order. The label SHALL show the full predicate with normalized whitespace. The
+source preview SHALL preserve the written predicate and exclude its separating comma.
+
+#### Scenario: Inspect compound bounds in a signature
+
+- **WHEN** a trait method declares `where T: Read + Send, U: Write`
+- **THEN** its `where` node has two selectable children labeled `T: Read + Send` and `U: Write`
+- **AND** selecting the first previews both bounds together
+
+#### Scenario: Omit the where clause
+
+- **WHEN** a function omits its where clause
+- **THEN** its empty `where` node has no predicate children

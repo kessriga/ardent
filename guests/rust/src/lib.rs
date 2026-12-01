@@ -6,6 +6,7 @@ use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
 use tree_sitter::Node as SyntaxNode;
 
+mod functions;
 mod highlight;
 mod properties;
 mod tags;
@@ -17,7 +18,11 @@ fn plugin() -> Result<QueryEngine, PluginError> {
         tree_sitter_rust::LANGUAGE.into(),
         include_str!("outline.scm"),
     )
-    .map(|engine| engine.with_leading_annotation(signature_annotation))
+    .map(|engine| {
+        engine
+            .with_leading_annotation(signature_annotation)
+            .with_declared_children(functions::child_positions)
+    })
 }
 
 fn signature_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
@@ -91,6 +96,8 @@ guest::properties::export!(Component with_types_in guest::properties);
 #[cfg(target_arch = "wasm32")]
 guest::tags::export!(Component with_types_in guest::tags);
 guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions);
+#[cfg(target_arch = "wasm32")]
+guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 
 #[cfg(test)]
 mod tests {
@@ -166,7 +173,7 @@ mod tests {
             })
             .collect();
         assert_eq!(ENGINE.len(), 188);
-        assert_eq!(rows.len(), 9, "{rows:#?}");
+        assert_eq!(rows.len(), 18, "{rows:#?}");
         for row in [
             "src/engine.rs | file | 0..188 | 174add0298423e83",
             "src/engine.rs#impl Engine | impl | 47..187 | e756306dadb3fb00",
@@ -234,6 +241,7 @@ mod tests {
                     vec![("declared-type", "Option<T>", true)]
                 ),
                 ("self", "&mut self", vec![]),
+                ("return", "", vec![]),
                 ("return", "-> ()", vec![("declared-type", "()", true)]),
             ]
         );
@@ -298,13 +306,13 @@ mod tests {
         assert_eq!(
             inputs,
             [
-                ("a.rs#trait X/fn f/parameter.1", "#[cfg(any())] _"),
-                ("a.rs#trait X/fn f/x", "x: i32"),
+                ("a.rs#trait X/fn f/params/parameter.1", "#[cfg(any())] _"),
+                ("a.rs#trait X/fn f/params/x", "x: i32"),
                 (
-                    "a.rs#trait X/fn f/parameter.2",
+                    "a.rs#trait X/fn f/params/parameter.2",
                     "#[cfg(any())] /* first */ _"
                 ),
-                ("a.rs#trait X/fn f/parameter.3", "u8"),
+                ("a.rs#trait X/fn f/params/parameter.3", "u8"),
             ]
         );
         Ok(())
@@ -334,8 +342,76 @@ mod tests {
     #[test]
     fn an_item_in_a_parameter_type_belongs_to_the_parameter() -> TestResult {
         let text = "fn f(input: [u8; { const N: usize = 1; N }]) {}";
-        let range = range("a.rs", text, "a.rs#fn f/input/const N")?;
+        let range = range("a.rs", text, "a.rs#fn f/params/input/const N")?;
         assert_eq!(&text[range], "const N: usize = 1;");
+        Ok(())
+    }
+
+    #[test]
+    fn where_predicate_owns_nested_items_and_absent_parts_have_empty_previews() -> TestResult {
+        let text =
+            "pub fn f() where [(); { const N: usize = 1; N }]: Sized {} trait X { fn ping(); }";
+        let result = outline("a.rs", text)?;
+        for (path, expected) in [
+            (
+                "a.rs#fn f/where",
+                "where [(); { const N: usize = 1; N }]: Sized",
+            ),
+            (
+                r"a.rs#fn f/where/\[(); { const N: usize = 1; N }\]: Sized/const N",
+                "const N: usize = 1;",
+            ),
+            ("a.rs#fn f/body", "{}"),
+            ("a.rs#trait X/fn ping/generic-params", ""),
+            ("a.rs#trait X/fn ping/params", "()"),
+            ("a.rs#trait X/fn ping/return", ""),
+            ("a.rs#trait X/fn ping/where", ""),
+            ("a.rs#trait X/fn ping/body", ""),
+        ] {
+            let item = node(&result, path).ok_or_else(|| format!("no node {path}"))?;
+            assert_eq!(&text[item.range.clone()], expected, "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_function_where_predicates_get_nodes_with_their_full_written_bounds() -> TestResult {
+        let text = "struct S<T>(T) where T: Send;
+impl<T> S<T> where T: Copy {}
+trait Contract where Self: Sized {
+    fn read<'a, 'b, T>(&self) where T: Read +
+        Write, 'b: 'a;
+}
+fn action<T>() where T: Clone, {}";
+        let result = outline("a.rs", text)?;
+        let rows: Vec<_> = result
+            .nodes
+            .iter()
+            .filter(|node| node.type_tag == "rust.where-predicate")
+            .map(|node| {
+                (
+                    node.path.as_str(),
+                    node.label.as_str(),
+                    &text[node.range.clone()],
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "a.rs#trait Contract/fn read/where/T: Read + Write",
+                    "T: Read + Write",
+                    "T: Read +\n        Write"
+                ),
+                (
+                    "a.rs#trait Contract/fn read/where/'b: 'a",
+                    "'b: 'a",
+                    "'b: 'a"
+                ),
+                ("a.rs#fn action/where/T: Clone", "T: Clone", "T: Clone"),
+            ]
+        );
         Ok(())
     }
 
@@ -394,8 +470,24 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                "file", "mod", "impl", "trait", "fn", "struct", "enum", "union", "const", "static",
-                "type", "macro", "extern"
+                "file",
+                "mod",
+                "impl",
+                "trait",
+                "fn",
+                "generic-params",
+                "params",
+                "return",
+                "where",
+                "body",
+                "struct",
+                "enum",
+                "union",
+                "const",
+                "static",
+                "type",
+                "macro",
+                "extern"
             ]
         );
         Ok(())
@@ -448,7 +540,17 @@ mod tests {
             [
                 "src/lib.rs",
                 "src/lib.rs#fn run",
-                "src/lib.rs#fn run/fn step"
+                "src/lib.rs#fn run/generic-params",
+                "src/lib.rs#fn run/params",
+                "src/lib.rs#fn run/return",
+                "src/lib.rs#fn run/where",
+                "src/lib.rs#fn run/body",
+                "src/lib.rs#fn run/body/fn step",
+                "src/lib.rs#fn run/body/fn step/generic-params",
+                "src/lib.rs#fn run/body/fn step/params",
+                "src/lib.rs#fn run/body/fn step/return",
+                "src/lib.rs#fn run/body/fn step/where",
+                "src/lib.rs#fn run/body/fn step/body",
             ]
         );
         Ok(())
@@ -464,9 +566,13 @@ mod tests {
             [
                 "src/lib.rs",
                 "src/lib.rs#fn fetch",
-                "src/lib.rs#fn fetch/T",
-                "src/lib.rs#fn fetch/url",
-                "src/lib.rs#fn fetch/return.1"
+                "src/lib.rs#fn fetch/generic-params",
+                "src/lib.rs#fn fetch/generic-params/T",
+                "src/lib.rs#fn fetch/params",
+                "src/lib.rs#fn fetch/params/url",
+                "src/lib.rs#fn fetch/return",
+                "src/lib.rs#fn fetch/where",
+                "src/lib.rs#fn fetch/body",
             ]
         );
         Ok(())
@@ -477,7 +583,21 @@ mod tests {
         let text = "#[cfg(unix)]\nfn home() {}\n\n#[cfg(windows)]\nfn home() {}\n";
         assert_eq!(
             paths("src/lib.rs", text)?,
-            ["src/lib.rs", "src/lib.rs#fn home.1", "src/lib.rs#fn home.2"]
+            [
+                "src/lib.rs",
+                "src/lib.rs#fn home.1",
+                "src/lib.rs#fn home.1/generic-params",
+                "src/lib.rs#fn home.1/params",
+                "src/lib.rs#fn home.1/return",
+                "src/lib.rs#fn home.1/where",
+                "src/lib.rs#fn home.1/body",
+                "src/lib.rs#fn home.2",
+                "src/lib.rs#fn home.2/generic-params",
+                "src/lib.rs#fn home.2/params",
+                "src/lib.rs#fn home.2/return",
+                "src/lib.rs#fn home.2/where",
+                "src/lib.rs#fn home.2/body",
+            ]
         );
         Ok(())
     }
@@ -492,8 +612,12 @@ mod tests {
                 "src/engine.rs",
                 "src/engine.rs#impl From<T> for Engine",
                 "src/engine.rs#impl From<T> for Engine/fn from",
-                "src/engine.rs#impl From<T> for Engine/fn from/t",
-                "src/engine.rs#impl From<T> for Engine/fn from/return.1"
+                "src/engine.rs#impl From<T> for Engine/fn from/generic-params",
+                "src/engine.rs#impl From<T> for Engine/fn from/params",
+                "src/engine.rs#impl From<T> for Engine/fn from/params/t",
+                "src/engine.rs#impl From<T> for Engine/fn from/return",
+                "src/engine.rs#impl From<T> for Engine/fn from/where",
+                "src/engine.rs#impl From<T> for Engine/fn from/body",
             ]
         );
         Ok(())
@@ -509,8 +633,18 @@ mod tests {
                 "src/engine.rs",
                 "src/engine.rs#impl Engine",
                 "src/engine.rs#impl Engine/fn new",
+                "src/engine.rs#impl Engine/fn new/generic-params",
+                "src/engine.rs#impl Engine/fn new/params",
+                "src/engine.rs#impl Engine/fn new/return",
+                "src/engine.rs#impl Engine/fn new/where",
+                "src/engine.rs#impl Engine/fn new/body",
                 "src/engine.rs#impl Default for Engine",
-                "src/engine.rs#impl Default for Engine/fn new"
+                "src/engine.rs#impl Default for Engine/fn new",
+                "src/engine.rs#impl Default for Engine/fn new/generic-params",
+                "src/engine.rs#impl Default for Engine/fn new/params",
+                "src/engine.rs#impl Default for Engine/fn new/return",
+                "src/engine.rs#impl Default for Engine/fn new/where",
+                "src/engine.rs#impl Default for Engine/fn new/body",
             ]
         );
         Ok(())
@@ -539,9 +673,13 @@ mod tests {
                 "src/ffi.rs",
                 "src/ffi.rs#extern \"C\"",
                 "src/ffi.rs#extern \"C\"/fn abs",
-                "src/ffi.rs#extern \"C\"/fn abs/x",
-                "src/ffi.rs#extern \"C\"/fn abs/return.1",
-                "src/ffi.rs#extern"
+                "src/ffi.rs#extern \"C\"/fn abs/generic-params",
+                "src/ffi.rs#extern \"C\"/fn abs/params",
+                "src/ffi.rs#extern \"C\"/fn abs/params/x",
+                "src/ffi.rs#extern \"C\"/fn abs/return",
+                "src/ffi.rs#extern \"C\"/fn abs/where",
+                "src/ffi.rs#extern \"C\"/fn abs/body",
+                "src/ffi.rs#extern",
             ]
         );
         Ok(())
@@ -554,7 +692,12 @@ mod tests {
             [
                 "src/lib.rs",
                 "src/lib.rs#mod tests",
-                "src/lib.rs#mod tests/fn helper"
+                "src/lib.rs#mod tests/fn helper",
+                "src/lib.rs#mod tests/fn helper/generic-params",
+                "src/lib.rs#mod tests/fn helper/params",
+                "src/lib.rs#mod tests/fn helper/return",
+                "src/lib.rs#mod tests/fn helper/where",
+                "src/lib.rs#mod tests/fn helper/body",
             ]
         );
         Ok(())
@@ -572,8 +715,12 @@ mod tests {
                 "src/scan.rs#trait Scan/type Output",
                 "src/scan.rs#trait Scan/const LIMIT",
                 "src/scan.rs#trait Scan/fn scan",
-                "src/scan.rs#trait Scan/fn scan/self",
-                "src/scan.rs#trait Scan/fn scan/return.1"
+                "src/scan.rs#trait Scan/fn scan/generic-params",
+                "src/scan.rs#trait Scan/fn scan/params",
+                "src/scan.rs#trait Scan/fn scan/params/self",
+                "src/scan.rs#trait Scan/fn scan/return",
+                "src/scan.rs#trait Scan/fn scan/where",
+                "src/scan.rs#trait Scan/fn scan/body",
             ]
         );
         Ok(())
@@ -591,7 +738,19 @@ mod tests {
             .collect();
         assert_eq!(
             kinds,
-            ["file", "impl", "type", "const", "fn", "parameter", "return"]
+            [
+                "file",
+                "impl",
+                "type",
+                "const",
+                "fn",
+                "generic-params",
+                "params",
+                "parameter",
+                "return",
+                "where",
+                "body"
+            ]
         );
         Ok(())
     }
@@ -739,7 +898,15 @@ mod tests {
                     let text = fs::read_to_string(\"a\").unwrap();\n}\n";
         assert_eq!(
             paths("src/main.rs", text)?,
-            ["src/main.rs", "src/main.rs#fn main"]
+            [
+                "src/main.rs",
+                "src/main.rs#fn main",
+                "src/main.rs#fn main/generic-params",
+                "src/main.rs#fn main/params",
+                "src/main.rs#fn main/return",
+                "src/main.rs#fn main/where",
+                "src/main.rs#fn main/body",
+            ]
         );
         Ok(())
     }

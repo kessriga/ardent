@@ -153,9 +153,10 @@ joined by `/`. A backslash SHALL escape each `.`, `/`, `#`, `[`, `]`, and `\` in
 
 ### Requirement: Positional suffixes
 
-A generic label (the node kind with no nonblank source label) SHALL always have a one-based dotted position. A named
-node SHALL have a position only when siblings share its label. Positions SHALL count siblings with the same original
-label in document order and start again under each parent.
+A tag-declared child name SHALL count as a named label even when it matches the node kind or has no source bytes. A
+generic label (the fallback node kind for a node without a declared name or nonblank source label) SHALL always have a
+one-based dotted position. A named node SHALL have a position only when siblings share its label. Positions SHALL count
+siblings with the same original label in document order and start again under each parent.
 
 #### Scenario: Two paragraphs
 
@@ -171,6 +172,11 @@ label in document order and start again under each parent.
 
 - **WHEN** two headings named Install share a parent with a heading named Install.1
 - **THEN** their path segments are `Install.1`, `Install.2`, and `Install\.1` respectively
+
+#### Scenario: An empty part of a function has a stable name
+
+- **WHEN** a function gains an explicit return clause
+- **THEN** the node path for its return part ends in `/return` both before and after the edit
 
 ### Requirement: Syntax errors
 

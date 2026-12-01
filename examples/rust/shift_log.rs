@@ -1,6 +1,8 @@
 //! The two shifts file their notes under the same station name.
 
 pub mod log {
+    use std::fmt::{self, Write};
+
     #[derive(Debug, PartialEq, Eq)]
     pub struct Entry(pub u16, pub &'static str);
 
@@ -24,6 +26,18 @@ pub mod log {
                 Entry(1120, "Water reached the brass plate"),
             ]
         }
+    }
+
+    pub fn write_entries<I, W>(entries: I, writer: &mut W) -> fmt::Result
+    where
+        I: IntoIterator<Item = Entry>,
+        W: Write + ?Sized,
+    {
+        for entry in entries {
+            let (hour, minute) = entry.clock_time();
+            writeln!(writer, "{hour:02}:{minute:02} {}", entry.1)?;
+        }
+        Ok(())
     }
 
     impl Entry {

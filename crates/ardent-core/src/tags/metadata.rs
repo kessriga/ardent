@@ -1,0 +1,196 @@
+//! Effective tag declarations used for outline presentation and property inspection.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use indexmap::IndexSet;
+
+use super::{FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use crate::theme::Rgb;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclarationSource {
+    Core,
+    Format,
+    Project,
+}
+
+/// Effective empty-node visibility and the tag supplying it, before per-node overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowWhenEmpty<'a> {
+    pub value: bool,
+    pub owner: &'a str,
+    pub source: DeclarationSource,
+}
+
+/// The definition inspected when a reader follows a tag value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagMetadata {
+    pub bases: Vec<String>,
+    pub description: Option<String>,
+    pub color: Option<Rgb>,
+    pub allow_custom_children: bool,
+    pub allow_custom_properties: bool,
+    pub show_when_empty: bool,
+    pub children: Vec<String>,
+    /// Qualified property declarations in base-first order.
+    pub properties: Vec<String>,
+}
+
+impl TagDefinitions {
+    pub fn tag_color(&self, id: &str) -> Option<Rgb> {
+        self.custom.get(id).map(|tag| tag.color)
+    }
+
+    /// The displayed owner in a qualified member name, including a shortened dotted tag ID.
+    pub fn property_owner_color(
+        &self,
+        key: &str,
+        display_name: &str,
+    ) -> Option<(Range<usize>, Rgb)> {
+        let (owner, _) = key.rsplit_once('.')?;
+        let color = self.tag_color(owner)?;
+        self.project_property_source(key)?;
+        let prefix = key.strip_suffix(display_name)?;
+        if !prefix.is_empty() && !prefix.ends_with('.') {
+            return None;
+        }
+        let (displayed_owner, _) = display_name.rsplit_once('.')?;
+        Some((0..displayed_owner.len(), color))
+    }
+
+    /// Include the opened component's declarations alongside the project's resolved format bases.
+    pub fn extend_format_metadata(&mut self, formats: BTreeMap<String, FormatTag>) {
+        self.deferred_bases.retain(|id| !formats.contains_key(id));
+        self.formats.extend(formats);
+    }
+
+    /// Reuse the resolved format declarations when comparing project config revisions during a save.
+    pub fn use_format_metadata(&mut self, resolved: &Self) {
+        self.formats.clone_from(&resolved.formats);
+        self.deferred_bases.clone_from(&resolved.deferred_bases);
+    }
+
+    /// The visibility of an empty node of this type before per-node overrides.
+    pub fn show_when_empty(&self, type_tag: &str) -> bool {
+        self.show_when_empty_source(type_tag).value
+    }
+
+    pub fn show_when_empty_source<'a>(&'a self, type_tag: &'a str) -> ShowWhenEmpty<'a> {
+        let local = |owner: &'a str| {
+            let project = self
+                .extensions
+                .get(owner)
+                .and_then(|tag| tag.show_when_empty)
+                .or_else(|| self.custom.get(owner).and_then(|tag| tag.show_when_empty));
+            if let Some(value) = project {
+                return Some(ShowWhenEmpty {
+                    value,
+                    owner,
+                    source: DeclarationSource::Project,
+                });
+            }
+            self.formats
+                .get(owner)?
+                .show_when_empty
+                .map(|value| ShowWhenEmpty {
+                    value,
+                    owner,
+                    source: DeclarationSource::Format,
+                })
+        };
+        if let Some(value) = local(type_tag) {
+            return value;
+        }
+        let mut effective = local(ROOT).unwrap_or(ShowWhenEmpty {
+            value: true,
+            owner: ROOT,
+            source: DeclarationSource::Core,
+        });
+        let _ = self.visit_bases(std::iter::once(type_tag), |id| {
+            if let Some(value) = local(id) {
+                effective = value;
+            }
+        });
+        effective
+    }
+
+    /// Whether this node's own source range contains more than whitespace and its format's empty spelling.
+    pub fn has_source_content(&self, type_tag: &str, source: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(source) else {
+            return true;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        let Some(spelling) = self
+            .formats
+            .get(type_tag)
+            .and_then(|tag| tag.empty_spelling.as_deref())
+        else {
+            return true;
+        };
+        !text
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .eq(spelling.chars())
+    }
+
+    pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {
+        let bases = self.tag_bases(id)?.into_iter().map(String::from).collect();
+        let mut properties = IndexSet::new();
+        let mut children = IndexSet::new();
+        self.visit_bases(std::iter::once(id), |owner| {
+            let builtins: &[&str] = match owner {
+                ROOT => &[
+                    "root.type",
+                    "root.tags",
+                    "root.description",
+                    "root.show-when-empty",
+                ],
+                TAG => &[
+                    "tag.color",
+                    "tag.allow-custom-children",
+                    "tag.allow-custom-properties",
+                ],
+                PROPERTY => &["property.value-type", "property.visible"],
+                _ => &[],
+            };
+            properties.extend(builtins.iter().copied().map(String::from));
+            children.extend(self.declared_children(owner).cloned());
+            if let Some((_, members)) = self.declaration(owner) {
+                properties.extend(members.keys().map(|name| format!("{owner}.{name}")));
+            }
+            if let Some(extension) = self.extensions.get(owner) {
+                properties.extend(
+                    extension
+                        .properties
+                        .keys()
+                        .map(|name| format!("{owner}.{name}")),
+                );
+            }
+        })
+        .ok()?;
+        let (allow_custom_children, allow_custom_properties) = self
+            .custom
+            .get(id)
+            .map(|tag| (tag.allow_custom_children, tag.allow_custom_properties))
+            .or_else(|| {
+                self.formats
+                    .get(id)
+                    .map(|tag| (tag.allow_custom_children, tag.allow_custom_properties))
+            })
+            .unwrap_or_default();
+        Some(TagMetadata {
+            bases,
+            description: self.tag_description(id).map(String::from),
+            color: self.custom.get(id).map(|tag| tag.color),
+            allow_custom_children,
+            allow_custom_properties,
+            show_when_empty: self.show_when_empty(id),
+            children: children.into_iter().collect(),
+            properties: properties.into_iter().collect(),
+        })
+    }
+}

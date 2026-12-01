@@ -171,24 +171,71 @@ minimized line when you visit Explorer.
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
-and preview that part of its signature.
+visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
+method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
+adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+
+The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
+comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
+nested Markdown list item keeps its continuation lines indented relative to the bullet. For a group enclosed in braces,
+brackets or parentheses, a closing delimiter on its own line sets the base indentation. Select the file node to see the
+original layout.
+
+In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
+The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
+`-> fmt::Result` annotation.
+
+Each node inherits the Boolean `show-when-empty` property from `root`. It defaults to true. The Rust plugin sets it to
+false for the five function parts. For `fn ping() {}`, the browser hides all five. A written `-> ()`, a body that
+contains a comment, or a visible child makes that part appear. The five node paths remain available to links and
+computed properties. To show empty parameter lists throughout a project, add this entry to `.ardent/config.yaml`:
+
+```yaml
+tag-extensions:
+  rust.params:
+    show-when-empty: true
+```
 
 Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
 integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
 shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
 previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
 
-Press `p` on a node to see all its properties. The list starts with `type`, then `tags` and `description` when supplied.
-Next come properties from the node’s type, then from each additional tag in assignment order. A base contributes its
-properties before the tag that inherits them. A shared declaration appears once. View and computed properties follow.
-Tab shows the visible rows in the same order.
+Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
+marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent.
 
-Use `j` / `k` or Down / Up to select a property. From the list or a selected inline row, press `p` to inspect its
-declaration. For example, `review.priority` has type `property`, value type `Integer`, and `visible: true`. The
-description explains its purpose. The bottom border shows the path from the node to the open declaration, such as
-`item.2 › review.priority › value-type`. Esc returns to the row you selected. Use `e` there to edit a writable value.
-Read-only rows appear in gray. Use Page Down and Page Up to read long values.
+On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
+visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
+`type: rust.where` and its effective `show-when-empty: false`.
+
+Unfold `tags` to list the node's additional tags. For example, `reviewer: Ada` appears at the top level and under
+`review`. Editing either row updates the same value. A shared inherited property appears in the first tag group that
+supplies it, starting with the node's type. Stored view and computed values stay at the top level. Tab on the outline
+node shows visible values in a flat list.
+
+Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
+`rust.fn`, this is where you can read the full list of declared properties and children and the two extension
+permissions. Esc takes you back to the row you selected.
+
+From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
+`property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
+path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
+selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown checkbox's
+`checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review` refers to
+the blue tag, while `children: review` lists the child node that the tag contributes. Use Page Down and Page Up to read
+long values.
+
+In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
+in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
+everywhere it is used. Editing `Ada` itself changes the reviewer on that function.
+
+To explain a property, press `p` on its row, select `description` and press `e`. You can add a missing description or
+clear an existing one. To describe or recolor a project tag, select the tag, press `t` and edit `description` or
+`color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
+
+To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
+`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
+`rust.params` in this project. Nodes with their own explicit setting keep it.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
@@ -209,13 +256,34 @@ the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
 label. Both priorities appear inline because each tag declares `value-type: integer` and `visible: true`. The short form
-`priority: integer` shows the value only in the property modal. Press `p` to open the modal and edit either priority.
-Editing the review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
+`priority: integer` shows the value only in the property modal. Press `p`, unfold `tags`, then unfold `urgent` for the
+inherited issue priority or `review` for the review priority. Select the value and press `e` to edit it. Editing the
+review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
 `priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
 custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+
+A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
+node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
+leaves the source preview empty. A child required through more than one tag appears once.
+
+The Boolean properties `allow-custom-children` and `allow-custom-properties` control additions to each tag definition.
+Both default to true for project tags. To extend an existing tag, add a `tag-extensions` entry in project config. This
+example gives each node carrying `review` an `approval` child and declares a string property named `review.decision`.
+
+```yaml
+tag-extensions:
+  review:
+    children: [approval]
+    properties:
+      decision: string
+```
+
+Set either permission to false in the owner's definition to close that part of the definition. The Rust plugin sets both
+to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
+tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -270,6 +338,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
+| Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
+| Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
@@ -383,7 +453,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `edit` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and

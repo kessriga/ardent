@@ -26,7 +26,10 @@ const LEVEL_PROPERTY: &str = "level";
 pub struct QueryEngine {
     language: Language,
     query: CompiledQuery,
+    declared_children: Option<DeclaredChildren>,
 }
+
+type DeclaredChildren = fn(&str, Node<'_>) -> Vec<(&'static str, usize)>;
 
 type LeadingAnnotation = for<'tree> fn(&str, Node<'tree>) -> Option<Node<'tree>>;
 
@@ -112,7 +115,8 @@ impl Error for ScanError {}
 
 /// A node that a match found, before nesting.
 struct Candidate<'tree> {
-    syntax: Node<'tree>,
+    syntax: Option<Node<'tree>>,
+    declared_name: bool,
     kind: String,
     label: String,
     range: Range<usize>,
@@ -123,17 +127,50 @@ struct Candidate<'tree> {
     children: Vec<Candidate<'tree>>,
 }
 
+impl Candidate<'_> {
+    fn supply_child(&mut self, name: &str, offset: usize) {
+        if let Some(child) = self.children.iter_mut().find(|child| child.label == name) {
+            child.declared_name = true;
+            return;
+        }
+        let position = self
+            .children
+            .partition_point(|child| child.range.end <= offset);
+        self.children.insert(
+            position,
+            Candidate {
+                syntax: None,
+                declared_name: true,
+                kind: name.into(),
+                label: name.into(),
+                range: offset..offset,
+                label_ranges: Vec::new(),
+                level: None,
+                depth: self.depth + 1,
+                children: Vec::new(),
+            },
+        );
+    }
+}
+
 impl QueryEngine {
     pub fn new(language: Language, query_source: &str) -> Result<Self, PluginError> {
         Ok(Self {
             query: CompiledQuery::new(&language, query_source)?,
             language,
+            declared_children: None,
         })
     }
 
     /// Let the format find the first leading annotation of a matched declaration before nesting it.
     pub fn with_leading_annotation(mut self, find: LeadingAnnotation) -> Self {
         self.query.leading_annotation = Some(find);
+        self
+    }
+
+    /// Declare named direct children and the source offsets to use when the author omits them.
+    pub fn with_declared_children(mut self, find: DeclaredChildren) -> Self {
+        self.declared_children = Some(find);
         self
     }
 
@@ -188,7 +225,9 @@ impl QueryEngine {
         let mut groups = Vec::new();
         let mut index = 0;
         while let Some(node) = pending.pop() {
-            if let Some(group) = read(index, &node.kind, node.syntax, node.level) {
+            if let Some(syntax) = node.syntax
+                && let Some(group) = read(index, &node.kind, syntax, node.level)
+            {
                 groups.push(group);
             }
             index += 1;
@@ -211,7 +250,11 @@ impl QueryEngine {
 
     fn outline<'tree>(&self, root: Node<'tree>, source: &[u8]) -> Vec<Candidate<'tree>> {
         let candidates = self.query.candidates(root, source);
-        nest_by_level(nest_by_containment(candidates), source.len())
+        nest_by_level(
+            nest_by_containment(candidates),
+            source.len(),
+            self.declared_children,
+        )
     }
 }
 
@@ -303,7 +346,8 @@ impl CompiledQuery {
                 range.start.min(annotation.start)..range.end.max(annotation.end)
             });
         Some(Candidate {
-            syntax: node,
+            syntax: Some(node),
+            declared_name: false,
             label: label(source, &label_ranges).unwrap_or_else(|| kind.clone()),
             kind,
             range,
@@ -426,11 +470,24 @@ fn close<'tree>(open: &mut Vec<Candidate<'tree>>, top_level: &mut Vec<Candidate<
 
 /// Applies "Nesting by level" to a list of siblings whose parent ends at `parent_end`, after it applied the rule to the
 /// children of each sibling.
-fn nest_by_level(siblings: Vec<Candidate<'_>>, parent_end: usize) -> Vec<Candidate<'_>> {
+fn nest_by_level(
+    siblings: Vec<Candidate<'_>>,
+    parent_end: usize,
+    declared_children: Option<DeclaredChildren>,
+) -> Vec<Candidate<'_>> {
     let mut result = Vec::new();
     let mut open: Vec<Candidate> = Vec::new();
     for mut sibling in siblings {
-        sibling.children = nest_by_level(mem::take(&mut sibling.children), sibling.range.end);
+        sibling.children = nest_by_level(
+            mem::take(&mut sibling.children),
+            sibling.range.end,
+            declared_children,
+        );
+        if let (Some(syntax), Some(find)) = (sibling.syntax, declared_children) {
+            for (name, offset) in find(&sibling.kind, syntax) {
+                sibling.supply_child(name, offset);
+            }
+        }
         if let Some(level) = sibling.level {
             while open.last().is_some_and(|run| run.level >= Some(level)) {
                 close_run(&mut open, &mut result, sibling.range.start);
@@ -463,6 +520,7 @@ fn close_run<'tree>(
 
 fn into_scanned(candidate: Candidate<'_>) -> ScannedNode {
     ScannedNode {
+        declared_name: candidate.declared_name,
         kind: candidate.kind,
         label: candidate.label,
         range: candidate.range,

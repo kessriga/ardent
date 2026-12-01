@@ -6,6 +6,8 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+mod children;
+
 /// Kind of the root node of every outline.
 pub const FILE_KIND: &str = "file";
 
@@ -20,6 +22,8 @@ const SOURCE_PATH_SPECIALS: &[char] = &['#', '[', ']', '\\'];
 pub struct ScannedNode {
     pub kind: String,
     pub label: String,
+    /// The parent's type supplies this child name even when its label has no corresponding source bytes.
+    pub declared_name: bool,
     pub range: Range<usize>,
     pub label_ranges: Vec<Range<usize>>,
     pub children: Vec<ScannedNode>,
@@ -27,7 +31,8 @@ pub struct ScannedNode {
 
 impl ScannedNode {
     fn has_generic_label(&self, source: &[u8]) -> bool {
-        self.label == self.kind
+        !self.declared_name
+            && self.label == self.kind
             && self
                 .label_ranges
                 .iter()
@@ -45,6 +50,13 @@ pub struct Node {
     /// Unescaped outline text, with a position when siblings share the label.
     pub label: String,
     pub kind: String,
+    /// On the first repeated sibling whose label equals its kind, whether any sibling supplies that name.
+    #[serde(
+        default,
+        rename = "named-sibling",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub named_sibling: Option<bool>,
     #[serde(rename = "type")]
     pub type_tag: String,
     #[serde(with = "crate::yaml::range")]
@@ -78,6 +90,7 @@ impl Outline {
         let root_path = escape(source_path, SOURCE_PATH_SPECIALS);
         let root = Node {
             kind: FILE_KIND.to_string(),
+            named_sibling: None,
             type_tag: format!("{format}.{FILE_KIND}"),
             range: 0..source.len(),
             fingerprint: fingerprint(source, 0..source.len(), &[]),
@@ -109,19 +122,22 @@ fn push_children(
     struct Positions {
         total: usize,
         current: usize,
+        named: bool,
     }
 
     let mut groups = HashMap::<&str, Positions>::new();
     for child in children {
-        groups.entry(&child.label).or_default().total += 1;
+        let group = groups.entry(&child.label).or_default();
+        group.total += 1;
+        group.named |= !child.has_generic_label(source);
     }
     for child in children {
         let group = groups.entry(&child.label).or_default();
         group.current += 1;
         let repeated = group.total > 1;
-        let mut path = format!("{prefix}{}", escape(&child.label, LABEL_SPECIALS));
+        let mut path = format!("{prefix}{}", named_segment(&child.label));
         let mut label = child.label.clone();
-        if repeated || child.has_generic_label(source) {
+        if repeated || !group.named {
             let suffix = format!(".{}", group.current);
             path.push_str(&suffix);
             if repeated {
@@ -132,6 +148,8 @@ fn push_children(
             path: path.clone(),
             label,
             kind: child.kind.clone(),
+            named_sibling: (repeated && group.current == 1 && child.label == child.kind)
+                .then_some(group.named),
             type_tag: format!("{format}.{}", child.kind),
             range: child.range.clone(),
             fingerprint: fingerprint(source, child.range.clone(), &child.label_ranges),
@@ -149,6 +167,11 @@ fn escape(text: &str, specials: &[char]) -> String {
         escaped.push(c);
     }
     escaped
+}
+
+/// The path segment for a named child, including escapes for literal separators and ordinal suffixes.
+pub fn named_segment(label: &str) -> String {
+    escape(label, LABEL_SPECIALS)
 }
 
 /// Find the parent without treating escaped separators or source directories as ancestors.
@@ -224,6 +247,7 @@ impl Engine {
     fn leaf(kind: &str, label: &str, range: Range<usize>) -> ScannedNode {
         ScannedNode {
             kind: kind.to_string(),
+            declared_name: false,
             label: label.to_string(),
             range,
             label_ranges: Vec::new(),
@@ -248,6 +272,7 @@ impl Engine {
                 path: "notes.md".to_string(),
                 label: "notes.md".to_string(),
                 kind: "file".to_string(),
+                named_sibling: None,
                 type_tag: "markdown.file".into(),
                 range: 0..0,
                 fingerprint: fingerprint(b"", 0..0, &[]),

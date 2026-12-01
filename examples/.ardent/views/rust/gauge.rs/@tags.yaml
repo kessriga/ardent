@@ -1,0 +1,11 @@
+schema: 1
+entries:
+  - id: 8m2tw4g6kr
+    created: 2026-12-01T00:00:00Z
+    anchor:
+      path: rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe
+      fingerprint: 61b41e15a266e30b
+      status: confirmed
+    fields:
+      tags: [review]
+      review.reviewer: Ada

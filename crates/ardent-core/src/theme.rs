@@ -12,6 +12,12 @@ use crate::yaml::{self, ReadError};
 #[serde(try_from = "String")]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+impl fmt::Display for Rgb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidRgb(String);
 

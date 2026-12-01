@@ -17,6 +17,53 @@ use crate::Page;
 pub(crate) use cursor::{Motion, ReadingCursor};
 pub(super) use rows::{RowIndex, styled_rows, visible_rows};
 
+impl Page {
+    pub(crate) fn preview_indent(&self) -> usize {
+        let node = &self.document.outline.nodes[self.tree.selected];
+        let bytes = &self.document.bytes;
+        let Some(range) = node.source_range() else {
+            return 0;
+        };
+        if range.is_empty() || range == (0..bytes.len()) {
+            return 0;
+        }
+        let Some(passage) = bytes.get(range.clone()) else {
+            return 0;
+        };
+        if let Some(indent) = closing_indent(passage) {
+            return indent;
+        }
+        let before = &bytes[..range.start];
+        leading_indent(before.rsplit(|&b| b == b'\n').next().unwrap_or_default())
+    }
+
+    pub(crate) fn reset_reading(&mut self) {
+        self.scroll = 0;
+        self.reading = ReadingCursor::with_indent(self.preview_indent());
+    }
+}
+
+// A group can open on a deeper continuation line than its contents. Its standalone closer gives the base.
+fn closing_indent(passage: &[u8]) -> Option<usize> {
+    let closer = match passage.first()? {
+        b'{' => b'}',
+        b'[' => b']',
+        b'(' => b')',
+        _ => return None,
+    };
+    let before_closer = passage.trim_ascii_end().strip_suffix(&[closer])?;
+    let newline = before_closer.iter().rposition(|&b| b == b'\n')?;
+    let closing_line = &before_closer[newline + 1..];
+    let indent = leading_indent(closing_line);
+    (indent == closing_line.len()).then_some(indent)
+}
+
+fn leading_indent(line: &[u8]) -> usize {
+    line.iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
     let node = &open.document.outline.nodes[open.tree.selected];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
@@ -49,7 +96,10 @@ pub(super) fn draw(
     focused: bool,
 ) -> Paging {
     let node = &open.document.outline.nodes[open.tree.selected];
-    let Some(bytes) = open.document.bytes.get(node.range.clone()) else {
+    let Some(range) = node.source_range() else {
+        return page(frame, area, std::iter::empty());
+    };
+    let Some(bytes) = open.document.bytes.get(range) else {
         return page(
             frame,
             area,
@@ -154,14 +204,182 @@ mod tests {
             }]
             .into(),
             properties: Default::default(),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             bytes,
         })
+    }
+
+    #[test]
+    fn body_preview_aligns_braces_keeps_nested_indent_and_styles_original_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::keymap::Action;
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+
+        let text = "#[inline]\n\tfn f() {\r\n\t    call();\r\n\t\r\nraw\r\n\t}";
+        let brace = text.find('{').expect("body");
+        let call = text.find("call").expect("token");
+        let function = ScannedNode {
+            kind: "fn".into(),
+            declared_name: false,
+            label: "f".into(),
+            range: 0..text.len(),
+            label_ranges: vec![],
+            children: vec![ScannedNode {
+                kind: "body".into(),
+                declared_name: true,
+                label: "body".into(),
+                range: brace..text.len(),
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        };
+        let mut document = scanned_document("rust", "f.rs", text.into(), &[function]);
+        document.highlights = [Highlight {
+            range: call..call + 4,
+            category: Category::Keyword,
+        }]
+        .into();
+        let mut open = Page::new(document)?;
+        let mut terminal = Terminal::new(TestBackend::new(16, 6))?;
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), false);
+        })?;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 5)].symbol(), "}");
+        assert_eq!(buffer[(5, 2)].symbol(), "c");
+
+        open.tree.navigate(Action::Next);
+        open.tree.navigate(Action::Unfold);
+        open.tree.navigate(Action::Next);
+        open.reset_reading();
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].symbol(), "{");
+        assert_eq!(buffer[(0, 4)].symbol(), "}");
+        assert_eq!(buffer[(4, 1)].symbol(), "c");
+        assert_eq!(buffer[(4, 1)].fg, Color::Magenta);
+        assert_eq!(buffer[(0, 3)].symbol(), "r");
+
+        // Moving left at the closing brace must keep the cursor on that brace.
+        navigate(&mut open, 16, 5, Motion::PageDown);
+        navigate(&mut open, 16, 5, Motion::Left);
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let cursor = terminal.backend_mut().get_cursor_position()?;
+        assert_eq!((cursor.x, cursor.y), (0, 4));
+        Ok(())
+    }
+
+    #[test]
+    fn source_previews_use_the_range_independently_of_the_plugin() -> io::Result<()> {
+        use crate::keymap::Action;
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+
+        for (format, kind, before, indent, lines) in [
+            (
+                "rust",
+                "struct",
+                "    ",
+                "    ",
+                &[
+                    "/// Gauge",
+                    "#[derive(Debug)]",
+                    "pub struct Gauge {",
+                    "    offset: i16,",
+                    "}",
+                ][..],
+            ),
+            (
+                "rust",
+                "fn",
+                "        ",
+                "        ",
+                &["pub fn entries() {", "    log();", "}"],
+            ),
+            (
+                "rust",
+                "fn",
+                "\t",
+                "\t",
+                &["#[inline]", "fn entry(", "    &self,", ") -> u8;"],
+            ),
+            (
+                "markdown",
+                "item",
+                "  ",
+                "  ",
+                &["- nested bullet", "  continuation"],
+            ),
+            // Part of the first line's indentation is inside the range.
+            ("sample", "indented", "  ", "  ", &["  first", "    second"]),
+            // Code preceding an inline selection adds no indentation of its own.
+            (
+                "sample",
+                "inline",
+                "    let café = ",
+                "    ",
+                &["first", "    second"],
+            ),
+            // This group opens on a continuation line indented more deeply than its closing bracket.
+            (
+                "sample",
+                "group",
+                "\n        call",
+                "    ",
+                &["[", "    value,", "]"],
+            ),
+        ] {
+            let text = format!("{before}{}", lines.join(&format!("\n{indent}")));
+            let range = before.len()..text.len();
+            let entry = ScannedNode {
+                kind: kind.into(),
+                declared_name: false,
+                label: "selection".into(),
+                range: range.clone(),
+                label_ranges: vec![],
+                children: vec![],
+            };
+            let mut page = Page::new(scanned_document(format, "example", text.clone(), &[entry]))?;
+            assert_eq!(page.preview_indent(), 0);
+            page.tree.navigate(Action::Next);
+            page.reset_reading();
+            let displayed = page
+                .reading
+                .visible_rows(&text[range], 80, 0)
+                .map(|row| row.text)
+                .collect::<Vec<_>>();
+            assert_eq!(displayed, lines, "{format}.{kind}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn closing_indent_requires_a_matching_delimiter_on_its_own_line() {
+        for (passage, expected) in [
+            ("(\r\n    value\r\n  )\r\n", Some(2)),
+            ("{\n  }", Some(2)),
+            ("[\n  }", None),
+            ("(\n  value)", None),
+            ("[]", None),
+        ] {
+            assert_eq!(
+                super::closing_indent(passage.as_bytes()),
+                expected,
+                "{passage:?}"
+            );
+        }
     }
 
     #[test]

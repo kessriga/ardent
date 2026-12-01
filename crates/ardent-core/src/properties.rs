@@ -16,10 +16,40 @@ pub struct Property {
 /// Properties in display order, keyed by node index in the outline (including the file root).
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 
+/// A presentation field on an inspected property declaration or tag definition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclarationField {
+    PropertyVisibility,
+    PropertyDescription,
+    TagDescription,
+    TagColor,
+    TagShowWhenEmpty,
+}
+
+impl DeclarationField {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PropertyVisibility => "visible",
+            Self::PropertyDescription | Self::TagDescription => "description",
+            Self::TagColor => "color",
+            Self::TagShowWhenEmpty => "show-when-empty",
+        }
+    }
+
+    pub fn is_property(self) -> bool {
+        matches!(self, Self::PropertyVisibility | Self::PropertyDescription)
+    }
+}
+
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
     Stored,
+    /// The entry names the project config section. Keep its local value to distinguish an override from inheritance.
+    Declaration {
+        field: DeclarationField,
+        local: Option<String>,
+    },
     Tag {
         declaration: ValueType,
         original: FieldValue,

@@ -22,16 +22,7 @@ pub(super) fn assignment(
     type_tag: Option<&str>,
     fields: &Fields,
 ) -> Result<TagAssignment, AssignmentError> {
-    if let Some(type_tag) = type_tag
-        && let Some(key) = fields
-            .keys()
-            .find(|key| definitions.is_format_member(type_tag, key))
-    {
-        return Err(AssignmentError::Invalid(format!(
-            "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
-        )));
-    }
-    definitions.assignment(fields)
+    definitions.assignment_for_type(type_tag, fields)
 }
 
 pub(super) fn validate(

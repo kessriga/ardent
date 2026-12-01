@@ -1,11 +1,48 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition, TagDefinitions};
 
 use super::details::Details;
+
+/// Only authored declarations are present here. Source properties and intrinsic type rows are joined in `finish`.
+pub(super) fn hidden_empty_nodes(
+    outline: &Outline,
+    bytes: &[u8],
+    authored_view_nodes: &BTreeSet<String>,
+    schema: &TagDefinitions,
+    properties: &NodeProperties,
+    authored: &BTreeMap<(usize, usize), String>,
+) -> BTreeSet<usize> {
+    let mut hidden = BTreeSet::new();
+    for (index, node) in outline.nodes.iter().enumerate().skip(1) {
+        let mut show_empty = schema.show_when_empty(&node.type_tag);
+        let mut has_authored_data = false;
+        for (&(_, row), key) in authored.range((index, 0)..=(index, usize::MAX)) {
+            let value = properties.get(&index).and_then(|rows| rows.get(row));
+            match key.as_str() {
+                "root.show-when-empty" => {
+                    if let Some(value) = value.and_then(|row| row.value.parse::<bool>().ok()) {
+                        show_empty = value;
+                    }
+                }
+                "root.tags" => has_authored_data |= value.is_some_and(|row| !row.value.is_empty()),
+                _ => has_authored_data = true,
+            }
+        }
+        if show_empty || has_authored_data || authored_view_nodes.contains(&node.path) {
+            continue;
+        }
+        let source = node.source_range().and_then(|range| bytes.get(range));
+        if !source.is_some_and(|source| schema.has_source_content(&node.type_tag, source)) {
+            hidden.insert(index);
+        }
+    }
+    hidden
+}
 
 pub(super) fn finish(
     structure: &Structure,
@@ -25,7 +62,12 @@ pub(super) fn finish(
             let position = order.len();
             order.entry(key.to_owned()).or_insert(position);
         };
-        for key in ["root.type", "root.tags", "root.description"] {
+        for key in [
+            "root.type",
+            "root.tags",
+            "root.description",
+            "root.show-when-empty",
+        ] {
             include(key);
         }
         for key in details.members.get(&node).into_iter().flatten() {
@@ -60,6 +102,18 @@ pub(super) fn finish(
             value: item.type_tag.clone(),
             inline: false,
         });
+
+        let has_visibility = declarations
+            .range((node, 0)..=(node, usize::MAX))
+            .any(|(_, key)| key == "root.show-when-empty");
+        if !has_visibility {
+            declarations.insert((node, rows.len()), "root.show-when-empty".into());
+            rows.push(Property {
+                name: "show-when-empty".into(),
+                value: schema.show_when_empty(&item.type_tag).to_string(),
+                inline: false,
+            });
+        }
 
         let mut entries = Vec::with_capacity(rows.len());
         for (index, row) in rows.drain(..).enumerate() {

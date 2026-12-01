@@ -4,7 +4,7 @@ use std::ops::{Deref, Index};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use super::ValueType;
+use super::{TagDefinitions, ValueType};
 
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +53,49 @@ impl MemberDefinition {
             definition.description.clone_from(description);
         }
         definition
+    }
+}
+
+impl TagDefinitions {
+    /// Locate a qualified declaration in the project configuration. Inherited members keep the declaring tag's key.
+    pub fn project_property_source(&self, key: &str) -> Option<(&'static str, &MemberDefinition)> {
+        let (owner, name) = key.rsplit_once('.')?;
+        if let Some(member) = self
+            .custom
+            .get(owner)
+            .and_then(|tag| tag.properties.get(name))
+        {
+            return Some(("tag-definitions", member));
+        }
+        let member = self.extensions.get(owner)?.properties.get(name)?;
+        Some(("tag-extensions", member))
+    }
+
+    pub(super) fn project_member_mut(&mut self, key: &str) -> Option<&mut MemberDefinition> {
+        let (owner, name) = key.rsplit_once('.')?;
+        self.custom
+            .get_mut(owner)
+            .and_then(|tag| tag.properties.0.get_mut(name))
+            .or_else(|| self.extensions.get_mut(owner)?.properties.0.get_mut(name))
+    }
+
+    /// Update the project declaration in place. Returns false if the key has no project-owned member.
+    pub fn set_project_property_visibility(&mut self, key: &str, visible: bool) -> bool {
+        let Some(member) = self.project_member_mut(key) else {
+            return false;
+        };
+        match member {
+            MemberDefinition::Detailed { inline, .. } => *inline = visible,
+            MemberDefinition::Type(kind) if visible => {
+                *member = MemberDefinition::Detailed {
+                    kind: *kind,
+                    inline: true,
+                    description: None,
+                };
+            }
+            MemberDefinition::Type(_) => {}
+        }
+        true
     }
 }
 

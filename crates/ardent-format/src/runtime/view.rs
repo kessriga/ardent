@@ -319,6 +319,7 @@ mod tests {
             b"Example",
             &[ScannedNode {
                 kind: "heading".into(),
+                declared_name: false,
                 label: "Example".into(),
                 range: 0..7,
                 label_ranges: vec![],

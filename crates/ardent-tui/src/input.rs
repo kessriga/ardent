@@ -60,17 +60,40 @@ impl Browser {
             .keymap
             .resolve(context, key)
             .filter(|action| match action {
-                Action::Previous | Action::Next | Action::ShowProperties | Action::Edit => !formula,
+                Action::Previous
+                | Action::Next
+                | Action::ShowProperties
+                | Action::ShowTag
+                | Action::Edit => !formula,
+                Action::Fold | Action::Unfold if context == Context::Properties => {
+                    list_modal && !formula
+                }
                 Action::PageUp | Action::PageDown => true,
                 _ => !formula && !list_modal,
             });
-        if inspecting {
+        if list_modal
+            && context == Context::Properties
+            && cursor.is_some_and(|cursor| cursor.error.is_none())
+            && let Some(action @ (Action::Fold | Action::Unfold | Action::Previous | Action::Next)) =
+                action
+            && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
+        {
+            page.navigate_property(action);
+            return false;
+        }
+        if inspecting && context == Context::Properties && action == Some(Action::Edit) {
+            self.edit_key(KeyCode::Char('e'), submit);
+            return false;
+        }
+        if inspecting && context == Context::Properties {
             let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
             else {
                 return false;
             };
             if action == Some(Action::ShowProperties) {
                 page.show_properties();
+            } else if action == Some(Action::ShowTag) {
+                page.show_tag();
             } else if let Some(cursor) = &mut page.cursor
                 && let Some(inspection) = cursor.inspections.last_mut()
             {
@@ -78,8 +101,6 @@ impl Browser {
                     _ if key.code == KeyCode::Esc && key.modifiers.is_empty() => {
                         cursor.inspections.pop();
                     }
-                    Some(Action::Previous) => inspection.select(inspection.row.saturating_sub(1)),
-                    Some(Action::Next) => inspection.select(inspection.row.saturating_add(1)),
                     Some(action @ (Action::PageUp | Action::PageDown)) => {
                         scroll(&mut inspection.value.scroll, action, frame);
                     }
@@ -192,9 +213,16 @@ impl Browser {
                 return;
             }
         };
-        if action == Action::ShowProperties {
-            page.show_properties();
-            return;
+        match action {
+            Action::ShowProperties => {
+                page.show_properties();
+                return;
+            }
+            Action::ShowTag => {
+                page.show_tag();
+                return;
+            }
+            _ => {}
         }
         if let Some(cursor) = &mut page.cursor
             && cursor.error.is_some()
@@ -240,8 +268,7 @@ impl Browser {
             let old = page.tree.selected;
             page.tree.navigate(action);
             if old != page.tree.selected {
-                page.scroll = 0;
-                page.reading = Default::default();
+                page.reset_reading();
             }
         }
     }

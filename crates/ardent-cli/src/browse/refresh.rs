@@ -116,6 +116,7 @@ pub(super) struct Update {
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
     pub compilation_dir: Option<PathBuf>,
+    pub authored_view_nodes: BTreeSet<String>,
     pub conflicting_tag_nodes: BTreeSet<String>,
     pub tag_definitions: TagDefinitions,
 }
@@ -263,6 +264,7 @@ fn watch(
                 formats: report.browse_formats,
                 views: report.views,
                 compilation_dir: report.compilation_dir,
+                authored_view_nodes: report.authored_view_nodes,
                 conflicting_tag_nodes: report.conflicting_tag_nodes,
                 tag_definitions: report.tag_definitions,
             }))

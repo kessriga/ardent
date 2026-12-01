@@ -140,7 +140,13 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert_eq!(suffixes.len(), 2);
     assert_eq!(
         member_keys[&node],
-        ["root.description", "issue.priority", "review.priority"]
+        [
+            "root.description",
+            "root.show-when-empty",
+            "issue.priority",
+            "review.reviewer",
+            "review.priority"
+        ]
     );
     let target = edits
         .values()

@@ -185,6 +185,18 @@ impl Runtime {
         source: &[u8],
         fuel: u64,
     ) -> Result<Vec<ScannedNode>, RuntimeError> {
+        let nodes = self.scan_nodes(source, fuel)?;
+        let layouts = self.tag_layouts()?;
+        let named = if layouts.is_empty() {
+            Default::default()
+        } else {
+            let tags = self.tags(source, nodes.len() + 1)?.unwrap_or_default();
+            tags.declared_names(layouts, &nodes)?
+        };
+        nodes::tree(nodes, path, source.len(), &named)
+    }
+
+    fn scan_nodes(&mut self, source: &[u8], fuel: u64) -> Result<Vec<scanner::Node>, RuntimeError> {
         let result = self.call(|i| {
             i.prepare()?;
             i.store.set_fuel(fuel)?;
@@ -193,7 +205,7 @@ impl Runtime {
                 .call_scan(&mut i.store, source)
         })?;
         match result {
-            Ok(nodes) => nodes::tree(nodes, path, source.len()),
+            Ok(nodes) => Ok(nodes),
             Err(ScanError::Failure(message)) => {
                 Err(RuntimeError::Failure(diagnostic::summary(message)))
             }

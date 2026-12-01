@@ -1,6 +1,313 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn unavailable_tag_children_preserve_anchors_and_references_through_repair() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1
+formats: {markdown: {}}
+tag-definitions: {review: {base: [tag], color: '#0000ff', children: [review]}}
+",
+    )?;
+    let assignment = |file: &str| {
+        format!(
+            "  - anchor: {{path: '{file}#Hello', fingerprint: '0000000000000000', status: confirmed}}
+    fields: {{tags: [review]}}
+"
+        )
+    };
+    for file in ["folder.yaml/one.md", "two.md"] {
+        project.write(file, "# Hello\n")?;
+        project.write(
+            &format!(".ardent/views/{file}/@tags.yaml"),
+            &format!("schema: 1\nentries:\n{}", assignment(file)),
+        )?;
+    }
+    let note = ".ardent/views/folder.yaml/one.md/notes.yaml";
+    project.write(note, "schema: 1
+entries:
+- anchor: {path: 'folder.yaml/one.md#Hello/review', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}
+  fields: {text: 'See @[folder.yaml/one.md#Hello/review]'}
+")?;
+    project.sync()?.assert_success();
+    let original = fs::read(project.path(note))?;
+    let reference = ".ardent/views/README.md/bookmarks.yaml";
+    project.write(
+        reference,
+        "schema: 1
+entries:
+- anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: 'See @[folder.yaml/one.md#Hello/review]'}
+",
+    )?;
+    project.sync()?.assert_success();
+    let bookmark = fs::read_to_string(project.path(reference))?;
+    assert_eq!(
+        ardent_core::view::ViewFile::from_yaml(&bookmark)?.entries[0].refs[0].path,
+        "folder.yaml/one.md#Hello/review"
+    );
+    let tags = ".ardent/views/folder.yaml/one.md/@tags.yaml";
+    let good = fs::read_to_string(project.path(tags))?;
+    for broken in [
+        "[".into(),
+        good.replace("review", "missing"),
+        format!("{good}{}", assignment("folder.yaml/one.md")),
+    ] {
+        project.write(tags, &broken)?;
+        assert_eq!(project.sync()?.code(), Some(1));
+        assert_eq!(fs::read(project.path(note))?, original);
+        assert_eq!(fs::read_to_string(project.path(reference))?, bookmark);
+        assert!(!project.path(".ardent/views/two.md/notes.yaml").exists());
+        project.write(tags, &good)?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read(project.path(note))?, original);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = project.path(".ardent/views/folder.yaml");
+        let permissions = fs::metadata(&dir)?.permissions();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;
+        let unreadable = fs::read_dir(&dir).is_err();
+        let during = project.sync();
+        fs::set_permissions(&dir, permissions)?;
+        if unreadable {
+            assert_eq!(during?.code(), Some(1));
+            assert_eq!(fs::read_to_string(project.path(reference))?, bookmark);
+        }
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(project.path(reference))?, bookmark);
+    }
+    Ok(())
+}
+
+#[test]
+fn predicate_rename_preserves_tag_children_and_their_references() -> TestResult {
+    use ardent_core::view::{FieldValue, Status, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1
+formats: {rust: {}}
+tag-definitions: {review: {base: [tag], color: '#0000ff', children: [review]}, signoff: {base: [tag], color: '#888888', children: [approval]}}
+")?;
+    let predicate = "lib.rs#fn f/where/T: Copy";
+    let source = "fn f<T: Sized>() -> () where T: Copy {}";
+    project.write("lib.rs", source)?;
+    let tags = ".ardent/views/lib.rs/@tags.yaml";
+    project.write(
+        tags,
+        &format!(
+            "schema: 1
+entries:
+- anchor: {{path: '{predicate}', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}
+  fields: {{tags: [review]}}
+- anchor: {{path: '{predicate}/review', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}
+  fields: {{tags: [signoff]}}
+"
+        ),
+    )?;
+    let note = ".ardent/views/lib.rs/notes.yaml";
+    project.write(
+        note,
+        &format!(
+            "schema: 1
+entries:
+- anchor: {{path: '{predicate}/review', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}
+  fields: {{text: 'See @[{predicate}/review/approval]'}}
+"
+        ),
+    )?;
+    project.sync()?.assert_success();
+    for (bound, rebuild, status) in [
+        ("Send", false, Status::Confirmed),
+        ("Sync", true, Status::Confirmed),
+        ("Sync", false, Status::Confirmed),
+        ("Clone", false, Status::Unconfirmed),
+        ("Clone", false, Status::Unconfirmed),
+    ] {
+        if status == Status::Unconfirmed {
+            project.write("other.rs", "fn other() {}")?;
+        }
+        project.write("lib.rs", &source.replace("Copy", bound))?;
+        if rebuild {
+            fs::remove_dir_all(project.path(".ardent/cache"))?;
+        }
+        project.sync()?.assert_success();
+        let comments = ViewFile::from_yaml(&fs::read_to_string(project.path(note))?)?;
+        let entry = &comments.entries[0];
+        let child = format!("{}/review", predicate.replace("Copy", bound));
+        assert_eq!(entry.anchor.link.path, child);
+        assert_eq!(entry.anchor.link.status, status);
+        assert_eq!(entry.refs[0].path, format!("{child}/approval"));
+        assert_eq!(entry.refs[0].status, status);
+        if status == Status::Unconfirmed {
+            assert_eq!(
+                entry.anchor.link.was.as_deref(),
+                Some("lib.rs#fn f/where/T: Sync/review")
+            );
+            assert_eq!(
+                entry.refs[0].was.as_deref(),
+                Some("lib.rs#fn f/where/T: Sync/review/approval")
+            );
+        }
+        assert!(fs::read_to_string(project.path(note))?.contains(&format!("@[{child}/approval]")));
+        let assignments = ViewFile::from_yaml(&fs::read_to_string(project.path(tags))?)?;
+        assert_eq!(assignments.entries.len(), 2);
+        for (tag, path) in [
+            ("review", predicate.replace("Copy", bound)),
+            ("signoff", child),
+        ] {
+            let assignment = assignments.entries.iter().find(|entry|
+                matches!(entry.fields.get("tags"), Some(FieldValue::Texts(tags)) if tags == &[tag])
+            ).ok_or("missing tag assignment")?;
+            assert_eq!(assignment.anchor.link.path, path);
+            assert_eq!(assignment.anchor.link.status, status);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_tag_children_follow_a_renamed_parent_before_links_are_rewritten() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag], color: '#0000ff', children: [review]}\n  signoff: {base: [tag], color: '#0000ff', children: [approval]}\n")?;
+    let tags = ".ardent/views/README.md/@tags.yaml";
+    project.write(tags, "schema: 1\nentries:\n  - anchor: {path: README.md#Readme, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n  - anchor: {path: README.md#Readme/review, fingerprint: 'af1349b9f5f9a1a6', status: confirmed}\n    fields: {tags: [signoff]}\n")?;
+    let note = ".ardent/views/docs/spec.md/notes.yaml";
+    project.write(note, "schema: 1\nentries:\n  - anchor: {path: docs/spec.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {text: 'See @[README.md#Readme/review/approval]'}\n")?;
+    project.sync()?.assert_success();
+    for heading in ["Readme", "Renamed"] {
+        project.write("README.md", &format!("# {heading}\n\nRead me.\n"))?;
+        project.sync()?.assert_success();
+        let comments = ViewFile::from_yaml(&fs::read_to_string(project.path(note))?)?;
+        assert_eq!(
+            comments.entries[0].refs[0].path,
+            format!("README.md#{heading}/review/approval")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> TestResult {
+    use ardent_core::{config::Config, outline::parent_path, structure::Structure, view::ViewFile};
+    use std::fs;
+
+    const SOURCE: &str = include_str!("../../../../examples/rust/gauge.rs");
+    const TAGS: &str = include_str!("../../../../examples/.ardent/views/rust/gauge.rs/@tags.yaml");
+    const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
+    const FUNCTION: &str = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe";
+    let config = Config::from_yaml(CONFIG)?;
+    let tags = ViewFile::from_yaml(TAGS)?;
+    let review = config.tag_definitions.assignment(&tags.entries[0].fields)?;
+    assert!(review.properties.iter().any(|property| {
+        property.key == "review.reviewer" && property.value == "Ada" && property.inline
+    }));
+    let project = Project::new()?;
+    project.write("rust/gauge.rs", SOURCE)?;
+    project.write(
+        ".ardent/config.yaml",
+        &CONFIG.replace("  markdown-task: {}", "  {}"),
+    )?;
+    let assignment = ".ardent/views/rust/gauge.rs/@tags.yaml";
+    let note = ".ardent/views/README.md/comments.yaml";
+    let path = format!("{FUNCTION}/review");
+    let comment = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: README.md, fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{text: 'See @[{path}]'}}\n"
+    );
+    for (enabled, rebuild) in [(false, false), (true, false), (true, true), (false, false)] {
+        if enabled {
+            project.write(assignment, TAGS)?;
+        } else if project.path(assignment).exists() {
+            fs::remove_file(project.path(assignment))?;
+        }
+        if rebuild {
+            fs::remove_dir_all(project.path(".ardent/cache"))?;
+        }
+        project.write(note, &comment)?;
+        project.sync()?.assert_success();
+        project.sync()?.assert_success();
+        let comments = ViewFile::from_yaml(&fs::read_to_string(project.path(note))?)?;
+        let references = &comments.entries[0].refs;
+        assert_eq!(references.iter().any(|link| link.path == path), enabled);
+        let structure = Structure::from_yaml(&project.structure("rust/gauge.rs")?)?;
+        let children: Vec<_> = structure
+            .outline
+            .nodes
+            .iter()
+            .filter(|n| parent_path(&n.path) == Some(FUNCTION))
+            .map(|n| n.label.as_str())
+            .collect();
+        assert_eq!(
+            children,
+            ["generic-params", "params", "return", "where", "body"]
+        );
+        assert_eq!(fs::read(project.path("rust/gauge.rs"))?, SOURCE.as_bytes());
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_function_where_predicates_keep_their_source_and_outline_order() -> TestResult {
+    use ardent_core::{outline, structure::Structure};
+
+    let source = "pub fn parse<'a, T, U>()
+where
+    T: Clone
+        + Send,
+    U: IntoIterator<Item = (T, T)>,
+    'a: 'static,
+{}
+fn plain() {}
+struct Marker<T>(T);
+impl<T> Marker<T> where T: Copy {}
+";
+    let project = Project::new()?;
+    project.write("bounds.rs", source)?;
+    project.sync()?.assert_success();
+
+    let structure = Structure::from_yaml(&project.structure("bounds.rs")?)?;
+    let nodes = &structure.outline.nodes;
+    let group = "bounds.rs#fn parse/where";
+    let predicates: Vec<_> = nodes
+        .iter()
+        .filter(|n| n.type_tag == "rust.where-predicate")
+        .collect();
+    let expected = [
+        ("T: Clone + Send", "T: Clone\n        + Send"),
+        (
+            "U: IntoIterator<Item = (T, T)>",
+            "U: IntoIterator<Item = (T, T)>",
+        ),
+        ("'a: 'static", "'a: 'static"),
+    ];
+    assert_eq!(predicates.len(), expected.len());
+    for (node, (label, text)) in predicates.into_iter().zip(expected) {
+        assert_eq!(outline::parent_path(&node.path), Some(group));
+        assert_eq!(node.path, format!("{group}/{label}"));
+        assert_eq!(node.label, label);
+        assert_eq!(source.get(node.range.clone()), Some(text));
+    }
+    let empty = nodes
+        .iter()
+        .find(|n| n.path == "bounds.rs#fn plain/where")
+        .expect("required where group");
+    assert!(empty.range.is_empty());
+    assert!(
+        !nodes
+            .iter()
+            .any(|n| outline::parent_path(&n.path) == Some(&empty.path))
+    );
+    Ok(())
+}
+
+#[test]
 fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult {
     use ardent_core::view::ViewFile;
     use std::fs;
@@ -118,6 +425,40 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     assert!(result.stdout().contains("0 scanned"));
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+    Ok(())
+}
+
+#[test]
+fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> TestResult {
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {base: [tag, rust.fn], color: '#123456'}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+
+    let cache = ".ardent/cache/verified/tags/rust.yaml";
+    let current = fs::read_to_string(project.path(cache))?;
+    let old = current.replacen("schema: 2", "schema: 1", 1).replace(
+        "allow_custom_children: false",
+        "allow_custom_children: true",
+    );
+    assert_ne!(old, current);
+    project.write(cache, &old)?;
+    let extended = format!("{config}tag-extensions: {{rust.fn: {{children: [review]}}}}\n");
+    project.write(".ardent/config.yaml", &extended)?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert!(
+        result.stderr().contains("rust.fn") && result.stderr().contains("review"),
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(cache))?, current);
+    assert_eq!(
+        fs::read_to_string(project.path(".ardent/config.yaml"))?,
+        extended
+    );
     Ok(())
 }
 

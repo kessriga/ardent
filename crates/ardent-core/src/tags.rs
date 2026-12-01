@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use indexmap::{IndexMap, IndexSet};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
@@ -11,7 +12,13 @@ use crate::view::{FieldValue, Fields};
 
 mod builtins;
 mod definition;
+mod edit;
+mod extensions;
+mod metadata;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use edit::DeclarationEdit;
+pub(crate) use extensions::TagExtension;
+pub use metadata::{DeclarationSource, ShowWhenEmpty, TagMetadata};
 
 #[cfg(test)]
 mod tests;
@@ -20,12 +27,15 @@ pub const TAG_VIEW: &str = "@tags";
 const ROOT: &str = "root";
 const TAG: &str = "tag";
 const PROPERTY: &str = "property";
+const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
 pub struct TagDefinitions {
     custom: BTreeMap<String, CustomTag>,
+    #[serde(skip)]
+    pub(crate) extensions: BTreeMap<String, TagExtension>,
     #[serde(skip)]
     formats: BTreeMap<String, FormatTag>,
     #[serde(skip)]
@@ -35,6 +45,11 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    pub show_when_empty: Option<bool>,
+    pub empty_spelling: Option<String>,
+    pub children: Vec<String>,
+    pub allow_custom_children: bool,
+    pub allow_custom_properties: bool,
     pub base: Vec<String>,
     pub properties: Members,
     pub description: Option<String>,
@@ -43,12 +58,45 @@ pub struct FormatTag {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(
+        default,
+        rename = "show-when-empty",
+        deserialize_with = "visibility_default"
+    )]
+    show_when_empty: Option<bool>,
     base: Vec<String>,
     color: Rgb,
+    #[serde(default)]
+    children: Vec<String>,
+    #[serde(rename = "allow-custom-children", default = "allow")]
+    allow_custom_children: bool,
+    #[serde(rename = "allow-custom-properties", default = "allow")]
+    allow_custom_properties: bool,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
     properties: Members,
+}
+
+fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
+    id.split_once('.').is_some_and(|(ns, local)| {
+        formats.contains(ns)
+            && !local.is_empty()
+            && local
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    })
+}
+
+fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    match FieldValue::deserialize(input)? {
+        FieldValue::Flag(flag) => Ok(Some(flag)),
+        _ => Err(D::Error::custom("show-when-empty must be a Boolean")),
+    }
+}
+
+fn allow() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -75,7 +123,7 @@ impl ValueType {
         }
     }
 
-    fn parse(self, draft: &str) -> Option<FieldValue> {
+    pub fn parse(self, draft: &str) -> Option<FieldValue> {
         match self {
             Self::String => Some(FieldValue::Text(draft.to_owned())),
             Self::Boolean => draft.parse().ok().map(FieldValue::Flag),
@@ -147,14 +195,24 @@ impl std::error::Error for AssignmentError {}
 
 impl TagDefinitions {
     pub fn is_empty(&self) -> bool {
-        self.custom.is_empty()
+        self.custom.is_empty() && self.extensions.is_empty()
     }
 
-    /// Qualified bases that the enabled format plugins must supply.
+    pub fn has_required_children(&self) -> bool {
+        self.custom.values().any(|tag| !tag.children.is_empty())
+            || self.formats.values().any(|tag| !tag.children.is_empty())
+            || self
+                .extensions
+                .values()
+                .any(|extension| !extension.children.is_empty())
+    }
+
+    /// Format declarations needed by a project base or extension.
     pub fn format_bases(&self) -> BTreeSet<&str> {
         self.custom
             .values()
             .flat_map(|tag| &tag.base)
+            .chain(self.extensions.keys())
             .map(String::as_str)
             .filter(|&id| builtins::tag(id).is_none() && !self.custom.contains_key(id))
             .collect()
@@ -172,6 +230,17 @@ impl TagDefinitions {
             .find(|id| !formats.contains_key(*id) && !deferred_bases.contains(*id))
         {
             return Err(format!("unknown format tag base {base:?}"));
+        }
+        for (id, tag) in &formats {
+            if let Some(extension) = self.extensions.get(id) {
+                extension.validate(
+                    id,
+                    &tag.children,
+                    &tag.properties,
+                    tag.allow_custom_children,
+                    tag.allow_custom_properties,
+                )?;
+            }
         }
         self.formats = formats;
         self.deferred_bases = deferred_bases;
@@ -239,7 +308,11 @@ impl TagDefinitions {
             return Some(property);
         }
         let (owner, name) = key.rsplit_once('.')?;
-        Some(self.declaration(owner)?.1.get(name)?.property_definition())
+        self.declaration(owner)?
+            .1
+            .get(name)
+            .or_else(|| self.extensions.get(owner)?.properties.get(name))
+            .map(MemberDefinition::property_definition)
     }
 
     pub(crate) fn validate<'a>(
@@ -247,6 +320,7 @@ impl TagDefinitions {
         formats: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
         let formats: BTreeSet<_> = formats.map(String::as_str).collect();
+        self.validate_extensions(&formats)?;
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
         children.insert(ROOT, vec![TAG, PROPERTY]);
         let mut remaining = BTreeMap::from([(TAG, 1), (PROPERTY, 1)]);
@@ -267,18 +341,13 @@ impl TagDefinitions {
             {
                 return Err(format!("{id}: invalid property name {name:?}"));
             }
+            extensions::validate_children(id, &tag.children)?;
             if tag.base.is_empty() {
                 return Err(format!("{id}: custom tags must inherit from #tag"));
             }
             for base in &tag.base {
                 if builtins::tag(base).is_none() && !self.custom.contains_key(base) {
-                    if !base.split_once('.').is_some_and(|(ns, local)| {
-                        formats.contains(ns)
-                            && !local.is_empty()
-                            && local
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-                    }) {
+                    if !is_format_reference(base, &formats) {
                         return Err(format!("{id}: unknown base {base:?}"));
                     }
                     ready.insert(base);
@@ -311,44 +380,119 @@ impl TagDefinitions {
         Ok(())
     }
 
-    fn node_members<'a>(
+    /// Visit each declaration after its bases, once across all roots, preserving assignment order.
+    fn visit_bases<'a>(
         &'a self,
-        ids: &[String],
-    ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
-        let mut members = IndexMap::from([("root.description".to_string(), &DESCRIPTION)]);
-        let mut pending: Vec<_> = ids.iter().rev().map(|id| (id.as_str(), false)).collect();
+        ids: impl DoubleEndedIterator<Item = &'a str>,
+        mut visit: impl FnMut(&'a str),
+    ) -> Result<(), AssignmentError> {
+        let mut pending: Vec<_> = ids.rev().map(|id| (id, false)).collect();
         let mut seen = BTreeSet::new();
         while let Some((id, bases_visited)) = pending.pop() {
-            if builtins::tag(id).is_some() {
-                if seen.insert(id) {
-                    for (key, declaration) in builtins::node_members(id) {
-                        members.insert((*key).into(), declaration);
-                    }
-                }
-                continue;
-            }
-            if self.deferred_bases.contains(id) {
-                return Err(AssignmentError::UnavailableBase(id.into()));
-            }
-            let (bases, properties) = self
-                .declaration(id)
-                .ok_or_else(|| AssignmentError::Invalid(format!("unresolved tag base {id:?}")))?;
             if bases_visited {
+                visit(id);
+            } else if seen.insert(id) {
+                if self.deferred_bases.contains(id) {
+                    return Err(AssignmentError::UnavailableBase(id.into()));
+                }
+                let bases = self.tag_bases(id).ok_or_else(|| {
+                    AssignmentError::Invalid(format!("unresolved tag base {id:?}"))
+                })?;
+                pending.push((id, true));
+                pending.extend(bases.into_iter().rev().map(|base| (base, false)));
+            }
+        }
+        Ok(())
+    }
+
+    fn declared_children(&self, id: &str) -> impl Iterator<Item = &String> {
+        self.custom
+            .get(id)
+            .map(|tag| &tag.children)
+            .or_else(|| self.formats.get(id).map(|tag| &tag.children))
+            .into_iter()
+            .chain(self.extensions.get(id).map(|tag| &tag.children))
+            .flatten()
+    }
+
+    /// The named children supplied by the node's type, applied tags and their respective bases.
+    pub fn required_children(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<Vec<&str>, AssignmentError> {
+        let mut names = IndexSet::new();
+        // A scanner-only component can supply a kind without a loaded declaration.
+        let type_tag = Some(type_tag).filter(|id| self.formats.contains_key(*id));
+        self.visit_bases(
+            type_tag.into_iter().chain(tags.iter().map(String::as_str)),
+            |id| names.extend(self.declared_children(id).map(String::as_str)),
+        )?;
+        Ok(names.into_iter().collect())
+    }
+
+    fn node_members<'a>(
+        &'a self,
+        type_tag: Option<&str>,
+        ids: &[String],
+    ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
+        let mut members = IndexMap::from([
+            ("root.description".to_string(), &DESCRIPTION),
+            ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
+        ]);
+        let type_tag = type_tag.filter(|id| self.formats.contains_key(*id));
+        self.visit_bases(type_tag.into_iter(), |id| {
+            if let Some(extension) = self.extensions.get(id) {
+                members.extend(
+                    extension
+                        .properties
+                        .iter()
+                        .map(|(name, member)| (format!("{id}.{name}"), member)),
+                );
+            }
+        })?;
+        self.visit_bases(ids.iter().map(String::as_str), |id| {
+            for (key, declaration) in builtins::node_members(id) {
+                members.insert((*key).into(), declaration);
+            }
+            if let Some((_, properties)) = self.declaration(id) {
                 members.extend(
                     properties
                         .iter()
                         .map(|(name, member)| (format!("{id}.{name}"), member)),
                 );
-            } else if seen.insert(id) {
-                pending.push((id, true));
-                pending.extend(bases.iter().rev().map(|base| (base.as_str(), false)));
             }
-        }
+            if let Some(extension) = self.extensions.get(id) {
+                members.extend(
+                    extension
+                        .properties
+                        .iter()
+                        .map(|(name, member)| (format!("{id}.{name}"), member)),
+                );
+            }
+        })?;
         Ok(members)
     }
 
     /// Resolve an assignment in display order. Member keys retain the declaring tag through every base.
     pub fn assignment(&self, fields: &Fields) -> Result<TagAssignment, AssignmentError> {
+        self.assignment_for_type(None, fields)
+    }
+
+    pub fn assignment_for_type(
+        &self,
+        type_tag: Option<&str>,
+        fields: &Fields,
+    ) -> Result<TagAssignment, AssignmentError> {
+        if let Some(type_tag) = type_tag
+            && let Some(key) = fields
+                .keys()
+                .find(|key| self.is_format_member(type_tag, key))
+        {
+            return Err(AssignmentError::Invalid(format!(
+                "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
+            )));
+        }
         let ids = match fields.get("tags") {
             Some(FieldValue::Texts(ids)) => ids.as_slice(),
             None => &[],
@@ -369,7 +513,7 @@ impl TagDefinitions {
                 assignment.tags.push((id.clone(), tag.color));
             }
         }
-        let declarations = self.node_members(ids)?;
+        let declarations = self.node_members(type_tag, ids)?;
         if let Some(key) = fields
             .keys()
             .find(|key| key.as_str() != "tags" && !declarations.contains_key(*key))
