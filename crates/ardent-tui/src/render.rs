@@ -33,7 +33,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let mut paging = draw_panes(frame, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
-        && cursor.list == PropertyList::Modal
+        && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
         paging = properties::draw(frame, open, cursor);
     }
@@ -610,6 +610,7 @@ mod tests {
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
@@ -834,6 +835,7 @@ mod tests {
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
@@ -873,6 +875,7 @@ mod tests {
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
@@ -910,6 +913,7 @@ mod tests {
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

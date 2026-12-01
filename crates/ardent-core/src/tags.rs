@@ -2,11 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields};
+
+mod builtins;
+mod definition;
+pub use definition::{MemberDefinition, Members, PropertyDefinition};
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +19,8 @@ mod tests;
 pub const TAG_VIEW: &str = "@tags";
 const ROOT: &str = "root";
 const TAG: &str = "tag";
+const PROPERTY: &str = "property";
+const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(transparent)]
@@ -26,7 +33,8 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FormatTag {
     pub base: Vec<String>,
-    pub properties: BTreeMap<String, MemberDefinition>,
+    pub properties: Members,
+    pub description: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -35,7 +43,9 @@ struct CustomTag {
     base: Vec<String>,
     color: Rgb,
     #[serde(default)]
-    properties: BTreeMap<String, MemberDefinition>,
+    description: Option<String>,
+    #[serde(default)]
+    properties: Members,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -45,28 +55,6 @@ pub enum ValueType {
     Boolean,
     Integer,
     Number,
-}
-
-/// A short type name keeps a member in the property modal. An expanded declaration also controls its inline row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum MemberDefinition {
-    Type(ValueType),
-    Detailed {
-        #[serde(rename = "type")]
-        kind: ValueType,
-        #[serde(default)]
-        inline: bool,
-    },
-}
-
-impl MemberDefinition {
-    fn settings(self) -> (ValueType, bool) {
-        match self {
-            Self::Type(kind) => (kind, false),
-            Self::Detailed { kind, inline } => (kind, inline),
-        }
-    }
 }
 
 impl ValueType {
@@ -101,6 +89,7 @@ impl ValueType {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagProperty {
+    kind: ValueType,
     pub inline: bool,
     pub key: String,
     pub label: String,
@@ -126,7 +115,7 @@ impl TagDefinitions {
             .values()
             .flat_map(|tag| &tag.base)
             .map(String::as_str)
-            .filter(|&id| id != ROOT && id != TAG && !self.custom.contains_key(id))
+            .filter(|&id| builtins::tag(id).is_none() && !self.custom.contains_key(id))
             .collect()
     }
 
@@ -172,7 +161,7 @@ impl TagDefinitions {
         false
     }
 
-    fn declaration(&self, id: &str) -> Option<(&[String], &BTreeMap<String, MemberDefinition>)> {
+    fn declaration(&self, id: &str) -> Option<(&[String], &Members)> {
         if let Some(tag) = self.custom.get(id) {
             return Some((&tag.base, &tag.properties));
         }
@@ -181,17 +170,43 @@ impl TagDefinitions {
             .map(|tag| (tag.base.as_slice(), &tag.properties))
     }
 
+    pub fn tag_bases(&self, id: &str) -> Option<Vec<&str>> {
+        if let Some((bases, _)) = builtins::tag(id) {
+            return Some(bases.to_vec());
+        }
+        self.declaration(id)
+            .map(|(bases, _)| bases.iter().map(String::as_str).collect())
+    }
+
+    pub fn tag_description(&self, id: &str) -> Option<&str> {
+        if let Some((_, description)) = builtins::tag(id) {
+            return Some(description);
+        }
+        self.custom
+            .get(id)
+            .and_then(|tag| tag.description.as_deref())
+            .or_else(|| self.formats.get(id)?.description.as_deref())
+    }
+
+    pub fn property_definition(&self, key: &str) -> Option<PropertyDefinition> {
+        if let Some(property) = builtins::property(key) {
+            return Some(property);
+        }
+        let (owner, name) = key.rsplit_once('.')?;
+        Some(self.declaration(owner)?.1.get(name)?.property_definition())
+    }
+
     pub(crate) fn validate<'a>(
         &self,
         formats: impl Iterator<Item = &'a String>,
     ) -> Result<(), String> {
         let formats: BTreeSet<_> = formats.map(String::as_str).collect();
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
-        children.insert(ROOT, vec![TAG]);
-        let mut remaining = BTreeMap::from([(TAG, 1)]);
+        children.insert(ROOT, vec![TAG, PROPERTY]);
+        let mut remaining = BTreeMap::from([(TAG, 1), (PROPERTY, 1)]);
         let mut ready = BTreeSet::from([ROOT]);
         for (id, tag) in &self.custom {
-            if matches!(id.as_str(), ROOT | TAG)
+            if builtins::tag(id).is_some()
                 || !id.split('.').all(valid_property_name)
                 || id
                     .split_once('.')
@@ -210,7 +225,7 @@ impl TagDefinitions {
                 return Err(format!("{id}: custom tags must inherit from #tag"));
             }
             for base in &tag.base {
-                if base != ROOT && base != TAG && !self.custom.contains_key(base) {
+                if builtins::tag(base).is_none() && !self.custom.contains_key(base) {
                     if !base.split_once('.').is_some_and(|(ns, local)| {
                         formats.contains(ns)
                             && !local.is_empty()
@@ -236,7 +251,7 @@ impl TagDefinitions {
                 if let Some(count) = remaining.get_mut(id) {
                     *count -= 1;
                     if *count == 0 {
-                        if !custom.contains(id) {
+                        if id != PROPERTY && !custom.contains(id) {
                             return Err(format!("{id}: custom tags must inherit from #tag"));
                         }
                         ready.insert(id);
@@ -248,6 +263,34 @@ impl TagDefinitions {
             return Err(format!("cyclic tag hierarchy involving {id}"));
         }
         Ok(())
+    }
+
+    fn node_members<'a>(
+        &'a self,
+        ids: &[String],
+    ) -> Result<IndexMap<String, &'a MemberDefinition>, String> {
+        let mut members = IndexMap::from([("root.description".to_string(), &DESCRIPTION)]);
+        let mut pending: Vec<_> = ids.iter().rev().map(|id| (id.as_str(), false)).collect();
+        let mut seen = BTreeSet::new();
+        while let Some((id, bases_visited)) = pending.pop() {
+            if builtins::tag(id).is_some() {
+                continue;
+            }
+            let (bases, properties) = self
+                .declaration(id)
+                .ok_or_else(|| format!("unresolved tag base {id:?}"))?;
+            if bases_visited {
+                members.extend(
+                    properties
+                        .iter()
+                        .map(|(name, member)| (format!("{id}.{name}"), member)),
+                );
+            } else if seen.insert(id) {
+                pending.push((id, true));
+                pending.extend(bases.iter().rev().map(|base| (base.as_str(), false)));
+            }
+        }
+        Ok(members)
     }
 
     /// Resolve an assignment in display order. Member keys retain the declaring tag through every base.
@@ -268,50 +311,33 @@ impl TagDefinitions {
                 assignment.tags.push((id.clone(), tag.color));
             }
         }
-        let mut pending: Vec<_> = applied.into_iter().collect();
-        let mut seen = BTreeSet::new();
-        let mut declarations = BTreeMap::new();
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if matches!(id, ROOT | TAG) {
-                continue;
-            }
-            let (bases, properties) = self
-                .declaration(id)
-                .ok_or_else(|| format!("unresolved tag base {id:?}"))?;
-            for (name, ty) in properties {
-                declarations.insert((id, name.as_str()), *ty);
-            }
-            pending.extend(bases.iter().map(String::as_str));
-        }
-        let keys: Vec<_> = declarations
+        let declarations = self.node_members(ids)?;
+        if let Some(key) = fields
             .keys()
-            .map(|(owner, name)| format!("{owner}.{name}"))
-            .collect();
-        let mut label_keys = keys.clone();
+            .find(|key| key.as_str() != "tags" && !declarations.contains_key(*key))
+        {
+            return Err(format!("undeclared or read-only property {key:?}"));
+        }
+        let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
         label_keys.extend(["root.type".to_string(), "root.tags".to_string()]);
         let labels = distinct_labels(&label_keys);
-        for (key, value) in fields.iter().filter(|(k, _)| k.as_str() != "tags") {
-            let (owner, name) = key
-                .rsplit_once('.')
-                .ok_or_else(|| format!("undeclared or read-only property {key:?}"))?;
-            let (ty, inline) = declarations
-                .get(&(owner, name))
-                .ok_or_else(|| format!("undeclared property {key:?}"))?
-                .settings();
+        for (key, declaration) in &declarations {
+            let Some(value) = fields.get(key) else {
+                continue;
+            };
+            let (ty, inline) = declaration.settings();
             let value = ty
                 .display(value)
                 .ok_or_else(|| format!("{key}: expected {ty:?}"))?;
             assignment.properties.push(TagProperty {
+                kind: ty,
                 inline,
                 key: key.clone(),
                 label: labels[key.as_str()].to_owned(),
                 value,
             });
         }
-        assignment.member_keys = keys;
+        assignment.member_keys = declarations.into_keys().collect();
         Ok(assignment)
     }
 
@@ -323,20 +349,13 @@ impl TagDefinitions {
         draft: &str,
     ) -> Result<FieldValue, String> {
         let assignment = self.assignment(fields)?;
-        if !assignment
+        let ty = assignment
             .properties
             .iter()
-            .any(|property| property.key == key)
-        {
-            return Err(format!("no writable property {key:?}"));
-        }
-        let ty = key
-            .rsplit_once('.')
-            .and_then(|(id, name)| self.declaration(id)?.1.get(name))
-            .ok_or_else(|| format!("unknown declaration {key:?}"))?;
-        ty.settings()
-            .0
-            .parse(draft)
+            .find(|property| property.key == key)
+            .ok_or_else(|| format!("no writable property {key:?}"))?
+            .kind;
+        ty.parse(draft)
             .ok_or_else(|| format!("{key}: expected {ty:?}"))
     }
 }

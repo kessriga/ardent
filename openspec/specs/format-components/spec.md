@@ -115,3 +115,14 @@ SHALL use `<format>.file`. Type alone SHALL add no inline row.
 - **WHEN** a format plugin identifies a checkbox among ordinary list items
 - **THEN** the properties identify the checkbox type while its structural kind and sibling numbering remain those of an
   item
+
+### Requirement: Optional descriptions for format declarations
+
+A format plugin MAY describe its type tags and their property declarations. Ardent SHALL expose supplied property
+descriptions to the reader. A component that omits documentation SHALL continue to open with its existing declarations
+and values.
+
+#### Scenario: Inspect a documented checkbox state
+
+- **WHEN** a reader inspects the bundled Markdown checkbox's checked property
+- **THEN** they can read its Boolean value type, its visibility and the plugin's explanation of the checkbox state

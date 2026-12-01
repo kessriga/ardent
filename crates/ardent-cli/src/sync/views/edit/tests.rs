@@ -50,9 +50,15 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         dir.join("config.yaml"),
         "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    base: [tag, markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
     )?;
-    let invalid = TAGS
-        .replace("[urgent, review]", "[review]")
-        .replace("issue.priority: 3", "markdown.checkbox.checked: true");
+    let mut conflicting = ViewFile::from_yaml(TAGS)?;
+    conflicting.entries[0]
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    conflicting.entries[0].fields.shift_remove("issue.priority");
+    conflicting.entries[0]
+        .fields
+        .insert("markdown.checkbox.checked".into(), FieldValue::Flag(true));
+    let invalid = yaml::to_string(&conflicting)?;
     layout::write_atomic(&dir, TAG_PATH, invalid.as_bytes())?;
     let report = sync::run_at(root, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -102,7 +108,11 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(dir.join("config.yaml"), CONFIG)?;
-    layout::write_atomic(&dir, TAG_PATH, TAGS.as_bytes())?;
+    let mut example = ViewFile::from_yaml(TAGS)?;
+    example.entries[0]
+        .fields
+        .insert("issue.priority".into(), FieldValue::Integer(3));
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&example)?.as_bytes())?;
     layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes())?;
     let report = sync::run_at(root, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
@@ -125,7 +135,10 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert!(errors.is_empty(), "{errors:?}");
     let (&node, suffixes) = labels.first_key_value().ok_or("missing tags")?;
     assert_eq!(suffixes.len(), 2);
-    assert_eq!(member_keys[&node], ["issue.priority", "review.priority"]);
+    assert_eq!(
+        member_keys[&node],
+        ["root.description", "issue.priority", "review.priority"]
+    );
     let target = edits
         .values()
         .find(|edit| edit.field == "issue.priority")
@@ -152,10 +165,11 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         reopened.entries[0].fields["review.priority"],
         FieldValue::Integer(2)
     );
-    let single = TAGS
-        .replace("[urgent, review]", "[urgent]")
-        .replace("      review.priority: 1\n", "");
-    fs::write(dir.join(TAG_PATH), single)?;
+    example.entries[0]
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["urgent".into()]));
+    example.entries[0].fields.shift_remove("review.priority");
+    fs::write(dir.join(TAG_PATH), yaml::to_string(&example)?)?;
     save_edit(root, target, "4", &|| true)?;
     let saved = fs::read_to_string(dir.join(TAG_PATH))?;
     let view = ViewFile::from_yaml(&saved)?;
@@ -262,6 +276,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         &structure,
         Arc::new(source),
         None,
+        &mut Default::default(),
     );
     let node = structure
         .outline

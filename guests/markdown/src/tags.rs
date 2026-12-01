@@ -49,3 +49,34 @@ impl Guest for Component {
         })
     }
 }
+
+impl ardent_format_guest::tag_descriptions::Guest for Component {
+    fn descriptions() -> Vec<ardent_format_guest::tag_descriptions::Description> {
+        use ardent_format_guest::tag_descriptions::description;
+        [
+            ("file", None, "A Markdown source file."),
+            ("heading", None, "A heading and the section below it."),
+            ("heading", Some("level"), "The heading depth, from 1 to 6."),
+            ("checkbox", None, "A list item with a task marker."),
+            (
+                "checkbox",
+                Some("checked"),
+                "Whether the task marker is checked.",
+            ),
+            ("paragraph", None, "A paragraph of Markdown text."),
+            ("list", None, "An ordered or unordered list."),
+            ("item", None, "An item in a Markdown list."),
+            ("code", None, "A fenced or indented code block."),
+            ("quote", None, "A block quotation."),
+            ("table", None, "A Markdown table."),
+            (
+                "front_matter",
+                None,
+                "Metadata at the start of the document.",
+            ),
+        ]
+        .into_iter()
+        .map(|(tag, member, text)| description(tag, member, text))
+        .collect()
+    }
+}

@@ -7,7 +7,7 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
 #[derive(Default)]
@@ -29,6 +29,7 @@ struct Cached {
     properties: Option<Arc<NodeProperties>>,
     declarations: Arc<BTreeMap<(usize, usize), String>>,
     members: Arc<BTreeMap<usize, Vec<String>>>,
+    definitions: Arc<BTreeMap<String, PropertyDefinition>>,
 }
 
 #[derive(Default)]
@@ -37,6 +38,7 @@ pub(super) struct Details {
     pub(super) properties: Arc<NodeProperties>,
     pub(super) declarations: Arc<BTreeMap<(usize, usize), String>>,
     pub(super) members: Arc<BTreeMap<usize, Vec<String>>>,
+    pub(super) definitions: Arc<BTreeMap<String, PropertyDefinition>>,
     pub(super) property_error: Option<String>,
 }
 
@@ -75,11 +77,13 @@ impl DocumentPlugins {
             properties: None,
             declarations: Arc::default(),
             members: Arc::default(),
+            definitions: Arc::default(),
         });
         if cached.outline_len != outline_len {
             cached.properties = None;
             cached.declarations = Arc::default();
             cached.members = Arc::default();
+            cached.definitions = Arc::default();
             cached.outline_len = outline_len;
         }
         if cached.highlights.is_none() {
@@ -92,6 +96,7 @@ impl DocumentPlugins {
                     cached.properties = Some(Arc::new(source.properties));
                     cached.declarations = Arc::new(source.declarations);
                     cached.members = Arc::new(source.members);
+                    cached.definitions = Arc::new(source.definitions);
                 }
                 Err(error) => property_error = Some(error.to_string()),
             }
@@ -101,6 +106,7 @@ impl DocumentPlugins {
             properties: cached.properties.clone().unwrap_or_default(),
             declarations: cached.declarations.clone(),
             members: cached.members.clone(),
+            definitions: cached.definitions.clone(),
             property_error,
         }
     }

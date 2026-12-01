@@ -122,3 +122,17 @@ interface node-tags {
 world source-tags {
     export node-tags;
 }
+
+interface tag-descriptions {
+    record description {
+        tag: string,
+        member: option<string>,
+        text: string,
+    }
+
+    descriptions: func() -> list<description>;
+}
+
+world source-tag-descriptions {
+    export tag-descriptions;
+}

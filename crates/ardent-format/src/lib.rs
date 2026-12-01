@@ -15,6 +15,8 @@ pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 #[derive(Debug, Default)]
 pub struct SourceRows {
     pub properties: ardent_core::properties::NodeProperties,
+    /// Type, visibility and description of each qualified source member.
+    pub definitions: std::collections::BTreeMap<String, ardent_core::tags::PropertyDefinition>,
     /// Full declaration key for each populated property row.
     pub declarations: std::collections::BTreeMap<(usize, usize), String>,
     /// Effective declaration keys, including properties without a value.

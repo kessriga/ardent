@@ -14,6 +14,7 @@ use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::inspector::Inspection;
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
@@ -28,6 +29,7 @@ pub(super) enum PropertyList {
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
+    pub inspections: Vec<Inspection>,
     pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
@@ -310,6 +312,9 @@ impl Page {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if !cursor.inspections.is_empty() {
+            self.restore_inspections(&mut cursor);
+        }
         if cursor.list == PropertyList::Modal
             && previous
                 .properties(previous.tree.selected)

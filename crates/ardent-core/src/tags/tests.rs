@@ -6,6 +6,16 @@ use std::error::Error;
 const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
+fn with_issue_priority(declaration: &str) -> String {
+    let (before, remainder) = CONFIG
+        .split_once("priority: ")
+        .expect("example issue priority");
+    let (_, after) = remainder
+        .split_once('\n')
+        .expect("example review declaration");
+    format!("{before}priority: {declaration}\n{after}")
+}
+
 #[test]
 fn diamond_inheritance_and_edits_keep_per_node_values() -> Result<(), Box<dyn Error>> {
     let definitions = Config::from_yaml(CONFIG)?.tag_definitions;
@@ -44,7 +54,7 @@ fn short_and_explicitly_hidden_declarations_stay_in_the_modal() -> Result<(), Bo
         "{type: integer}",
         "{type: integer, inline: false}",
     ] {
-        let config = CONFIG.replacen("{type: integer, inline: true}", hidden, 1);
+        let config = with_issue_priority(hidden);
         let defs = Config::from_yaml(&config)?.tag_definitions;
         let assignment = defs.assignment(&entry.entries[0].fields)?;
         assert!(
@@ -73,7 +83,10 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
     fields.shift_remove("issue.priority");
     let node = defs.assignment(&fields)?;
-    assert_eq!(node.member_keys, ["issue.priority", "review.priority"]);
+    assert_eq!(
+        node.member_keys,
+        ["root.description", "issue.priority", "review.priority"]
+    );
     assert_eq!(node.properties.len(), 1);
     assert_eq!(node.properties[0].label, "review.priority");
     Ok(())
@@ -93,24 +106,29 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
             "markdown.checkbox".into(),
             FormatTag {
                 base: vec!["markdown.item".into()],
-                properties: BTreeMap::new(),
+                ..FormatTag::default()
             },
         ),
         (
             "markdown.item".into(),
             FormatTag {
                 base: vec!["root".into()],
-                properties: BTreeMap::from([(
-                    "done".into(),
-                    MemberDefinition::Type(ValueType::Boolean),
-                )]),
+                properties: [("done".into(), MemberDefinition::Type(ValueType::Boolean))]
+                    .into_iter()
+                    .collect(),
+                description: None,
             },
         ),
     ]))?;
     let node = defs.assignment(&fields)?;
     assert_eq!(
         node.member_keys,
-        ["issue.priority", "markdown.item.done", "review.priority"]
+        [
+            "root.description",
+            "issue.priority",
+            "markdown.item.done",
+            "review.priority"
+        ]
     );
     assert_eq!(
         node.properties
@@ -145,15 +163,13 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
         CONFIG.replace("base: [tag]", "base: [tag, unknown.checkbox]"),
         CONFIG.replace("base: [tag]", "base: [tag, markdown.invalid.path]"),
         CONFIG.replace("#888888", "gray"),
-        CONFIG.replace("inline: true", "inlien: true"),
+        with_issue_priority("{value-type: integer, visble: true}"),
         CONFIG.replace("  urgent:", "  root:"),
         CONFIG.replace("  urgent:", "  tag:"),
+        CONFIG.replace("  urgent:", "  property:"),
         CONFIG.replace("  urgent:", "  markdown.checkbox:"),
         CONFIG.replace("color: \"#888888\"", "unknown: true"),
-        CONFIG.replace(
-            "priority: {type: integer, inline: true}",
-            "priority: integer\n      priority: boolean",
-        ),
+        with_issue_priority("integer\n      priority: boolean"),
     ] {
         assert!(Config::browse_settings(&invalid).is_err());
     }
@@ -194,5 +210,104 @@ fn repeated_tags_preserve_assignment_order_and_a_single_label() -> Result<(), Bo
     assert_eq!(labels["team.issue.priority"], "team.issue.priority");
     assert_eq!(labels["review.priority"], "review.priority");
     assert_eq!(labels["root.type"], "type");
+    Ok(())
+}
+
+#[test]
+fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
+-> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml(CONFIG)?.tag_definitions;
+    assert_eq!(defs.tag_bases("root"), Some(vec![]));
+    assert_eq!(defs.tag_bases("tag"), Some(vec!["root"]));
+    assert_eq!(defs.tag_bases("property"), Some(vec!["root"]));
+    assert_eq!(
+        defs.tag_description("issue"),
+        Some("Work that needs a decision or a fix.")
+    );
+    assert_eq!(
+        defs.property_definition("issue.priority"),
+        Some(PropertyDefinition {
+            value_type: "Integer".into(),
+            visible: true,
+            description: Some("Priority of the issue.".into())
+        })
+    );
+    for (key, kind) in [
+        ("root.type", "Tag"),
+        ("root.tags", "List<Tag>"),
+        ("root.description", "String"),
+        ("property.value-type", "ValueType"),
+        ("property.visible", "Boolean"),
+        ("tag.color", "Color"),
+    ] {
+        let property = defs
+            .property_definition(key)
+            .ok_or("missing built-in declaration")?;
+        assert_eq!(property.value_type, kind);
+        assert!(property.description.is_some());
+    }
+
+    let mut fields = Fields::from([(
+        "root.description".into(),
+        FieldValue::Text("One node.".into()),
+    )]);
+    let node = defs.assignment(&fields)?;
+    assert!(node.tags.is_empty());
+    assert_eq!(node.properties[0].value, "One node.");
+    assert!(!node.properties[0].inline);
+    assert_eq!(
+        defs.parse_edit(&fields, "root.description", "Edited.")?,
+        FieldValue::Text("Edited.".into())
+    );
+    assert!(!defs.is_format_member("markdown.heading", "root.description"));
+    assert!(defs.assignment(&Fields::new())?.properties.is_empty());
+    for key in [
+        "tag.color",
+        "root.type",
+        "property.visible",
+        "property.value-type",
+    ] {
+        fields.insert(key.into(), FieldValue::Text("forged".into()));
+        assert!(defs.assignment(&fields).is_err());
+        fields.shift_remove(key);
+    }
+    fields.insert("root.description".into(), FieldValue::Flag(true));
+    assert!(defs.assignment(&fields).is_err());
+    Ok(())
+}
+
+#[test]
+fn assignment_and_base_order_control_members_independently_of_value_order()
+-> Result<(), Box<dyn Error>> {
+    let config = r##"schema: 1
+tag-definitions:
+  shared: {base: [tag], color: "#aaaaaa", properties: {z: integer, a: integer}}
+  left: {base: [shared], color: "#aaaaaa", properties: {n: integer}}
+  right: {base: [shared], color: "#aaaaaa", properties: {n: integer}}
+  both: {base: [right, left], color: "#aaaaaa", properties: {n: integer}}
+  first: {base: [tag], color: "#aaaaaa", properties: {n: integer}}
+"##;
+    let defs = Config::from_yaml(config)?.tag_definitions;
+    let mut fields = Fields::from([(
+        "tags".into(),
+        FieldValue::Texts(vec!["first".into(), "both".into()]),
+    )]);
+    for key in [
+        "both.n", "left.n", "right.n", "shared.a", "shared.z", "first.n",
+    ] {
+        fields.insert(key.into(), FieldValue::Integer(1));
+    }
+    let node = defs.assignment(&fields)?;
+    let expected = [
+        "first.n", "shared.z", "shared.a", "right.n", "left.n", "both.n",
+    ];
+    assert_eq!(&node.member_keys[1..], expected);
+    assert_eq!(
+        node.properties
+            .iter()
+            .map(|property| property.key.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
     Ok(())
 }

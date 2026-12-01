@@ -8,6 +8,7 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
+use ardent_core::tags::PropertyDefinition;
 use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
@@ -15,6 +16,7 @@ use crossterm::event::KeyCode;
 mod editor;
 mod explorer;
 mod input;
+mod inspector;
 mod keymap;
 mod render;
 mod terminal;
@@ -70,8 +72,10 @@ pub struct Document {
     pub names: BTreeMap<usize, String>,
     /// Additional tags in assignment order, with the color of each tag.
     pub tags: BTreeMap<usize, Vec<(String, Rgb)>>,
-    /// Declaration-qualified keys for rows supplied by a node's type and tags.
+    /// Full declaration keys for inspectable property rows.
     pub declarations: BTreeMap<(usize, usize), String>,
+    /// Metadata for the declarations used in this document.
+    pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Formula and template diagnostics for this document revision.
     pub diagnostics: Vec<String>,
     /// Writable properties keyed by node index and property index in this document.
@@ -508,6 +512,7 @@ mod tests {
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

@@ -31,6 +31,7 @@ pub mod highlighting {
     pub use exports::ardent::format::highlighter::{Category, Guest, Span};
 }
 
+pub mod tag_descriptions;
 pub mod tags;
 
 pub mod properties {

@@ -985,10 +985,16 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         root.join(".ardent/config.yaml"),
         include_str!("../../../examples/.ardent/config.yaml"),
     )?;
-    fs::write(
-        &tags,
-        include_str!("../../../examples/.ardent/views/notes.md/@tags.yaml"),
-    )?;
+    let mut example = ardent_core::view::ViewFile::from_yaml(include_str!(
+        "../../../examples/.ardent/views/notes.md/@tags.yaml"
+    ))
+    .map_err(io::Error::other)?;
+    for (field, value) in [("issue.priority", 3), ("review.priority", 1)] {
+        example.entries[0]
+            .fields
+            .insert(field.into(), ardent_core::view::FieldValue::Integer(value));
+    }
+    fs::write(&tags, ardent_core::yaml::to_string(&example)?)?;
     fs::write(&deadline, original_deadline)?;
     fs::write(root.join("notes.md"), notes)?;
     let open = || -> io::Result<Session> {
@@ -1011,19 +1017,25 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &["type: markdown.checkbox", "tags: #urgent", "Properties"],
         )?;
         session.keys(b"p")?;
-        session.wait_screen(
-            &[
-                "issue.priority: 3",
-                "deadline: 2026-12-01",
-                "type: markdown.checkbox",
-            ],
-            &[],
-        )?;
+        session.wait_for("> ⚬ type: markdown.checkbox")?;
+        session.wait_for("tags: #urgent #review")?;
         Ok(session)
     };
     let mut session = open()?;
     session.wait_for("review.priority: 1")?;
     session.keys(b"jjjj")?;
+    session.wait_for("> ⚬ review.priority: 1")?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &[
+            "type: property",
+            "description: Priority of the review.",
+            "value-type: Integer",
+            "visible: true",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
     session.wait_for("> ⚬ review.priority: 1")?;
     session.keys(b"e\x1b[F\x7f2\r")?;
     session.wait_until("save the new review priority", |screen| {

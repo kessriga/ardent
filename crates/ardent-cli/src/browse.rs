@@ -10,9 +10,7 @@ use std::sync::Arc;
 
 use ardent_core::config::{self, BrowserPreferences, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags;
 use ardent_format::MAX_SOURCE_BYTES;
 use ardent_tui::{BrowserUpdate, Document};
 
@@ -22,6 +20,7 @@ mod computed;
 #[cfg(test)]
 mod computed_tests;
 mod details;
+mod properties;
 mod refresh;
 mod theme;
 mod watch;
@@ -160,6 +159,7 @@ fn load(
     ));
     let details = plugins.details(&structure.stamp, &bytes, &structure.outline);
     let mut stored = sync::views::StoredInputs::default();
+    let mut declarations = BTreeMap::new();
     let (mut properties, mut edits) = sync::views::properties(
         &mut plugins.views,
         &root.join(ARDENT_DIR),
@@ -170,6 +170,7 @@ fn load(
             .computed
             .matches(&structure.stamp.format)
             .then_some(&mut stored),
+        &mut declarations,
     );
     let inputs = computed::Inputs {
         properties: &details.properties,
@@ -182,8 +183,13 @@ fn load(
         inputs,
         &mut properties,
     );
+    for (&position, target) in &presentation.edits {
+        declarations.insert(
+            position,
+            format!("@computed/{}#{}", target.node, target.field),
+        );
+    }
     edits.extend(presentation.edits);
-    let mut declarations = BTreeMap::new();
     let (tags, diagnostics, custom_members) = sync::views::tag_properties(
         &root.join(ARDENT_DIR),
         path,
@@ -194,14 +200,17 @@ fn load(
         &mut declarations,
     );
     presentation.diagnostics.extend(diagnostics);
-    add_type_properties(
+    let property_definitions = properties::finish(
         &structure,
         &details,
         &custom_members,
+        &plugins.tag_definitions,
         Arc::make_mut(&mut properties),
         &mut declarations,
+        &mut edits,
     );
     Ok(Document {
+        property_definitions,
         tags,
         declarations,
         names: presentation.names,
@@ -212,55 +221,6 @@ fn load(
         outline: structure.outline,
         bytes,
     })
-}
-
-fn add_type_properties(
-    structure: &Structure,
-    details: &details::Details,
-    custom_members: &BTreeMap<usize, Vec<String>>,
-    properties: &mut NodeProperties,
-    declarations: &mut BTreeMap<(usize, usize), String>,
-) {
-    for (node, item) in structure.outline.nodes.iter().enumerate() {
-        let rows = properties.entry(node).or_default();
-        if let Some(source_rows) = details.properties.get(&node) {
-            for (row, property) in source_rows.iter().enumerate() {
-                let key = details
-                    .declarations
-                    .get(&(node, row))
-                    .cloned()
-                    .unwrap_or_else(|| format!("{}.{}", item.type_tag, property.name));
-                declarations.insert((node, row), key);
-            }
-        }
-        declarations.insert((node, rows.len()), "root.type".to_owned());
-        rows.push(Property {
-            name: "type".into(),
-            value: item.type_tag.clone(),
-            inline: false,
-        });
-        let range = (node, 0)..=(node, usize::MAX);
-        let mut keys: Vec<_> = declarations
-            .range(range.clone())
-            .map(|(_, key)| key.clone())
-            .collect();
-        keys.push("root.tags".into());
-        keys.extend(custom_members.get(&node).into_iter().flatten().cloned());
-        keys.extend(details.members.get(&node).into_iter().flatten().cloned());
-        // A stored view or computed row may already use the short name.
-        keys.extend(
-            rows.iter()
-                .enumerate()
-                .filter(|(row, _)| !declarations.contains_key(&(node, *row)))
-                .map(|(_, property)| property.name.clone()),
-        );
-        keys.sort_unstable();
-        keys.dedup();
-        let labels = tags::distinct_labels(&keys);
-        for ((_, row), key) in declarations.range(range) {
-            rows[*row].name = labels[key.as_str()].to_owned();
-        }
-    }
 }
 
 #[cfg(test)]
@@ -331,8 +291,9 @@ mod tests {
                 document.outline.nodes[index].range,
                 document.outline.nodes[index - 1].range
             );
-            assert_eq!(properties[0].name, "checked");
-            properties[0].value.clone()
+            assert_eq!(properties[0].name, "type");
+            assert_eq!(properties[1].name, "checked");
+            properties[1].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
         // An unrelated save replaces the installed formats with freshly verified handles.

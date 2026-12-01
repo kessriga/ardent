@@ -561,11 +561,10 @@ discard the draft.
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
-
-In outline node navigation, the browser SHALL bind `p` by default to open a modal listing every property supplied for
-the selected node, in the order supplied, including properties omitted inline. The modal SHALL show each name and value,
-select the first row and include the immutable type among the non-inline properties. Esc from the list SHALL restore
-outline focus on the same node, preserving inline expansion, branch folds and the source reading position.
+On a node, `p` SHALL open a modal showing each supplied name and value, including its non-inline immutable type, and
+select the first row. Both lists SHALL visit the type first, then tags in assignment order, visiting bases left to right
+before their own members. Each declaration appears once. Stored view and computed rows follow. Esc SHALL return to the
+same node and preserve inline expansion, branch folds and source reading position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
@@ -577,6 +576,12 @@ outline focus on the same node, preserving inline expansion, branch folds and th
 
 - **WHEN** the reader opens the modal on a node with only its type and presses the edit key
 - **THEN** the modal shows the read-only type, the edit key keeps it selected and Esc returns to the node
+
+#### Scenario: Trace the example checkbox's property order
+
+- **WHEN** the reader opens the property list for the example checkbox with urgent and review tags
+- **THEN** the rows show type, tags, checked, issue priority, review priority and deadline in that order
+- **AND** the inline list shows the visible rows in the same relative order
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -661,3 +666,15 @@ writable custom values and show the type and tag assignments read-only.
 
 - **WHEN** a node inherits only `issue.priority` through two tags
 - **THEN** the editor shows one row labeled `priority`
+
+### Requirement: Inspect a selected property declaration
+
+The show-properties action SHALL open the selected row's declaration from inline property selection or the property
+modal. The inspector SHALL show the declaration's type, any description, its value type and inline visibility. Esc SHALL
+restore the preceding selection. Repeated inspection SHALL terminate when it would revisit the same declaration.
+
+#### Scenario: Inspect an inherited priority and return
+
+- **WHEN** a reader selects review.priority, presses the show-properties key, and then presses Esc
+- **THEN** they see its Integer declaration metadata and return to the same review.priority row
+- **AND** inspection preserves the value on the node

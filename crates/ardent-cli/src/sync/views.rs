@@ -344,6 +344,7 @@ pub(crate) fn properties(
     structure: &Structure,
     source: Arc<NodeProperties>,
     mut stored: Option<&mut StoredInputs>,
+    declarations: &mut BTreeMap<(usize, usize), String>,
 ) -> (Arc<NodeProperties>, EditTargets) {
     let mut combined = Arc::clone(&source);
     let mut edits = EditTargets::new();
@@ -418,7 +419,16 @@ pub(crate) fn properties(
                     );
                 }
             }
-            values.extend(contribution.rows);
+            for row in contribution.rows {
+                let key = format!(
+                    "@view/{}#{}/{}",
+                    plugin.name,
+                    entry.id.as_deref().unwrap_or_default(),
+                    row.name
+                );
+                declarations.insert((index, values.len()), key);
+                values.push(row);
+            }
         }
     }
     (combined, edits)

@@ -48,3 +48,44 @@ impl Guest for Component {
         })
     }
 }
+
+impl ardent_format_guest::tag_descriptions::Guest for Component {
+    fn descriptions() -> Vec<ardent_format_guest::tag_descriptions::Description> {
+        use ardent_format_guest::tag_descriptions::description;
+        let mut descriptions: Vec<_> = [
+            ("file", "A Rust source file."),
+            ("fn", "A function definition or signature."),
+            ("mod", "A module declaration."),
+            ("struct", "A structure declaration."),
+            ("union", "A union declaration."),
+            ("enum", "An enumeration declaration."),
+            ("trait", "A trait declaration."),
+            ("field", "A named or tuple field."),
+            ("static", "A static item."),
+            ("const", "A constant declaration."),
+            ("type", "A type alias or associated type declaration."),
+            ("impl", "An implementation for a type."),
+            ("macro", "A macro definition."),
+            ("extern", "An external block."),
+            ("variant", "An enumeration variant."),
+            ("parameter", "An input to a function."),
+            ("return", "The return type of a function."),
+            ("generic", "A generic parameter of a function."),
+        ]
+        .into_iter()
+        .map(|(tag, text)| description(tag, None, text))
+        .collect();
+        for tag in Self::declarations() {
+            for member in tag.members {
+                let text = match member.name.as_str() {
+                    "visibility" => "The visibility modifier written on the declaration.",
+                    "declared-type" => "The type written in the source.",
+                    "bound" => "The bounds written on the generic parameter.",
+                    _ => continue,
+                };
+                descriptions.push(description(&tag.name, Some(&member.name), text));
+            }
+        }
+        descriptions
+    }
+}

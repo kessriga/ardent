@@ -5,11 +5,12 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 08:59'
+updated_date: '2026-12-01 09:22'
 labels: []
 dependencies: []
 references:
   - openspec/changes/archive/2026-12-01-task-28-node-tags
+  - openspec/changes/archive/2026-12-01-task-28-property-inspection
 type: feature
 ordinal: 28000
 ---
@@ -37,6 +38,10 @@ already present on a node. Creating, assigning, and listing custom tags belong t
 - [x] #9 The outline always omits the type tag. A node with no additional tags has no tag suffix.
 - [x] #10 Only custom tags have color. They inherit its definition from #tag.
 - [x] #11 A node has one value per declaration. Separate priorities use the shortest distinguishing labels.
+- [x] #12 Property rows follow inheritance order with shared declarations shown once.
+- [x] #13 Each entity inherits description from #root. Each property inherits value-type and visible from #property.
+      value-type and visible from #property.
+- [x] #14 Pressing p on a selected property inspects its declaration. Esc restores the previous row.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -56,16 +61,20 @@ Implement and verify the tag schema and inherited declaration identity, the form
 stored tag assignments, browser editing and the example. Follow the ten checks in
 openspec/changes/task-28-node-tags/tasks.md. Run just check-fast and the documentation gate; reserve the full suite for
 the maintainer.
+
+Order properties by declaration and inheritance. Add the common description field and property metadata, wire the
+recursive inspector to the property key, and exercise both entry points in the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Implemented node type tags, inherited property declarations and colored custom tags. The terminal example showed both
-tag colors and both priorities. Editing and reopening review.priority preserved issue.priority, the stored deadline and
-the Markdown source. The bundled guests returned heading levels, checkbox state and Rust declaration properties. The
-agent gate and strict OpenSpec validation passed. The maintainer’s final just check is pending.
+Each node has a format type and its own values. The example uses two colored custom tags, one shared issue priority and
+a separate review priority. Root supplies description. Property declarations supply value type and inline visibility.
+The browser orders declarations by inheritance and inspects a selected row with p.
 
-Both example priorities now opt into the inline list through their declarations. A terminal check verified that Tab
-shows both values alongside checked and deadline. The final just check-fast passed 138 tests.
+A terminal run verified both inspector entry points, the descriptions, inherited row order and returning to the selected
+property with Esc. Editing the review priority preserved the issue priority, node description, deadline and Markdown
+source. The rebuilt Markdown and Rust guests supply documented declarations. The final just check-fast passed 143 tests.
+The maintainer’s full just check remains pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -90,6 +90,7 @@ guest::highlighting::export!(Component with_types_in guest::highlighting);
 guest::properties::export!(Component with_types_in guest::properties);
 #[cfg(target_arch = "wasm32")]
 guest::tags::export!(Component with_types_in guest::tags);
+guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions);
 
 #[cfg(test)]
 mod tests {

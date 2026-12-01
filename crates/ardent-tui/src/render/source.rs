@@ -157,6 +157,7 @@ mod tests {
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             bytes,

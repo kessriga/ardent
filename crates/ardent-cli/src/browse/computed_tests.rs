@@ -111,6 +111,8 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
             .position(|p| p.name == name)
             .expect("documented computed property");
         assert_eq!(properties[position].value, value.to_string());
+        let key = &document.declarations[&(index, position)];
+        assert_eq!(document.property_definitions[key].value_type, "Dyn");
         assert!(properties[position].inline);
         assert_eq!(
             document.edits[&(index, position)].kind,

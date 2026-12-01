@@ -17,7 +17,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     let first = ViewFile::from_yaml(&fs::read_to_string(project.path(original))?)?;
     project.write(
         ".ardent/config.yaml",
-        &config.replace("type: integer", "type: boolean"),
+        &config.replace("value-type: integer", "value-type: boolean"),
     )?;
     let invalid = project.sync()?;
     assert_eq!(invalid.code(), Some(1));

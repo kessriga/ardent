@@ -110,6 +110,11 @@ its individual field values. Identify each field by its declaring tag and local 
 Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
 
+List bases and members in the order readers should see them. Ardent visits bases in order, displays each shared ancestor
+once, then displays the tag's own members in declaration order. The optional `source-tag-descriptions` world adds help
+text to the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a
+local member name to describe that property. Each tag or member can have one description.
+
 The host checks references, inheritance, types and indices before accepting a result. The browser, stored views and CEL
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.

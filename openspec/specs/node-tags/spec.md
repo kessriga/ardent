@@ -49,3 +49,15 @@ types match. Adding another route to a declaration SHALL preserve the existing v
 - **THEN** applying both tags to a node with issue priority 3 gives one issue priority valued at 3 and a distinct review
   priority
 - **AND** editing the review priority on that node preserves its issue priority and every other node's values
+
+### Requirement: Describe entities and property declarations
+
+The sole root `#root` SHALL declare an optional String property named `description`. Each entity owns its description. A
+property declaration SHALL have immutable type `property`. The predefined `#property` SHALL extend `#root` and declare
+`value-type` and Boolean `visible`. Visibility controls inline display.
+
+#### Scenario: Describe a property inherited along two paths
+
+- **WHEN** a node inherits a described integer priority from a common base through two tags
+- **THEN** its priority declaration has type `property`, value type Integer and its own visibility and description
+- **AND** the node's description and priority value remain independent from that declaration

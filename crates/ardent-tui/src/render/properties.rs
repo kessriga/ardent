@@ -25,17 +25,31 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         height,
     );
     frame.render_widget(Clear, area);
+    let node = open.tree.selected;
+    let inspection = cursor.inspections.last();
+    let (title, rows, selected, value) = match inspection {
+        Some(entry) => (
+            entry.key.as_str(),
+            entry.rows.as_slice(),
+            entry.row,
+            &entry.value,
+        ),
+        None => (
+            "Properties",
+            open.properties(node),
+            cursor.row,
+            &cursor.value,
+        ),
+    };
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
     } else {
-        pane(frame, area, "Properties", true)
+        pane(frame, area, title, true)
     };
     let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
-    let node = open.tree.selected;
     let height = usize::from(list.height);
-    let start = (cursor.row + 1).saturating_sub(height);
-    let rows = open.properties(node);
+    let start = (selected + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
@@ -45,26 +59,24 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .skip(start)
             .take(height)
             .map(|(index, property)| {
-                let draft = cursor.draft.as_ref().filter(|_| index == cursor.row);
-                let read_only = !open.document.edits.contains_key(&(node, index));
+                let draft = cursor.draft.as_ref().filter(|_| index == selected);
+                let read_only =
+                    inspection.is_some() || !open.document.edits.contains_key(&(node, index));
                 let width = usize::from(list.width);
-                if index == cursor.row && cursor.draft.is_none() && error.is_none() {
+                if index == selected && cursor.draft.is_none() && error.is_none() {
                     let style = if read_only {
                         Style::from(Color::DarkGray)
                     } else {
                         Style::default()
                     };
-                    let (text, page) =
-                        cursor
-                            .value
-                            .page(property, style, width.saturating_sub(2), height);
+                    let (text, page) = value.page(property, style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
                     Text::from(property_line("", property, read_only, draft, width))
                 }
             });
-        selected_list(frame, list, items, cursor.row.saturating_sub(start));
+        selected_list(frame, list, items, selected.saturating_sub(start));
     }
     paging
 }
