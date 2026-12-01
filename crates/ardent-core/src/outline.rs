@@ -135,7 +135,7 @@ fn push_children(
         let group = groups.entry(&child.label).or_default();
         group.current += 1;
         let repeated = group.total > 1;
-        let mut path = format!("{prefix}{}", escape(&child.label, LABEL_SPECIALS));
+        let mut path = format!("{prefix}{}", named_segment(&child.label));
         let mut label = child.label.clone();
         if repeated || !group.named {
             let suffix = format!(".{}", group.current);
@@ -169,6 +169,11 @@ fn escape(text: &str, specials: &[char]) -> String {
     escaped
 }
 
+/// The path segment for a named child, including escapes for literal separators and ordinal suffixes.
+pub fn named_segment(label: &str) -> String {
+    escape(label, LABEL_SPECIALS)
+}
+
 /// Find the parent without treating escaped separators or source directories as ancestors.
 pub fn parent_path(path: &str) -> Option<&str> {
     let mut in_outline = false;
@@ -188,23 +193,6 @@ pub fn parent_path(path: &str) -> Option<&str> {
         }
     }
     delimiter.map(|i| &path[..i])
-}
-
-/// Translate a descendant path through its closest known moved parent, respecting escaped path separators.
-pub fn relocated_child(
-    path: &str,
-    parents: &std::collections::BTreeMap<String, String>,
-) -> Option<String> {
-    if parents.is_empty() {
-        return None;
-    }
-    let mut parent = parent_path(path)?;
-    loop {
-        if let Some(new) = parents.get(parent) {
-            return Some(format!("{new}{}", &path[parent.len()..]));
-        }
-        parent = parent_path(parent)?;
-    }
 }
 
 /// The fingerprint of the spec `ardent-schemas`: the BLAKE3 hash of the node's text without its label ranges, with each

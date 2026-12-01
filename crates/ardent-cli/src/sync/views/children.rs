@@ -1,14 +1,14 @@
 //! Compose project-owned children after resolving assignments against the source scan.
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{Fields, Status, ViewEntry};
+use ardent_core::view::{AnchorIndex, Fields, ParentMoves, ViewEntry};
 
-use super::{Context, Files, parse, read_regular, resolve, tags, view_path};
+use super::{Context, Files, blocked, parse, read_regular, resolve, tags, view_path};
 
 #[derive(Default)]
 struct Assignments<'a>(BTreeMap<String, Option<&'a Fields>>);
@@ -25,37 +25,63 @@ impl<'a> Assignments<'a> {
         }
     }
 
+    fn tags(
+        &self,
+        path: &str,
+        type_tag: &str,
+        definitions: &TagDefinitions,
+    ) -> Option<Vec<String>> {
+        let Some(entry) = self.0.get(path) else {
+            return Some(Vec::new());
+        };
+        let assignment = tags::assignment(definitions, Some(type_tag), (*entry)?).ok()?;
+        Some(assignment.tags.into_iter().map(|(id, _)| id).collect())
+    }
+
+    fn valid_at(&self, path: &str, source: &AnchorIndex<'_>, definitions: &TagDefinitions) -> bool {
+        self.tags(path, source.node_type(path).unwrap_or("root"), definitions)
+            .is_some()
+    }
+
+    fn children<'d>(
+        &self,
+        path: &str,
+        type_tag: &str,
+        definitions: &'d TagDefinitions,
+    ) -> Vec<&'d str> {
+        let tags = self.tags(path, type_tag, definitions).unwrap_or_default();
+        definitions
+            .required_children(type_tag, &tags)
+            .unwrap_or_default()
+    }
+
+    fn supplies(&self, path: &str, source: &AnchorIndex<'_>, definitions: &TagDefinitions) -> bool {
+        let Some(parent) = outline::parent_path(path) else {
+            return false;
+        };
+        let segment = &path[parent.len() + 1..];
+        self.children(
+            parent,
+            source.node_type(parent).unwrap_or("root"),
+            definitions,
+        )
+        .into_iter()
+        .any(|name| outline::named_segment(name) == segment)
+    }
+
     fn compose(&self, outline: &mut Outline, definitions: &TagDefinitions) -> io::Result<()> {
         outline
-            .add_required_children(|node| {
-                let tags = self
-                    .0
-                    .get(&node.path)
-                    .copied()
-                    .flatten()
-                    .and_then(|fields| {
-                        tags::assignment(definitions, Some(&node.type_tag), fields).ok()
-                    })
-                    .map(|assignment| {
-                        assignment
-                            .tags
-                            .into_iter()
-                            .map(|(name, _)| name)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                definitions
-                    .required_children(&node.type_tag, &tags)
-                    .unwrap_or_default()
-            })
+            .add_required_children(|node| self.children(&node.path, &node.type_tag, definitions))
             .map_err(io::Error::other)
     }
 }
 
 /// Compose all outlines together so that an assignment can follow its source node across files.
 pub(super) fn project(
+    root: &Path,
     context: &mut Context,
     files: &Files,
+    unreadable: &HashSet<PathBuf>,
     definitions: &TagDefinitions,
     complete: bool,
 ) -> io::Result<()> {
@@ -65,11 +91,11 @@ pub(super) fn project(
     let index = context.index();
     let mut assignments = Assignments::default();
     let empty = outline::fingerprint(&[], 0..0, &[]);
-    let mut moved = BTreeMap::new();
+    let mut moved = ParentMoves::default();
     let mut empty_entries = Vec::new();
     let entries = files
         .iter()
-        .filter(|(path, _)| tags::is_tag_file(path))
+        .filter(|(path, _)| tags::is_tag_file(path) && !blocked(root, path, unreadable))
         .flat_map(|(_, file)| &file.view.entries);
     for entry in entries {
         let old = &entry.anchor.link.path;
@@ -79,17 +105,43 @@ pub(super) fn project(
         }
         let mut link = entry.anchor.link.clone();
         resolve::anchor(&index, &mut link, complete);
-        if &link.path != old && link.status == Status::Confirmed {
-            moved.insert(old.clone(), link.path.clone());
-        }
+        moved.record(old, &link);
         assignments.insert(link.path, entry);
     }
+    let mut incomplete = unreadable.iter().any(|path| {
+        tags::is_tag_file(path)
+            || root
+                .join(path)
+                .symlink_metadata()
+                .ok()
+                .is_none_or(|meta| meta.is_dir())
+    }) || assignments
+        .0
+        .keys()
+        .any(|path| !assignments.valid_at(path, &index, definitions));
+    // An empty fingerprint also belongs to source nodes whose entire text is their label.
+    // Resolve parents first so a declared child can follow a move before a fingerprint is tried.
+    empty_entries.sort_by_key(|entry| &entry.anchor.link.path);
     for entry in empty_entries {
         let old = &entry.anchor.link.path;
-        let path = outline::relocated_child(old, &moved).unwrap_or_else(|| old.clone());
-        assignments.insert(path, entry);
+        let mut path = moved
+            .child(old)
+            .map_or_else(|| old.clone(), |(path, _)| path);
+        if !incomplete
+            && index.node_type(&path).is_none()
+            && !assignments.supplies(&path, &index, definitions)
+        {
+            let mut link = entry.anchor.link.clone();
+            if resolve::anchor(&index, &mut link, complete).is_some() {
+                moved.record(old, &link);
+                path = link.path;
+            }
+        }
+        assignments.insert(path.clone(), entry);
+        incomplete |= !assignments.valid_at(&path, &index, definitions);
     }
     drop(index);
+    context.incomplete_children = incomplete;
     context.moved_parents = moved;
     for outline in Arc::make_mut(&mut context.outlines).values_mut() {
         assignments.compose(outline, definitions)?;

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use super::{LABEL_SPECIALS, Node, Outline, escape, fingerprint, parent_path};
+use super::{Node, Outline, fingerprint, named_segment, parent_path};
 
 impl Node {
     /// Project tag children have no corresponding source syntax.
@@ -18,8 +18,7 @@ impl Node {
             return None;
         }
         let base = self.path.strip_suffix(&self.label[name.len()..])?;
-        (base.get(parent.len() + 1..)? == escape(name, LABEL_SPECIALS))
-            .then_some((name, base, position))
+        (base.get(parent.len() + 1..)? == named_segment(name)).then_some((name, base, position))
     }
 
     fn first_repeated_name(&self) -> Option<(&str, &str)> {
@@ -67,7 +66,7 @@ impl Outline {
                     continue;
                 }
                 name
-            } else if segment == escape(&child.label, LABEL_SPECIALS) {
+            } else if segment == named_segment(&child.label) {
                 &child.label
             } else {
                 continue;
@@ -174,7 +173,7 @@ impl<'a> MissingChildren<'a> {
             if !seen.insert(name) {
                 continue;
             }
-            let path = format!("{}{separator}{}", parent.path, escape(name, LABEL_SPECIALS));
+            let path = format!("{}{separator}{}", parent.path, named_segment(name));
             if self.existing.contains(path.as_str()) {
                 continue;
             }

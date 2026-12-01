@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::outline::Outline;
 use crate::yaml::{self, ReadError};
-pub use resolve::AnchorIndex;
+pub use resolve::{AnchorIndex, ParentMoves};
 
 /// Field order is part of the view plugin interface.
 pub type Fields = IndexMap<String, FieldValue>;

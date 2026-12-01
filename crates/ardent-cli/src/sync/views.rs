@@ -97,7 +97,14 @@ pub(super) fn sync(
         return Ok(());
     }
     let mut context = Context::read(root, &report.files)?;
-    children::project(&mut context, &files, &report.tag_definitions, complete)?;
+    children::project(
+        root,
+        &mut context,
+        &files,
+        &unreadable,
+        &report.tag_definitions,
+        complete,
+    )?;
     let index = context.index();
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {

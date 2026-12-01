@@ -121,13 +121,6 @@ fn snapshot(
     let mut context = Context::read(root, &report.files)?;
     let mut errors = Vec::new();
     let (files, mut unreadable) = files::discover(root, CacheNames::default(), &mut errors)?;
-    super::children::project(
-        &mut context,
-        &files,
-        &report.tag_definitions,
-        report.outlines_complete,
-    )?;
-    let index = context.index();
     let path = view_path(&target.file, &target.plugin);
     let pending = files::pending_endpoints(root)?;
     if super::blocked(root, &path, &pending) {
@@ -136,6 +129,15 @@ fn snapshot(
         ));
     }
     unreadable.extend(pending);
+    super::children::project(
+        root,
+        &mut context,
+        &files,
+        &unreadable,
+        &report.tag_definitions,
+        report.outlines_complete,
+    )?;
+    let index = context.index();
     let candidates = resolve::entries(
         root,
         &files,
