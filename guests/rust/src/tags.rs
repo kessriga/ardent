@@ -22,6 +22,7 @@ impl Guest for Component {
             "generic-params",
             "params",
             "where",
+            "where-predicate",
             "body",
         ] {
             declarations.push(tags::declaration(kind, &[]));
@@ -85,6 +86,10 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ),
             ("params", "The input parameter list of a function."),
             ("where", "The where clause of a function."),
+            (
+                "where-predicate",
+                "A predicate in the where clause of a function.",
+            ),
             ("body", "The body of a function."),
             ("generic", "A generic parameter of a function."),
         ]

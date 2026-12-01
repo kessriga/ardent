@@ -229,7 +229,9 @@ false.
 #### Scenario: An item in a where clause
 
 - **WHEN** the function is `fn f() where [(); { const N: usize = 1; N }]: Sized {}`
-- **THEN** its `where` child previews the clause and contains the selectable `const N` node
+- **THEN** its `where` child contains one predicate and selecting the predicate previews
+  `[(); { const N: usize = 1; N }]: Sized`
+- **AND** the `const N` node is a direct child of that predicate
 - **AND** its `body` previews only `{}`
 
 ### Requirement: Written properties of signature parameters
@@ -270,3 +272,20 @@ delimiters SHALL preserve emptiness. A written return type, comment or statement
 
 - **WHEN** the source is `trait C { fn ping( ) -> (); }`
 - **THEN** the browser shows the `return` child and hides the other four parts
+
+### Requirement: Select individual function where predicates
+
+For each predicate in a function definition or signature's where clause, the Rust format SHALL emit one direct
+`rust.where-predicate` child in source order. The label SHALL show the full predicate with normalized whitespace. The
+source preview SHALL preserve the written predicate and exclude its separating comma.
+
+#### Scenario: Inspect compound bounds in a signature
+
+- **WHEN** a trait method declares `where T: Read + Send, U: Write`
+- **THEN** its `where` node has two selectable children labeled `T: Read + Send` and `U: Write`
+- **AND** selecting the first previews both bounds together
+
+#### Scenario: Omit the where clause
+
+- **WHEN** a function omits its where clause
+- **THEN** its empty `where` node has no predicate children

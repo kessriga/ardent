@@ -166,6 +166,9 @@
 ((_ "fn" name: (_) (where_clause) @node)
   (#set! kind "where"))
 
+((_ "fn" name: (_) (where_clause (where_predicate) @node @label))
+  (#set! kind "where-predicate"))
+
 ((function_item body: (block) @node)
   (#set! kind "body"))
 

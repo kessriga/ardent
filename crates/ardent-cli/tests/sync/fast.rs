@@ -78,6 +78,60 @@ fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> 
 }
 
 #[test]
+fn rust_function_where_predicates_keep_their_source_and_outline_order() -> TestResult {
+    use ardent_core::{outline, structure::Structure};
+
+    let source = "pub fn parse<'a, T, U>()
+where
+    T: Clone
+        + Send,
+    U: IntoIterator<Item = (T, T)>,
+    'a: 'static,
+{}
+fn plain() {}
+struct Marker<T>(T);
+impl<T> Marker<T> where T: Copy {}
+";
+    let project = Project::new()?;
+    project.write("bounds.rs", source)?;
+    project.sync()?.assert_success();
+
+    let structure = Structure::from_yaml(&project.structure("bounds.rs")?)?;
+    let nodes = &structure.outline.nodes;
+    let group = "bounds.rs#fn parse/where";
+    let predicates: Vec<_> = nodes
+        .iter()
+        .filter(|n| n.type_tag == "rust.where-predicate")
+        .collect();
+    let expected = [
+        ("T: Clone + Send", "T: Clone\n        + Send"),
+        (
+            "U: IntoIterator<Item = (T, T)>",
+            "U: IntoIterator<Item = (T, T)>",
+        ),
+        ("'a: 'static", "'a: 'static"),
+    ];
+    assert_eq!(predicates.len(), expected.len());
+    for (node, (label, text)) in predicates.into_iter().zip(expected) {
+        assert_eq!(outline::parent_path(&node.path), Some(group));
+        assert_eq!(node.path, format!("{group}/{label}"));
+        assert_eq!(node.label, label);
+        assert_eq!(source.get(node.range.clone()), Some(text));
+    }
+    let empty = nodes
+        .iter()
+        .find(|n| n.path == "bounds.rs#fn plain/where")
+        .expect("required where group");
+    assert!(empty.range.is_empty());
+    assert!(
+        !nodes
+            .iter()
+            .any(|n| outline::parent_path(&n.path) == Some(&empty.path))
+    );
+    Ok(())
+}
+
+#[test]
 fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult {
     use ardent_core::view::ViewFile;
     use std::fs;

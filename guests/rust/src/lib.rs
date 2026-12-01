@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn where_clause_owns_items_and_absent_parts_have_empty_previews() -> TestResult {
+    fn where_predicate_owns_nested_items_and_absent_parts_have_empty_previews() -> TestResult {
         let text =
             "pub fn f() where [(); { const N: usize = 1; N }]: Sized {} trait X { fn ping(); }";
         let result = outline("a.rs", text)?;
@@ -357,7 +357,10 @@ mod tests {
                 "a.rs#fn f/where",
                 "where [(); { const N: usize = 1; N }]: Sized",
             ),
-            ("a.rs#fn f/where/const N", "const N: usize = 1;"),
+            (
+                r"a.rs#fn f/where/\[(); { const N: usize = 1; N }\]: Sized/const N",
+                "const N: usize = 1;",
+            ),
             ("a.rs#fn f/body", "{}"),
             ("a.rs#trait X/fn ping/generic-params", ""),
             ("a.rs#trait X/fn ping/params", "()"),
@@ -368,6 +371,47 @@ mod tests {
             let item = node(&result, path).ok_or_else(|| format!("no node {path}"))?;
             assert_eq!(&text[item.range.clone()], expected, "{path}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_function_where_predicates_get_nodes_with_their_full_written_bounds() -> TestResult {
+        let text = "struct S<T>(T) where T: Send;
+impl<T> S<T> where T: Copy {}
+trait Contract where Self: Sized {
+    fn read<'a, 'b, T>(&self) where T: Read +
+        Write, 'b: 'a;
+}
+fn action<T>() where T: Clone, {}";
+        let result = outline("a.rs", text)?;
+        let rows: Vec<_> = result
+            .nodes
+            .iter()
+            .filter(|node| node.type_tag == "rust.where-predicate")
+            .map(|node| {
+                (
+                    node.path.as_str(),
+                    node.label.as_str(),
+                    &text[node.range.clone()],
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "a.rs#trait Contract/fn read/where/T: Read + Write",
+                    "T: Read + Write",
+                    "T: Read +\n        Write"
+                ),
+                (
+                    "a.rs#trait Contract/fn read/where/'b: 'a",
+                    "'b: 'a",
+                    "'b: 'a"
+                ),
+                ("a.rs#fn action/where/T: Clone", "T: Clone", "T: Clone"),
+            ]
+        );
         Ok(())
     }
 

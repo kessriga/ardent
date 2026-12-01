@@ -1,8 +1,13 @@
 # Rust format plugin
 
 A Rust function has five named parts in source order: `generic-params`, `params`, `return`, `where` and `body`. Expand a
-function to see the parts that contain code. The first two groups contain individual generic parameters and inputs.
-Items declared in a where clause appear under `where`. Items declared in the body appear under `body`.
+function to see the parts that contain code. Expand `generic-params` for one `rust.generic` node per type, lifetime or
+const parameter. Expand `params` for one `rust.parameter` node per input, including a method's receiver. Select `return`
+to preview the arrow and its single written type.
+
+Expand `where` for one `rust.where-predicate` node per constraint, in source order. For example,
+`where T: Read + Send, U: Write` has two children. Select either to preview its source. A local item declared inside a
+predicate appears under that predicate. Items declared in the body appear under `body`.
 
 All five parts set `show-when-empty` to false. The outline hides omitted clauses, empty parameter lists and empty
 blocks. For example, `fn ping() {}` has no visible parts, while `fn ping() -> () { /* ready */ }` shows `return` and

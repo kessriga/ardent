@@ -175,6 +175,10 @@ visibility and types where they apply. Expand a function to see the parts that c
 method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
 adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source.
 
+In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
+The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
+`-> fmt::Result` annotation.
+
 Each node inherits the Boolean `show-when-empty` property from `root`. It defaults to true. The Rust plugin sets it to
 false for the five function parts. For `fn ping() {}`, the browser hides all five. A written `-> ()`, a body that
 contains a comment, or a visible child makes that part appear. The five node paths remain available to links and

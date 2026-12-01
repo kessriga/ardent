@@ -643,6 +643,13 @@ mod tests {
         for part in ["generic-params", "params", "return", "where", "body"] {
             assert_eq!(schema[&format!("rust.{part}")].show_when_empty, Some(false));
         }
+        let predicate = &schema["rust.where-predicate"];
+        assert_eq!(predicate.base, ["root"]);
+        assert!(predicate.properties.is_empty());
+        assert_eq!(
+            predicate.description.as_deref(),
+            Some("A predicate in the where clause of a function.")
+        );
         assert_eq!(schema["rust.params"].empty_spelling.as_deref(), Some("()"));
         assert_eq!(schema["rust.body"].empty_spelling.as_deref(), Some("{}"));
         assert_eq!(schema["rust.return"].empty_spelling, None);

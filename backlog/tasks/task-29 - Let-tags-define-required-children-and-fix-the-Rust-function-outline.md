@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 14:34'
+updated_date: '2026-12-01 15:13'
 labels: []
 dependencies:
   - TASK-28
@@ -15,6 +15,7 @@ references:
     openspec/changes/archive/2026-12-01-task-29-outline-visibility-and-property-values
   - openspec/changes/archive/2026-12-01-task-29-inspect-required-children
   - openspec/changes/archive/2026-12-01-task-29-group-node-properties
+  - openspec/changes/archive/2026-12-01-task-29-rust-where-predicates
 type: feature
 ordinal: 29000
 ---
@@ -43,6 +44,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #12 Foldable property rows use one arrow and scalar leaves use one circle.
 
 - [x] #13 The top-level row and tag-group row show and edit the same supplied value.
+- [x] #14 Function where clauses list selectable predicates in order, and local items belong to their predicate.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,6 +74,9 @@ marker per row. Verify folding, editing and returning from definitions.
 
 Keep every supplied value in the top-level list. Show the same value again when its type or tag is unfolded, and verify
 that editing from either row persists.
+
+Represent each function where predicate as an ordered Rust node. Check compound bounds and nested declarations, update
+the example and rebuild the Rust package.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -93,8 +98,9 @@ containing a comment or a visible child still has content.
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Each tag controls extensions to its own children and properties. Rust functions have five stable part paths. The browser
-hides empty parts and shows their effective visibility when inspecting a child. The property viewer lists every supplied
-value and also shows it under the tag that supplied it. The t key opens the tag definition. In the terminal, edits from
-both rows updated the same review priority and persisted after reopening. The issue priority, deadline and source stayed
-intact. All 175 fast tests passed. The maintainer’s manual run of just check is pending.
+hides empty parts and shows the effective visibility of each child. The property viewer shows supplied values at the top
+level and under their contributing tags. Both rows edit the same value. The t key opens the tag definition. In the
+browser, each function where predicate had its own row and source preview, and a local constant appeared beneath its
+predicate. The rebuilt Rust package and shift-log example include the change. All 176 fast tests passed. The
+maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->
