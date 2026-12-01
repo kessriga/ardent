@@ -43,7 +43,7 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
         let dir = project.path("hidden");
         fs::create_dir(&dir)?;
         fs::rename(project.path("restart.probe"), dir.join("restart.probe"))?;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0))?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;
         let inaccessible = fs::read_dir(&dir).is_err();
         let during = project.sync();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
