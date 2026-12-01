@@ -779,39 +779,35 @@ permissions, and declared properties and children. Esc SHALL restore the selecti
 - **THEN** the definition shows which properties `review` declares, including declarations with no value on this node
 - **AND** Esc restores the selected `review` row and its open or closed state
 
-### Requirement: Read Rust function bodies at their relative indentation
+### Requirement: Display node source relative to its indentation
 
-The Source pane SHALL display a Rust function body relative to its base indentation. A closing brace on its own line
-defines that indentation. Otherwise, the opening line's leading indentation defines it. On each subsequent physical
-line, omit at most that much leading whitespace. Preserve relative indentation, syntax colors and cursor movement. File
-previews SHALL retain their original indentation.
+For every source-backed node, the Source pane SHALL omit from later physical lines up to the leading spaces and tabs
+omitted before the start of its range. A delimited group with its matching closer on its own line SHALL use that line's
+indentation. File previews SHALL keep their original indentation. Wrapping, highlights and cursor positions SHALL follow
+the displayed text and its original bytes.
 
-#### Scenario: Select a function body inside a module
+#### Scenario: Select a documented struct
 
-- **WHEN** a reader selects the body of `write_entries` in the shift-log example
-- **THEN** the opening and closing braces occupy the first column and the loop starts four columns to their right
-- **AND** selecting the file shows the function's original indentation
+- **WHEN** a reader selects `Gauge` in the Rust gauge example
+- **THEN** the doc comment, attribute, declaration and closing brace start in the first column and the fields are four
+  spaces further right
 
-#### Scenario: Read a wrapped body line
+#### Scenario: Select a nested Markdown item
 
-- **WHEN** a reader moves or pages across a wrapped line in a body
-- **THEN** each displayed character retains the style of its original source bytes
-- **AND** horizontal movement stops at the displayed start of the physical line
+- **WHEN** a reader selects a bullet whose marker starts two spaces into a line and whose continuation lines start four
+  spaces in
+- **THEN** the marker starts at column zero and the continuation lines start at column two
+- **AND** selecting the file shows the original indentation
 
-### Requirement: Read a whole Rust function at its relative indentation
+#### Scenario: Select an inline range
 
-When previewing a Rust function definition or signature, the Source pane SHALL omit up to the first source line's
-leading indentation from each subsequent physical line. It SHALL preserve the relative indentation of nested code,
-syntax highlighting and cursor navigation.
+- **WHEN** a selection starts after code on an indented line
+- **THEN** the preceding code contributes no indentation
+- **AND** indentation already inside the first line of the selected range stays visible
 
-#### Scenario: Select a function nested in two modules
+#### Scenario: Select a delimited group
 
-- **WHEN** a reader selects `morning::entries` in the shift-log example
-- **THEN** the function declaration and final brace start at column zero, the array brackets at column four, and each
-  entry at column eight
-- **AND** selecting the file shows the original eight-space indentation of the function
-
-#### Scenario: Select an annotated trait method signature
-
-- **WHEN** a selected Rust method signature starts with an indented attribute
-- **THEN** the attribute and declaration align as they did in the file, with the attribute at the left edge
+- **WHEN** a range starts with an opening brace, bracket or parenthesis and ends with its matching delimiter on a line
+  of its own
+- **THEN** the closer aligns with the opener and the interior keeps its indentation relative to the closer
+- **AND** soft wraps preserve leading spaces and cursor movement and highlights stay aligned

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 15:54'
+updated_date: '2026-12-01 16:17'
 labels: []
 dependencies:
   - TASK-28
@@ -18,6 +18,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-rust-where-predicates
   - openspec/changes/archive/2026-12-01-task-29-rust-body-preview-indent
   - openspec/changes/archive/2026-12-01-task-29-rust-function-preview-indent
+  - openspec/changes/archive/2026-12-01-task-29-relative-source-previews
 type: feature
 ordinal: 29000
 ---
@@ -49,6 +50,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #14 Function where clauses list selectable predicates in order, and local items belong to their predicate.
 - [x] #15 Rust body previews align both braces and preserve relative indentation and source navigation.
 - [x] #16 Whole Rust function previews preserve indentation relative to their first source line.
+- [x] #17 All source-backed node previews handle indentation independently of their format or tag.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -86,6 +88,9 @@ Align Rust function body previews with their opening brace. Verify relative inde
 movement with the shift-log example.
 
 Use the starting line of a Rust function to align its full preview. Check the nested entries function and file view.
+
+Replace tag-specific source indentation with a rule based on the selected source range. Verify the Gauge structure,
+another format, file previews and cursor behavior.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -108,9 +113,9 @@ containing a comment or a visible child still has content.
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Each tag controls extensions to its own children and properties. Rust functions have five stable part paths. The browser
 hides empty parts and shows the effective visibility of each child. Both property rows edit the same supplied value. The
-t key opens the tag definition. Readers can select individual where predicates and their nested declarations. In the
-shift-log example, both Rust body previews and whole-function previews display relative indentation. Selecting
-morning::entries aligned the declaration and closing brace at column zero, the array brackets at four and the entries at
-eight. The file preview kept the original indentation. All 179 fast tests passed. The maintainer’s manual run of just
-check is pending.
+t key opens the tag definition. Readers can select individual where predicates and their nested declarations. The Source
+pane determines relative indentation from the selected source range for every format. In the browser, Gauge’s comment,
+attribute, declaration and closing brace aligned at column zero, with its fields at four. A nested Markdown item showed
+two spaces of continuation indentation. Both file previews kept their original layout. All 180 fast tests passed. The
+maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

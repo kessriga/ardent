@@ -173,11 +173,13 @@ them. You can keep several nodes’ properties open while you read. For example,
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
 visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
 method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
-adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source. In a function
-body preview, both braces start at the left edge when they line up in the file. The code between them keeps its
-indentation relative to the function. When you select a whole function, the preview starts at its first token. For
-example, in `morning::entries` in `examples/rust/shift_log.rs`, the closing brace lines up with `pub fn`, and the array
-brackets are indented four spaces.
+adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+
+The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
+comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
+nested Markdown list item keeps its continuation lines indented relative to the bullet. For a group enclosed in braces,
+brackets or parentheses, a closing delimiter on its own line sets the base indentation. Select the file node to see the
+original layout.
 
 In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
 The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
