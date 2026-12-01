@@ -579,7 +579,7 @@ fn rust_file_gets_a_structure_file() -> TestResult {
     assert!(structure.contains("format: rust\n"), "{structure}");
     assert!(
         structure.contains(
-            "path: src/main.rs#fn main\n    label: fn main\n    kind: fn\n    range: 0..27\n"
+            "path: src/main.rs#fn main\n    label: fn main\n    kind: fn\n    type: rust.fn\n    range: 0..27\n"
         ),
         "{structure}"
     );
