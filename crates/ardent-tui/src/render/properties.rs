@@ -64,8 +64,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
                 let property = &row.property;
                 let prefix = row.prefix(folds);
                 let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only =
-                    inspection.is_some() || row.edit_target(&open.document, node).is_none();
+                let read_only = if inspection.is_some() {
+                    row.project_visibility(&open.document).is_none()
+                } else {
+                    row.edit_target(&open.document, node).is_none()
+                };
                 let width = usize::from(list.width);
                 if index == selected && cursor.draft.is_none() && error.is_none() {
                     let style = if read_only {

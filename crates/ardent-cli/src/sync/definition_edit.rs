@@ -1,4 +1,4 @@
-//! Save a property definition on its owning node while the project edit lock is held.
+//! Save a project property declaration or computed rule while the project edit lock is held.
 
 use std::io;
 use std::path::Path;
@@ -9,6 +9,8 @@ use ardent_core::properties::{EditKind, EditTarget};
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
+
+mod visibility;
 
 use super::source;
 use crate::staging::Stage;
@@ -63,6 +65,28 @@ fn stale() -> io::Error {
 
 fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> {
     let mut expected = Config::browse_settings(original).map_err(io::Error::other)?;
+    let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
+    let doc = file.document().ok_or_else(stale)?;
+    if target.kind == EditKind::PropertyVisibility {
+        visibility::edit(&mut expected, &doc, target, value)?;
+    } else {
+        edit_computed(&mut expected, &doc, target, value)?;
+    }
+    let rendered = file.to_string();
+    if Config::browse_settings(&rendered).map_err(io::Error::other)? != expected {
+        return Err(io::Error::other(
+            "Editing this YAML definition would change other settings.",
+        ));
+    }
+    Ok(rendered)
+}
+
+fn edit_computed(
+    expected: &mut Config,
+    doc: &Document,
+    target: &EditTarget,
+    value: &str,
+) -> io::Result<()> {
     let rule = expected
         .computed
         .as_mut()
@@ -73,59 +97,57 @@ fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> 
         EditKind::Formula => (rule.properties.get_mut(&target.field), Some("properties")),
         EditKind::String if target.field == "name" => (rule.name.as_mut(), None),
         EditKind::String => (rule.strings.get_mut(&target.field), Some("strings")),
-        EditKind::Stored | EditKind::Tag { .. } => return Err(stale()),
+        _ => return Err(stale()),
     };
     let field = field
         .filter(|field| **field == target.original)
         .ok_or_else(stale)?;
     value.clone_into(field);
 
-    let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
-    let doc = file.document().ok_or_else(stale)?;
-    let mut mapping = doc.as_mapping().ok_or_else(stale)?;
-    // A top-level merge can supply the entire computed section.
-    if !mapping.contains_key("computed") {
-        let inherited = mapping
-            .merged(&doc.build_anchor_registry())
-            .map_err(io::Error::other)?
-            .get("computed")
-            .ok_or_else(stale)?;
-        mapping.set("computed", inherited);
-    }
-    let computed = doc
-        .get_resolved("computed")
-        .map_err(io::Error::other)?
-        .ok_or_else(stale)?;
-    let mut original_value = &computed;
-    mapping = local_mapping(&doc, &mapping, "computed", original_value)?;
-    for key in [
+    let path = [
         Some(target.plugin.as_str()),
         Some(target.node.as_str()),
         section,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        original_value = original_value
-            .as_mapping()
-            .and_then(|m| m.get(key))
-            .ok_or_else(stale)?;
-        mapping = local_mapping(&doc, &mapping, key, original_value)?;
-    }
-    crate::config_edit::detach_aliases(&doc, &mapping, &target.field, || {
+    ];
+    let (mapping, _) = mapping_at(doc, "computed", path.into_iter().flatten())?;
+    crate::config_edit::detach_aliases(doc, &mapping, &target.field, || {
         Ok(YamlValue::from(ScalarValue::double_quoted(
             &target.original,
         )))
     })
     .map_err(io::Error::other)?;
     mapping.set(target.field.as_str(), ScalarValue::double_quoted(value));
-    let rendered = file.to_string();
-    if Config::browse_settings(&rendered).map_err(io::Error::other)? != expected {
-        return Err(io::Error::other(
-            "Editing this YAML definition would change other settings.",
-        ));
+    Ok(())
+}
+
+fn mapping_at<'a>(
+    doc: &Document,
+    section: &str,
+    path: impl IntoIterator<Item = &'a str>,
+) -> io::Result<(Mapping, YamlValue)> {
+    let mut mapping = doc.as_mapping().ok_or_else(stale)?;
+    // A top-level merge can supply the entire section.
+    if !mapping.contains_key(section) {
+        let inherited = mapping
+            .merged(&doc.build_anchor_registry())
+            .map_err(io::Error::other)?
+            .get(section)
+            .ok_or_else(stale)?;
+        mapping.set(section, inherited);
     }
-    Ok(rendered)
+    let mut resolved = doc
+        .get_resolved(section)
+        .map_err(io::Error::other)?
+        .ok_or_else(stale)?;
+    mapping = local_mapping(doc, &mapping, section, &resolved)?;
+    for key in path {
+        resolved = resolved
+            .as_mapping_mut()
+            .and_then(|fields| fields.remove(key))
+            .ok_or_else(stale)?;
+        mapping = local_mapping(doc, &mapping, key, &resolved)?;
+    }
+    Ok((mapping, resolved))
 }
 
 fn local_mapping(

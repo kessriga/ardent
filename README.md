@@ -223,6 +223,11 @@ path from the node to the open declaration, such as `item.2 › review.priority 
 selected. Use `e` there to edit a writable value. Read-only rows appear in gray. Use Page Down and Page Up to read long
 values.
 
+To show `reviewer: Ada` inline, press `p` on the function, select `reviewer: Ada`, then press `p` again. Select
+`visible: false`, press `e`, replace `false` with `true` and press Enter. Press `q` to close the viewer and Tab on the
+function to show its inline properties. This updates the `review.reviewer` declaration in `.ardent/config.yaml` for
+every node that uses it. Pressing `e` on `reviewer: Ada` itself changes the reviewer on that function.
+
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.

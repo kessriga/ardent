@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use ardent_core::outline;
-use ardent_core::properties::{EditTarget, Property};
+use ardent_core::properties::{EditKind, EditTarget, Property};
 use ardent_core::tags::TagMetadata;
 use ardent_core::theme::Rgb;
 
@@ -31,6 +31,7 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
+    Visibility(String),
     TagLeaf(String),
     Children(Vec<usize>),
     Tag(String, Option<usize>),
@@ -114,8 +115,37 @@ impl Row<'_> {
         doc.edits.get(&position)
     }
 
+    pub(crate) fn project_visibility(&self, doc: &Document) -> Option<(&str, &'static str)> {
+        let Contents::Visibility(key) = &self.contents else {
+            return None;
+        };
+        let (section, _) = doc.tag_definitions.project_property_source(key)?;
+        Some((key, section))
+    }
+
+    pub(crate) fn declaration_edit_target(
+        &self,
+        doc: &Document,
+        selected: usize,
+    ) -> Option<EditTarget> {
+        let (key, section) = self.project_visibility(doc)?;
+        Some(EditTarget {
+            kind: EditKind::PropertyVisibility,
+            file: doc.outline.nodes.first()?.label.clone(),
+            node: doc.outline.nodes.get(selected)?.path.clone(),
+            plugin: String::new(),
+            entry: section.into(),
+            field: key.into(),
+            row_name: "visible".into(),
+            original: self.property.value.clone(),
+        })
+    }
+
     fn expandable(&self) -> bool {
-        !matches!(self.contents, Contents::Scalar | Contents::TagLeaf(_))
+        !matches!(
+            self.contents,
+            Contents::Scalar | Contents::Visibility(_) | Contents::TagLeaf(_)
+        )
     }
 
     pub fn nested(&self) -> bool {
@@ -191,7 +221,7 @@ impl Page {
             rows: Vec::new(),
         };
         match inspection {
-            Some(InspectionRows::Property(metadata)) => {
+            Some(InspectionRows::Property(owner, metadata)) => {
                 for (root, field) in metadata.iter().enumerate() {
                     let key = super::metadata_key(&field.name);
                     let row = Row {
@@ -200,7 +230,7 @@ impl Page {
                         path: vec![key.unwrap_or(&field.name).into()],
                         declaration: key.map(str::to_owned),
                         node_property: None,
-                        contents: metadata_contents(field, key),
+                        contents: metadata_contents(field, key, owner),
                     };
                     projection.append(row, None, &mut Vec::new());
                 }
@@ -492,15 +522,18 @@ impl<'a> Projection<'a, '_> {
                 row.contents = Contents::Scalar;
                 vec![]
             }
+            Contents::Visibility(_) => vec![],
             Contents::Declaration(key) => {
                 if let Some(definition) = doc.definition(key) {
                     if open {
                         super::metadata(definition)
                             .into_iter()
                             .map(|field| {
-                                let key = super::metadata_key(&field.name).map(str::to_owned);
-                                let contents = metadata_contents(&field, key.as_deref());
-                                (field.name.clone(), field, key, contents)
+                                let declaration =
+                                    super::metadata_key(&field.name).map(str::to_owned);
+                                let contents =
+                                    metadata_contents(&field, declaration.as_deref(), key);
+                                (field.name.clone(), field, declaration, contents)
                             })
                             .collect()
                     } else {
@@ -533,11 +566,11 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
-fn metadata_contents(field: &Property, key: Option<&str>) -> Contents {
-    if key == Some("root.type") {
-        Contents::Tag(field.value.clone(), None)
-    } else {
-        Contents::Scalar
+fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
+    match key {
+        Some("root.type") => Contents::Tag(field.value.clone(), None),
+        Some("property.visible") => Contents::Visibility(owner.into()),
+        _ => Contents::Scalar,
     }
 }
 

@@ -81,7 +81,11 @@ impl Browser {
             page.navigate_property(action);
             return false;
         }
-        if inspecting {
+        if inspecting && context == Context::Properties && action == Some(Action::Edit) {
+            self.edit_key(KeyCode::Char('e'), submit);
+            return false;
+        }
+        if inspecting && context == Context::Properties {
             let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
             else {
                 return false;

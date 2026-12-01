@@ -4,6 +4,7 @@
 mod tests;
 mod vim;
 
+use std::borrow::Cow;
 use std::io;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -219,11 +220,19 @@ impl Draft {
 }
 
 impl Page {
-    fn row_target(&self, cursor: &PropertyCursor) -> Option<&EditTarget> {
+    fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
+        if let Some(entry) = cursor.inspections.last() {
+            let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
+            return rows
+                .get(entry.folds.position(&rows, entry.row))?
+                .declaration_edit_target(&self.document, self.tree.selected)
+                .map(Cow::Owned);
+        }
         let position = self.selected_node_property(cursor)?;
         (position.0 == self.tree.selected)
             .then(|| self.document.edits.get(&position))
             .flatten()
+            .map(Cow::Borrowed)
     }
 
     fn read_only_named<'a>(
@@ -273,6 +282,21 @@ impl Page {
             })
             .is_some();
         if !child_restored {
+            // An inspected value may have just been hidden inline. Its modal row still anchors the declaration.
+            if cursor.list == PropertyList::Inline
+                && !cursor.inspections.is_empty()
+                && let Some(key) = selected_field
+                    .and_then(|position| previous.document.declarations.get(&position))
+                && self
+                    .properties(selected)
+                    .iter()
+                    .enumerate()
+                    .any(|(i, row)| {
+                        !row.inline && self.document.declarations.get(&(selected, i)) == Some(key)
+                    })
+            {
+                cursor.list = PropertyList::Modal;
+            }
             self.restore_root_row(previous, &mut cursor, selected_field);
         }
         let rows = self.property_rows(selected, cursor.list).count();
@@ -292,6 +316,19 @@ impl Page {
         }
         if !cursor.inspections.is_empty() {
             self.restore_inspections(&mut cursor);
+        }
+        if let Some(draft) = cursor.draft.as_ref()
+            && draft.target.kind == EditKind::PropertyVisibility
+            && !self.row_target(&cursor).is_some_and(|target| {
+                target.kind == draft.target.kind
+                    && target.field == draft.target.field
+                    && target.entry == draft.target.entry
+            })
+        {
+            cursor.draft = None;
+            cursor.error =
+                Some("The property declaration is no longer available for editing.".into());
+            cursor.error_scroll = 0;
         }
         self.cursor = Some(cursor);
     }
@@ -493,7 +530,7 @@ impl Browser {
                 KeyCode::Char('e') => {
                     cursor.draft = page
                         .row_target(&cursor)
-                        .map(|target| Draft::new(target, self.property_editor));
+                        .map(|target| Draft::new(&target, self.property_editor));
                 }
                 KeyCode::Esc => return true,
                 _ => {}

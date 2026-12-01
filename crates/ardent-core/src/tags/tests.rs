@@ -480,6 +480,13 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
     tag.allow_custom_properties = true;
     defs.resolve_formats(BTreeMap::from([("rust.fn".into(), tag)]), BTreeSet::new())?;
     assert_eq!(defs.required_children("rust.fn", &[])?, ["params"]);
+    assert_eq!(
+        defs.project_property_source("rust.fn.reviewer")
+            .map(|(_, m)| m.settings().1),
+        Some(false)
+    );
+    assert!(defs.project_property_source("rust.fn.visibility").is_none());
+    assert!(!defs.set_project_property_visibility("rust.fn.visibility", true));
     let mut fields = Fields::from([("rust.fn.reviewer".into(), FieldValue::Text("Ada".into()))]);
     assert_eq!(
         defs.assignment_for_type(Some("rust.fn"), &fields)?
@@ -519,6 +526,56 @@ tag-extensions:
     let error =
         Config::from_yaml(&qualified).expect_err("cannot modify a base declaration through review");
     assert!(error.to_string().contains("issue.priority"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn visibility_edits_follow_the_qualified_declaration_in_the_project() -> Result<(), Box<dyn Error>>
+{
+    let source = r##"schema: 1
+tag-definitions:
+  issue: {base: [tag], color: "#aaaaaa", properties: {priority: integer, title: string}}
+  review: {base: [issue], color: "#123456"}
+tag-extensions:
+  review: {properties: {priority: {value-type: string, visible: true, description: "Review stage"}}}
+"##;
+    let mut defs = Config::from_yaml(source)?.tag_definitions;
+    assert_eq!(
+        defs.project_property_source("issue.priority")
+            .map(|(section, _)| section),
+        Some("tag-definitions")
+    );
+    assert_eq!(
+        defs.project_property_source("review.priority")
+            .map(|(section, _)| section),
+        Some("tag-extensions")
+    );
+    assert_eq!(
+        defs.project_property_source("issue.priority")
+            .map(|(_, m)| m.settings().1),
+        Some(false)
+    );
+    assert_eq!(
+        defs.project_property_source("review.priority")
+            .map(|(_, m)| m.settings().1),
+        Some(true)
+    );
+    let before = defs.clone();
+    assert!(defs.set_project_property_visibility("issue.priority", false));
+    assert_eq!(defs, before);
+    for key in ["root.type", "property.visible", "review.title"] {
+        assert!(defs.project_property_source(key).is_none());
+        assert!(!defs.set_project_property_visibility(key, true));
+    }
+    assert!(defs.set_project_property_visibility("issue.priority", true));
+    assert!(defs.set_project_property_visibility("review.priority", false));
+    let expected = source
+        .replace(
+            "priority: integer",
+            "priority: {value-type: integer, visible: true}",
+        )
+        .replace("string, visible: true", "string, visible: false");
+    assert_eq!(defs, Config::from_yaml(&expected)?.tag_definitions);
     Ok(())
 }
 

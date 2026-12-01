@@ -20,6 +20,8 @@ pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
     Stored,
+    /// The project declaration's inline visibility. The field is its qualified key and the entry its config section.
+    PropertyVisibility,
     Tag {
         declaration: ValueType,
         original: FieldValue,

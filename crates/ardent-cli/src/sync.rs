@@ -288,6 +288,9 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                 value,
                 active,
             ),
+            EditKind::PropertyVisibility => {
+                definition_edit::commit(&ardent_dir, target, value, active)
+            }
             EditKind::String | EditKind::Formula => {
                 let valid = format.is_some_and(|format| format.name == target.plugin)
                     && report

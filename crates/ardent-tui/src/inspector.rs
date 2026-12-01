@@ -4,6 +4,8 @@ use ardent_core::properties::{EditKind, Property};
 use ardent_core::tags::PropertyDefinition;
 
 mod folds;
+#[cfg(test)]
+mod visibility_tests;
 pub(crate) use folds::Folds;
 
 use crate::editor::{PropertyCursor, PropertyList};
@@ -18,14 +20,14 @@ pub(crate) enum InspectionKind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
-    Property(&'a [Property]),
+    Property(&'a str, &'a [Property]),
     Tag(&'a str),
 }
 
 impl InspectionKind {
     pub(crate) fn source<'a>(self, key: &'a str, rows: &'a [Property]) -> InspectionRows<'a> {
         match self {
-            Self::Property => InspectionRows::Property(rows),
+            Self::Property => InspectionRows::Property(key, rows),
             Self::Tag => InspectionRows::Tag(key),
         }
     }
@@ -203,7 +205,7 @@ impl Page {
     }
 
     pub(super) fn restore_inspections(&self, cursor: &mut PropertyCursor) {
-        if cursor.error.is_some() {
+        if cursor.error.is_some() && cursor.draft.is_none() {
             cursor.inspections.clear();
             return;
         }

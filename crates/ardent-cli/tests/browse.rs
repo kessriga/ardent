@@ -1070,11 +1070,27 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     assert!(session.child.wait()?.success());
     let mut reopened = open()?;
     reopened.wait_for(">     ⚬ review.priority: 2")?;
-    reopened.keys(b"q")?;
+    reopened.keys(b"pjjj")?;
+    reopened.wait_for("visible: true")?;
+    reopened.keys(b"e\x1b[F\x7f\x7f\x7f\x7ffalse\r")?;
+    reopened.wait_until("save review.priority visibility", |_| {
+        fs::read_to_string(root.join(".ardent/config.yaml"))
+            .ok()
+            .and_then(|text| ardent_core::config::Config::browse_settings(&text).ok())
+            .is_some_and(|config| {
+                config
+                    .tag_definitions
+                    .property_definition("review.priority")
+                    .is_some_and(|property| !property.visible)
+            })
+    })?;
+    reopened.wait_screen(&["visible: false"], &["Enter save"])?;
+    reopened.keys(b"q\t")?;
     reopened.wait_screen(
-        &["item.2 #urgent #review", "Send the report"],
-        &["┌─Properties", "type: markdown.checkbox"],
+        &["issue.priority: 3", "Send the report"],
+        &["review.priority:", "┌─Properties"],
     )?;
+    assert!(fs::read_to_string(tags)?.contains("review.priority: 2"));
     reopened.keys(b"q")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());

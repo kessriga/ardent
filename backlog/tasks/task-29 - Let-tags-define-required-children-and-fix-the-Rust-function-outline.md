@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 16:17'
+updated_date: '2026-12-01 16:42'
 labels: []
 dependencies:
   - TASK-28
@@ -19,6 +19,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-rust-body-preview-indent
   - openspec/changes/archive/2026-12-01-task-29-rust-function-preview-indent
   - openspec/changes/archive/2026-12-01-task-29-relative-source-previews
+  - openspec/changes/archive/2026-12-01-task-29-edit-property-visibility
 type: feature
 ordinal: 29000
 ---
@@ -51,6 +52,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #15 Rust body previews align both braces and preserve relative indentation and source navigation.
 - [x] #16 Whole Rust function previews preserve indentation relative to their first source line.
 - [x] #17 All source-backed node previews handle indentation independently of their format or tag.
+- [x] #18 Editing visible on a project-owned declaration persists and updates inline rows across the project.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -91,6 +93,9 @@ Use the starting line of a Rust function to align its full preview. Check the ne
 
 Replace tag-specific source indentation with a rule based on the selected source range. Verify the Gauge structure,
 another format, file previews and cursor behavior.
+
+Edit inline visibility on project-owned property declarations in the browser. Preserve YAML and inherited ownership, and
+verify editing, save, refresh and reopening.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -116,6 +121,7 @@ hides empty parts and shows the effective visibility of each child. Both propert
 t key opens the tag definition. Readers can select individual where predicates and their nested declarations. The Source
 pane determines relative indentation from the selected source range for every format. In the browser, Gauge’s comment,
 attribute, declaration and closing brace aligned at column zero, with its fields at four. A nested Markdown item showed
-two spaces of continuation indentation. Both file previews kept their original layout. All 180 fast tests passed. The
-maintainer’s manual run of just check is pending.
+two spaces of continuation indentation. Both file previews kept their original layout. Editing visible on
+review.reviewer showed Ada inline after reopening. Hiding it through the tag definition kept the stored value. All 183
+fast tests passed. The maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->
