@@ -1084,7 +1084,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                     .is_some_and(|property| !property.visible)
             })
     })?;
-    reopened.wait_screen(&["visible: false"], &["Enter save"])?;
+    reopened.wait_screen(&["visible: false"], &["Editing", "Saving…"])?;
     reopened.keys(b"q\t")?;
     reopened.wait_screen(
         &["issue.priority: 3", "Send the report"],

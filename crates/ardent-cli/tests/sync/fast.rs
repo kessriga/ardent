@@ -69,7 +69,7 @@ entries:
         use std::os::unix::fs::PermissionsExt;
         let dir = project.path(".ardent/views/folder.yaml");
         let permissions = fs::metadata(&dir)?.permissions();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0))?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;
         let unreadable = fs::read_dir(&dir).is_err();
         let during = project.sync();
         fs::set_permissions(&dir, permissions)?;
