@@ -143,6 +143,8 @@ interface tag-layouts {
         children: list<string>,
         allow-custom-children: bool,
         allow-custom-properties: bool,
+        show-when-empty: option<bool>,
+        empty-spelling: option<string>,
     }
 
     layouts: func() -> list<layout>;

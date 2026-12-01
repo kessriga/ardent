@@ -122,6 +122,11 @@ path even when its part is empty. Set `allow-custom-children` and `allow-custom-
 project extensions to that tag. Both default to false when the plugin omits the layout. Project tags can supply their
 own children and properties on the same node.
 
+Use `show-when-empty` to supply a type's default visibility for empty nodes. A type can also supply an `empty-spelling`
+such as `()` for an empty parameter list. Whitespace between delimiters still counts as empty. Comments, parameters and
+statements count as content. The browser uses these declarations when it displays the outline. All nodes retain their
+scanner indices and ranges.
+
 The host checks references, inheritance, types and indices before accepting a result. The browser, stored views and CEL
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.

@@ -1021,13 +1021,13 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &["type: markdown.checkbox", "tags: #urgent", "Properties"],
         )?;
         session.keys(b"p")?;
-        session.wait_for("> ⚬ type: markdown.checkbox")?;
+        session.wait_for("> ▸ ⚬ type: markdown.checkbox")?;
         session.wait_for("tags: #urgent #review")?;
         Ok(session)
     };
     let mut session = open()?;
     session.wait_for("review.priority: 1")?;
-    session.keys(b"jjjj")?;
+    session.keys(b"jjjjj")?;
     session.wait_for("> ⚬ review.priority: 1")?;
     session.keys(b"p")?;
     session.wait_screen(

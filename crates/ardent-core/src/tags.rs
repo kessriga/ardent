@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
@@ -12,8 +13,10 @@ use crate::view::{FieldValue, Fields};
 mod builtins;
 mod definition;
 mod extensions;
+mod metadata;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub(crate) use extensions::TagExtension;
+pub use metadata::TagMetadata;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +25,7 @@ pub const TAG_VIEW: &str = "@tags";
 const ROOT: &str = "root";
 const TAG: &str = "tag";
 const PROPERTY: &str = "property";
+const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
@@ -39,6 +43,8 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    pub show_when_empty: Option<bool>,
+    pub empty_spelling: Option<String>,
     pub children: Vec<String>,
     pub allow_custom_children: bool,
     pub allow_custom_properties: bool,
@@ -50,6 +56,12 @@ pub struct FormatTag {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(
+        default,
+        rename = "show-when-empty",
+        deserialize_with = "visibility_default"
+    )]
+    show_when_empty: Option<bool>,
     base: Vec<String>,
     color: Rgb,
     #[serde(default)]
@@ -72,6 +84,13 @@ fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
     })
+}
+
+fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    match FieldValue::deserialize(input)? {
+        FieldValue::Flag(flag) => Ok(Some(flag)),
+        _ => Err(D::Error::custom("show-when-empty must be a Boolean")),
+    }
 }
 
 fn allow() -> bool {
@@ -384,6 +403,16 @@ impl TagDefinitions {
         Ok(())
     }
 
+    fn declared_children(&self, id: &str) -> impl Iterator<Item = &String> {
+        self.custom
+            .get(id)
+            .map(|tag| &tag.children)
+            .or_else(|| self.formats.get(id).map(|tag| &tag.children))
+            .into_iter()
+            .chain(self.extensions.get(id).map(|tag| &tag.children))
+            .flatten()
+    }
+
     /// The named children supplied by the node's type, applied tags and their respective bases.
     pub fn required_children(
         &self,
@@ -395,16 +424,7 @@ impl TagDefinitions {
         let type_tag = Some(type_tag).filter(|id| self.formats.contains_key(*id));
         self.visit_bases(
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
-            |id| {
-                if let Some(tag) = self.custom.get(id) {
-                    names.extend(tag.children.iter().map(String::as_str));
-                } else if let Some(tag) = self.formats.get(id) {
-                    names.extend(tag.children.iter().map(String::as_str));
-                }
-                if let Some(extension) = self.extensions.get(id) {
-                    names.extend(extension.children.iter().map(String::as_str));
-                }
-            },
+            |id| names.extend(self.declared_children(id).map(String::as_str)),
         )?;
         Ok(names.into_iter().collect())
     }
@@ -414,7 +434,10 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         ids: &[String],
     ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
-        let mut members = IndexMap::from([("root.description".to_string(), &DESCRIPTION)]);
+        let mut members = IndexMap::from([
+            ("root.description".to_string(), &DESCRIPTION),
+            ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
+        ]);
         let type_tag = type_tag.filter(|id| self.formats.contains_key(*id));
         self.visit_bases(type_tag.into_iter(), |id| {
             if let Some(extension) = self.extensions.get(id) {

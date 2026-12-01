@@ -171,10 +171,20 @@ minimized line when you visit Explorer.
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to see `generic-params`, `params`, `return`, `where` and
-`body`. Select a part to preview its source. An omitted part has an empty preview. In `examples/rust/gauge.rs`, the
-`observe` method under `impl Observe for Gauge` also has a `review` child and a reviewer named Ada. The project supplies
-both through its `review` tag. Removing the assignment leaves the five Rust children and the source text intact.
+visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
+method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
+adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source.
+
+Each node inherits the Boolean `show-when-empty` property from `root`. It defaults to true. The Rust plugin sets it to
+false for the five function parts. For `fn ping() {}`, the browser hides all five. A written `-> ()`, a body that
+contains a comment, or a visible child makes that part appear. The five node paths remain available to links and
+computed properties. To show empty parameter lists throughout a project, add this entry to `.ardent/config.yaml`:
+
+```yaml
+tag-extensions:
+  rust.params:
+    show-when-empty: true
+```
 
 Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
 integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
@@ -182,15 +192,19 @@ shows its visibility when written. The Rust plugin calls a written Rust type `de
 previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
 
 Press `p` on a node to see all its properties. The list starts with `type`, then `tags` and `description` when supplied.
-Next come properties from the node’s type, then from each additional tag in assignment order. A base contributes its
-properties before the tag that inherits them. A shared declaration appears once. View and computed properties follow.
-Tab shows the visible rows in the same order.
+The list also shows the effective `show-when-empty` value. Next come properties from the node’s type, then from each
+additional tag in assignment order. A base contributes its properties before the tag that inherits them. A shared
+declaration appears once. View and computed properties follow. Tab shows the visible rows in the same order.
 
-Use `j` / `k` or Down / Up to select a property. From the list or a selected inline row, press `p` to inspect its
-declaration. For example, `review.priority` has type `property`, value type `Integer`, and `visible: true`. The
-description explains its purpose. The bottom border shows the path from the node to the open declaration, such as
-`item.2 › review.priority › value-type`. Esc returns to the row you selected. Use `e` there to edit a writable value.
-Read-only rows appear in gray. Use Page Down and Page Up to read long values.
+Use `j` / `k` or Down / Up to select a property. On `type: rust.fn`, press `l` to unfold the Rust function tag and see
+its declared children and extension permissions. On `tags`, press `l` to list the assigned tags, one per row. Select a
+tag and press `l` again to see its definition. Press `h` to fold a row or move to its parent.
+
+From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
+`property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
+path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
+selected. Use `e` there to edit a writable value. Read-only rows appear in gray. Use Page Down and Page Up to read long
+values.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
@@ -292,6 +306,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
+| Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
@@ -405,7 +420,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `edit` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and

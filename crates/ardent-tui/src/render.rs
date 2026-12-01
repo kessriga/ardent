@@ -665,9 +665,11 @@ mod tests {
         }
         let page = Page::new(Document {
             outline: Outline::build("test", "a", b"a", &children),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -890,9 +892,11 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                tag_definitions: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -930,9 +934,11 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
+                tag_definitions: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -969,9 +975,11 @@ mod tests {
         };
         let mut open = Page::new(crate::Document {
             outline: Outline::build("test", "a", &bytes, &[child]),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

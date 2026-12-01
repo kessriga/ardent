@@ -58,22 +58,22 @@ fn install(dir: &Path, name: &str, component: &str) -> TestResult {
     Ok(())
 }
 
-fn scan(root: &Path, plugin: &mut FormatPlugin, text: &str) -> TestResult {
+fn scan(root: &Path, path: &str, plugin: &mut FormatPlugin, text: &str) -> TestResult {
     let source = text.as_bytes();
-    fs::write(root.join(FILE), source)?;
+    fs::write(root.join(path), source)?;
     let stamp = Stamp {
         size: source.len() as u64,
-        mtime: fs::metadata(root.join(FILE))?.modified()?,
+        mtime: fs::metadata(root.join(path))?.modified()?,
         hash: structure::content_hash(source),
         format: plugin.name.clone(),
         format_version: plugin.version.clone(),
         format_hash: plugin.format_hash.clone(),
     };
-    let outline = plugin.outline(FILE, source)?;
+    let outline = plugin.outline(path, source)?;
     let structure = Structure::new(stamp, outline);
     layout::write_atomic(
         &root.join(ARDENT_DIR),
-        layout::structure_path(FILE),
+        layout::structure_path(path),
         structure.to_yaml()?.as_bytes(),
     )?;
     Ok(())
@@ -130,7 +130,7 @@ fn reopening_a_definition_reads_the_latest_save_without_a_watcher_update() -> Te
     let dir = root.join(ARDENT_DIR);
     install(&dir, "markdown", "format.wasm")?;
     let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
-    scan(root, &mut markdown, SOURCE)?;
+    scan(root, FILE, &mut markdown, SOURCE)?;
     let mut plugins = DocumentPlugins::new(vec![markdown]);
 
     for formula in ["21", "4", "6"] {
@@ -162,7 +162,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let dir = root.join(ARDENT_DIR);
     install(&dir, "markdown", "format.wasm")?;
     let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
-    scan(root, &mut markdown, SOURCE)?;
+    scan(root, FILE, &mut markdown, SOURCE)?;
     let mut plugins = DocumentPlugins::new(vec![markdown]);
     plugins
         .computed
@@ -332,7 +332,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
 
     let updated = SOURCE.replace("- [ ] Apply", "- [x] Apply");
-    scan(root, &mut plugins.formats[0], &updated)?;
+    scan(root, FILE, &mut plugins.formats[0], &updated)?;
     let checked = open(&mut plugins)?;
     check_heading(&checked, "Installation steps", 3, 3, 0);
     assert_eq!(
@@ -363,5 +363,101 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
             .all(|p| p.name != "checked_count")
     );
     assert_eq!(fs::read_to_string(root.join(FILE))?, updated);
+    Ok(())
+}
+
+#[test]
+fn rust_parts_keep_their_paths_and_computed_inputs_when_hidden() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    let path = "sample.rs";
+    let source = "fn unit(  ) -> () {  }
+fn annotated(/*keep*/) { /*keep*/ }
+";
+    install(&dir, "rust", "format.wasm")?;
+    let mut rust = FormatPlugin::load(&dir, "rust")?.ok_or("missing Rust format")?;
+    scan(root, path, &mut rust, source)?;
+    let mut plugins = DocumentPlugins::new(vec![rust]);
+    let config = Config::from_yaml(
+        r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {base: [tag], color: "#0000ff"}
+computed:
+  rust:
+    'sample.rs#fn unit':
+      properties: {parts: 'descendants.size()'}
+"##,
+    )?;
+    plugins.tag_definitions = config.tag_definitions;
+    plugins
+        .computed
+        .configure(config.computed.unwrap_or_default(), None);
+
+    let document = load(root, path, &mut plugins, |_| {})?;
+    let index = |suffix: &str| {
+        document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == format!("{path}#{suffix}"))
+            .expect("part in the model")
+    };
+    let unit = index("fn unit");
+    assert!(
+        document.properties[&unit]
+            .iter()
+            .any(|row| row.name == "parts" && row.value == "5")
+    );
+    let hidden = &document.hidden_empty_nodes;
+    for part in ["generic-params", "params", "where", "body"] {
+        assert!(
+            hidden.contains(&index(&format!("fn unit/{part}"))),
+            "{part}"
+        );
+    }
+    for written in ["fn unit/return", "fn annotated/params", "fn annotated/body"] {
+        assert!(!hidden.contains(&index(written)), "{written}");
+    }
+
+    let mut yaml = String::from("schema: 1\nentries:\n");
+    for (part, fields) in [
+        ("where", "{root.show-when-empty: true}"),
+        ("generic-params", "{root.show-when-empty: false, tags: []}"),
+        ("params", "{root.description: reviewed}"),
+        ("body", "{tags: [review]}"),
+    ] {
+        let node = &document.outline.nodes[index(&format!("fn unit/{part}"))];
+        yaml.push_str(&format!(
+            "- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {fields}\n",
+            node.path, node.fingerprint
+        ));
+    }
+    layout::write_atomic(
+        &dir,
+        Path::new("views/sample.rs/@tags.yaml"),
+        yaml.as_bytes(),
+    )?;
+    let reopened = load(root, path, &mut plugins, |_| {})?;
+    assert!(
+        reopened.diagnostics.is_empty(),
+        "{:?}",
+        reopened.diagnostics
+    );
+    assert_eq!(document.outline, reopened.outline);
+    for part in ["where", "params", "body"] {
+        assert!(
+            !reopened
+                .hidden_empty_nodes
+                .contains(&index(&format!("fn unit/{part}"))),
+            "{part}"
+        );
+    }
+    assert!(
+        reopened
+            .hidden_empty_nodes
+            .contains(&index("fn unit/generic-params"))
+    );
     Ok(())
 }

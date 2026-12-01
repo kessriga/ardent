@@ -7,12 +7,29 @@ const CHILDREN: [&str; 5] = ["generic-params", "params", "return", "where", "bod
 
 impl Guest for Component {
     fn layouts() -> Vec<Layout> {
-        vec![Layout {
+        let mut layouts = vec![Layout {
             tag: "fn".into(),
             children: CHILDREN.into_iter().map(String::from).collect(),
             allow_custom_children: false,
             allow_custom_properties: false,
-        }]
+            show_when_empty: None,
+            empty_spelling: None,
+        }];
+        for (tag, empty_spelling) in
+            CHILDREN
+                .into_iter()
+                .zip([Some("<>"), Some("()"), None, Some("where"), Some("{}")])
+        {
+            layouts.push(Layout {
+                tag: tag.into(),
+                children: Vec::new(),
+                allow_custom_children: false,
+                allow_custom_properties: false,
+                show_when_empty: Some(false),
+                empty_spelling: empty_spelling.map(String::from),
+            });
+        }
+        layouts
     }
 }
 

@@ -1,6 +1,6 @@
 //! Keyboard navigation over the nodes of one outline in document order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io;
 
 use crate::keymap::Action;
@@ -11,6 +11,7 @@ struct Row {
     parent: Option<usize>,
     /// Exclusive end of the subtree in document order. A closed branch skips straight to this index.
     end: usize,
+    shown: bool,
     expanded: bool,
     properties_open: bool,
 }
@@ -22,7 +23,7 @@ pub(crate) struct Tree {
 
 impl Tree {
     /// Index the parent links in node paths. A parent and child can cover the same source range.
-    pub(crate) fn new(outline: &Outline) -> io::Result<Self> {
+    pub(crate) fn new(outline: &Outline, hidden_empty_nodes: &BTreeSet<usize>) -> io::Result<Self> {
         let nodes = &outline.nodes;
         let invalid =
             || io::Error::new(io::ErrorKind::InvalidData, "invalid node path in structure");
@@ -48,19 +49,42 @@ impl Tree {
                 parent,
                 depth: ancestors.len(),
                 end: nodes.len(),
+                shown: index == 0 || !hidden_empty_nodes.contains(&index),
                 expanded: index == 0,
                 properties_open: false,
             });
             ancestors.push(index);
         }
+        // An empty parent still leads to any visible descendant.
+        for index in (1..rows.len()).rev() {
+            if rows[index].shown
+                && let Some(parent) = rows[index].parent
+            {
+                rows[parent].shown = true;
+            }
+        }
         Ok(Self { rows, selected: 0 })
+    }
+
+    fn shown_from(&self, mut index: usize, end: usize) -> Option<usize> {
+        while index < end {
+            if self.rows[index].shown {
+                return Some(index);
+            }
+            index = self.rows[index].end;
+        }
+        None
+    }
+
+    fn first_child(&self, index: usize) -> Option<usize> {
+        self.shown_from(index + 1, self.rows[index].end)
     }
 
     pub(crate) fn visible(&self) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(0), |&i| {
             let row = &self.rows[i];
             let next = if row.expanded { i + 1 } else { row.end };
-            (next < self.rows.len()).then_some(next)
+            self.shown_from(next, self.rows.len())
         })
     }
 
@@ -70,12 +94,12 @@ impl Tree {
 
     pub(crate) fn has_visible_child(&self, index: usize) -> bool {
         let row = &self.rows[index];
-        row.expanded && row.end > index + 1
+        row.expanded && self.first_child(index).is_some()
     }
 
     pub(crate) fn row_prefix(&self, index: usize) -> (usize, char) {
         let row = &self.rows[index];
-        let marker = if row.end == index + 1 {
+        let marker = if self.first_child(index).is_none() {
             ' '
         } else if row.expanded {
             '-'
@@ -88,7 +112,8 @@ impl Tree {
     pub(crate) fn navigate(&mut self, action: Action) {
         let i = self.selected;
         let row = &self.rows[i];
-        let branch = row.end > i + 1;
+        let child = self.first_child(i);
+        let branch = child.is_some();
         let next = match action {
             Action::ToggleProperties => {
                 self.rows[i].properties_open = !row.properties_open;
@@ -98,7 +123,7 @@ impl Tree {
                 self.rows[i].expanded = true;
                 None
             }
-            Action::Right if branch => Some(i + 1),
+            Action::Right if branch => child,
             Action::Left | Action::Fold if branch && row.expanded => {
                 self.rows[i].expanded = false;
                 None
@@ -106,7 +131,7 @@ impl Tree {
             Action::Left | Action::Parent => row.parent,
             Action::FirstChild if branch => {
                 self.rows[i].expanded = true;
-                Some(i + 1)
+                child
             }
             Action::ToggleBranch if branch => {
                 self.rows[i].expanded = !row.expanded;
@@ -120,12 +145,12 @@ impl Tree {
             }
             Action::Next => self.visible().find(|&j| j > i),
             Action::Previous => self.visible().take_while(|&j| j < i).last(),
-            Action::NextSibling => self
-                .rows
-                .get(row.end)
-                .filter(|s| s.parent == row.parent)
-                .map(|_| row.end),
-            Action::PreviousSibling => (0..i).rev().find(|&j| self.rows[j].parent == row.parent),
+            Action::NextSibling => row
+                .parent
+                .and_then(|parent| self.shown_from(row.end, self.rows[parent].end)),
+            Action::PreviousSibling => (0..i)
+                .rev()
+                .find(|&j| self.rows[j].shown && self.rows[j].parent == row.parent),
             _ => None,
         };
         if let Some(next) = next {
@@ -151,6 +176,9 @@ impl Tree {
                 self.selected = index;
             }
         }
+        while !self.rows[self.selected].shown {
+            self.selected = self.rows[self.selected].parent.unwrap_or(0);
+        }
     }
 }
 
@@ -159,18 +187,9 @@ mod tests {
     use super::*;
     use ardent_core::outline::Node;
 
-    #[test]
-    fn nested_navigation_uses_paths_even_for_equal_ranges() -> io::Result<()> {
-        use Action::*;
-        let names = [
-            r"docs/C\#.md",
-            r"docs/C\#.md#a\/b",
-            r"docs/C\#.md#a\/b/x.1",
-            r"docs/C\#.md#a\/b/x.2",
-            r"docs/C\#.md#last",
-        ];
-        let outline = Outline {
-            nodes: names
+    fn outline(paths: &[&str]) -> Outline {
+        Outline {
+            nodes: paths
                 .iter()
                 .map(|s| Node {
                     path: s.to_string(),
@@ -182,8 +201,71 @@ mod tests {
                     fingerprint: String::new(),
                 })
                 .collect(),
-        };
-        let mut tree = Tree::new(&outline)?;
+        }
+    }
+
+    #[test]
+    fn hidden_rows_preserve_indices_and_ancestors_across_navigation_and_refresh() -> io::Result<()>
+    {
+        use Action::*;
+        let outline = outline(&[
+            "a.rs",
+            "a.rs#fn a",
+            "a.rs#fn a/generic-params",
+            "a.rs#fn a/params",
+            "a.rs#fn a/return",
+            "a.rs#fn a/where",
+            "a.rs#fn a/body",
+            "a.rs#fn a/body/review",
+            "a.rs#fn b",
+            "a.rs#fn b/body",
+        ]);
+        let mut hidden = BTreeSet::from([2, 3, 5, 6, 9]);
+        let mut tree = Tree::new(&outline, &hidden)?;
+        assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 8]);
+        assert_eq!(tree.row_prefix(8), (1, ' '));
+        for (action, selected) in [
+            (FirstChild, 1),
+            (Right, 1),
+            (Right, 4),
+            (NextSibling, 6),
+            (PreviousSibling, 4),
+            (PreviousSibling, 4),
+            (Previous, 1),
+            (FirstChild, 4),
+            (Next, 6),
+            (FirstChild, 7),
+            (Next, 8),
+            (Previous, 7),
+        ] {
+            tree.navigate(action);
+            assert_eq!(tree.selected, selected, "{action:?}");
+        }
+        assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4, 6, 7, 8]);
+        hidden.insert(7);
+        let mut refreshed = Tree::new(&outline, &hidden)?;
+        refreshed.restore(&outline, &tree, &outline);
+        assert_eq!(refreshed.selected, 1);
+        assert_eq!(refreshed.visible().collect::<Vec<_>>(), [0, 1, 4, 8]);
+        hidden.remove(&7);
+        let mut restored = Tree::new(&outline, &hidden)?;
+        restored.restore(&outline, &refreshed, &outline);
+        assert_eq!(restored.visible().collect::<Vec<_>>(), [0, 1, 4, 6, 7, 8]);
+        Ok(())
+    }
+
+    #[test]
+    fn nested_navigation_uses_paths_even_for_equal_ranges() -> io::Result<()> {
+        use Action::*;
+        let names = [
+            r"docs/C\#.md",
+            r"docs/C\#.md#a\/b",
+            r"docs/C\#.md#a\/b/x.1",
+            r"docs/C\#.md#a\/b/x.2",
+            r"docs/C\#.md#last",
+        ];
+        let outline = outline(&names);
+        let mut tree = Tree::new(&outline, &BTreeSet::new())?;
         assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
         for (key, expected) in [
             (Previous, 0),

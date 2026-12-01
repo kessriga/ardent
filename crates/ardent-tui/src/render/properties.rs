@@ -1,6 +1,6 @@
 //! Display every property of the selected node in its document order.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 
 use ardent_core::properties::Property;
 use ratatui::Frame;
@@ -27,20 +27,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
     frame.render_widget(Clear, area);
     let node = open.tree.selected;
     let inspection = cursor.inspections.last();
-    let (title, rows, selected, value) = match inspection {
-        Some(entry) => (
-            entry.key.as_str(),
-            entry.rows.as_slice(),
-            entry.row,
-            &entry.value,
-        ),
-        None => (
-            "Properties",
-            open.properties(node),
-            cursor.row,
-            &cursor.value,
-        ),
+    let (title, root, value, folds) = match inspection {
+        Some(entry) => (entry.key.as_str(), entry.row, &entry.value, &entry.folds),
+        None => ("Properties", cursor.row, &cursor.value, &cursor.folds),
     };
+    let rows = open.fold_rows(
+        cursor.list,
+        inspection.map(|entry| entry.rows.as_slice()),
+        folds,
+    );
+    let selected = folds.position(&rows, root);
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
@@ -63,10 +59,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .enumerate()
             .skip(start)
             .take(height)
-            .map(|(index, property)| {
+            .map(|(index, row)| {
+                let property = &row.property;
+                let indent = row.indent(folds);
                 let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only =
-                    inspection.is_some() || !open.document.edits.contains_key(&(node, index));
+                let read_only = row.nested()
+                    || inspection.is_some()
+                    || !open.document.edits.contains_key(&(node, row.root));
                 let width = usize::from(list.width);
                 if index == selected && cursor.draft.is_none() && error.is_none() {
                     let style = if read_only {
@@ -74,11 +73,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
                     } else {
                         Style::default()
                     };
-                    let (text, page) = value.page(property, style, width.saturating_sub(2), height);
+                    let (text, page) =
+                        value.page(&indent, property, style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
-                    Text::from(property_line("", property, read_only, draft, width))
+                    Text::from(property_line(&indent, property, read_only, draft, width))
                 }
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
@@ -94,19 +94,14 @@ fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &Propert
         .get(&node)
         .unwrap_or(&open.document.outline.nodes[node].label);
     let mut trail = printable(label);
-    let first = open
-        .property_rows(node, cursor.list)
-        .nth(cursor.row)
-        .map(|(_, row)| row);
-    let selected = std::iter::once(first).chain(
-        cursor
-            .inspections
-            .iter()
-            .map(|entry| entry.rows.get(entry.row)),
-    );
-    for row in selected.take(cursor.inspections.len()).flatten() {
-        trail.push_str(" › ");
-        trail.push_str(&printable(&row.name));
+    for depth in 0..cursor.inspections.len() {
+        let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
+        let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
+        let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.rows.as_slice()), folds);
+        if let Some(row) = rows.get(folds.position(&rows, root)) {
+            trail.push_str(" › ");
+            trail.push_str(&printable(&row.property.name));
+        }
     }
 
     let line = Line::styled(trail, Color::Reset);
@@ -125,25 +120,38 @@ fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &Propert
 #[derive(Default)]
 pub(crate) struct PropertyValue {
     pub scroll: usize,
-    text: OnceCell<String>,
+    rendered: RefCell<RenderedValue>,
+}
+
+#[derive(Default)]
+struct RenderedValue {
+    indent: String,
+    text: String,
     index: RefCell<RowIndex>,
 }
 
 impl PropertyValue {
     fn page(
         &self,
+        indent: &str,
         property: &Property,
         style: Style,
         width: usize,
         height: usize,
     ) -> (Text<'static>, Paging) {
-        let text = self
-            .text
-            .get_or_init(|| property_text("", &property.name, &property.value));
+        let mut rendered = self.rendered.borrow_mut();
+        if rendered.text.is_empty() || rendered.indent != indent {
+            *rendered = RenderedValue {
+                indent: indent.into(),
+                text: property_text(indent, &property.name, &property.value),
+                index: RefCell::default(),
+            };
+        }
+        let text = &rendered.text;
         if text.len() <= width {
             return (Text::styled(text.clone(), style), Paging::default());
         }
-        let mut rows = source::visible_rows(&self.index, text, width, self.scroll);
+        let mut rows = source::visible_rows(&rendered.index, text, width, self.scroll);
         let visible: Vec<_> = rows
             .by_ref()
             .take(height)

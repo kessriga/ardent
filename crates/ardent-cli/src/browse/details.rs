@@ -1,5 +1,5 @@
 //! Reuse the open document's plugin results across syncs that supply fresh plugin handles.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -7,8 +7,8 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
-use ardent_core::tags::{PropertyDefinition, TagDefinitions};
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
+use ardent_format::{FormatPlugin, RuntimeError, ViewPlugin};
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
@@ -18,6 +18,7 @@ pub(super) struct DocumentPlugins {
     pub(super) computed: super::computed::Rules,
     pub(super) tag_definitions: TagDefinitions,
     pub(super) conflicting_tag_nodes: BTreeSet<String>,
+    format_metadata: BTreeMap<(String, String), BTreeMap<String, FormatTag>>,
     cached: Option<Cached>,
 }
 
@@ -72,6 +73,39 @@ impl Details {
 }
 
 impl DocumentPlugins {
+    pub(super) fn document_tags(
+        &mut self,
+        stamp: &Stamp,
+        outline: &Outline,
+    ) -> Result<TagDefinitions, RuntimeError> {
+        let mut definitions = self.tag_definitions.clone();
+        let Some(plugin) = self
+            .formats
+            .iter_mut()
+            .find(|p| p.name == stamp.format && p.format_hash == stamp.format_hash)
+        else {
+            return Ok(definitions);
+        };
+        let formats = match self
+            .format_metadata
+            .entry((stamp.format.clone(), stamp.format_hash.clone()))
+        {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(plugin.tag_definitions()?),
+        };
+        let mut formats = formats.clone();
+        for node in &outline.nodes {
+            formats
+                .entry(node.type_tag.clone())
+                .or_insert_with(|| FormatTag {
+                    base: vec!["root".into()],
+                    ..FormatTag::default()
+                });
+        }
+        definitions.extend_format_metadata(formats);
+        Ok(definitions)
+    }
+
     pub(super) fn new(formats: Vec<FormatPlugin>) -> Self {
         Self {
             formats,

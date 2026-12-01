@@ -5,12 +5,14 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 12:31'
+updated_date: '2026-12-01 13:19'
 labels: []
 dependencies:
   - TASK-28
 references:
   - openspec/changes/archive/2026-12-01-task-29-tag-defined-children
+  - >-
+    openspec/changes/archive/2026-12-01-task-29-outline-visibility-and-property-values
 type: feature
 ordinal: 29000
 ---
@@ -32,6 +34,8 @@ children and properties, including children with no corresponding Rust source.
 - [x] #5 Rust groups are generic-params, params, return, where and body. Each previews its source or is empty.
 - [x] #6 Applying #review can add a sixth child and a reviewer property without changing the Rust source.
 - [x] #7 Examples demonstrate the composed function and use its new node paths.
+- [x] #8 Empty Rust parts can be hidden while their node paths remain available.
+- [x] #9 The property viewer unfolds a type value and each assigned tag with l and folds them with h.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -49,6 +53,9 @@ children and properties, including children with no corresponding Rust source.
 <!-- SECTION:PLAN:BEGIN -->
 Implement the linked OpenSpec tasks in order: extend tag definitions, update the format host and Rust scan, compose
 project children and update examples, then run the project verification gate.
+
+Add inherited show-when-empty, configure the five Rust function parts, filter empty parts in the browser, and expand tag
+values in the property inspector. Verify navigation, source previews and stable node paths.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -61,13 +68,18 @@ belong to the tag being extended, and that 0.0.0 can change paths with correspon
 
 The maintainer added a required where child between return and body so a local item inside a where clause has a
 source-backed parent.
+
+The maintainer confirmed that empty parameter lists and blocks should be hidden. A written unit return, a body
+containing a comment or a visible child still has content.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Each tag controls extensions to its own children and properties. The Rust plugin supplies five named function parts,
-including an empty where child when the clause is absent. The tracked gauge example adds review and reviewer through a
-separate tag. The fast gate passed all 160 tests. In the terminal, applying and removing the review tag changed the
-computed count from zero to one and back. The maintainer’s manual run of just check is pending.
+Each tag controls extensions to its children and properties. Rust functions have five stable part paths. The browser
+hides empty Rust parts, including empty parameter lists and blocks. Readers can unfold type and tag values with l, fold
+with h, and inspect property declarations with p. In the running browser, a plain function had zero visible parts, a
+unit return stayed visible, and the computed descendant count still included all five parts. The packaged Rust format
+and both project tag definitions were inspected in the terminal. All 165 fast tests passed. The maintainer’s manual run
+of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

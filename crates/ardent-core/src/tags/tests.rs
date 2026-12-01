@@ -87,6 +87,7 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
         node.member_keys,
         [
             "root.description",
+            "root.show-when-empty",
             "issue.priority",
             "review.reviewer",
             "review.priority"
@@ -136,6 +137,7 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
         node.member_keys,
         [
             "root.description",
+            "root.show-when-empty",
             "issue.priority",
             "markdown.item.done",
             "review.reviewer",
@@ -313,7 +315,7 @@ tag-definitions:
     let expected = [
         "first.n", "shared.z", "shared.a", "right.n", "left.n", "both.n",
     ];
-    assert_eq!(&node.member_keys[1..], expected);
+    assert_eq!(&node.member_keys[2..], expected);
     assert_eq!(
         node.properties
             .iter()
@@ -357,6 +359,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         node.member_keys,
         [
             "root.description",
+            "root.show-when-empty",
             "property.value-type",
             "property.visible",
             "issue.priority",
@@ -516,5 +519,92 @@ tag-extensions:
     let error =
         Config::from_yaml(&qualified).expect_err("cannot modify a base declaration through review");
     assert!(error.to_string().contains("issue.priority"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn visibility_defaults_can_be_overridden_on_a_type_or_one_node() -> Result<(), Box<dyn Error>> {
+    let config = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review: {base: [tag], color: "#123456", show-when-empty: false}
+tag-extensions:
+  demo.params: {show-when-empty: true}
+"##;
+    let mut defs = Config::from_yaml(config)?.tag_definitions;
+    let template = FormatTag {
+        base: vec!["root".into()],
+        show_when_empty: Some(false),
+        ..Default::default()
+    };
+    defs.resolve_formats(
+        BTreeMap::from([
+            (
+                "demo.params".into(),
+                FormatTag {
+                    empty_spelling: Some("()".into()),
+                    ..template.clone()
+                },
+            ),
+            ("demo.return".into(), template),
+        ]),
+        BTreeSet::new(),
+    )?;
+    assert!(defs.show_when_empty("root"));
+    assert!(defs.show_when_empty("demo.params"));
+    assert!(!defs.show_when_empty("demo.return"));
+    assert!(
+        !defs
+            .inspect_tag("review")
+            .ok_or("missing review")?
+            .show_when_empty
+    );
+    assert!(!defs.has_source_content("demo.params", b"( \r\n\t)"));
+    assert!(defs.has_source_content("demo.params", b"( /* comment */ )"));
+    assert!(defs.has_source_content("demo.return", b"()"));
+    let fields = Fields::from([("root.show-when-empty".into(), FieldValue::Flag(true))]);
+    let node = defs.assignment_for_type(Some("demo.return"), &fields)?;
+    assert_eq!(node.properties[0].kind, ValueType::Boolean);
+    assert_eq!(node.properties[0].value, "true");
+    for invalid in ["null", "'false'", "42"] {
+        assert!(
+            Config::from_yaml(&config.replace(
+                "show-when-empty: true",
+                &format!("show-when-empty: {invalid}")
+            ))
+            .is_err(),
+            "accepted invalid Boolean {invalid}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(), Box<dyn Error>> {
+    let conf = format!(
+        "{CONFIG}\ntag-extensions:\n  review: {{children: [approval], properties: {{approved: boolean}}}}\n"
+    );
+    let defs = Config::from_yaml(&conf)?.tag_definitions;
+    let review = defs.inspect_tag("review").ok_or("missing review")?;
+    assert_eq!(review.bases, ["issue"]);
+    assert_eq!(review.color, Some(Rgb(0, 0, 255)));
+    assert!(review.allow_custom_children && review.allow_custom_properties);
+    assert_eq!(review.children, ["review", "approval"]);
+    assert!(review.properties.contains(&"issue.priority".to_owned()));
+    assert_eq!(
+        review.properties.last().map(String::as_str),
+        Some("review.approved")
+    );
+    let root = defs.inspect_tag("root").ok_or("missing root")?;
+    assert!(root.bases.is_empty());
+    assert_eq!(
+        root.properties,
+        [
+            "root.type",
+            "root.tags",
+            "root.description",
+            "root.show-when-empty"
+        ]
+    );
     Ok(())
 }

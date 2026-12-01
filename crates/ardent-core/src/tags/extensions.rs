@@ -4,12 +4,18 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use super::{Members, TagDefinitions, builtins, is_format_reference};
+use super::{Members, TagDefinitions, builtins, is_format_reference, visibility_default};
 use crate::config::valid_property_name;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TagExtension {
+    #[serde(
+        default,
+        rename = "show-when-empty",
+        deserialize_with = "visibility_default"
+    )]
+    pub(super) show_when_empty: Option<bool>,
     #[serde(default)]
     pub(super) children: Vec<String>,
     #[serde(default)]

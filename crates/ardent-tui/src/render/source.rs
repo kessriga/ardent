@@ -157,9 +157,11 @@ mod tests {
             }]
             .into(),
             properties: Default::default(),
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

@@ -192,6 +192,8 @@ impl Runtime {
                 .get_mut(&format!("{format}.{name}"))
                 .ok_or(RuntimeError::Invalid("layout for an unknown format tag"))?;
             tag.children = layout.children;
+            tag.show_when_empty = layout.show_when_empty;
+            tag.empty_spelling = layout.empty_spelling;
             tag.allow_custom_children = layout.allow_custom_children;
             tag.allow_custom_properties = layout.allow_custom_properties;
         }
@@ -638,6 +640,12 @@ mod tests {
             schema["rust.fn"].children,
             ["generic-params", "params", "return", "where", "body"]
         );
+        for part in ["generic-params", "params", "return", "where", "body"] {
+            assert_eq!(schema[&format!("rust.{part}")].show_when_empty, Some(false));
+        }
+        assert_eq!(schema["rust.params"].empty_spelling.as_deref(), Some("()"));
+        assert_eq!(schema["rust.body"].empty_spelling.as_deref(), Some("{}"));
+        assert_eq!(schema["rust.return"].empty_spelling, None);
         assert!(!schema["rust.fn"].allow_custom_children);
         assert!(!schema["rust.fn"].allow_custom_properties);
         assert_eq!(

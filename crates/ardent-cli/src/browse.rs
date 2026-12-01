@@ -158,12 +158,17 @@ fn load(
         Revision::from_source(&metadata, hash),
     ));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
+    let (tag_definitions, metadata_error) =
+        match plugins.document_tags(&structure.stamp, &structure.outline) {
+            Ok(definitions) => (definitions, None),
+            Err(error) => (plugins.tag_definitions.clone(), Some(error.to_string())),
+        };
     let source_count = structure.outline.nodes.len();
     sync::views::children::document(
         &root.join(ARDENT_DIR),
         path,
         &mut structure.outline,
-        &plugins.tag_definitions,
+        &tag_definitions,
         &plugins.conflicting_tag_nodes,
     )?;
     if source_count != structure.outline.nodes.len() {
@@ -205,22 +210,32 @@ fn load(
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        (&plugins.tag_definitions, &plugins.conflicting_tag_nodes),
+        (&tag_definitions, &plugins.conflicting_tag_nodes),
         &mut properties,
         &mut edits,
         &mut declarations,
     );
     presentation.diagnostics.extend(diagnostics);
+    presentation.diagnostics.extend(metadata_error);
+    let hidden_empty_nodes = properties::hidden_empty_nodes(
+        &structure.outline,
+        &bytes,
+        &tag_definitions,
+        &properties,
+        &declarations,
+    );
     let property_definitions = properties::finish(
         &structure,
         &details,
         &custom_members,
-        &plugins.tag_definitions,
+        &tag_definitions,
         Arc::make_mut(&mut properties),
         &mut declarations,
         &mut edits,
     );
     Ok(Document {
+        hidden_empty_nodes,
+        tag_definitions,
         property_definitions,
         tags,
         declarations,
@@ -303,10 +318,22 @@ mod tests {
                 document.outline.nodes[index - 1].range
             );
             assert_eq!(properties[0].name, "type");
-            assert_eq!(properties[1].name, "checked");
-            properties[1].value.clone()
+            assert_eq!(properties[1].name, "show-when-empty");
+            assert_eq!(properties[1].value, "true");
+            assert_eq!(properties[2].name, "checked");
+            properties[2].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
+        let checkbox_tag = first
+            .tag_definitions
+            .inspect_tag("markdown.checkbox")
+            .expect("opened format tag");
+        assert!(
+            checkbox_tag
+                .properties
+                .iter()
+                .any(|key| key == "markdown.checkbox.checked")
+        );
         // An unrelated save replaces the installed formats with freshly verified handles.
         plugins.formats = FormatPlugin::load(&dir, "markdown")?.into_iter().collect();
         let refreshed = preview(&structure, &mut plugins)?;
@@ -317,13 +344,15 @@ mod tests {
         assert!(Arc::ptr_eq(&cached.properties, &reused.properties));
         let formats = std::mem::take(&mut plugins.formats);
         let absent = preview(&structure, &mut plugins)?;
+        let only_root_properties = |document: &Document| {
+            document.properties.values().all(|rows| {
+                rows.iter()
+                    .map(|row| row.name.as_str())
+                    .eq(["type", "show-when-empty"])
+            })
+        };
         assert!(absent.highlights.is_empty());
-        assert!(
-            absent
-                .properties
-                .values()
-                .all(|rows| rows.len() == 1 && rows[0].name == "type")
-        );
+        assert!(only_root_properties(&absent));
         plugins.formats = formats;
         let changed = b"A `code`\n\n- [x] One\n";
         fs::write(project.path().join(path), changed)?;
@@ -343,12 +372,7 @@ mod tests {
         plugins.formats = FormatPlugin::load(&dir, "markdown")?.into_iter().collect();
         let plain = preview(&structure, &mut plugins)?;
         assert!(plain.highlights.is_empty());
-        assert!(
-            plain
-                .properties
-                .values()
-                .all(|rows| rows.len() == 1 && rows[0].name == "type")
-        );
+        assert!(only_root_properties(&plain));
         assert_eq!(plain.bytes, changed);
         structure.stamp.format_hash = structure::content_hash(&rebuilt);
         let refreshed = preview(&structure, &mut plugins)?;

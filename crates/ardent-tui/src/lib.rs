@@ -1,6 +1,6 @@
 //! Keyboard navigation and terminal display for the outline browser.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::PropertyDefinition;
+use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
@@ -68,12 +68,16 @@ pub struct Document {
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Empty nodes the reader hides, unless needed to reach a visible descendant.
+    pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
     pub names: BTreeMap<usize, String>,
     /// Additional tags in assignment order, with the color of each tag.
     pub tags: BTreeMap<usize, Vec<(String, Rgb)>>,
     /// Full declaration keys for inspectable property rows.
     pub declarations: BTreeMap<(usize, usize), String>,
+    /// Tag declarations resolved for this file and its project.
+    pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Formula and template diagnostics for this document revision.
@@ -97,7 +101,7 @@ struct Page {
 
 impl Page {
     fn new(document: Document) -> io::Result<Self> {
-        let tree = Tree::new(&document.outline)?;
+        let tree = Tree::new(&document.outline, &document.hidden_empty_nodes)?;
         Ok(Self {
             document,
             tree,
@@ -519,9 +523,11 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
+            hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
+            tag_definitions: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

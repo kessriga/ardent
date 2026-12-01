@@ -14,7 +14,7 @@ use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::inspector::Inspection;
+use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
@@ -30,6 +30,7 @@ pub(super) enum PropertyList {
 #[derive(Default)]
 pub(super) struct PropertyCursor {
     pub inspections: Vec<Inspection>,
+    pub folds: Folds,
     pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
@@ -313,6 +314,11 @@ impl Page {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if cursor.folds.selected_nested() {
+            cursor.folds.selected =
+                self.restore_folds(cursor.list, None, cursor.row, &cursor.folds);
+            cursor.value = PropertyValue::default();
+        }
         if !cursor.inspections.is_empty() {
             self.restore_inspections(&mut cursor);
         }
@@ -455,7 +461,7 @@ impl Browser {
                         .saturating_sub(1);
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
-                KeyCode::Char('e') => {
+                KeyCode::Char('e') if !cursor.folds.selected_nested() => {
                     cursor.draft = page
                         .row_target(&cursor)
                         .map(|target| Draft::new(target, self.property_editor));

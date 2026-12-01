@@ -334,6 +334,8 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
+        "fold" => Fold [key(Char('h')), key(ArrowLeft)],
+        "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
         "previous" => Previous [key(Char('k')), key(Up)],
         "next" => Next [key(Char('j')), key(Down)],
         "edit" => Edit [key(Char('e'))],

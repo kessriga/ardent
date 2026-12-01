@@ -35,6 +35,14 @@ pub(super) fn checked(
         if !registry.members.contains_key(layout.tag.as_str()) {
             return Err(RuntimeError::Invalid("layout for an unknown format tag"));
         }
+        if let Some(spelling) = &layout.empty_spelling {
+            spend(&mut budget, spelling.len())?;
+            if spelling.is_empty() || spelling.chars().any(char::is_whitespace) {
+                return Err(RuntimeError::Invalid(
+                    "empty spelling must contain only non-whitespace characters",
+                ));
+            }
+        }
         let mut names = BTreeSet::new();
         for name in &layout.children {
             spend(&mut budget, name.len() + size_of::<String>())?;
@@ -135,6 +143,8 @@ mod tests {
             children: vec!["body".into()],
             allow_custom_children: false,
             allow_custom_properties: true,
+            show_when_empty: None,
+            empty_spelling: None,
         }
     }
 

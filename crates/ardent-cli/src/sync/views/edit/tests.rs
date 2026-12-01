@@ -142,6 +142,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         member_keys[&node],
         [
             "root.description",
+            "root.show-when-empty",
             "issue.priority",
             "review.reviewer",
             "review.priority"
