@@ -848,7 +848,8 @@ plugin declarations SHALL remain read-only.
 
 The browser SHALL allow readers to edit descriptions on project-defined tags and properties, colors on project-defined
 tags, and the empty-node default on a selected tag. It SHALL preserve project changes after reopening. The gauge example
-SHALL show its assigned reviewer inline by default.
+SHALL show its assigned reviewer inline by default. The property list SHALL omit hints about declaration ownership and
+the scope of edits.
 
 #### Scenario: Write the first description
 
@@ -865,7 +866,7 @@ SHALL show its assigned reviewer inline by default.
 #### Scenario: Override an inherited or format-provided empty-node default
 
 - **WHEN** the reader inspects a tag's empty-node default
-- **THEN** the viewer identifies the tag supplying its effective value
+- **THEN** the viewer shows the effective Boolean in the selected row without a declaration hint below the list
 - **AND** saving a new Boolean sets the selected tag's default in the project configuration and refreshes the outline
 - **AND** the source file, installed format package and node-specific overrides retain their original contents
 

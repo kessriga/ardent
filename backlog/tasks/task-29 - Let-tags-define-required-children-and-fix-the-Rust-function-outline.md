@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 17:38'
+updated_date: '2026-12-01 17:53'
 labels: []
 dependencies:
   - TASK-28
@@ -21,6 +21,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-relative-source-previews
   - openspec/changes/archive/2026-12-01-task-29-edit-property-visibility
   - openspec/changes/archive/2026-12-01-task-29-edit-tag-presentation
+  - openspec/changes/archive/2026-12-01-task-29-remove-declaration-hints
 type: feature
 ordinal: 29000
 ---

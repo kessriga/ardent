@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{DeclarationSource, TagDefinitions, TagMetadata};
+use ardent_core::tags::{TagDefinitions, TagMetadata};
 
 mod values;
 use super::InspectionRows;
@@ -143,30 +143,6 @@ impl Row<'_> {
         })
     }
 
-    pub(crate) fn declaration_hint(&self, doc: &Document) -> Option<String> {
-        let definitions = &doc.tag_definitions;
-        if let Some((id, DeclarationField::TagShowWhenEmpty)) = self.declaration_owner() {
-            let setting = definitions.show_when_empty_source(id);
-            return Some(format!(
-                "{}\nEditing sets the default for #{id} in this project.",
-                setting_hint(setting.owner, setting.source)
-            ));
-        }
-        let (node, row) = self.node_property?;
-        if self.declaration.as_deref() != Some("root.show-when-empty") {
-            return None;
-        }
-        if doc.edits.contains_key(&(node, row)) {
-            return Some("Stored override for this node".into());
-        }
-        let tag = &doc.outline.nodes.get(node)?.type_tag;
-        let setting = definitions.show_when_empty_source(tag);
-        Some(format!(
-            "{} · inherited by this node",
-            setting_hint(setting.owner, setting.source)
-        ))
-    }
-
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
@@ -191,15 +167,6 @@ impl Row<'_> {
             "  ".repeat(self.path.len().saturating_sub(1))
         )
     }
-}
-
-fn setting_hint(owner: &str, source: DeclarationSource) -> String {
-    let source = match source {
-        DeclarationSource::Core => "Core",
-        DeclarationSource::Format => "Format",
-        DeclarationSource::Project => "Project",
-    };
-    format!("{source} default from #{owner}")
 }
 
 impl Folds {

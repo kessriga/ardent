@@ -324,7 +324,7 @@ fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> 
 }
 
 #[test]
-fn format_default_shows_its_owner_and_saves_to_the_selected_tag_extension() {
+fn edit_format_default_without_a_declaration_hint() {
     use ardent_core::tags::FormatTag;
     use std::cell::RefCell;
     let mut defs = Config::from_yaml("schema: 1\nformats: {rust: {}}")
@@ -360,10 +360,10 @@ fn format_default_shows_its_owner_and_saves_to_the_selected_tag_extension() {
     }
     select(&mut browser, "> ⚬ show-when-empty:", &load);
     let screen = |b: &Browser| snapshot(b, 90, 32).0.join("\n");
-    assert!(screen(&browser).contains("Format default from #rust.params"));
-    assert!(
-        screen(&browser).contains("Editing sets the default for #rust.params in this project.")
-    );
+    let before = screen(&browser);
+    assert!(before.contains("> ⚬ show-when-empty: false"));
+    assert!(!before.contains("Format default"));
+    assert!(!before.contains("Editing sets"));
     press(&mut browser, Char('e'));
     for _ in 0..5 {
         press(&mut browser, Backspace);
@@ -391,5 +391,5 @@ fn format_default_shows_its_owner_and_saves_to_the_selected_tag_extension() {
         },
     );
     assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
-    assert!(screen(&browser).contains("Project default from #rust.params"));
+    assert!(!screen(&browser).contains("Project default"));
 }

@@ -232,9 +232,8 @@ clear an existing one. To describe or recolor a project tag, select the tag, pre
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
 To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
-`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. The viewer identifies the tag
-supplying the current default. Your change sets a default for `rust.params` in this project. Nodes with their own
-explicit setting keep it.
+`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
+`rust.params` in this project. Nodes with their own explicit setting keep it.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,

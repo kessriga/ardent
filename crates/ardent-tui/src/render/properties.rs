@@ -8,7 +8,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::Clear;
 
 use super::source::{self, RowIndex};
 use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
@@ -50,27 +50,24 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         }
         body
     };
-    let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
-    let list = if let Some(row) = rows.get(selected) {
-        let sample = row.declaration_owner().and_then(|(owner, field)| {
-            (field == DeclarationField::TagColor).then(|| {
-                let text = cursor
-                    .draft
-                    .as_ref()
-                    .map_or(&row.property.value, |draft| &draft.text);
-                match Rgb::try_from(text.clone()) {
-                    Ok(color) => Line::from(vec![
-                        Span::raw("Preview "),
-                        Span::styled(format!("■ #{}", printable(owner)), super::rgb(&color)),
-                    ]),
-                    Err(_) => Line::raw("Enter #RRGGBB to preview the color."),
-                }
-            })
-        });
-        declaration_help(frame, list, row.declaration_hint(&open.document), sample)
-    } else {
-        list
-    };
+    let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
+    if let Some(row) = rows.get(selected)
+        && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
+        && list.height > 2
+    {
+        let text = cursor
+            .draft
+            .as_ref()
+            .map_or(&row.property.value, |draft| &draft.text);
+        if let Ok(color) = Rgb::try_from(text.clone()) {
+            list.height -= 1;
+            let sample = Line::from(vec![
+                Span::raw("Preview "),
+                Span::styled(format!("■ #{}", printable(owner)), super::rgb(&color)),
+            ]);
+            frame.render_widget(sample, Rect::new(list.x, list.bottom(), list.width, 1));
+        }
+    }
     let height = usize::from(list.height);
     let start = (selected + 1).saturating_sub(height);
     if rows.is_empty() {
@@ -112,34 +109,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         selected_list(frame, list, items, selected.saturating_sub(start));
     }
     paging
-}
-
-/// Leave enough room for the selected property on short terminals.
-fn declaration_help(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    hint: Option<String>,
-    sample: Option<Line<'static>>,
-) -> Rect {
-    let mut lines = Vec::new();
-    if let Some(sample) = sample {
-        lines.push(sample);
-    }
-    if let Some(hint) = hint {
-        lines.extend(hint.lines().map(|line| Line::raw(line.to_owned())));
-    }
-    let width = usize::from(area.width).max(1);
-    let height = lines
-        .iter()
-        .map(|line| line.width().div_ceil(width))
-        .sum::<usize>()
-        .min(usize::from(area.height.saturating_sub(2))) as u16;
-    let list_height = area.height - height;
-    if height > 0 {
-        let footer = Rect::new(area.x, area.y + list_height, area.width, height);
-        frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), footer);
-    }
-    Rect::new(area.x, area.y, area.width, list_height)
 }
 
 fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &PropertyCursor) {
