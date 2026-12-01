@@ -1,11 +1,11 @@
 ---
 id: TASK-29
 title: Let tags define required children and fix the Rust function outline
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 19:24'
+updated_date: '2026-12-01 20:46'
 labels: []
 dependencies:
   - TASK-28
@@ -63,7 +63,7 @@ children and properties, including children with no corresponding Rust source.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
@@ -144,6 +144,7 @@ color in the property viewer, including wrapped lists. Child names use the ordin
 tag. Markdown checkboxes appear gray as soon as inline properties open. Sync preserves child anchors and references when
 tag assignments are unreadable or invalid. A note on a renamed Rust predicate keeps its child path through a cache
 rebuild. Ambiguous moves keep their previous paths for confirmation. In the terminal, an empty body appeared with a
-stored deadline or note and disappeared when the entry was removed. All 194 fast tests passed. The maintainer’s manual
-run of just check is pending.
+stored deadline or note and disappeared when the entry was removed. All 194 fast tests passed. At the maintainer’s
+request, `just check` ran after the final test fixes. Formatting, Clippy, the workspace build, all 467 workspace tests
+and all 11 recipe tests passed. The separate guest workspace passed 89 tests, and both packaging tests passed.
 <!-- SECTION:FINAL_SUMMARY:END -->
