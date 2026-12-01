@@ -4,7 +4,6 @@ use std::path::Path;
 
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::{FormatPlugin, InstalledPackages};
 use ardent_tui::Document;
@@ -70,7 +69,7 @@ fn scan(root: &Path, plugin: &mut FormatPlugin, text: &str) -> TestResult {
         format_version: plugin.version.clone(),
         format_hash: plugin.format_hash.clone(),
     };
-    let outline = Outline::build(FILE, source, &plugin.scan(FILE, source)?);
+    let outline = plugin.outline(FILE, source)?;
     let structure = Structure::new(stamp, outline);
     layout::write_atomic(
         &root.join(ARDENT_DIR),

@@ -1,0 +1,12 @@
+schema: 1
+entries:
+  - id: 8m2tw4g6kp
+    created: 2026-11-30T00:00:00Z
+    anchor:
+      path: notes.md#list.1/item.2
+      fingerprint: 9b9ce72d777f1219
+      status: confirmed
+    fields:
+      tags: [urgent, review]
+      issue.priority: 3
+      review.priority: 1

@@ -44,7 +44,7 @@ build it again.
 #### Scenario: Structure file from another version
 
 - **WHEN** `.ardent/cache/files/src/engine.rs/structure.yaml` has `schema: 7`
-- **THEN** the next sync scans `src/engine.rs` and writes a structure file with `schema: 2`
+- **THEN** the next sync scans `src/engine.rs` and writes a structure file with `schema: 3`
 
 ### Requirement: Key style and order
 
@@ -143,9 +143,9 @@ digits.
 ### Requirement: Structure nodes
 
 A structure file SHALL list the nodes of the outline under `nodes`, in document order, root first. Each node SHALL have
-`path`, `label`, `kind`, `range`, and `fingerprint`. The label SHALL contain the unescaped display text, including a
-position for repeated siblings. The file node SHALL display the source path. The root node SHALL have the kind `file`
-and the range of the whole file.
+`path`, `label`, `kind`, `type`, `range`, and `fingerprint`. The immutable `type` names the format tag for that node.
+The label SHALL contain the unescaped display text, including a position for repeated siblings. The file node SHALL
+display the source path. The root node SHALL have the kind `file` and the range of the whole file.
 
 #### Scenario: Markdown example
 
@@ -172,7 +172,7 @@ A short example.
   `format_hash`:
 
 ```yaml
-schema: 2
+schema: 3
 stamp:
   size: 201
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -184,41 +184,49 @@ nodes:
   - path: docs/spec.md
     label: docs/spec.md
     kind: file
+    type: markdown.file
     range: 0..201
     fingerprint: 64d285e69608de32
   - path: docs/spec.md#paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 0..49
     fingerprint: 986a9a5665640a09
   - path: docs/spec.md#Sync rules
     label: Sync rules
     kind: heading
+    type: markdown.heading
     range: 50..172
     fingerprint: 6afe874c4163626f
   - path: docs/spec.md#Sync rules/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 65..99
     fingerprint: c066d35079ec2897
   - path: docs/spec.md#Sync rules/Renames
     label: Renames
     kind: heading
+    type: markdown.heading
     range: 100..172
     fingerprint: f2009c466ed1d13a
   - path: docs/spec.md#Sync rules/Renames/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 113..171
     fingerprint: 0b019916628c0b2b
   - path: docs/spec.md#Example
     label: Example
     kind: heading
+    type: markdown.heading
     range: 172..201
     fingerprint: 5547ffff36732ee1
   - path: docs/spec.md#Example/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 184..201
     fingerprint: 7b8f8a6fa531fab0
 ```
@@ -247,7 +255,7 @@ impl Engine {
   `format_hash`:
 
 ```yaml
-schema: 2
+schema: 3
 stamp:
   size: 188
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -259,21 +267,25 @@ nodes:
   - path: src/engine.rs
     label: src/engine.rs
     kind: file
+    type: rust.file
     range: 0..188
     fingerprint: 174add0298423e83
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
+    type: rust.impl
     range: 47..187
     fingerprint: e756306dadb3fb00
   - path: src/engine.rs#impl Engine/fn run
     label: fn run
     kind: fn
+    type: rust.fn
     range: 65..124
     fingerprint: a33b27c3382d2785
   - path: src/engine.rs#impl Engine/fn reset
     label: fn reset
     kind: fn
+    type: rust.fn
     range: 130..185
     fingerprint: 0c3892e426b726a6
 ```
@@ -573,3 +585,18 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 - **WHEN** a derived view writes `@[docs/spec.md#Example]` into a text field
 - **THEN** the backlink index has no row for that reference
+
+### Requirement: Custom tag declarations and stored values
+
+Each project tag declaration SHALL give its base list, its own color as a six-digit RGB hex string beginning with `#`,
+and any member property definitions by local name and value type. A tag entry SHALL store additional tag IDs in
+`fields.tags` and member values under their declaration-qualified keys in `fields`. Ardent SHALL validate references and
+value types before accepting them and preserve invalid user data for correction.
+
+#### Scenario: Distinguish two stored priorities
+
+- **WHEN** an anchored entry has `tags: [urgent, review]`, `issue.priority: 3` and `review.priority: 1` under `fields`,
+  and both declarations specify integers
+- **THEN** the browser reads both values for that node and saving review priority 2 changes only `review.priority`
+- **AND** an unknown tag or a text value for an integer field produces a diagnostic naming the file and offending key or
+  tag

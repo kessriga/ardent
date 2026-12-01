@@ -19,6 +19,8 @@ mod edit;
 pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 mod files;
+mod tags;
+pub(crate) use tags::tag_properties;
 
 use context::Context;
 use files::Files;
@@ -113,6 +115,12 @@ pub(super) fn sync(
         if verified {
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
+        report.conflicting_tag_nodes = tags::validate(
+            &mut candidates,
+            &report.tag_definitions,
+            &index,
+            &mut report.errors,
+        );
         resolve::normalize(
             &context,
             &index,

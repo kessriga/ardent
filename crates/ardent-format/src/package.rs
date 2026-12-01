@@ -6,12 +6,14 @@ use std::path::{Component, Path, PathBuf};
 use std::str;
 use std::sync::Arc;
 
+use crate::SourceRows;
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
-use ardent_core::outline::ScannedNode;
+use ardent_core::outline::{Outline, ScannedNode};
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
+use ardent_core::tags::FormatTag;
 use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
@@ -405,6 +407,34 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.scan(path, source))
     }
 
+    /// Build the outline with the format's immutable type for every node, including the file root.
+    pub fn outline(&mut self, path: &str, source: &[u8]) -> Result<Outline, RuntimeError> {
+        self.scanner
+            .with_runtime(Runtime::compile_using, |runtime| {
+                runtime.outline(&self.name, path, source)
+            })
+    }
+
+    /// Return format-owned type declarations for resolving inheritance in the project registry.
+    pub fn tag_definitions(&mut self) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
+        self.scanner
+            .with_runtime(Runtime::compile_using, |runtime| {
+                runtime.tag_definitions(&self.name)
+            })
+    }
+
+    /// Return display values and full declaration keys for a matching outline revision.
+    pub fn source_properties(
+        &mut self,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<SourceRows, RuntimeError> {
+        self.scanner
+            .with_runtime(Runtime::compile_using, |runtime| {
+                runtime.source_rows(&self.name, source, outline.nodes.len(), Some(outline))
+            })
+    }
+
     /// Returns validated syntax spans, or an empty list for a scanner-only plugin.
     pub fn highlight(&mut self, source: &[u8]) -> Result<Vec<Highlight>, RuntimeError> {
         self.with_runtime(|runtime| runtime.highlight(source))
@@ -416,7 +446,12 @@ impl FormatPlugin {
         source: &[u8],
         outline_len: usize,
     ) -> Result<NodeProperties, RuntimeError> {
-        self.with_runtime(|runtime| runtime.properties(source, outline_len))
+        self.scanner
+            .with_runtime(Runtime::compile_using, |runtime| {
+                runtime
+                    .source_rows(&self.name, source, outline_len, None)
+                    .map(|rows| rows.properties)
+            })
     }
 
     fn with_runtime<T>(

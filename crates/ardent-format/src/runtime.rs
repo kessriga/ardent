@@ -13,6 +13,7 @@ mod diagnostic;
 mod highlight;
 mod nodes;
 mod properties;
+mod tags;
 pub(crate) mod view;
 mod wasi;
 

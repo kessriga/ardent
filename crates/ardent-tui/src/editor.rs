@@ -281,6 +281,25 @@ impl Page {
                 cursor.error = Some("The selected field is no longer available.".into());
                 cursor.error_scroll = 0;
             }
+        } else if let Some((old_index, _)) = previous
+            .property_rows(previous.tree.selected, cursor.list)
+            .nth(old_row)
+            && let Some(key) = previous
+                .document
+                .declarations
+                .get(&(previous.tree.selected, old_index))
+        {
+            if let Some(row) = self
+                .property_rows(selected, cursor.list)
+                .position(|(index, _)| {
+                    self.document.declarations.get(&(selected, index)) == Some(key)
+                })
+            {
+                cursor.row = row;
+            } else {
+                cursor.error = Some("The selected property is no longer available.".into());
+                cursor.error_scroll = 0;
+            }
         } else if cursor.list == PropertyList::Modal
             && let Some(row) = self.restored_read_only_row(previous, old_row)
         {

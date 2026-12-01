@@ -40,7 +40,7 @@ It also keeps every link.
 
 A short example.
 ";
-const SPEC_STRUCTURE: &str = "schema: 2
+const SPEC_STRUCTURE: &str = "schema: 3
 stamp:
   size: 201
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -52,41 +52,49 @@ nodes:
   - path: docs/spec.md
     label: docs/spec.md
     kind: file
+    type: markdown.file
     range: 0..201
     fingerprint: 64d285e69608de32
   - path: docs/spec.md#paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 0..49
     fingerprint: 986a9a5665640a09
   - path: docs/spec.md#Sync rules
     label: Sync rules
     kind: heading
+    type: markdown.heading
     range: 50..172
     fingerprint: 6afe874c4163626f
   - path: docs/spec.md#Sync rules/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 65..99
     fingerprint: c066d35079ec2897
   - path: docs/spec.md#Sync rules/Renames
     label: Renames
     kind: heading
+    type: markdown.heading
     range: 100..172
     fingerprint: f2009c466ed1d13a
   - path: docs/spec.md#Sync rules/Renames/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 113..171
     fingerprint: 0b019916628c0b2b
   - path: docs/spec.md#Example
     label: Example
     kind: heading
+    type: markdown.heading
     range: 172..201
     fingerprint: 5547ffff36732ee1
   - path: docs/spec.md#Example/paragraph.1
     label: paragraph
     kind: paragraph
+    type: markdown.paragraph
     range: 184..201
     fingerprint: 7b8f8a6fa531fab0
 ";
@@ -259,7 +267,7 @@ fn broken_or_unknown_structure_files_are_rebuilt() -> TestResult {
     project.sync()?.assert_success();
     let good = project.structure("README.md")?;
     fs::write(project.structure_path("README.md"), "nodes: [")?;
-    project.edit_structure("docs/spec.md", "schema: 2", "schema: 1")?;
+    project.edit_structure("docs/spec.md", "schema: 3", "schema: 2")?;
     let run = project.sync()?;
     run.assert_success();
     assert!(run.stdout().contains("2 scanned"), "{}", run.stdout());
@@ -270,7 +278,7 @@ fn broken_or_unknown_structure_files_are_rebuilt() -> TestResult {
     assert!(
         project
             .structure("docs/spec.md")?
-            .starts_with("schema: 2\n")
+            .starts_with("schema: 3\n")
     );
     Ok(())
 }
@@ -351,12 +359,12 @@ fn failed_verification_preserves_structures_and_continues_sync() -> TestResult {
     project.write("legacy.rs", "fn hello() {}")?;
     project.sync()?.assert_success();
     let rust = project.structure("lib.rs")?;
-    // The old schema has the same stamp, but no display labels in its nodes.
+    // The old schema has the same stamp, but no type tags in its nodes.
     let legacy: String = project
         .structure("legacy.rs")?
-        .replacen("schema: 2", "schema: 1", 1)
+        .replacen("schema: 3", "schema: 2", 1)
         .split_inclusive('\n')
-        .filter(|line| !line.starts_with("    label: "))
+        .filter(|line| !line.starts_with("    type: "))
         .collect();
     fs::write(project.structure_path("legacy.rs"), &legacy)?;
     let stale = project.structure("README.md")?;

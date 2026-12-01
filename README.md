@@ -174,6 +174,11 @@ them. You can keep several nodes’ properties open while you read. For example,
 visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
 and preview that part of its signature.
 
+Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
+integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
+shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
+previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
+
 Press `p` on a node to see all its properties, including those its plugins hide inline. Use `j` / `k` or Down / Up to
 move through the window. If a refresh reorders the list, the selection follows the property when Ardent can identify it.
 Long names and values wrap on the selected row. Use Page Down and Page Up to read the rest when the row fills the
@@ -195,6 +200,27 @@ draft. If a refresh removes the node or its file while you type, the browser tel
 
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.
+
+The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
+label. Press `p` to see `issue.priority` and `review.priority`. Edit the review priority, close the modal and reopen it.
+The issue priority keeps its value. The other checkbox has its own properties and no tag suffix.
+
+The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
+gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
+`priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
+custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+
+The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
+
+```yaml
+tags: [urgent, review]
+issue.priority: 3
+review.priority: 1
+```
+
+Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
+The entry's anchor follows the node through sync, just like the deadline entry. To try other assignments, edit the
+project YAML by hand.
 
 Ardent holds the project lock while it checks and saves a property. If two Ardent sessions edit the same deadline, the
 first save wins and the second session keeps its draft and reports the conflict. When you edit the view YAML in an

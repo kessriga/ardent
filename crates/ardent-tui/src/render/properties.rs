@@ -129,6 +129,14 @@ mod tests {
     fn scrolling_and_closing_the_list_preserve_the_underlying_panes() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
+            Arc::make_mut(&mut doc.properties).insert(
+                0,
+                vec![Property {
+                    name: "type".into(),
+                    value: "markdown.file".into(),
+                    inline: false,
+                }],
+            );
             let rows = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
@@ -149,7 +157,7 @@ mod tests {
             snapshot(&browser, 60, 14)
                 .0
                 .join("\n")
-                .contains("No properties")
+                .contains("> ⚬ type: markdown.file")
         );
         key(&mut browser, Esc);
         key(&mut browser, Down);
@@ -277,6 +285,37 @@ mod tests {
         browser.refresh(files(None), &load);
         assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));
         assert!(!screen(&browser).1.more);
+    }
+
+    #[test]
+    fn a_read_only_declaration_stays_selected_when_its_label_changes() {
+        let collision = Cell::new(false);
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            let checked = &mut rows[1];
+            if collision.get() {
+                checked.name = "checkbox.checked".into();
+                rows.swap(0, 1);
+                doc.declarations
+                    .insert((1, 0), "markdown.checkbox.checked".into());
+            } else {
+                doc.declarations
+                    .insert((1, 1), "markdown.checkbox.checked".into());
+            }
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p'), Down] {
+            browser.key(key, 0, false, &load);
+        }
+        collision.set(true);
+        browser.refresh(files(None), &load);
+        let screen = snapshot(&browser, 70, 18).0.join("\n");
+        assert!(screen.contains("> ⚬ checkbox.checked: false"), "{screen}");
     }
 
     #[test]

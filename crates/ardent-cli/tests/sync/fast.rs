@@ -1,6 +1,57 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
+    use ardent_core::view::{Status, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    let original = ".ardent/views/notes.md/@tags.yaml";
+    let moved = ".ardent/views/plan.md/@tags.yaml";
+    let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
+    let config = include_str!("../../../../examples/.ardent/config.yaml");
+    project.write(".ardent/config.yaml", config)?;
+    project.write("notes.md", include_str!("../../../../examples/notes.md"))?;
+    project.write(original, tags)?;
+    project.sync()?.assert_success();
+    let first = ViewFile::from_yaml(&fs::read_to_string(project.path(original))?)?;
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("priority: integer", "priority: boolean"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(
+        invalid.stderr().contains("issue.priority"),
+        "{}",
+        invalid.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(original))?, tags);
+    project.write(".ardent/config.yaml", config)?;
+
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    fs::rename(project.path("notes.md"), project.path("plan.md"))?;
+    project.sync()?.assert_success();
+    let read = || -> Result<ViewFile, Box<dyn std::error::Error>> {
+        Ok(ViewFile::from_yaml(&fs::read_to_string(
+            project.path(moved),
+        )?)?)
+    };
+    let after_move = read()?;
+    assert!(!project.path(original).exists());
+    assert_eq!(after_move.entries[0].fields, first.entries[0].fields);
+    assert_eq!(after_move.entries[0].id, first.entries[0].id);
+    assert_eq!(
+        after_move.entries[0].anchor.link.path,
+        "plan.md#list.1/item.2"
+    );
+    fs::remove_file(project.path("plan.md"))?;
+    project.sync()?.assert_success();
+    assert_eq!(read()?.entries[0].anchor.link.status, Status::Orphan);
+    Ok(())
+}
+
+#[test]
 fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() -> TestResult {
     let project = Project::new()?;
     let manifest = ".ardent/plugins/tasks/plugin.yaml";

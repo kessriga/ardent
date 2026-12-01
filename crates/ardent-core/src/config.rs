@@ -8,10 +8,12 @@ use std::fmt;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::tags::TagDefinitions;
 use crate::yaml::{self, ReadError};
 
 mod browser;
 mod computed;
+pub(crate) use computed::valid_property_name;
 mod name_template;
 pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
 pub use computed::{ComputedRule, ComputedRules};
@@ -34,6 +36,9 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
+    /// Project declarations for custom tags attached to nodes.
+    #[serde(default, rename = "tag-definitions")]
+    pub tag_definitions: TagDefinitions,
     /// Project CEL formulas and display names selected by format and node kind.
     #[serde(default, deserialize_with = "specified")]
     pub computed: Option<ComputedRules>,
@@ -104,6 +109,7 @@ pub enum ConfigError {
     Read(ReadError),
     InvalidThemeSelector,
     InvalidComputed(String),
+    InvalidTags(String),
     ProjectBrowserPreferences,
     /// A plugin name breaks the rule of the spec `ardent-layout`, "Plugin names".
     InvalidPluginName(String),
@@ -116,6 +122,7 @@ impl fmt::Display for ConfigError {
         match self {
             Self::Read(err) => err.fmt(f),
             Self::InvalidComputed(reason) => f.write_str(reason),
+            Self::InvalidTags(reason) => write!(f, "tag-definitions: {reason}"),
             Self::ProjectBrowserPreferences => {
                 f.write_str("browser settings belong in the user configuration")
             }
@@ -179,6 +186,7 @@ impl ConfigScope {
             formats,
             views,
             computed,
+            tag_definitions,
             exclude,
             compilation_cache,
             ..
@@ -188,6 +196,7 @@ impl ConfigScope {
             formats,
             views,
             computed,
+            tag_definitions,
             exclude,
             compilation_cache,
             theme: None,
@@ -199,6 +208,17 @@ impl ConfigScope {
 impl<Selector: DeserializeOwned> Config<Selector> {
     fn read(text: &str, scope: ConfigScope) -> Result<Self, ConfigError> {
         let config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
+        if !config.tag_definitions.is_empty() {
+            if scope == ConfigScope::User {
+                return Err(ConfigError::InvalidTags(
+                    "tags belong in project configuration".into(),
+                ));
+            }
+            config
+                .tag_definitions
+                .validate(config.formats.keys())
+                .map_err(ConfigError::InvalidTags)?;
+        }
         if scope == ConfigScope::Project && config.has_browser_preferences {
             return Err(ConfigError::ProjectBrowserPreferences);
         }

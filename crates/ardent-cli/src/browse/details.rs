@@ -1,10 +1,13 @@
 //! Reuse the open document's plugin results across syncs that supply fresh plugin handles.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use ardent_core::highlight::Highlight;
+use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
+use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, ViewPlugin};
 
 #[derive(Default)]
@@ -13,6 +16,8 @@ pub(super) struct DocumentPlugins {
     pub(super) views: Vec<ViewPlugin>,
     pub(super) compilation_dir: Option<PathBuf>,
     pub(super) computed: super::computed::Rules,
+    pub(super) tag_definitions: TagDefinitions,
+    pub(super) conflicting_tag_nodes: BTreeSet<String>,
     cached: Option<Cached>,
 }
 
@@ -22,12 +27,16 @@ struct Cached {
     outline_len: usize,
     highlights: Option<Arc<[Highlight]>>,
     properties: Option<Arc<NodeProperties>>,
+    declarations: Arc<BTreeMap<(usize, usize), String>>,
+    members: Arc<BTreeMap<usize, Vec<String>>>,
 }
 
 #[derive(Default)]
 pub(super) struct Details {
     pub(super) highlights: Arc<[Highlight]>,
     pub(super) properties: Arc<NodeProperties>,
+    pub(super) declarations: Arc<BTreeMap<(usize, usize), String>>,
+    pub(super) members: Arc<BTreeMap<usize, Vec<String>>>,
     pub(super) property_error: Option<String>,
 }
 
@@ -43,7 +52,8 @@ impl DocumentPlugins {
         self.cached = None;
     }
 
-    pub(super) fn details(&mut self, stamp: &Stamp, bytes: &[u8], outline_len: usize) -> Details {
+    pub(super) fn details(&mut self, stamp: &Stamp, bytes: &[u8], outline: &Outline) -> Details {
+        let outline_len = outline.nodes.len();
         let Some(plugin) = self
             .formats
             .iter_mut()
@@ -63,9 +73,13 @@ impl DocumentPlugins {
             outline_len,
             highlights: None,
             properties: None,
+            declarations: Arc::default(),
+            members: Arc::default(),
         });
         if cached.outline_len != outline_len {
             cached.properties = None;
+            cached.declarations = Arc::default();
+            cached.members = Arc::default();
             cached.outline_len = outline_len;
         }
         if cached.highlights.is_none() {
@@ -73,14 +87,20 @@ impl DocumentPlugins {
         }
         let mut property_error = None;
         if cached.properties.is_none() {
-            match plugin.properties(bytes, outline_len) {
-                Ok(properties) => cached.properties = Some(Arc::new(properties)),
+            match plugin.source_properties(bytes, outline) {
+                Ok(source) => {
+                    cached.properties = Some(Arc::new(source.properties));
+                    cached.declarations = Arc::new(source.declarations);
+                    cached.members = Arc::new(source.members);
+                }
                 Err(error) => property_error = Some(error.to_string()),
             }
         }
         Details {
             highlights: cached.highlights.clone().unwrap_or_default(),
             properties: cached.properties.clone().unwrap_or_default(),
+            declarations: cached.declarations.clone(),
+            members: cached.members.clone(),
             property_error,
         }
     }

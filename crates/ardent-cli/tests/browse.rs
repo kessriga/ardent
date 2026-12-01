@@ -970,6 +970,70 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 }
 
 #[test]
+fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "rust", "markdown-task"])?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    let deadline = dir.join("markdown-task.yaml");
+    let notes = include_str!("../../../examples/notes.md");
+    let original_deadline =
+        include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        include_str!("../../../examples/.ardent/config.yaml"),
+    )?;
+    fs::write(
+        &tags,
+        include_str!("../../../examples/.ardent/views/notes.md/@tags.yaml"),
+    )?;
+    fs::write(&deadline, original_deadline)?;
+    fs::write(root.join("notes.md"), notes)?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(30)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.wait_screen(
+            &["item.2 #urgent #review", "Send the report"],
+            &["#markdown.checkbox"],
+        )?;
+        session.keys(b"p")?;
+        session.wait_screen(
+            &[
+                "issue.priority: 3",
+                "deadline: 2026-12-01",
+                "type: markdown.checkbox",
+            ],
+            &[],
+        )?;
+        Ok(session)
+    };
+    let mut session = open()?;
+    session.wait_for("review.priority: 1")?;
+    session.keys(b"jjjj")?;
+    session.wait_for("> ⚬ review.priority: 1")?;
+    session.keys(b"e\x1b[F\x7f2\r")?;
+    session.wait_until("save the new review priority", |screen| {
+        screen.contents().contains("issue.priority: 3")
+            && fs::read_to_string(&tags).is_ok_and(|text| text.contains("review.priority: 2"))
+    })?;
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    let mut reopened = open()?;
+    reopened.wait_for("review.priority: 2")?;
+    reopened.keys(b"q")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    assert_eq!(fs::read_to_string(deadline)?, original_deadline);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    Ok(())
+}
+
+#[test]
 fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -1221,7 +1285,11 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
     session.keys(b"\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
-        &["static EAST_FIELD", "⚬ visibility: pub", "⚬ type: Gauge"],
+        &[
+            "static EAST_FIELD",
+            "⚬ visibility: pub",
+            "⚬ declared-type: Gauge",
+        ],
         &["⚬ checked"],
     )?;
     session.keys(b"q")?;

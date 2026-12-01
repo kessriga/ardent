@@ -1,5 +1,6 @@
 //! Run sync and the filesystem checks on a worker so a slow project cannot hold up terminal input.
 
+use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, ViewPlugin};
 use ardent_tui::FileList;
 
@@ -114,6 +116,8 @@ pub(super) struct Update {
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
     pub compilation_dir: Option<PathBuf>,
+    pub conflicting_tag_nodes: BTreeSet<String>,
+    pub tag_definitions: TagDefinitions,
 }
 
 pub(super) struct Refresh {
@@ -259,6 +263,8 @@ fn watch(
                 formats: report.browse_formats,
                 views: report.views,
                 compilation_dir: report.compilation_dir,
+                conflicting_tag_nodes: report.conflicting_tag_nodes,
+                tag_definitions: report.tag_definitions,
             }))
             .is_err()
         {

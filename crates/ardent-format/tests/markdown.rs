@@ -6,7 +6,6 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::outline::Outline;
 use ardent_core::yaml;
 
 fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
@@ -15,8 +14,9 @@ fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
             .join("tests/markdown")
             .join(name),
     )?;
-    let top_level = common::plugin("markdown")?.scan(name, &source)?;
-    Ok(yaml::to_string(&Outline::build(name, &source, &top_level))?)
+    Ok(yaml::to_string(
+        &common::plugin("markdown")?.outline(name, &source)?,
+    )?)
 }
 
 #[test]

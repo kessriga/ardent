@@ -147,7 +147,7 @@ mod tests {
     fn page() -> io::Result<Page> {
         let bytes = b"0123456789".to_vec();
         Page::new(Document {
-            outline: Outline::build("a.txt", &bytes, &[]),
+            outline: Outline::build("test", "a.txt", &bytes, &[]),
             highlights: [Highlight {
                 range: 2..9,
                 category: Category::Code,
@@ -155,6 +155,8 @@ mod tests {
             .into(),
             properties: Default::default(),
             names: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             bytes,

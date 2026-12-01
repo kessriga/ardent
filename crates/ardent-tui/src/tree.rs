@@ -176,6 +176,7 @@ mod tests {
                     path: s.to_string(),
                     label: String::new(),
                     kind: "test".into(),
+                    type_tag: "test.test".into(),
                     range: 0..5,
                     fingerprint: String::new(),
                 })

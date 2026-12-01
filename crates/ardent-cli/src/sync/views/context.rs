@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -53,6 +54,9 @@ pub(super) fn signature(
 ) -> String {
     let mut hash = blake3::Hasher::new();
     hash.update(report.structure_inputs.finalize().as_bytes());
+    let mut tag_hash = DefaultHasher::new();
+    report.tag_definitions.hash(&mut tag_hash);
+    hash.update(&tag_hash.finish().to_le_bytes());
     hash.update(&[u8::from(complete)]);
     hash.update(&(plugins.len() as u64).to_le_bytes());
     for plugin in plugins {
