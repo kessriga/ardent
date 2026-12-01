@@ -7,6 +7,7 @@ use guest::scanner::{Guest, Metadata, Node, ScanError};
 
 mod highlight;
 mod properties;
+mod tags;
 
 struct Component;
 
@@ -64,6 +65,9 @@ guest::query::export!(Component with_types_in guest::query);
 guest::highlighting::export!(Component with_types_in guest::highlighting);
 #[cfg(target_arch = "wasm32")]
 guest::properties::export!(Component with_types_in guest::properties);
+#[cfg(target_arch = "wasm32")]
+guest::tags::export!(Component with_types_in guest::tags);
+guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions);
 
 #[cfg(test)]
 mod tests {
@@ -77,7 +81,12 @@ mod tests {
 
     fn outline(source_path: &str, text: &str) -> Result<Outline, Box<dyn Error>> {
         let top_level = plugin()?.scan(text.as_bytes())?;
-        Ok(Outline::build(source_path, text.as_bytes(), &top_level))
+        Ok(Outline::build(
+            "markdown",
+            source_path,
+            text.as_bytes(),
+            &top_level,
+        ))
     }
 
     fn paths(source_path: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {

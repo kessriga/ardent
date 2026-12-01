@@ -44,6 +44,27 @@ pub(crate) fn read(mut file: impl Read, size: u64, limit: usize) -> io::Result<V
     Ok(bytes)
 }
 
+/// Read a bounded regular file through real directories beneath the supplied root.
+pub(super) fn read_relative(root: &Path, relative: &Path) -> io::Result<Vec<u8>> {
+    let mut path = root.to_owned();
+    for part in relative.parent().into_iter().flat_map(Path::components) {
+        path.push(part);
+        if !path.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other(format!(
+                "{} is not a directory",
+                path.display()
+            )));
+        }
+    }
+    let path = root.join(relative);
+    if !path.symlink_metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular file"));
+    }
+    let file = open_regular(&path)?;
+    let size = file.metadata()?.len();
+    read(file, size, ardent_format::MAX_SOURCE_BYTES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

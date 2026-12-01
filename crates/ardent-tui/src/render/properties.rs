@@ -4,13 +4,13 @@ use std::cell::{OnceCell, RefCell};
 
 use ardent_core::properties::Property;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::text::Text;
+use ratatui::text::{Line, Text};
 use ratatui::widgets::Clear;
 
 use super::source::{self, RowIndex};
-use super::{Paging, modal_errors, pane, property_line, property_text, selected_list};
+use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
 use crate::Page;
 use crate::editor::PropertyCursor;
 
@@ -25,17 +25,36 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         height,
     );
     frame.render_widget(Clear, area);
+    let node = open.tree.selected;
+    let inspection = cursor.inspections.last();
+    let (title, rows, selected, value) = match inspection {
+        Some(entry) => (
+            entry.key.as_str(),
+            entry.rows.as_slice(),
+            entry.row,
+            &entry.value,
+        ),
+        None => (
+            "Properties",
+            open.properties(node),
+            cursor.row,
+            &cursor.value,
+        ),
+    };
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
     } else {
-        pane(frame, area, "Properties", true)
+        let body = pane(frame, area, title, true);
+        if area.height >= 3 && area.width >= 3 {
+            let border = Rect::new(body.x, body.bottom(), body.width, 1);
+            breadcrumb(frame, border, open, cursor);
+        }
+        body
     };
     let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
-    let node = open.tree.selected;
     let height = usize::from(list.height);
-    let start = (cursor.row + 1).saturating_sub(height);
-    let rows = open.properties(node);
+    let start = (selected + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
@@ -45,28 +64,62 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
             .skip(start)
             .take(height)
             .map(|(index, property)| {
-                let draft = cursor.draft.as_ref().filter(|_| index == cursor.row);
-                let read_only = !open.document.edits.contains_key(&(node, index));
+                let draft = cursor.draft.as_ref().filter(|_| index == selected);
+                let read_only =
+                    inspection.is_some() || !open.document.edits.contains_key(&(node, index));
                 let width = usize::from(list.width);
-                if index == cursor.row && cursor.draft.is_none() && error.is_none() {
+                if index == selected && cursor.draft.is_none() && error.is_none() {
                     let style = if read_only {
                         Style::from(Color::DarkGray)
                     } else {
                         Style::default()
                     };
-                    let (text, page) =
-                        cursor
-                            .value
-                            .page(property, style, width.saturating_sub(2), height);
+                    let (text, page) = value.page(property, style, width.saturating_sub(2), height);
                     paging = page;
                     text
                 } else {
                     Text::from(property_line("", property, read_only, draft, width))
                 }
             });
-        selected_list(frame, list, items, cursor.row.saturating_sub(start));
+        selected_list(frame, list, items, selected.saturating_sub(start));
     }
     paging
+}
+
+fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &PropertyCursor) {
+    let node = open.tree.selected;
+    let label = open
+        .document
+        .names
+        .get(&node)
+        .unwrap_or(&open.document.outline.nodes[node].label);
+    let mut trail = printable(label);
+    let first = open
+        .property_rows(node, cursor.list)
+        .nth(cursor.row)
+        .map(|(_, row)| row);
+    let selected = std::iter::once(first).chain(
+        cursor
+            .inspections
+            .iter()
+            .map(|entry| entry.rows.get(entry.row)),
+    );
+    for row in selected.take(cursor.inspections.len()).flatten() {
+        trail.push_str(" › ");
+        trail.push_str(&printable(&row.name));
+    }
+
+    let line = Line::styled(trail, Color::Reset);
+    if line.width() <= usize::from(border.width) {
+        frame.render_widget(line, border);
+    } else {
+        let depth = Line::styled(format!("{} …", cursor.inspections.len() + 1), Color::Reset);
+        let [prefix, tail] =
+            Layout::horizontal([Constraint::Length(depth.width() as u16), Constraint::Min(0)])
+                .areas(border);
+        frame.render_widget(depth, prefix);
+        frame.render_widget(line.right_aligned(), tail);
+    }
 }
 
 #[derive(Default)]
@@ -129,6 +182,14 @@ mod tests {
     fn scrolling_and_closing_the_list_preserve_the_underlying_panes() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
+            Arc::make_mut(&mut doc.properties).insert(
+                0,
+                vec![Property {
+                    name: "type".into(),
+                    value: "markdown.file".into(),
+                    inline: false,
+                }],
+            );
             let rows = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
@@ -149,7 +210,7 @@ mod tests {
             snapshot(&browser, 60, 14)
                 .0
                 .join("\n")
-                .contains("No properties")
+                .contains("> ⚬ type: markdown.file")
         );
         key(&mut browser, Esc);
         key(&mut browser, Down);
@@ -280,6 +341,37 @@ mod tests {
     }
 
     #[test]
+    fn a_read_only_declaration_stays_selected_when_its_label_changes() {
+        let collision = Cell::new(false);
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            let checked = &mut rows[1];
+            if collision.get() {
+                checked.name = "checkbox.checked".into();
+                rows.swap(0, 1);
+                doc.declarations
+                    .insert((1, 0), "markdown.checkbox.checked".into());
+            } else {
+                doc.declarations
+                    .insert((1, 1), "markdown.checkbox.checked".into());
+            }
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p'), Down] {
+            browser.key(key, 0, false, &load);
+        }
+        collision.set(true);
+        browser.refresh(files(None), &load);
+        let screen = snapshot(&browser, 70, 18).0.join("\n");
+        assert!(screen.contains("> ⚬ checkbox.checked: false"), "{screen}");
+    }
+
+    #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
             "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}, properties: {next: n, edit: x}}}",
@@ -293,7 +385,7 @@ mod tests {
                     .expect("node");
                 rows[1].name = "deadline".into();
                 rows[2].inline = false;
-                doc.edits.get_mut(&(1, 2)).expect("writable row").kind = kind;
+                doc.edits.get_mut(&(1, 2)).expect("writable row").kind = kind.clone();
                 Ok(doc)
             };
             let mut browser = Browser::new(files(None));
@@ -343,8 +435,8 @@ mod tests {
                 &load,
                 |target, text, _| {
                     assert_eq!(
-                        (target.kind, target.entry.as_str(), target.field.as_str()),
-                        (kind, "abc", "deadline")
+                        (&target.kind, target.entry.as_str(), target.field.as_str()),
+                        (&kind, "abc", "deadline")
                     );
                     text.clone_into(&mut value.borrow_mut());
                     let (tx, rx) = mpsc::channel();

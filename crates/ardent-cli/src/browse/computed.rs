@@ -275,6 +275,7 @@ mod tests {
             children: vec![],
         };
         let outline = Outline::build(
+            "test",
             "file",
             b"",
             &[

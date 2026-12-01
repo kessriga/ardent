@@ -52,6 +52,12 @@ impl<'a> AnchorIndex<'a> {
         self.paths.get(path).map(|target| target.node.range.clone())
     }
 
+    pub fn node_type(&self, path: &str) -> Option<&'a str> {
+        self.paths
+            .get(path)
+            .map(|target| target.node.type_tag.as_str())
+    }
+
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
         let target = self.paths.get(link.path.as_str())?;

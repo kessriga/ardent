@@ -1,0 +1,130 @@
+use std::collections::BTreeMap;
+
+use ardent_core::tags::{MemberDefinition, PropertyDefinition, ValueType as CoreType};
+
+use super::{
+    CALL_FUEL, Declaration, MAX_SOURCE_BYTES, Member, Registry, Runtime, RuntimeError, ValueType,
+    spend,
+};
+
+wasmtime::component::bindgen!({ path: "../../wit", world: "source-tag-descriptions" });
+use exports::ardent::format::tag_descriptions::Description;
+
+#[derive(Default)]
+pub(super) struct Descriptions {
+    tags: BTreeMap<String, String>,
+    members: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Descriptions {
+    pub(super) fn tag(&self, tag: &str) -> Option<String> {
+        self.tags.get(tag).cloned()
+    }
+
+    pub(super) fn member_definition(&self, tag: &str, member: &Member) -> MemberDefinition {
+        let kind = match member.kind {
+            ValueType::Text => CoreType::String,
+            ValueType::Boolean => CoreType::Boolean,
+            ValueType::Integer => CoreType::Integer,
+            ValueType::Number => CoreType::Number,
+        };
+        let description = self
+            .members
+            .get(tag)
+            .and_then(|members| members.get(&member.name))
+            .cloned();
+        MemberDefinition::Detailed {
+            kind,
+            inline: member.inline,
+            description,
+        }
+    }
+
+    pub(super) fn properties(
+        &self,
+        format: &str,
+        declarations: &[Declaration],
+    ) -> Result<BTreeMap<String, PropertyDefinition>, RuntimeError> {
+        let mut definitions = BTreeMap::new();
+        let mut budget = MAX_SOURCE_BYTES;
+        for decl in declarations {
+            for member in &decl.members {
+                spend(
+                    &mut budget,
+                    format.len()
+                        + decl.name.len()
+                        + member.name.len()
+                        + 2
+                        + size_of::<PropertyDefinition>(),
+                )?;
+                let key = format!("{format}.{}.{}", decl.name, member.name);
+                let definition = self
+                    .member_definition(&decl.name, member)
+                    .property_definition();
+                definitions.insert(key, definition);
+            }
+        }
+        Ok(definitions)
+    }
+
+    fn from_guest(
+        entries: Vec<Description>,
+        registry: &Registry<'_>,
+    ) -> Result<Self, RuntimeError> {
+        let mut descriptions = Self::default();
+        let mut budget = MAX_SOURCE_BYTES;
+        for entry in entries {
+            spend(
+                &mut budget,
+                entry.tag.len()
+                    + entry.member.as_ref().map_or(0, String::len)
+                    + entry.text.len()
+                    + size_of::<Description>(),
+            )?;
+            let Some(members) = registry.members.get(entry.tag.as_str()) else {
+                return Err(RuntimeError::Invalid(
+                    "description of an unknown format tag",
+                ));
+            };
+            let old = match entry.member {
+                Some(name) if members.contains_key(name.as_str()) => descriptions
+                    .members
+                    .entry(entry.tag)
+                    .or_default()
+                    .insert(name, entry.text),
+                Some(_) => {
+                    return Err(RuntimeError::Invalid(
+                        "description of an unknown format member",
+                    ));
+                }
+                None => descriptions.tags.insert(entry.tag, entry.text),
+            };
+            if old.is_some() {
+                return Err(RuntimeError::Invalid("duplicate format description"));
+            }
+        }
+        Ok(descriptions)
+    }
+}
+
+impl Runtime {
+    pub(super) fn descriptions(
+        &mut self,
+        registry: &Registry<'_>,
+    ) -> Result<Descriptions, RuntimeError> {
+        let entries = self.call(|i| {
+            if i.component
+                .get_export_index(&mut i.store, None, "ardent:format/tag-descriptions@0.1.0")
+                .is_none()
+            {
+                return Ok(Vec::new());
+            }
+            let bindings = SourceTagDescriptions::new(&mut i.store, &i.component)?;
+            i.store.set_fuel(CALL_FUEL)?;
+            bindings
+                .ardent_format_tag_descriptions()
+                .call_descriptions(&mut i.store)
+        })?;
+        Descriptions::from_guest(entries, registry)
+    }
+}

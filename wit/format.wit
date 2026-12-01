@@ -86,3 +86,53 @@ interface node-properties {
 world source-properties {
     export node-properties;
 }
+
+interface node-tags {
+    enum value-type { text, boolean, integer, number }
+    variant value { text(string), boolean(bool), integer(s64), number(f64) }
+
+    record member {
+        name: string,
+        kind: value-type,
+        inline: bool,
+    }
+
+    record declaration {
+        name: string,
+        bases: list<string>,
+        members: list<member>,
+    }
+
+    record field {
+        owner: string,
+        name: string,
+        data: value,
+    }
+
+    record group {
+        node: u32,
+        tag: string,
+        fields: list<field>,
+    }
+
+    declarations: func() -> list<declaration>;
+    values: func(source: list<u8>) -> result<list<group>, string>;
+}
+
+world source-tags {
+    export node-tags;
+}
+
+interface tag-descriptions {
+    record description {
+        tag: string,
+        member: option<string>,
+        text: string,
+    }
+
+    descriptions: func() -> list<description>;
+}
+
+world source-tag-descriptions {
+    export tag-descriptions;
+}

@@ -8,13 +8,15 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::theme::Theme;
+use ardent_core::tags::PropertyDefinition;
+use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
 mod editor;
 mod explorer;
 mod input;
+mod inspector;
 mod keymap;
 mod render;
 mod terminal;
@@ -68,6 +70,12 @@ pub struct Document {
     pub properties: Arc<NodeProperties>,
     /// Presentation-only names for outline rows.
     pub names: BTreeMap<usize, String>,
+    /// Additional tags in assignment order, with the color of each tag.
+    pub tags: BTreeMap<usize, Vec<(String, Rgb)>>,
+    /// Full declaration keys for inspectable property rows.
+    pub declarations: BTreeMap<(usize, usize), String>,
+    /// Metadata for the declarations used in this document.
+    pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Formula and template diagnostics for this document revision.
     pub diagnostics: Vec<String>,
     /// Writable properties keyed by node index and property index in this document.
@@ -502,11 +510,14 @@ mod tests {
         };
         Ok(Document {
             names: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
             highlights: Default::default(),
-            outline: Outline::build("notes.md", text.as_bytes(), &[entry]),
+            outline: Outline::build("markdown", "notes.md", text.as_bytes(), &[entry]),
             bytes: text.into_bytes(),
         })
     }
@@ -900,6 +911,52 @@ mod tests {
         browser.refresh(files(None), &document);
         assert!(lifetime.upgrade().is_none());
         assert!(browser.property_cursor().is_some_and(|c| c.error.is_some()));
+    }
+
+    #[test]
+    fn a_draft_stays_with_its_declaration_when_the_display_name_changes() {
+        use KeyCode::*;
+        use std::cell::Cell;
+
+        let collision = Cell::new(false);
+        let load = |_: &str| {
+            let mut doc = editing_document("1")?;
+            let mut target = doc.edits.remove(&(1, 2)).expect("fixture target");
+            target.plugin = "@tags".into();
+            target.field = "review.priority".into();
+            target.row_name.clone_from(&target.field);
+            let row = |name: &str, value: &str| Property {
+                name: name.into(),
+                value: value.into(),
+                inline: false,
+            };
+            let mut rows = vec![row("priority", "1")];
+            if collision.get() {
+                rows = vec![row("issue.priority", "3"), row("review.priority", "1")];
+            }
+            doc.edits.insert((1, rows.len() - 1), target);
+            doc.properties = Arc::new(NodeProperties::from([(1, rows)]));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.key(Char('p'), 4, false, &load);
+        let saved = Cell::new(false);
+        let save = |target: &EditTarget, value: &str| {
+            assert_eq!(target.field, "review.priority");
+            assert_eq!(value, "12");
+            saved.set(true);
+            Ok(())
+        };
+        for key in [Char('e'), Char('2')] {
+            assert!(edit_key(&mut browser, key, &load, &save));
+        }
+        collision.set(true);
+        browser.refresh(files(None), &load);
+        assert_eq!(browser.property_cursor().map(|cursor| cursor.row), Some(1));
+        assert!(edit_key(&mut browser, Enter, &load, &save));
+        assert!(saved.get());
     }
 
     #[test]

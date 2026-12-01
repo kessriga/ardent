@@ -312,6 +312,7 @@ mod tests {
                 path: (*path).into(),
                 label: String::new(),
                 kind: String::new(),
+                type_tag: "test.test".into(),
                 range: 0..0,
                 fingerprint: (*fingerprint).into(),
             })

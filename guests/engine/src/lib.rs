@@ -31,6 +31,9 @@ pub mod highlighting {
     pub use exports::ardent::format::highlighter::{Category, Guest, Span};
 }
 
+pub mod tag_descriptions;
+pub mod tags;
+
 pub mod properties {
     wit_bindgen::generate!({ path: "../../wit", world: "source-properties", pub_export_macro: true });
     pub use exports::ardent::format::node_properties::{Group, Guest, Property};

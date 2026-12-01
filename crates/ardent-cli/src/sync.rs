@@ -1,7 +1,7 @@
 //! `ardent sync`: brings the structure files in `.ardent/cache/` up to date with the tracked source files (spec `sync`,
 //! decision-2). Enabled stored views validate their entries under the same project lock.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
@@ -11,9 +11,9 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
+use ardent_core::tags::TagDefinitions;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
 use ignore::gitignore::Gitignore;
@@ -22,6 +22,7 @@ mod cache_names;
 mod definition_edit;
 mod settings;
 pub(crate) mod source;
+mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
 
@@ -77,6 +78,9 @@ pub struct Report {
     pub browse_formats: Vec<FormatPlugin>,
     pub(crate) views: Vec<ViewPlugin>,
     pub(crate) compilation_dir: Option<PathBuf>,
+    pub(crate) tag_definitions: TagDefinitions,
+    pub(crate) conflicting_tag_nodes: BTreeSet<String>,
+    outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     pub scanned: usize,
     pub removed: usize,
@@ -251,8 +255,21 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         };
         report.files.push((file.path.clone(), error));
     }
-    let complete =
+    report.outlines_complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
+    report.tag_definitions = config.tag_definitions;
+    tag_definitions::resolve(
+        &mut report.tag_definitions,
+        &mut plugins,
+        &ardent_dir,
+        &walk,
+        &report.files,
+        &mut report.errors,
+    )
+    .map_err(|reason| SyncError::Config {
+        path: ardent_dir.join(config::FILE_NAME),
+        source: ConfigError::InvalidTags(reason),
+    })?;
     if let Run::Edit {
         target,
         value,
@@ -262,7 +279,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
-            EditKind::Stored => views::commit(
+            EditKind::Stored | EditKind::Tag { .. } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
@@ -292,7 +309,6 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         &walk.files,
         &mut views,
         &invalid_views,
-        complete,
         &mode,
         &mut report,
     ) {
@@ -561,10 +577,7 @@ fn sync_file(
             return Ok((Outcome::Unchanged, blake3::hash(text.as_bytes())));
         }
         Some((old, _, _)) if old.stamp.hash == stamp.hash => (old.outline, Outcome::Restamped),
-        _ => (
-            Outline::build(path, &source, &plugin.scan(path, &source)?),
-            Outcome::Scanned,
-        ),
+        _ => (plugin.outline(path, &source)?, Outcome::Scanned),
     };
     let yaml = Structure::new(stamp, outline).to_yaml()?;
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;

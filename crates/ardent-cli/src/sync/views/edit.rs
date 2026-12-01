@@ -3,12 +3,13 @@
 use std::io;
 use std::path::Path;
 
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
-use super::{Context, Contribution, context, files, read_regular, resolve, view_path};
+use super::{Context, Contribution, context, files, read_regular, resolve, tags, view_path};
 use crate::sync::{self, CacheNames, Report, Run};
 
 pub(crate) fn save_edit(
@@ -54,7 +55,14 @@ pub(in crate::sync) fn commit(
             .map(|(path, outline)| (path.as_str(), outline)),
     );
     let path = view_path(&target.file, &target.plugin);
-    let mut files = snapshot(root, &context, &index, plugins, &path)?;
+    let mut files = snapshot(
+        root,
+        &context,
+        &index,
+        plugins,
+        target,
+        report.outlines_complete,
+    )?;
     let mut owners = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -75,28 +83,32 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    let plugin = plugins
-        .iter_mut()
-        .find(|plugin| plugin.name == target.plugin)
-        .ok_or_else(stale)?;
     let project = root.parent().ok_or_else(stale)?;
     let bytes = read_regular(project, Path::new(&target.file))?;
     if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
         return Err(stale());
     }
-    let source = format
-        .properties(&bytes, outline.nodes.len())
-        .map_err(io::Error::other)?;
-    let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
-    let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
-    let contribution =
-        Contribution::load(plugin, &checked, &format.name, properties).map_err(io::Error::other)?;
-    if !contribution.bindings.iter().any(|(&row, field)| {
-        field == &target.field && contribution.rows[row].name == target.row_name
-    }) {
-        return Err(stale());
+    if target.plugin == TAG_VIEW {
+        replace_tag_field(&report.tag_definitions, entry, target, draft, &index)?;
+    } else {
+        let plugin = plugins
+            .iter_mut()
+            .find(|plugin| plugin.name == target.plugin)
+            .ok_or_else(stale)?;
+        let source = format
+            .properties(&bytes, outline.nodes.len())
+            .map_err(io::Error::other)?;
+        let properties = source.get(&node).map(Vec::as_slice).unwrap_or_default();
+        let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
+        let contribution = Contribution::load(plugin, &checked, &format.name, properties)
+            .map_err(io::Error::other)?;
+        if !contribution.bindings.iter().any(|(&row, field)| {
+            field == &target.field && contribution.rows[row].name == target.row_name
+        }) {
+            return Err(stale());
+        }
+        replace_field(plugin, entry, target, draft, &index)?;
     }
-    replace_field(plugin, entry, target, draft, &index)?;
     if !active() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -111,12 +123,14 @@ fn snapshot(
     context: &Context,
     index: &AnchorIndex<'_>,
     plugins: &mut [ViewPlugin],
-    path: &Path,
+    target: &EditTarget,
+    outlines_complete: bool,
 ) -> io::Result<files::Files> {
+    let path = view_path(&target.file, &target.plugin);
     let mut errors = Vec::new();
     let (files, mut unreadable) = files::discover(root, CacheNames::default(), &mut errors)?;
     let pending = files::pending_endpoints(root)?;
-    if super::blocked(root, path, &pending) {
+    if super::blocked(root, &path, &pending) {
         return Err(io::Error::other(
             "This view file has a pending move. Retry after sync recovers it.",
         ));
@@ -131,11 +145,66 @@ fn snapshot(
         &mut unreadable,
         &mut errors,
     )?;
-    if super::blocked(root, path, &unreadable) {
+    if super::blocked(root, &path, &unreadable) {
         return Err(stale());
+    }
+    if target.plugin == TAG_VIEW {
+        let mut assignments = files
+            .iter()
+            .filter(|(path, _)| tags::is_tag_file(path))
+            .flat_map(|(_, file)| &file.view.entries)
+            .filter(|entry| {
+                let mut link = entry.anchor.link.clone();
+                resolve::anchor(index, &mut link, outlines_complete).is_some()
+                    && link.path == target.node
+            });
+        if assignments.next().is_none() {
+            return Err(stale());
+        }
+        if assignments.next().is_some() {
+            return Err(io::Error::other(tags::duplicate(&target.node)));
+        }
     }
     context::install(context, &candidates, plugins, &mut errors)?;
     Ok(files)
+}
+
+fn replace_tag_field(
+    definitions: &TagDefinitions,
+    entry: &mut ViewEntry,
+    target: &EditTarget,
+    draft: &str,
+    index: &AnchorIndex<'_>,
+) -> io::Result<()> {
+    let assignment = tags::assignment(definitions, index.node_type(&target.node), &entry.fields)
+        .map_err(io::Error::other)?;
+    let EditKind::Tag {
+        declaration,
+        original,
+    } = &target.kind
+    else {
+        return Err(stale());
+    };
+    if target.row_name != target.field
+        || entry.fields.get(&target.field) != Some(original)
+        || !assignment
+            .properties
+            .iter()
+            .any(|p| p.key == target.field && p.kind == *declaration && p.value == target.original)
+    {
+        return Err(stale());
+    }
+    if draft == target.original {
+        return Ok(());
+    }
+    let value = definitions
+        .parse_edit(&entry.fields, &target.field, draft)
+        .map_err(io::Error::other)?;
+    entry.fields.insert(target.field.clone(), value);
+    if target.original.contains("@[") || draft.contains("@[") {
+        index.update_refs_after_edit(entry);
+    }
+    Ok(())
 }
 
 fn replace_field(

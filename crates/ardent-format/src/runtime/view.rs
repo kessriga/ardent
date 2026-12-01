@@ -314,6 +314,7 @@ mod tests {
         let file = "src/notes.md";
         let target = "src/notes.md#Example";
         let outline = Outline::build(
+            "markdown",
             file,
             b"Example",
             &[ScannedNode {

@@ -8,6 +8,7 @@ use tree_sitter::Node as SyntaxNode;
 
 mod highlight;
 mod properties;
+mod tags;
 
 struct Component;
 
@@ -87,6 +88,9 @@ guest::query::export!(Component with_types_in guest::query);
 guest::highlighting::export!(Component with_types_in guest::highlighting);
 #[cfg(target_arch = "wasm32")]
 guest::properties::export!(Component with_types_in guest::properties);
+#[cfg(target_arch = "wasm32")]
+guest::tags::export!(Component with_types_in guest::tags);
+guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions);
 
 #[cfg(test)]
 mod tests {
@@ -101,7 +105,12 @@ mod tests {
 
     fn outline(source_path: &str, text: &str) -> Result<Outline, Box<dyn Error>> {
         let top_level = plugin()?.scan(text.as_bytes())?;
-        Ok(Outline::build(source_path, text.as_bytes(), &top_level))
+        Ok(Outline::build(
+            "rust",
+            source_path,
+            text.as_bytes(),
+            &top_level,
+        ))
     }
 
     fn paths(source_path: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {
@@ -203,17 +212,29 @@ mod tests {
                 ("'a", "'a", vec![]),
                 ("'b", "'b: 'a", vec![("bound", "'a", true)]),
                 ("T", "T: Read + Send", vec![("bound", "Read + Send", true)]),
-                ("N", "const N: usize", vec![("type", "usize", true)]),
-                ("self", "self: Box<Self>", vec![("type", "Box<Self>", true)]),
-                ("key", "key: &'a T", vec![("type", "&'a T", true)]),
+                (
+                    "N",
+                    "const N: usize",
+                    vec![("declared-type", "usize", true)]
+                ),
+                (
+                    "self",
+                    "self: Box<Self>",
+                    vec![("declared-type", "Box<Self>", true)]
+                ),
+                ("key", "key: &'a T", vec![("declared-type", "&'a T", true)]),
                 (
                     "cb",
                     "cb: fn(i32) -> i32",
-                    vec![("type", "fn(i32) -> i32", true)]
+                    vec![("declared-type", "fn(i32) -> i32", true)]
                 ),
-                ("return", "-> Option<T>", vec![("type", "Option<T>", true)]),
+                (
+                    "return",
+                    "-> Option<T>",
+                    vec![("declared-type", "Option<T>", true)]
+                ),
                 ("self", "&mut self", vec![]),
-                ("return", "-> ()", vec![("type", "()", true)]),
+                ("return", "-> ()", vec![("declared-type", "()", true)]),
             ]
         );
         Ok(())
@@ -343,17 +364,17 @@ mod tests {
             rows,
             [
                 ("static EAST_FIELD", "visibility", "pub", true),
-                ("static EAST_FIELD", "type", "Gauge", true),
+                ("static EAST_FIELD", "declared-type", "Gauge", true),
                 ("enum State", "visibility", "pub(crate)", true),
-                ("field", "type", "u8", true),
-                ("addr", "type", "u16", true),
-                ("count", "type", "usize", true),
+                ("field", "declared-type", "u8", true),
+                ("addr", "declared-type", "u16", true),
+                ("count", "declared-type", "usize", true),
                 ("field.1", "visibility", "pub", true),
-                ("field.1", "type", "u8", true),
-                ("field.2", "type", "bool", true),
+                ("field.1", "declared-type", "u8", true),
+                ("field.2", "declared-type", "bool", true),
                 ("fn visible", "visibility", "pub", true),
-                ("type Alias", "type", "u8", true),
-                ("const C", "type", "u8", true),
+                ("type Alias", "declared-type", "u8", true),
+                ("const C", "declared-type", "u8", true),
             ]
         );
         Ok(())

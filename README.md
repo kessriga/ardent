@@ -174,27 +174,69 @@ them. You can keep several nodes’ properties open while you read. For example,
 visibility and types where they apply. Expand a function to select a generic parameter, input, or explicit return clause
 and preview that part of its signature.
 
-Press `p` on a node to see all its properties, including those its plugins hide inline. Use `j` / `k` or Down / Up to
-move through the window. If a refresh reorders the list, the selection follows the property when Ardent can identify it.
-Long names and values wrap on the selected row. Use Page Down and Page Up to read the rest when the row fills the
-window. Press `e` to edit a writable property. Read-only properties appear in gray. Saving or canceling an edit returns
-you to the same row. Press Esc from the list to return to the node. Its inline rows stay as you left them.
+Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
+integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
+shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
+previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
+
+Press `p` on a node to see all its properties. The list starts with `type`, then `tags` and `description` when supplied.
+Next come properties from the node’s type, then from each additional tag in assignment order. A base contributes its
+properties before the tag that inherits them. A shared declaration appears once. View and computed properties follow.
+Tab shows the visible rows in the same order.
+
+Use `j` / `k` or Down / Up to select a property. From the list or a selected inline row, press `p` to inspect its
+declaration. For example, `review.priority` has type `property`, value type `Integer`, and `visible: true`. The
+description explains its purpose. The bottom border shows the path from the node to the open declaration, such as
+`item.2 › review.priority › value-type`. Esc returns to the row you selected. Use `e` there to edit a writable value.
+Read-only rows appear in gray. Use Page Down and Page Up to read long values.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
-“Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
-its own state. Pressing `e` on a node with no inline properties keeps the outline keys active.
+“Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.
+The first checkbox shows only its own state. Pressing `e` on a node with no inline properties keeps the outline keys
+active.
 
 To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
-first row. Press `j` to move from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value
-with a calendar date such as `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows
-the plugin’s reason. In the standard editor, press Esc while typing to discard the draft. Press Esc from the row to
-return to the outline. You can also use these steps to correct an older deadline that contains free text. While a save
-waits for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the
-draft. If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
+first row. Press `j` until you reach `deadline`, then press `e` again. Replace the value with a calendar date such as
+`2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the plugin’s reason. In the
+standard editor, press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
+also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
+command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
+removes the node or its file while you type, the browser tells you why the draft closed.
 
 Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
 the checkbox and its text. The editor works on rows that already exist.
+
+The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
+label. Both priorities appear inline because each tag declares `value-type: integer` and `visible: true`. The short form
+`priority: integer` shows the value only in the property modal. Press `p` to open the modal and edit either priority.
+Editing the review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
+
+The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
+gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
+`priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
+custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+
+The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
+
+```yaml
+tags: [urgent, review]
+issue.priority: 3
+review.priority: 1
+```
+
+Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
+a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
+`fields`. Each description belongs to that entity. Every property declaration has type `#property`, which extends
+`#root` and declares `value-type` and `visible`. Older projects can still use the member keys `type` and `inline`.
+
+Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
+For example, if a computed property and the Markdown task view both supply a deadline, their labels are
+`@computed.deadline` and `markdown-task.deadline`. If a tag inherits from an uninstalled format, sync preserves its
+assignment until the package is available. You can still browse files from installed formats.
+
+The entry's anchor follows the node through sync, just like the deadline entry. To try other assignments, edit the
+project YAML by hand.
 
 Ardent holds the project lock while it checks and saves a property. If two Ardent sessions edit the same deadline, the
 first save wins and the second session keeps its draft and reports the conflict. When you edit the view YAML in an
@@ -228,12 +270,14 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
+| Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
 | Source | `h` / `l`, `j` / `k` | Move the read-only cursor by character or by wrapped screen row. |
 | Source | Ctrl+u / Ctrl+d | Move up / down half the visible source height. |
 | Source, Outline or Explorer | Page Up / Page Down | Page through the passage or displayed diagnostics. |
 | Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
-| Navigation | `q` | Quit. Ctrl+c also quits from a value editor or while a save is pending. |
+| Property navigation | `q` | Close all inspection levels and return to the selected node. |
+| Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.

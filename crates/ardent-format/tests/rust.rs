@@ -7,7 +7,6 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::outline::Outline;
 use ardent_core::yaml;
 
 fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
@@ -16,8 +15,9 @@ fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
             .join("tests/rust")
             .join(name),
     )?;
-    let top_level = common::plugin("rust")?.scan(name, &source)?;
-    Ok(yaml::to_string(&Outline::build(name, &source, &top_level))?)
+    Ok(yaml::to_string(
+        &common::plugin("rust")?.outline(name, &source)?,
+    )?)
 }
 
 #[test]
@@ -76,11 +76,7 @@ fn long_signature_annotations_fit_the_scan_and_property_budgets() -> Result<(), 
     let mut rust = common::plugin("rust")?;
     let docs = "/// T is a value.\n".repeat(256);
     let src = format!("pub fn f<\n{docs}T: Copy>(arg: T) {{}}");
-    let outline = Outline::build(
-        "api.rs",
-        src.as_bytes(),
-        &rust.scan("api.rs", src.as_bytes())?,
-    );
+    let outline = rust.outline("api.rs", src.as_bytes())?;
     let generic = &outline.nodes[2];
     assert_eq!(generic.label, "T");
     assert_eq!(&src[generic.range.clone()], format!("{docs}T: Copy"));

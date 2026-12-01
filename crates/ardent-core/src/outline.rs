@@ -45,6 +45,8 @@ pub struct Node {
     /// Unescaped outline text, with a position when siblings share the label.
     pub label: String,
     pub kind: String,
+    #[serde(rename = "type")]
+    pub type_tag: String,
     #[serde(with = "crate::yaml::range")]
     pub range: Range<usize>,
     pub fingerprint: String,
@@ -67,24 +69,42 @@ impl Outline {
 
     /// Builds the outline of the source file at `source_path` from the top-level nodes that a format plugin found in
     /// `source`. Adds the root node, and gives every node its node path and fingerprint.
-    pub fn build(source_path: &str, source: &[u8], top_level: &[ScannedNode]) -> Self {
+    pub fn build(
+        format: &str,
+        source_path: &str,
+        source: &[u8],
+        top_level: &[ScannedNode],
+    ) -> Self {
         let root_path = escape(source_path, SOURCE_PATH_SPECIALS);
         let root = Node {
             kind: FILE_KIND.to_string(),
+            type_tag: format!("{format}.{FILE_KIND}"),
             range: 0..source.len(),
             fingerprint: fingerprint(source, 0..source.len(), &[]),
             path: root_path.clone(),
             label: source_path.to_owned(),
         };
         let mut nodes = vec![root];
-        push_children(source, &format!("{root_path}#"), top_level, &mut nodes);
+        push_children(
+            format,
+            source,
+            &format!("{root_path}#"),
+            top_level,
+            &mut nodes,
+        );
         Self { nodes }
     }
 }
 
 /// Appends `children` and their descendants in document order. `prefix` is the parent path with its trailing `#` or
 /// `/`.
-fn push_children(source: &[u8], prefix: &str, children: &[ScannedNode], nodes: &mut Vec<Node>) {
+fn push_children(
+    format: &str,
+    source: &[u8],
+    prefix: &str,
+    children: &[ScannedNode],
+    nodes: &mut Vec<Node>,
+) {
     #[derive(Default)]
     struct Positions {
         total: usize,
@@ -112,10 +132,11 @@ fn push_children(source: &[u8], prefix: &str, children: &[ScannedNode], nodes: &
             path: path.clone(),
             label,
             kind: child.kind.clone(),
+            type_tag: format!("{format}.{}", child.kind),
             range: child.range.clone(),
             fingerprint: fingerprint(source, child.range.clone(), &child.label_ranges),
         });
-        push_children(source, &format!("{path}/"), &child.children, nodes);
+        push_children(format, source, &format!("{path}/"), &child.children, nodes);
     }
 }
 
@@ -220,13 +241,14 @@ impl Engine {
 
     #[test]
     fn root_node_of_an_empty_file() {
-        let outline = Outline::build("notes.md", b"", &[]);
+        let outline = Outline::build("markdown", "notes.md", b"", &[]);
         assert_eq!(
             outline.nodes,
             [Node {
                 path: "notes.md".to_string(),
                 label: "notes.md".to_string(),
                 kind: "file".to_string(),
+                type_tag: "markdown.file".into(),
                 range: 0..0,
                 fingerprint: fingerprint(b"", 0..0, &[]),
             }]
@@ -237,7 +259,7 @@ impl Engine {
     fn nested_node_path() {
         let mut sync_rules = leaf("heading", "Sync rules", 0..1);
         sync_rules.children.push(leaf("heading", "Renames", 0..1));
-        let outline = Outline::build("docs/spec.md", b"x", &[sync_rules]);
+        let outline = Outline::build("markdown", "docs/spec.md", b"x", &[sync_rules]);
         assert_eq!(
             paths(&outline),
             [
@@ -251,6 +273,7 @@ impl Engine {
     #[test]
     fn escapes_labels_and_source_paths() {
         let outline = Outline::build(
+            "markdown",
             "docs/C#.md",
             b"x",
             &[leaf("heading", "Read/write [all] \\ #1", 0..1)],
@@ -277,6 +300,7 @@ impl Engine {
         let install = leaf("heading", "Install", 0..1);
         let literal = leaf("heading", "Install.1", 0..1);
         let outline = Outline::build(
+            "markdown",
             "README.md",
             b"x",
             &[sync_rules, install.clone(), literal, install],
@@ -323,7 +347,7 @@ impl Engine {
         let mut blank = leaf("heading", "heading", 7..8);
         blank.label_ranges.push(7..8);
         named.children.push(blank);
-        let outline = Outline::build("v1.2.md", b"heading ", &[named]);
+        let outline = Outline::build("markdown", "v1.2.md", b"heading ", &[named]);
         assert_eq!(
             paths(&outline),
             ["v1.2.md", "v1.2.md#heading", "v1.2.md#heading/heading.1"]

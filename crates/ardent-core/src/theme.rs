@@ -8,7 +8,7 @@ use std::fmt;
 use crate::highlight::Category;
 use crate::yaml::{self, ReadError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Rgb(pub u8, pub u8, pub u8);
 

@@ -5,6 +5,23 @@ formats:
 views:
   markdown-task: {}
 exclude: []
+tag-definitions:
+  issue:
+    description: "Work that needs a decision or a fix."
+    base: [tag]
+    color: "#888888"
+    properties:
+      priority: {value-type: integer, visible: true, description: "Priority of the issue."}
+  urgent:
+    description: "Work that needs prompt attention."
+    base: [issue]
+    color: "#ff0000"
+  review:
+    description: "Work waiting for a review."
+    base: [issue]
+    color: "#0000ff"
+    properties:
+      priority: {value-type: integer, visible: true, description: "Priority of the review."}
 computed:
   markdown:
     'markdown/shift-log.md#North Pier shift log/Evening shift/East ladder':

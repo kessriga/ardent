@@ -4,7 +4,6 @@ use std::path::Path;
 
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::{FormatPlugin, InstalledPackages};
 use ardent_tui::Document;
@@ -70,7 +69,7 @@ fn scan(root: &Path, plugin: &mut FormatPlugin, text: &str) -> TestResult {
         format_version: plugin.version.clone(),
         format_hash: plugin.format_hash.clone(),
     };
-    let outline = Outline::build(FILE, source, &plugin.scan(FILE, source)?);
+    let outline = plugin.outline(FILE, source)?;
     let structure = Structure::new(stamp, outline);
     layout::write_atomic(
         &root.join(ARDENT_DIR),
@@ -112,6 +111,10 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
             .position(|p| p.name == name)
             .expect("documented computed property");
         assert_eq!(properties[position].value, value.to_string());
+        let (_, definition) = document
+            .property_definition(index, position)
+            .expect("declaration");
+        assert_eq!(definition.value_type, "Dyn");
         assert!(properties[position].inline);
         assert_eq!(
             document.edits[&(index, position)].kind,
@@ -249,7 +252,14 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
         .find(|(_, target)| target.field == "deadline")
         .ok_or("missing deadline editor")?;
     assert_eq!(with_deadline.outline.nodes[item].path, pending.path);
-    assert_eq!(with_deadline.properties[&item][row].name, "deadline");
+    assert_eq!(
+        with_deadline.properties[&item][row].name,
+        "4k2m9qx7tb.markdown-task.deadline"
+    );
+    assert_eq!(
+        with_deadline.properties[&item][row + 1].name,
+        "m3tz8e5kdp.markdown-task.deadline"
+    );
     assert_eq!(edit.entry, "4k2m9qx7tb");
 
     let probe_file = "views/notes.md/test-view.yaml";

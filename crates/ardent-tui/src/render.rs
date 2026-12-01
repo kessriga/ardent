@@ -33,7 +33,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let mut paging = draw_panes(frame, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
-        && cursor.list == PropertyList::Modal
+        && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
         paging = properties::draw(frame, open, cursor);
     }
@@ -392,7 +392,7 @@ fn outline_line(
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
     let indent = " ".repeat(node_indent);
-    Line::from(vec![
+    let mut line = Line::from(vec![
         Span::raw(format!("{indent}{marker}")),
         Span::styled(
             format!(" {}", printable(label)),
@@ -401,7 +401,14 @@ fn outline_line(
                 .get(&node.kind)
                 .map_or_else(|| kind_color(&node.kind), rgb),
         ),
-    ])
+    ]);
+    if let Some(tags) = open.document.tags.get(&index) {
+        line.spans.extend(
+            tags.iter()
+                .map(|(name, color)| Span::styled(format!(" #{}", printable(name)), rgb(color))),
+        );
+    }
+    line
 }
 
 fn property_line(
@@ -599,8 +606,11 @@ mod tests {
             }];
         }
         let page = Page::new(Document {
-            outline: Outline::build("a", b"a", &children),
+            outline: Outline::build("test", "a", b"a", &children),
             names: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
@@ -620,6 +630,46 @@ mod tests {
             let bullet = row.find('⚬').expect("property marker");
             assert_eq!(bullet, marker + extra_indent);
             assert!(2 + bullet < usize::from(width));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn selected_outline_row_keeps_its_label_color_and_each_tag_color()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::tests::editing_document;
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut document = editing_document("old")?;
+        document.names.insert(1, "computed".into());
+        document.tags.insert(
+            1,
+            vec![
+                ("urgent".into(), Rgb(255, 0, 0)),
+                ("review".into(), Rgb(0, 0, 255)),
+            ],
+        );
+        let mut page = Page::new(document)?;
+        page.tree.navigate(Action::Right);
+        let mut theme = Theme::default();
+        theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
+        let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
+        let buffer = terminal.backend().buffer();
+        let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        assert!(!line(0).contains('#'));
+        let selected = line(1);
+        assert!(selected.starts_with('>'));
+        assert!(selected.contains("computed #urgent #review"));
+        for (text, color) in [
+            ("computed", Color::Rgb(1, 2, 3)),
+            ("#urgent", Color::Rgb(255, 0, 0)),
+            ("#review", Color::Rgb(0, 0, 255)),
+        ] {
+            let first = selected.find(text).expect("present in selected row") as u16;
+            for x in first..first + text.len() as u16 {
+                assert_eq!(buffer[(x, 1)].fg, color);
+            }
         }
         Ok(())
     }
@@ -783,11 +833,14 @@ mod tests {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
                 names: Default::default(),
+                tags: Default::default(),
+                declarations: Default::default(),
+                property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
-                outline: Outline::build(path, &bytes, &[]),
+                outline: Outline::build("test", path, &bytes, &[]),
                 bytes,
             })
         };
@@ -820,11 +873,14 @@ mod tests {
         browser.enter(&|path| {
             Ok(Document {
                 names: Default::default(),
+                tags: Default::default(),
+                declarations: Default::default(),
+                property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
                 highlights: Default::default(),
-                outline: Outline::build(path, text.as_bytes(), &[]),
+                outline: Outline::build("test", path, text.as_bytes(), &[]),
                 bytes: text.as_bytes().to_vec(),
             })
         });
@@ -853,8 +909,11 @@ mod tests {
             children: vec![],
         };
         let mut open = Page::new(crate::Document {
-            outline: Outline::build("a", &bytes, &[child]),
+            outline: Outline::build("test", "a", &bytes, &[child]),
             names: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

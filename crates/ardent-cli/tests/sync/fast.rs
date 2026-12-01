@@ -1,6 +1,178 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
 #[test]
+fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  external: {base: [tag, probe.text], color: '#123456'}\n  review: {base: [external], color: '#0000ff', properties: {priority: integer}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    let affected = ".ardent/views/README.md/@tags.yaml";
+    let entry = "schema: 1\nentries:\n  - anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review], review.priority: 4}\n";
+    project.write(affected, entry)?;
+    let independent = ".ardent/views/docs/spec.md/@tags.yaml";
+    let description = entry.replace("README.md", "docs/spec.md").replace(
+        "tags: [review], review.priority: 4",
+        "root.description: Independent",
+    );
+    project.write(independent, &description)?;
+    let waiting = project.sync()?;
+    waiting.assert_success();
+    assert!(waiting.stderr().contains("probe"));
+    assert!(project.structure("README.md")?.contains("markdown.file"));
+    assert_eq!(fs::read_to_string(project.path(affected))?, entry);
+    assert!(
+        ViewFile::from_yaml(&fs::read_to_string(project.path(independent))?)?.entries[0]
+            .id
+            .is_some()
+    );
+
+    project.install_probe()?;
+    project.write("restart.probe", "existing")?;
+    project.sync()?.assert_success();
+    let resolved = ViewFile::from_yaml(&fs::read_to_string(project.path(affected))?)?;
+    assert!(resolved.entries[0].id.is_some());
+    assert_eq!(
+        resolved.entries[0].fields,
+        ViewFile::from_yaml(entry)?.entries[0].fields
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = project.path("hidden");
+        fs::create_dir(&dir)?;
+        fs::rename(project.path("restart.probe"), dir.join("restart.probe"))?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000))?;
+        let inaccessible = fs::read_dir(&dir).is_err();
+        let during = project.sync();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+        if inaccessible {
+            let during = during?;
+            assert_eq!(during.code(), Some(1));
+            assert!(during.stderr().contains("hidden"), "{}", during.stderr());
+            assert!(!during.stderr().contains("unknown format tag base"));
+        }
+        fs::rename(dir.join("restart.probe"), project.path("restart.probe"))?;
+    }
+    project.write("restart.probe", "trap")?;
+    let interrupted = project.sync()?;
+    assert_eq!(interrupted.code(), Some(1));
+    assert!(interrupted.stderr().contains("restart.probe"));
+    assert!(!interrupted.stderr().contains("unknown format tag base"));
+    project.write("restart.probe", "existing")?;
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("probe.text", "probe.nonexistent"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(invalid.stderr().contains("unknown format tag base"));
+    Ok(())
+}
+
+#[test]
+fn deferred_assignment_keeps_its_id_when_a_writable_duplicate_sorts_first() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  review: {base: [tag, probe.text], color: '#0000ff'}\n")?;
+    let entry = "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {path: docs/spec.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n";
+    let deferred = ".ardent/views/docs/spec.md/@tags.yaml";
+    let writable = ".ardent/views/README.md/@tags.yaml";
+    project.write(deferred, entry)?;
+    project.write(
+        writable,
+        &entry
+            .replace("docs/spec.md", "README.md")
+            .replace("tags: [review]", "root.description: Readme"),
+    )?;
+    let result = project.sync()?;
+    result.assert_success();
+    assert!(result.stderr().contains("duplicate entry"));
+    let repaired = fs::read_to_string(project.path(writable))?;
+    let parsed = ViewFile::from_yaml(&repaired)?;
+    let id = parsed.entries[0].id.as_ref().ok_or("missing repaired ID")?;
+    assert_ne!(id, "4k2m9qx7tb");
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(writable))?, repaired);
+    assert_eq!(fs::read_to_string(project.path(deferred))?, entry);
+    Ok(())
+}
+
+#[test]
+fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
+    use super::{Run, common};
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag, markdown.checkbox], color: '#0000ff'}\n")?;
+    project.sync()?.assert_success();
+    let empty_cache = common::temp_dir()?;
+    let result = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .env("XDG_CACHE_HOME", empty_cache.path())
+        .arg("sync")
+        .current_dir(project.root())
+        .output()?);
+    result.assert_success();
+    assert!(result.stdout().contains("0 scanned"));
+    let files = snapshot(empty_cache.path())?;
+    assert!(files.values().all(Option::is_none), "{files:?}");
+    Ok(())
+}
+
+#[test]
+fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
+    use ardent_core::view::{Status, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    let original = ".ardent/views/notes.md/@tags.yaml";
+    let moved = ".ardent/views/plan.md/@tags.yaml";
+    let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
+    let config = include_str!("../../../../examples/.ardent/config.yaml");
+    project.write(".ardent/config.yaml", config)?;
+    project.write("notes.md", include_str!("../../../../examples/notes.md"))?;
+    project.write(original, tags)?;
+    project.sync()?.assert_success();
+    let first = ViewFile::from_yaml(&fs::read_to_string(project.path(original))?)?;
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("value-type: integer", "value-type: boolean"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(
+        invalid.stderr().contains("issue.priority"),
+        "{}",
+        invalid.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(original))?, tags);
+    project.write(".ardent/config.yaml", config)?;
+
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    fs::rename(project.path("notes.md"), project.path("plan.md"))?;
+    project.sync()?.assert_success();
+    let read = || -> Result<ViewFile, Box<dyn std::error::Error>> {
+        Ok(ViewFile::from_yaml(&fs::read_to_string(
+            project.path(moved),
+        )?)?)
+    };
+    let after_move = read()?;
+    assert!(!project.path(original).exists());
+    assert_eq!(after_move.entries[0].fields, first.entries[0].fields);
+    assert_eq!(after_move.entries[0].id, first.entries[0].id);
+    assert_eq!(
+        after_move.entries[0].anchor.link.path,
+        "plan.md#list.1/item.2"
+    );
+    fs::remove_file(project.path("plan.md"))?;
+    project.sync()?.assert_success();
+    assert_eq!(read()?.entries[0].anchor.link.status, Status::Orphan);
+    Ok(())
+}
+
+#[test]
 fn invalid_edit_declaration_preserves_its_entries_until_the_manifest_is_fixed() -> TestResult {
     let project = Project::new()?;
     let manifest = ".ardent/plugins/tasks/plugin.yaml";

@@ -195,6 +195,9 @@ impl Chord {
     }
 
     fn reserved(self, context: Context) -> Option<&'static str> {
+        if context == Context::Properties && self == key(Char('q')) {
+            return Some("close property viewer");
+        }
         if self == ctrl('c') || (context != Context::Editor && self == key(Char('q'))) {
             return Some("quit");
         }
@@ -260,6 +263,7 @@ impl Command {
             FocusOutline => context == Context::Source,
             SwitchFocus => true,
             MinimizeNeighbor if self.group == "outline" && context == Context::Properties => true,
+            ShowProperties if context == Context::Properties => true,
             PageUp | PageDown
                 if self.group == "outline"
                     && matches!(context, Context::Properties | Context::Editor) =>

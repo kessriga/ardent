@@ -14,6 +14,7 @@ use ardent_core::properties::{EditKind, EditTarget, Property};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::inspector::Inspection;
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::{Browser, Document, Focus, Page, Screen};
@@ -28,6 +29,7 @@ pub(super) enum PropertyList {
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
+    pub inspections: Vec<Inspection>,
     pub list: PropertyList,
     pub row: usize,
     pub draft: Option<Draft>,
@@ -265,7 +267,8 @@ impl Page {
                         .edits
                         .get(&(selected, index))
                         .is_some_and(|new| {
-                            new.kind == target.kind
+                            std::mem::discriminant(&new.kind)
+                                == std::mem::discriminant(&target.kind)
                                 && new.file == target.file
                                 && new.node == target.node
                                 && new.plugin == target.plugin
@@ -281,6 +284,25 @@ impl Page {
                 cursor.error = Some("The selected field is no longer available.".into());
                 cursor.error_scroll = 0;
             }
+        } else if let Some((old_index, _)) = previous
+            .property_rows(previous.tree.selected, cursor.list)
+            .nth(old_row)
+            && let Some(key) = previous
+                .document
+                .declarations
+                .get(&(previous.tree.selected, old_index))
+        {
+            if let Some(row) = self
+                .property_rows(selected, cursor.list)
+                .position(|(index, _)| {
+                    self.document.declarations.get(&(selected, index)) == Some(key)
+                })
+            {
+                cursor.row = row;
+            } else {
+                cursor.error = Some("The selected property is no longer available.".into());
+                cursor.error_scroll = 0;
+            }
         } else if cursor.list == PropertyList::Modal
             && let Some(row) = self.restored_read_only_row(previous, old_row)
         {
@@ -291,6 +313,9 @@ impl Page {
             return;
         }
         cursor.row = cursor.row.min(rows.saturating_sub(1));
+        if !cursor.inspections.is_empty() {
+            self.restore_inspections(&mut cursor);
+        }
         if cursor.list == PropertyList::Modal
             && previous
                 .properties(previous.tree.selected)

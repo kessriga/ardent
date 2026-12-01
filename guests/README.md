@@ -97,6 +97,28 @@ in the scanner result, before Ardent adds the file root. Supply each node once a
 Return properties in display order. Set `inline` to true for each named value the outline should show. A missing export,
 a failed call or an invalid result leaves the outline and source preview available.
 
+## Format type tags
+
+Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format
+name as a namespace. A scanner reporting `item` under the name `markdown` supplies the default type `markdown.item`. The
+host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.
+
+Return local tag names, base lists and member definitions from `declarations`. Use `root` as the base of a tag without a
+format-defined parent. Each member has a local name, a value type and an inline display preference. Return per-node
+groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
+its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
+Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
+boolean value of `checkbox.checked`.
+
+List bases and members in the order readers should see them. Ardent visits bases in order, displays each shared ancestor
+once, then displays the tag's own members in declaration order. The optional `source-tag-descriptions` world adds help
+text to the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a
+local member name to describe that property. Each tag or member can have one description.
+
+The host checks references, inheritance, types and indices before accepting a result. The browser, stored views and CEL
+receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
+names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
+
 ## Host limits for format plugins
 
 A scanner receives source bytes and the WASI 0.2 clock, random and environment functions it needs for deterministic

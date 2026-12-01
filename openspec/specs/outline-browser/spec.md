@@ -138,14 +138,20 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL omit the shortcut footer and give its rows to the panes. Pressing q SHALL exit from any pane in
-navigation. With a value editor active, q SHALL insert text in standard or Vim Insert mode and leave the draft intact in
-Vim Normal mode. The command SHALL restore the terminal on quit, interruption, or a reported terminal error.
+The browser SHALL give the shortcut footer’s space to the panes. From Explorer, Source or an outline node, q SHALL quit.
+From property navigation, q SHALL close all inspection levels and return to the same node with its inline expansion
+preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve the draft in Vim Normal
+mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
 - **WHEN** the reader opens an outline and presses q
 - **THEN** the command exits and the shell accepts and echoes input normally
+
+#### Scenario: Close a nested property viewer
+
+- **WHEN** a reader follows two property declarations from an inline row or the property modal, then presses q
+- **THEN** the browser shows the same outline node and accepts outline navigation immediately
 
 ### Requirement: Open the browser by default
 
@@ -561,22 +567,27 @@ discard the draft.
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
-
-In outline node navigation, the browser SHALL bind `p` by default to open a modal listing every property supplied for
-the selected node, in the order supplied, including properties omitted inline. The modal SHALL show each name and value,
-select the first row when present and indicate an empty list. Esc from the list SHALL restore outline focus on the same
-node, preserving inline expansion, branch folds and the source reading position.
+On a node, `p` SHALL open a modal showing each supplied name and value, including its non-inline immutable type, and
+select the first row. Both lists SHALL visit the type first, then tags in assignment order, visiting bases left to right
+before their own members. Each declaration appears once. Stored view and computed rows follow. Esc SHALL return to the
+same node and preserve inline expansion, branch folds and source reading position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
-- **WHEN** the reader presses `p` on a node with one inline property and two non-inline properties
+- **WHEN** the reader presses `p` on a node with one inline property and two non-inline properties including its type
 - **THEN** the modal shows all three rows in order and selects the first
 - **AND** closing the modal leaves the inline rows closed and the same node selected
 
 #### Scenario: Inspect a node with no properties
 
-- **WHEN** the reader opens the modal on a node with no properties and presses the edit key
-- **THEN** the modal shows an empty-list message and Esc returns to the node
+- **WHEN** the reader opens the modal on a node with only its type and presses the edit key
+- **THEN** the modal shows the read-only type, the edit key keeps it selected and Esc returns to the node
+
+#### Scenario: Trace the example checkbox's property order
+
+- **WHEN** the reader opens the property list for the example checkbox with urgent and review tags
+- **THEN** the rows show type, tags, checked, issue priority, review priority and deadline in that order
+- **AND** the inline list shows the visible rows in the same relative order
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -625,3 +636,63 @@ return to its row in the modal when the target still exists.
 
 - **WHEN** the formula editor rejects a draft opened from the property list
 - **THEN** the reason appears once in the formula editor
+
+### Requirement: Colored additional tag labels
+
+The browser SHALL append each additional tag once after the displayed node label in its own color, in assignment order.
+It SHALL omit the type tag from the suffix. A node with no additional tags SHALL have no suffix. Suffixes SHALL preserve
+the theme's node label color and the selection marker.
+
+#### Scenario: Read two tags on a checkbox
+
+- **WHEN** the example's second checkbox carries `[urgent, review]` in red and blue
+- **THEN** the outline displays `item.2 #urgent #review` with a red `#urgent` and blue `#review`
+- **AND** the first checkbox shows `item.1` and neither suffix includes `#markdown.checkbox`
+
+### Requirement: Distinguishable property labels
+
+Property rows SHALL show the local name when it uniquely identifies a declaration on the node. For a collision they
+SHALL use the shortest trailing segments of the declaration-qualified paths that distinguish the properties. Selection,
+refresh and saves SHALL use the declaration identity even when a label changes. The modal SHALL allow edits to existing
+writable custom values and show the type and tag assignments read-only.
+
+#### Scenario: Two declarations share a name
+
+- **WHEN** the reader inspects a node with `issue.priority` inherited along two paths and a separate `review.priority`
+- **THEN** the editor shows exactly two priority rows labeled `issue.priority` and `review.priority`
+- **AND** saving a new value for `review.priority` preserves `issue.priority` in the same entry
+
+#### Scenario: Expand inherited tag properties inline
+
+- **WHEN** a reader presses Tab on the example checkbox with both priorities declared `inline: true`
+- **THEN** its inline rows show `issue.priority` and `review.priority` alongside its checkbox state and deadline
+- **AND** a member declared without inline visibility remains available in the property modal
+
+#### Scenario: A second route reaches the same declaration
+
+- **WHEN** a node inherits only `issue.priority` through two tags
+- **THEN** the editor shows one row labeled `priority`
+
+### Requirement: Inspect a selected property declaration
+
+The show-properties action SHALL open the selected row's declaration from inline property selection or the property
+modal. The inspector SHALL show the declaration's type, any description, its value type and inline visibility. Esc SHALL
+restore the preceding selection. Repeated inspection SHALL terminate when it would revisit the same declaration.
+
+#### Scenario: Inspect an inherited priority and return
+
+- **WHEN** a reader selects review.priority, presses the show-properties key, and then presses Esc
+- **THEN** they see its Integer declaration metadata and return to the same review.priority row
+- **AND** inspection preserves the value on the node
+
+### Requirement: Show the inspection path
+
+The property viewer SHALL show the selected outline label and each opened property in navigation order on its bottom
+border. When the path exceeds the available width, the viewer SHALL indicate its depth and prioritize the most recent
+part of the path.
+
+#### Scenario: Follow a property through two levels
+
+- **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
+- **THEN** the bottom border reads `item.2 › review.priority › value-type`
+- **AND** pressing Esc removes the last segment and returns to the preceding list

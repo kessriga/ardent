@@ -1,0 +1,644 @@
+//! Optional format declarations and typed values for one scan revision.
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+
+use crate::SourceRows;
+use ardent_core::outline::Outline;
+use ardent_core::properties::{NodeProperties, Property};
+use ardent_core::tags::FormatTag;
+
+use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError};
+
+wasmtime::component::bindgen!({ path: "../../wit", world: "source-tags" });
+use exports::ardent::format::node_tags::{Declaration, Group, Member, Value, ValueType};
+
+mod descriptions;
+
+#[derive(Default)]
+struct Tags {
+    declarations: Vec<Declaration>,
+    types: BTreeMap<usize, String>,
+    rows: NodeProperties,
+    owners: BTreeMap<(usize, usize), String>,
+}
+
+impl Tags {
+    fn check_revision(&self, format: &str, outline: &Outline) -> Result<(), RuntimeError> {
+        for (index, node) in outline.nodes.iter().enumerate() {
+            let tag = self.types.get(&index).map(String::as_str);
+            if node
+                .type_tag
+                .strip_prefix(format)
+                .and_then(|s| s.strip_prefix('.'))
+                != Some(tag.unwrap_or(&node.kind))
+            {
+                return Err(RuntimeError::Invalid(
+                    "source tag differs from the current outline",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Runtime {
+    pub(crate) fn outline(
+        &mut self,
+        format: &str,
+        path: &str,
+        source: &[u8],
+    ) -> Result<Outline, RuntimeError> {
+        let scanned = self.scan(path, source)?;
+        let mut outline = Outline::build(format, path, source, &scanned);
+        if let Some(tags) = self.tags(source, outline.nodes.len())? {
+            for (index, tag) in tags.types {
+                outline.nodes[index].type_tag = format!("{format}.{tag}");
+            }
+        }
+        Ok(outline)
+    }
+
+    pub(crate) fn source_rows(
+        &mut self,
+        format: &str,
+        source: &[u8],
+        count: usize,
+        outline: Option<&Outline>,
+    ) -> Result<SourceRows, RuntimeError> {
+        let Some(mut tags) = self.tags(source, count)? else {
+            if let Some(outline) = outline {
+                Tags::default().check_revision(format, outline)?;
+            }
+            return Ok(SourceRows {
+                properties: self.properties(source, count)?,
+                ..SourceRows::default()
+            });
+        };
+        let registry = Registry::new(&tags.declarations)?;
+        let members = match outline {
+            Some(outline) => {
+                tags.check_revision(format, outline)?;
+                let nodes = outline.nodes.iter().enumerate().map(|(index, node)| {
+                    (
+                        index,
+                        tags.types
+                            .get(&index)
+                            .map_or(node.kind.as_str(), String::as_str),
+                    )
+                });
+                registry.members_for_nodes(format, nodes)?
+            }
+            None => registry
+                .members_for_nodes(format, tags.types.iter().map(|(&i, tag)| (i, tag.as_str())))?,
+        };
+        for (&node, rows) in &mut tags.rows {
+            let mut names = BTreeSet::new();
+            let mut repeated = BTreeSet::new();
+            for key in members.get(&node).into_iter().flatten() {
+                if let Some((_, name)) = key.rsplit_once('.')
+                    && !names.insert(name)
+                {
+                    repeated.insert(name);
+                }
+            }
+            for (index, row) in rows.iter_mut().enumerate() {
+                let owner = tags
+                    .owners
+                    .get_mut(&(node, index))
+                    .ok_or(RuntimeError::Invalid("source value missing owner"))?;
+                *owner = format!("{format}.{owner}.{}", row.name);
+                if repeated.contains(row.name.as_str()) {
+                    row.name.clone_from(owner);
+                }
+            }
+        }
+        let definitions = if outline.is_some() {
+            self.descriptions(&registry)?
+                .properties(format, &tags.declarations)?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(SourceRows {
+            definitions,
+            properties: tags.rows,
+            declarations: tags.owners,
+            members,
+        })
+    }
+
+    pub(crate) fn tag_definitions(
+        &mut self,
+        format: &str,
+    ) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
+        let declarations = self.call(|i| {
+            if i.component
+                .get_export_index(&mut i.store, None, "ardent:format/node-tags@0.1.0")
+                .is_none()
+            {
+                return Ok(Vec::new());
+            }
+            let bindings = SourceTags::new(&mut i.store, &i.component)?;
+            i.prepare()?;
+            i.store.set_fuel(CALL_FUEL)?;
+            bindings
+                .ardent_format_node_tags()
+                .call_declarations(&mut i.store)
+        })?;
+        let registry = Registry::new(&declarations)?;
+        let descriptions = self.descriptions(&registry)?;
+        let mut types = BTreeMap::from([(
+            format!("{format}.file"),
+            FormatTag {
+                base: vec!["root".into()],
+                properties: Default::default(),
+                description: descriptions.tag("file"),
+            },
+        )]);
+        for decl in declarations {
+            let properties = decl
+                .members
+                .into_iter()
+                .map(|member| {
+                    let definition = descriptions.member_definition(&decl.name, &member);
+                    (member.name, definition)
+                })
+                .collect();
+            let base = decl
+                .bases
+                .into_iter()
+                .map(|base| {
+                    if base == "root" {
+                        base
+                    } else {
+                        format!("{format}.{base}")
+                    }
+                })
+                .collect();
+            types.insert(
+                format!("{format}.{}", decl.name),
+                FormatTag {
+                    base,
+                    properties,
+                    description: descriptions.tag(&decl.name),
+                },
+            );
+        }
+        Ok(types)
+    }
+
+    fn tags(&mut self, source: &[u8], outline_len: usize) -> Result<Option<Tags>, RuntimeError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid("source exceeds tag input limit"));
+        }
+        let result = self.call(|i| {
+            if i.component
+                .get_export_index(&mut i.store, None, "ardent:format/node-tags@0.1.0")
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let bindings = SourceTags::new(&mut i.store, &i.component)?;
+            let tags = bindings.ardent_format_node_tags();
+            i.prepare()?;
+            i.store.set_fuel(CALL_FUEL)?;
+            let declarations = tags.call_declarations(&mut i.store)?;
+            i.store.set_fuel(CALL_FUEL)?;
+            Ok(Some((
+                declarations,
+                tags.call_values(&mut i.store, source)?,
+            )))
+        })?;
+        let Some((declarations, groups)) = result else {
+            return Ok(None);
+        };
+        let groups =
+            groups.map_err(|reason| RuntimeError::Failure(super::diagnostic::summary(reason)))?;
+        let mut tags = validate(&declarations, groups, outline_len)?;
+        tags.declarations = declarations;
+        Ok(Some(tags))
+    }
+}
+
+type Members<'a> = BTreeMap<&'a str, (ValueType, bool)>;
+
+struct Registry<'a> {
+    members: BTreeMap<&'a str, Members<'a>>,
+    bases: BTreeMap<&'a str, Vec<&'a str>>,
+    ordered_members: BTreeMap<&'a str, &'a [Member]>,
+}
+
+fn segment(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl<'a> Registry<'a> {
+    fn new(declarations: &'a [Declaration]) -> Result<Self, RuntimeError> {
+        let mut registry = Self {
+            members: BTreeMap::new(),
+            bases: BTreeMap::new(),
+            ordered_members: BTreeMap::new(),
+        };
+        let mut remaining = BTreeMap::new();
+        let mut children = BTreeMap::<&str, Vec<&str>>::new();
+        for decl in declarations {
+            let name = decl.name.as_str();
+            if !segment(name)
+                || matches!(name, "root" | "tag")
+                || registry.members.contains_key(name)
+            {
+                return Err(RuntimeError::Invalid(
+                    "invalid or duplicate format tag declaration",
+                ));
+            }
+            let mut members = BTreeMap::new();
+            for member in &decl.members {
+                if !segment(&member.name)
+                    || matches!(member.name.as_str(), "type" | "tags")
+                    || members
+                        .insert(member.name.as_str(), (member.kind, member.inline))
+                        .is_some()
+                {
+                    return Err(RuntimeError::Invalid(
+                        "invalid or duplicate format member declaration",
+                    ));
+                }
+            }
+            let bases: BTreeSet<_> = decl.bases.iter().map(String::as_str).collect();
+            if bases.is_empty() || bases.len() != decl.bases.len() {
+                return Err(RuntimeError::Invalid("empty or duplicate format tag base"));
+            }
+            for &base in &bases {
+                children.entry(base).or_default().push(name);
+            }
+            remaining.insert(name, bases.len());
+            registry.members.insert(name, members);
+            registry
+                .bases
+                .insert(name, decl.bases.iter().map(String::as_str).collect());
+            registry.ordered_members.insert(name, &decl.members);
+        }
+        if let Entry::Vacant(slot) = registry.members.entry("file") {
+            slot.insert(Members::new());
+            registry.bases.insert("file", vec!["root"]);
+            children.entry("root").or_default().push("file");
+            remaining.insert("file", 1);
+        }
+        let mut ready = vec!["root"];
+        while let Some(base) = ready.pop() {
+            for child in children.remove(base).unwrap_or_default() {
+                if let Some(count) = remaining.get_mut(child) {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(child);
+                    }
+                }
+            }
+        }
+        if remaining.values().any(|count| *count > 0) {
+            return Err(RuntimeError::Invalid(
+                "unknown base or cycle in format tag declarations",
+            ));
+        }
+        Ok(registry)
+    }
+
+    fn members_for_nodes<'n>(
+        &self,
+        format: &str,
+        nodes: impl Iterator<Item = (usize, &'n str)>,
+    ) -> Result<BTreeMap<usize, Vec<String>>, RuntimeError> {
+        let mut members = BTreeMap::new();
+        let mut cache: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut budget = MAX_SOURCE_BYTES;
+        for (index, tag) in nodes {
+            let keys = match cache.entry(tag) {
+                Entry::Vacant(slot) => slot.insert(self.member_keys(format, tag, &mut budget)?),
+                Entry::Occupied(slot) => slot.into_mut(),
+            };
+            if !keys.is_empty() {
+                for key in keys.iter() {
+                    spend(&mut budget, key.len() + size_of::<String>())?;
+                }
+                members.insert(index, keys.clone());
+            }
+        }
+        Ok(members)
+    }
+
+    fn member_keys(
+        &self,
+        format: &str,
+        tag: &str,
+        budget: &mut usize,
+    ) -> Result<Vec<String>, RuntimeError> {
+        enum Visit<'a> {
+            Bases(&'a str),
+            Members(&'a str),
+        }
+        let mut keys = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![Visit::Bases(tag)];
+        while let Some(visit) = pending.pop() {
+            spend(budget, 1)?;
+            match visit {
+                Visit::Bases(owner) if seen.insert(owner) => {
+                    pending.push(Visit::Members(owner));
+                    if let Some(bases) = self.bases.get(owner) {
+                        pending.extend(bases.iter().rev().map(|base| Visit::Bases(base)));
+                    }
+                }
+                Visit::Members(owner) => {
+                    for member in self
+                        .ordered_members
+                        .get(owner)
+                        .into_iter()
+                        .flat_map(|members| members.iter())
+                    {
+                        spend(
+                            budget,
+                            format.len()
+                                + owner.len()
+                                + member.name.len()
+                                + 2
+                                + size_of::<String>(),
+                        )?;
+                        keys.push(format!("{format}.{owner}.{}", member.name));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(keys)
+    }
+
+    fn includes(&self, tag: &str, owner: &str, work: &mut usize) -> Result<bool, RuntimeError> {
+        let mut pending = vec![tag];
+        let mut seen = BTreeSet::new();
+        while let Some(current) = pending.pop() {
+            spend(work, 1)?;
+            if current == owner {
+                return Ok(true);
+            }
+            if seen.insert(current)
+                && let Some(bases) = self.bases.get(current)
+            {
+                pending.extend(bases.iter().copied());
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn spend(budget: &mut usize, amount: usize) -> Result<(), RuntimeError> {
+    *budget = budget
+        .checked_sub(amount)
+        .ok_or(RuntimeError::Invalid("format tag work limit exceeded"))?;
+    Ok(())
+}
+
+fn display(value: Value, kind: ValueType) -> Result<String, RuntimeError> {
+    match (value, kind) {
+        (Value::Boolean(v), ValueType::Boolean) => Ok(v.to_string()),
+        (Value::Integer(v), ValueType::Integer) => Ok(v.to_string()),
+        (Value::Number(v), ValueType::Number) if v.is_finite() => Ok(v.to_string()),
+        (Value::Text(v), ValueType::Text) => Ok(v),
+        _ => Err(RuntimeError::Invalid(
+            "source value disagrees with its declared type",
+        )),
+    }
+}
+
+fn validate(
+    declarations: &[Declaration],
+    groups: Vec<Group>,
+    outline_len: usize,
+) -> Result<Tags, RuntimeError> {
+    let registry = Registry::new(declarations)?;
+    let mut result = Tags::default();
+    let mut work = MAX_SOURCE_BYTES;
+    for group in groups {
+        let index = group.node as usize;
+        if index >= outline_len.saturating_sub(1) {
+            return Err(RuntimeError::Invalid("tag node outside outline"));
+        }
+        let index = index + 1;
+        if !registry.members.contains_key(group.tag.as_str()) || result.types.contains_key(&index) {
+            return Err(RuntimeError::Invalid(
+                "unknown type tag or duplicate tag group",
+            ));
+        }
+        let mut rows = Vec::new();
+        let mut used = BTreeSet::new();
+        for field in group.fields {
+            if !registry.includes(&group.tag, &field.owner, &mut work)? {
+                return Err(RuntimeError::Invalid(
+                    "source value belongs to an unrelated tag",
+                ));
+            }
+            let (kind, inline) = registry
+                .members
+                .get(field.owner.as_str())
+                .and_then(|members| members.get(field.name.as_str()))
+                .copied()
+                .ok_or(RuntimeError::Invalid("source value has no declaration"))?;
+            if !used.insert((field.owner.clone(), field.name.clone())) {
+                return Err(RuntimeError::Invalid("duplicate source property value"));
+            }
+            result.owners.insert((index, rows.len()), field.owner);
+            rows.push(Property {
+                name: field.name,
+                value: display(field.data, kind)?,
+                inline,
+            });
+        }
+        result.rows.insert(index, rows);
+        result.types.insert(index, group.tag);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::tags::{MemberDefinition, ValueType as CoreType};
+    use exports::ardent::format::node_tags::Field;
+
+    fn decl(name: &str, bases: &[&str], member: bool) -> Declaration {
+        Declaration {
+            name: name.into(),
+            bases: bases.iter().copied().map(String::from).collect(),
+            members: if member {
+                vec![Member {
+                    name: "priority".into(),
+                    kind: ValueType::Integer,
+                    inline: true,
+                }]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn group(node: u32, owner: &str, data: Value) -> Group {
+        Group {
+            node,
+            tag: "review".into(),
+            fields: vec![Field {
+                owner: owner.into(),
+                name: "priority".into(),
+                data,
+            }],
+        }
+    }
+
+    #[test]
+    fn validates_owner_value_type_and_node_index() -> Result<(), RuntimeError> {
+        let declarations = [
+            decl("issue", &["root"], true),
+            decl("review", &["issue"], false),
+            decl("other", &["root"], true),
+        ];
+        let tags = validate(&declarations, vec![group(0, "issue", Value::Integer(3))], 2)?;
+        assert_eq!(tags.owners[&(1, 0)], "issue");
+        assert_eq!(tags.rows[&1][0].value, "3");
+        for bad in [
+            group(1, "issue", Value::Integer(3)),
+            group(0, "other", Value::Integer(3)),
+            group(0, "issue", Value::Boolean(true)),
+        ] {
+            assert!(validate(&declarations, vec![bad], 2).is_err());
+        }
+        let cycle = [decl("a", &["b"], false), decl("b", &["root", "a"], false)];
+        assert!(Registry::new(&cycle).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn member_order_follows_base_and_member_declaration_order() -> Result<(), RuntimeError> {
+        let mut right = decl("right", &["shared"], true);
+        right.members.insert(
+            0,
+            Member {
+                name: "zulu".into(),
+                kind: ValueType::Text,
+                inline: false,
+            },
+        );
+        let declarations = [
+            decl("local", &["right", "left"], true),
+            decl("left", &["shared"], true),
+            decl("shared", &["root"], true),
+            right,
+        ];
+        let registry = Registry::new(&declarations)?;
+        let rows = registry.members_for_nodes("demo", [(2, "local")].into_iter())?;
+        assert_eq!(
+            rows[&2],
+            [
+                "demo.shared.priority",
+                "demo.right.zulu",
+                "demo.right.priority",
+                "demo.left.priority",
+                "demo.local.priority"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_tags_match_the_scan_revision() -> Result<(), RuntimeError> {
+        let mut runtime =
+            Runtime::compile(include_bytes!("../../../../plugins/markdown/format.wasm"))?;
+        let source = b"### Three\n\n- [x] Done\n- [ ] Later\n- Plain\n\nTwo\n---\n";
+        let mut outline = runtime.outline("markdown", "notes.md", source)?;
+        let SourceRows {
+            properties: rows,
+            declarations,
+            members,
+            definitions,
+        } = runtime.source_rows("markdown", source, outline.nodes.len(), Some(&outline))?;
+        let types: Vec<_> = outline.nodes.iter().map(|n| n.type_tag.as_str()).collect();
+        assert_eq!(
+            types,
+            [
+                "markdown.file",
+                "markdown.heading",
+                "markdown.list",
+                "markdown.checkbox",
+                "markdown.checkbox",
+                "markdown.item",
+                "markdown.heading"
+            ]
+        );
+        assert_eq!(rows[&1][0].value, "3");
+        assert_eq!(rows[&3][0].value, "true");
+        assert_eq!(rows[&4][0].value, "false");
+        assert_eq!(rows[&6][0].value, "2");
+        assert_eq!(members[&3], ["markdown.checkbox.checked"]);
+        assert_eq!(definitions["markdown.heading.level"].value_type, "Integer");
+        assert!(!definitions["markdown.heading.level"].visible);
+        assert_eq!(
+            definitions["markdown.checkbox.checked"].value_type,
+            "Boolean"
+        );
+        assert!(definitions["markdown.checkbox.checked"].visible);
+        assert_eq!(
+            definitions["markdown.checkbox.checked"]
+                .description
+                .as_deref(),
+            Some("Whether the task marker is checked.")
+        );
+        assert_eq!(declarations[&(3, 0)], "markdown.checkbox.checked");
+        outline.nodes[3].type_tag = "markdown.item".into();
+        assert!(
+            runtime
+                .source_rows("markdown", source, outline.nodes.len(), Some(&outline))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn unset_source_property_still_has_a_declaration() -> Result<(), RuntimeError> {
+        let mut runtime = Runtime::compile(include_bytes!("../../../../plugins/rust/format.wasm"))?;
+        let source = b"fn private() {}";
+        let outline = runtime.outline("rust", "lib.rs", source)?;
+        let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
+        assert_eq!(rows.members[&1], ["rust.fn.visibility"]);
+        assert!(rows.properties.is_empty());
+        let schema = runtime.tag_definitions("rust")?;
+        assert_eq!(
+            schema["rust.fn"].properties["visibility"],
+            MemberDefinition::Detailed {
+                kind: CoreType::String,
+                inline: true,
+                description: Some("The visibility modifier written on the declaration.".into()),
+            }
+        );
+        assert_eq!(schema["rust.file"].base, ["root"]);
+        assert_eq!(
+            schema["rust.fn"].description.as_deref(),
+            Some("A function definition or signature.")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scanner_only_uses_the_installed_format_name() -> Result<(), RuntimeError> {
+        let mut runtime = Runtime::compile(include_bytes!(
+            "../../../ardent-cli/tests/components/test-scanner.wasm"
+        ))?;
+        let outline = runtime.outline("demo", "file", b"existing")?;
+        assert_eq!(outline.nodes[0].type_tag, "demo.file");
+        assert_eq!(outline.nodes[1].type_tag, "demo.text");
+        assert!(
+            runtime
+                .source_rows("demo", b"existing", 2, Some(&outline))?
+                .properties
+                .is_empty()
+        );
+        Ok(())
+    }
+}

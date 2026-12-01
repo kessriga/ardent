@@ -96,3 +96,33 @@ matching source revision. A plugin that exports only the supported scanner SHALL
 
 - **WHEN** a property call fails or returns a value for a node outside the matching outline
 - **THEN** the browser discards the property result for the file and keeps its outline and preview available
+
+### Requirement: Type tags for every scanned format
+
+The host SHALL accept format-owned type declarations and typed source values from the matching scan revision. A plugin
+SHALL be able to refine a node's type independently of its structural kind. For an existing scanner without tag support
+the host SHALL interpret its emitted kinds as type declarations named `<format>.<kind>`. The host-created file root
+SHALL use `<format>.file`. Type alone SHALL add no inline row.
+
+#### Scenario: An existing scanner supplies only kinds
+
+- **WHEN** a scanner named `demo` reports a child with kind `section`
+- **THEN** the browser can inspect types `demo.file` and `demo.section`, navigate the original paths and preview the
+  source
+
+#### Scenario: A format refines a structural kind
+
+- **WHEN** a format plugin identifies a checkbox among ordinary list items
+- **THEN** the properties identify the checkbox type while its structural kind and sibling numbering remain those of an
+  item
+
+### Requirement: Optional descriptions for format declarations
+
+A format plugin MAY describe its type tags and their property declarations. Ardent SHALL expose supplied property
+descriptions to the reader. A component that omits documentation SHALL continue to open with its existing declarations
+and values.
+
+#### Scenario: Inspect a documented checkbox state
+
+- **WHEN** a reader inspects the bundled Markdown checkbox's checked property
+- **THEN** they can read its Boolean value type, its visibility and the plugin's explanation of the checkbox state

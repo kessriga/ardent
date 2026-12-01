@@ -25,7 +25,7 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
         _ => None,
     };
     if let Some(value) = declared_type.and_then(|ty| ty.utf8_text(source).ok()) {
-        result.push(properties::inline("type", value));
+        result.push(properties::inline("declared-type", value));
     }
     if kind == "generic"
         && let Some(bounds) = node.child_by_field_name("bounds")

@@ -49,7 +49,7 @@ pub(super) fn validate(rules: &ComputedRules) -> Result<(), ConfigError> {
     Ok(())
 }
 
-pub(super) fn valid_property_name(name: &str) -> bool {
+pub(crate) fn valid_property_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()

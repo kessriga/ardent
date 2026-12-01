@@ -167,18 +167,29 @@ impl QueryEngine {
         source: &[u8],
         read: impl Fn(&str, Node<'_>, &[u8]) -> Vec<Property>,
     ) -> Result<Vec<Group>, ScanError> {
+        self.collect(source, |index, kind, node, _| {
+            let properties = read(kind, node, source);
+            (!properties.is_empty()).then_some(Group {
+                node: index,
+                properties,
+            })
+        })
+    }
+
+    /// Collect data from the same matched nodes and source revision as the scanner.
+    pub fn collect<T>(
+        &self,
+        source: &[u8],
+        read: impl Fn(u32, &str, Node<'_>, Option<u32>) -> Option<T>,
+    ) -> Result<Vec<T>, ScanError> {
         let tree = self.parse(source)?;
         let mut pending = self.outline(tree.root_node(), source);
         pending.reverse();
         let mut groups = Vec::new();
         let mut index = 0;
         while let Some(node) = pending.pop() {
-            let properties = read(&node.kind, node.syntax, source);
-            if !properties.is_empty() {
-                groups.push(Group {
-                    node: index,
-                    properties,
-                });
+            if let Some(group) = read(index, &node.kind, node.syntax, node.level) {
+                groups.push(group);
             }
             index += 1;
             pending.extend(node.children.into_iter().rev());

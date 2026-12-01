@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Candidates, Files, plugin_name, read_regular};
 use crate::sync::{Report, hash_part, source};
 
+const RECORD_SCHEMA: u32 = 2;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
@@ -53,6 +55,9 @@ pub(super) fn signature(
 ) -> String {
     let mut hash = blake3::Hasher::new();
     hash.update(report.structure_inputs.finalize().as_bytes());
+    let mut tag_hash = DefaultHasher::new();
+    report.tag_definitions.hash(&mut tag_hash);
+    hash.update(&tag_hash.finish().to_le_bytes());
     hash.update(&[u8::from(complete)]);
     hash.update(&(plugins.len() as u64).to_le_bytes());
     for plugin in plugins {
@@ -78,14 +83,14 @@ struct Record {
 pub(super) fn cached(root: &Path, signature: &str) -> bool {
     let read = || {
         let bytes = read_regular(root, Path::new(RECORD)).ok()?;
-        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, 1).ok()
+        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, RECORD_SCHEMA).ok()
     };
     read().is_some_and(|record| record.signature == signature)
 }
 
 pub(super) fn save(root: &Path, signature: &str) -> io::Result<()> {
     let record = Record {
-        schema: 1,
+        schema: RECORD_SCHEMA,
         signature: signature.into(),
     };
     layout::write_atomic(root, RECORD, yaml::to_string(&record)?.as_bytes())

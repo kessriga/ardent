@@ -3,6 +3,7 @@ use std::fs;
 use std::sync::Arc;
 
 use ardent_core::structure::Structure;
+use ardent_core::tags::ValueType;
 use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
@@ -13,6 +14,9 @@ const NOTES: &str = include_str!("../../../../../../examples/notes.md");
 const VIEW: &str =
     include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
 const VIEW_PATH: &str = "views/notes.md/markdown-task.yaml";
+const TAGS: &str = include_str!("../../../../../../examples/.ardent/views/notes.md/@tags.yaml");
+const CONFIG: &str = include_str!("../../../../../../examples/.ardent/config.yaml");
+const TAG_PATH: &str = "views/notes.md/@tags.yaml";
 
 fn project() -> Result<tempfile::TempDir, Box<dyn Error>> {
     let project = tempfile::tempdir()?;
@@ -34,6 +38,200 @@ fn project() -> Result<tempfile::TempDir, Box<dyn Error>> {
     }
 
     Ok(project)
+}
+
+#[test]
+fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    base: [tag, markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
+    )?;
+    let mut conflicting = ViewFile::from_yaml(TAGS)?;
+    conflicting.entries[0]
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    conflicting.entries[0].fields.shift_remove("issue.priority");
+    conflicting.entries[0]
+        .fields
+        .insert("markdown.checkbox.checked".into(), FieldValue::Flag(true));
+    let invalid = yaml::to_string(&conflicting)?;
+    layout::write_atomic(&dir, TAG_PATH, invalid.as_bytes())?;
+    let report = sync::run_at(root, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let diagnostic = "markdown.checkbox.checked is supplied by the node's type #markdown.checkbox";
+    assert!(
+        report.errors.iter().any(|e| e.contains(diagnostic)),
+        "{:?}",
+        report.errors
+    );
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("notes.md")),
+    )?)?;
+    let mut edits = Default::default();
+    let (labels, errors, _) = views::tag_properties(
+        &dir,
+        "notes.md",
+        &structure,
+        (&report.tag_definitions, &report.conflicting_tag_nodes),
+        &mut Arc::default(),
+        &mut edits,
+        &mut Default::default(),
+    );
+    assert!(errors.iter().any(|e| e.contains(diagnostic)), "{errors:?}");
+    assert!(labels.is_empty() && edits.is_empty());
+
+    let entry = &ViewFile::from_yaml(&invalid)?.entries[0];
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::Integer,
+            original: FieldValue::Integer(1),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing test entry ID")?,
+        field: "review.priority".into(),
+        row_name: "review.priority".into(),
+        original: "1".into(),
+    };
+    let rejected = save_edit(root, &target, "2", &|| true).expect_err("native property conflict");
+    assert!(rejected.to_string().contains(diagnostic), "{rejected}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, invalid);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+    Ok(())
+}
+
+#[test]
+fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    let mut example = ViewFile::from_yaml(TAGS)?;
+    example.entries[0]
+        .fields
+        .insert("issue.priority".into(), FieldValue::Integer(3));
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&example)?.as_bytes())?;
+    layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes())?;
+    let report = sync::run_at(root, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("notes.md")),
+    )?)?;
+    let mut rows = Arc::default();
+    let mut edits = Default::default();
+    let mut declarations = Default::default();
+    let (labels, errors, member_keys) = views::tag_properties(
+        &dir,
+        "notes.md",
+        &structure,
+        (&report.tag_definitions, &report.conflicting_tag_nodes),
+        &mut rows,
+        &mut edits,
+        &mut declarations,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let (&node, suffixes) = labels.first_key_value().ok_or("missing tags")?;
+    assert_eq!(suffixes.len(), 2);
+    assert_eq!(
+        member_keys[&node],
+        ["root.description", "issue.priority", "review.priority"]
+    );
+    let target = edits
+        .values()
+        .find(|edit| edit.field == "issue.priority")
+        .ok_or("missing issue priority")?;
+    assert_eq!(
+        rows[&node]
+            .iter()
+            .filter(|row| row.name.ends_with("priority"))
+            .count(),
+        2
+    );
+
+    let review = edits
+        .values()
+        .find(|edit| edit.field == "review.priority")
+        .ok_or("missing review priority")?;
+    save_edit(root, review, "2", &|| true)?;
+    let reopened = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        reopened.entries[0].fields["issue.priority"],
+        FieldValue::Integer(3)
+    );
+    assert_eq!(
+        reopened.entries[0].fields["review.priority"],
+        FieldValue::Integer(2)
+    );
+    example.entries[0]
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["urgent".into()]));
+    example.entries[0].fields.shift_remove("review.priority");
+    fs::write(dir.join(TAG_PATH), yaml::to_string(&example)?)?;
+    save_edit(root, target, "4", &|| true)?;
+    let saved = fs::read_to_string(dir.join(TAG_PATH))?;
+    let view = ViewFile::from_yaml(&saved)?;
+    assert_eq!(
+        view.entries[0].fields["issue.priority"],
+        FieldValue::Integer(4)
+    );
+    assert!(save_edit(root, target, "6", &|| true).is_err());
+    let mut refreshed = target.clone();
+    refreshed.original = "4".into();
+    refreshed.kind = EditKind::Tag {
+        declaration: ValueType::Integer,
+        original: FieldValue::Integer(4),
+    };
+    assert!(save_edit(root, &refreshed, "wrong", &|| true).is_err());
+    fs::write(
+        dir.join("config.yaml"),
+        CONFIG.replacen("value-type: integer", "value-type: string", 1),
+    )?;
+    let retyped = saved.replace("issue.priority: 4", "issue.priority: \"4\"");
+    fs::write(dir.join(TAG_PATH), &retyped)?;
+    assert!(
+        save_edit(root, &refreshed, "5", &|| true)
+            .expect_err("retyped field")
+            .to_string()
+            .contains("changed")
+    );
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, retyped);
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    fs::write(dir.join(TAG_PATH), &saved)?;
+    let conflicting = TAGS.replace("8m2tw4g6kp", "4m2tw4g6kp");
+    layout::write_atomic(&dir, "views/old.md/@tags.yaml", conflicting.as_bytes())?;
+    let rejected = save_edit(root, &refreshed, "5", &|| true).expect_err("ambiguous owner");
+    assert!(
+        rejected.to_string().contains("Multiple @tags.yaml entries"),
+        "{rejected}"
+    );
+    let conflict = sync::run_at(root, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(conflict.conflicting_tag_nodes.contains(&target.node));
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, saved);
+    assert_eq!(fs::read_to_string(dir.join(VIEW_PATH))?, VIEW);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+
+    let old_entry = conflicting.replace("path: notes.md#", "path: old.md#");
+    layout::write_atomic(&dir, "views/old.md/@tags.yaml", old_entry.as_bytes())?;
+    fs::write(root.join("old.md"), NOTES)?;
+    fs::write(dir.join("cache/files/old.md"), "blocks the structure write")?;
+    save_edit(root, &refreshed, "5", &|| true)?;
+    let edited = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        edited.entries[0].fields["issue.priority"],
+        FieldValue::Integer(5)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("views/old.md/@tags.yaml"))?,
+        old_entry
+    );
+    Ok(())
 }
 
 #[test]
@@ -115,6 +313,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         &structure,
         Arc::new(source),
         None,
+        &mut Default::default(),
     );
     let node = structure
         .outline
