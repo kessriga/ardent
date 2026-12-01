@@ -5,12 +5,13 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 09:22'
+updated_date: '2026-12-01 09:38'
 labels: []
 dependencies: []
 references:
   - openspec/changes/archive/2026-12-01-task-28-node-tags
   - openspec/changes/archive/2026-12-01-task-28-property-inspection
+  - openspec/changes/archive/2026-12-01-task-28-property-breadcrumbs
 type: feature
 ordinal: 28000
 ---
@@ -42,6 +43,7 @@ already present on a node. Creating, assigning, and listing custom tags belong t
 - [x] #13 Each entity inherits description from #root. Each property inherits value-type and visible from #property.
       value-type and visible from #property.
 - [x] #14 Pressing p on a selected property inspects its declaration. Esc restores the previous row.
+- [x] #15 The property viewer shows the inspection path on its bottom border.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -64,6 +66,8 @@ the maintainer.
 
 Order properties by declaration and inheritance. Add the common description field and property metadata, wire the
 recursive inspector to the property key, and exercise both entry points in the terminal.
+
+Show the selected node and open declarations on the bottom border. Verify entering, leaving and resizing the viewer.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -77,4 +81,8 @@ A terminal run verified both inspector entry points, the descriptions, inherited
 property with Esc. Editing the review priority preserved the issue priority, node description, deadline and Markdown
 source. The rebuilt Markdown and Rust guests supply documented declarations. The final just check-fast passed 143 tests.
 The maintainer’s full just check remains pending.
+
+The property viewer shows the inspection path on its bottom border. A terminal run followed the example checkbox through
+review.priority and value-type, then returned through both levels with Esc. Render tests covered the same path from
+inline selection and the modal, including a narrow border. All 143 fast tests passed after this change.
 <!-- SECTION:FINAL_SUMMARY:END -->

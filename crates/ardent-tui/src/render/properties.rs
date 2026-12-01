@@ -4,13 +4,13 @@ use std::cell::{OnceCell, RefCell};
 
 use ardent_core::properties::Property;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::text::Text;
+use ratatui::text::{Line, Text};
 use ratatui::widgets::Clear;
 
 use super::source::{self, RowIndex};
-use super::{Paging, modal_errors, pane, property_line, property_text, selected_list};
+use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
 use crate::Page;
 use crate::editor::PropertyCursor;
 
@@ -45,7 +45,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
     let body = if error.is_some() && area.height < 4 {
         area
     } else {
-        pane(frame, area, title, true)
+        let body = pane(frame, area, title, true);
+        if area.height >= 3 && area.width >= 3 {
+            let border = Rect::new(body.x, body.bottom(), body.width, 1);
+            breadcrumb(frame, border, open, cursor);
+        }
+        body
     };
     let (list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
     let height = usize::from(list.height);
@@ -79,6 +84,42 @@ pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) 
         selected_list(frame, list, items, selected.saturating_sub(start));
     }
     paging
+}
+
+fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &PropertyCursor) {
+    let node = open.tree.selected;
+    let label = open
+        .document
+        .names
+        .get(&node)
+        .unwrap_or(&open.document.outline.nodes[node].label);
+    let mut trail = printable(label);
+    let first = open
+        .property_rows(node, cursor.list)
+        .nth(cursor.row)
+        .map(|(_, row)| row);
+    let selected = std::iter::once(first).chain(
+        cursor
+            .inspections
+            .iter()
+            .map(|entry| entry.rows.get(entry.row)),
+    );
+    for row in selected.take(cursor.inspections.len()).flatten() {
+        trail.push_str(" › ");
+        trail.push_str(&printable(&row.name));
+    }
+
+    let line = Line::styled(trail, Color::Reset);
+    if line.width() <= usize::from(border.width) {
+        frame.render_widget(line, border);
+    } else {
+        let depth = Line::styled(format!("{} …", cursor.inspections.len() + 1), Color::Reset);
+        let [prefix, tail] =
+            Layout::horizontal([Constraint::Length(depth.width() as u16), Constraint::Min(0)])
+                .areas(border);
+        frame.render_widget(depth, prefix);
+        frame.render_widget(line.right_aligned(), tail);
+    }
 }
 
 #[derive(Default)]

@@ -186,8 +186,9 @@ Tab shows the visible rows in the same order.
 
 Use `j` / `k` or Down / Up to select a property. From the list or a selected inline row, press `p` to inspect its
 declaration. For example, `review.priority` has type `property`, value type `Integer`, and `visible: true`. The
-description explains its purpose. Esc returns to the row you selected. Use `e` there to edit a writable value. Read-only
-rows appear in gray. Use Page Down and Page Up to read long values.
+description explains its purpose. The bottom border shows the path from the node to the open declaration, such as
+`item.2 › review.priority › value-type`. Esc returns to the row you selected. Use `e` there to edit a writable value.
+Read-only rows appear in gray. Use Page Down and Page Up to read long values.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,

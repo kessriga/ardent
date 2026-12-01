@@ -179,8 +179,12 @@ mod tests {
                 press(&mut browser, Down);
             }
             let before = snapshot(&browser, 70, 18).0;
+            if start == Char('o') {
+                assert!(before.iter().any(|line| line.contains("└passage─")));
+            }
             press(&mut browser, Char('o'));
             let inspected = snapshot(&browser, 70, 18).0.join("\n");
+            assert!(inspected.contains("└passage › deadline─"));
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
@@ -197,12 +201,15 @@ mod tests {
             press(&mut browser, Down);
             press(&mut browser, Down);
             press(&mut browser, Char('o'));
-            assert!(
-                snapshot(&browser, 70, 18)
-                    .0
-                    .join("\n")
-                    .contains("property.value-type")
-            );
+            let nested = snapshot(&browser, 70, 18).0.join("\n");
+            assert!(nested.contains("property.value-type"));
+            assert!(nested.contains("└passage › deadline › value-type─"));
+            let narrow = snapshot(&browser, 20, 12).0.join("\n");
+            let footer = narrow
+                .lines()
+                .find(|line| line.contains("└3 …"))
+                .expect("depth on bottom border");
+            assert!(footer.contains("value-type┘"));
             press(&mut browser, Down);
             press(&mut browser, Down);
             press(&mut browser, Char('o'));

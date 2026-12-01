@@ -678,3 +678,15 @@ restore the preceding selection. Repeated inspection SHALL terminate when it wou
 - **WHEN** a reader selects review.priority, presses the show-properties key, and then presses Esc
 - **THEN** they see its Integer declaration metadata and return to the same review.priority row
 - **AND** inspection preserves the value on the node
+
+### Requirement: Show the inspection path
+
+The property viewer SHALL show the selected outline label and each opened property in navigation order on its bottom
+border. When the path exceeds the available width, the viewer SHALL indicate its depth and prioritize the most recent
+part of the path.
+
+#### Scenario: Follow a property through two levels
+
+- **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
+- **THEN** the bottom border reads `item.2 › review.priority › value-type`
+- **AND** pressing Esc removes the last segment and returns to the preceding list
