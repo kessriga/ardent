@@ -84,11 +84,8 @@ impl Page {
         let rows = self.fold_rows(list, entry.map(|e| e.rows.as_slice()), folds);
         let row = rows.get(folds.position(&rows, root))?;
         let key = row.declaration.as_deref()?;
-        let definition = if !row.nested() && entry.is_none() {
-            let (index, _) = self.property_rows(self.tree.selected, list).nth(root)?;
-            self.document
-                .property_definition(self.tree.selected, index)?
-                .1
+        let definition = if let Some((node, index)) = row.node_property {
+            self.document.property_definition(node, index)?.1
         } else {
             self.document.definition(key)?
         };

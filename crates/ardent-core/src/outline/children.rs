@@ -8,16 +8,75 @@ impl Node {
     pub fn source_range(&self) -> Option<Range<usize>> {
         (self.type_tag != "root").then(|| self.range.clone())
     }
-    /// The original label and unsuffixed path of the first sibling in a numbered group.
+    /// Match the numbered label and the unescaped position suffix in its node path.
+    fn numbered_name(&self, parent: &str) -> Option<(&str, &str, &str)> {
+        let (name, position) = self.label.rsplit_once('.')?;
+        if position.is_empty()
+            || position.starts_with('0')
+            || !position.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let base = self.path.strip_suffix(&self.label[name.len()..])?;
+        (base.get(parent.len() + 1..)? == escape(name, LABEL_SPECIALS))
+            .then_some((name, base, position))
+    }
+
     fn first_repeated_name(&self) -> Option<(&str, &str)> {
-        let name = self.label.strip_suffix(".1")?;
-        let base = self.path.strip_suffix(".1")?;
-        let parent = parent_path(&self.path)?;
-        (base.get(parent.len() + 1..)? == escape(name, LABEL_SPECIALS)).then_some((name, base))
+        if !self.label.ends_with(".1") {
+            return None;
+        }
+        let (name, base, _) = self.numbered_name(parent_path(&self.path)?)?;
+        Some((name, base))
+    }
+
+    fn supplies_group_name(&self, name: &str) -> bool {
+        self.named_sibling.unwrap_or(name != self.kind)
     }
 }
 
 impl Outline {
+    /// Index the named direct children of a parent. Supply child indices in document order, including hidden nodes.
+    pub fn named_children(
+        &self,
+        parent: usize,
+        direct_children: impl IntoIterator<Item = usize>,
+    ) -> BTreeMap<&str, Vec<usize>> {
+        let mut children = BTreeMap::<_, Vec<_>>::new();
+        let Some(owner) = self.nodes.get(parent) else {
+            return children;
+        };
+        let separator = if parent == 0 { '#' } else { '/' };
+        let mut named_groups = HashSet::new();
+        for index in direct_children {
+            let Some(child) = self.nodes.get(index) else {
+                continue;
+            };
+            let Some(segment) = child
+                .path
+                .strip_prefix(&owner.path)
+                .and_then(|path| path.strip_prefix(separator))
+            else {
+                continue;
+            };
+            let name = if let Some((name, _, position)) = child.numbered_name(&owner.path) {
+                if position == "1" && child.supplies_group_name(name) {
+                    named_groups.insert(name);
+                }
+                if !named_groups.contains(name) {
+                    continue;
+                }
+                name
+            } else if segment == escape(&child.label, LABEL_SPECIALS) {
+                &child.label
+            } else {
+                continue;
+            };
+            children.entry(name).or_default().push(index);
+        }
+        children
+    }
+
     /// Older caches cannot distinguish an anonymous group from a written name equal to the node kind.
     pub fn needs_name_rescan(&self) -> bool {
         self.nodes.iter().any(|node| {
@@ -90,7 +149,7 @@ impl<'a> MissingChildren<'a> {
         // A repeated source name can satisfy a declaration, even though its first path ends in ".1".
         for node in nodes {
             if let Some((name, base)) = node.first_repeated_name()
-                && node.named_sibling.unwrap_or(name != node.kind)
+                && node.supplies_group_name(name)
             {
                 paths.insert(base);
             }
@@ -179,10 +238,55 @@ mod tests {
                 cached.nodes.iter().any(|n| n.path == "doc#heading"),
                 !matched
             );
+            let named = cached.named_children(0, 1..cached.nodes.len());
+            assert_eq!(
+                named["heading"].as_slice(),
+                if matched { &[1, 2][..] } else { &[3][..] }
+            );
             let mut legacy = outline;
             legacy.nodes[1].named_sibling = None;
             assert!(legacy.needs_name_rescan());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn resolves_numbered_escaped_names_and_only_named_groups() -> Result<(), &'static str> {
+        fn scanned(kind: &str, name: &str) -> ScannedNode {
+            ScannedNode {
+                kind: kind.into(),
+                label: name.into(),
+                declared_name: false,
+                range: 0..0,
+                label_ranges: vec![],
+                children: vec![],
+            }
+        }
+        let name = r"part/#.1\";
+        let mut section = scanned("section", "Section");
+        section.children = vec![
+            scanned("item", name),
+            scanned("heading", "heading"),
+            scanned("item", name),
+            scanned("heading", "heading"),
+            scanned("item", "heading.1"),
+            scanned("paragraph", "paragraph"),
+        ];
+        let mut outline = Outline::build("demo", "dir/doc", &[], &[section, scanned("item", name)]);
+        outline.add_required_children(|node| {
+            if node.kind == "section" {
+                vec![name, "heading"]
+            } else {
+                vec![]
+            }
+        })?;
+        let children = outline.named_children(1, 2..outline.nodes.len());
+        assert_eq!(children[name], [2, 4]);
+        assert_eq!(children["heading.1"], [6]);
+        assert_eq!(children["heading"], [8]);
+        assert_eq!(outline.nodes[8].kind, "tag-child");
+        assert!(!children.contains_key("paragraph"));
+        assert_eq!(outline.named_children(0, [1, 9])[name], [9]);
         Ok(())
     }
 

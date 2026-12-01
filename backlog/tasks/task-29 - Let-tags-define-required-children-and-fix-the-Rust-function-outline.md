@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 13:19'
+updated_date: '2026-12-01 13:36'
 labels: []
 dependencies:
   - TASK-28
@@ -13,6 +13,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-tag-defined-children
   - >-
     openspec/changes/archive/2026-12-01-task-29-outline-visibility-and-property-values
+  - openspec/changes/archive/2026-12-01-task-29-inspect-required-children
 type: feature
 ordinal: 29000
 ---
@@ -36,6 +37,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #7 Examples demonstrate the composed function and use its new node paths.
 - [x] #8 Empty Rust parts can be hidden while their node paths remain available.
 - [x] #9 The property viewer unfolds a type value and each assigned tag with l and folds them with h.
+- [x] #10 Unfolding a declared child shows its effective properties even when the outline hides it.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -56,6 +58,9 @@ project children and update examples, then run the project verification gate.
 
 Add inherited show-when-empty, configure the five Rust function parts, filter empty parts in the browser, and expand tag
 values in the property inspector. Verify navigation, source previews and stable node paths.
+
+Resolve declared children against the selected node, expose their properties in the viewer, document what the two lists
+mean, and verify a hidden Rust child in the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -77,9 +82,8 @@ containing a comment or a visible child still has content.
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Each tag controls extensions to its children and properties. Rust functions have five stable part paths. The browser
-hides empty Rust parts, including empty parameter lists and blocks. Readers can unfold type and tag values with l, fold
-with h, and inspect property declarations with p. In the running browser, a plain function had zero visible parts, a
-unit return stayed visible, and the computed descendant count still included all five parts. The packaged Rust format
-and both project tag definitions were inspected in the terminal. All 165 fast tests passed. The maintainer’s manual run
-of just check is pending.
+hides empty Rust parts, while readers can unfold their rows under the function type in the property viewer. Each child
+shows its own values, including visibility overrides. In the terminal, unfolding the omitted where clause on fn ping()
+{} showed type rust.where and show-when-empty false. Pressing p opened the Boolean declaration on root. All 169 fast
+tests passed. The maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

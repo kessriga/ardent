@@ -76,6 +76,15 @@ impl Tree {
         None
     }
 
+    /// All direct children in outline order, including ones hidden in the tree.
+    pub(crate) fn direct_children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let end = self.rows[index].end;
+        std::iter::successors((index + 1 < end).then_some(index + 1), move |&child| {
+            let next = self.rows[child].end;
+            (next < end).then_some(next)
+        })
+    }
+
     fn first_child(&self, index: usize) -> Option<usize> {
         self.shown_from(index + 1, self.rows[index].end)
     }

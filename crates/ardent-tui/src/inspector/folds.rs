@@ -21,35 +21,105 @@ pub(crate) struct Row<'a> {
     pub root: usize,
     pub path: Vec<String>,
     pub declaration: Option<String>,
+    pub node_property: Option<(usize, usize)>,
     contents: Contents,
 }
 
 enum Contents {
     Scalar,
-    Tag(String),
+    Tag(String, Option<usize>),
+    Node(usize),
     List(Items, Vec<String>),
     Declaration(String),
 }
 
 #[derive(Clone, Copy)]
 enum Items {
-    Tags,
+    Tags(Option<usize>),
     Properties,
-    Children,
+    Children(Option<usize>),
 }
 
 impl Items {
-    fn field(self, id: &str) -> Field {
-        let (name, declaration, contents) = match self {
-            Self::Tags => ("tag", None, Contents::Tag(id.into())),
-            Self::Properties => (
-                "property",
-                Some(id.into()),
-                Contents::Declaration(id.into()),
-            ),
-            Self::Children => ("child", None, Contents::Scalar),
+    fn fields(self, entries: &[String], page: &Page) -> Vec<Field> {
+        let mut fields = Vec::new();
+        let matches = match self {
+            Self::Children(Some(parent)) => page
+                .document
+                .outline
+                .named_children(parent, page.tree.direct_children(parent)),
+            _ => Default::default(),
         };
-        (id.into(), property(name, id.into()), declaration, contents)
+        for id in entries {
+            if let Some(children) = matches.get(id.as_str()) {
+                fields.extend(children.iter().map(|&index| {
+                    let child = &page.document.outline.nodes[index];
+                    (
+                        child.path.clone(),
+                        property("child", child.label.clone()),
+                        None,
+                        Contents::Node(index),
+                    )
+                }));
+                continue;
+            }
+            let (name, declaration, contents) = match self {
+                Self::Tags(owner) => ("tag", None, Contents::Tag(id.clone(), owner)),
+                Self::Properties => (
+                    "property",
+                    Some(id.clone()),
+                    Contents::Declaration(id.clone()),
+                ),
+                Self::Children(_) => ("child", None, Contents::Scalar),
+            };
+            fields.push((
+                id.clone(),
+                property(name, id.clone()),
+                declaration,
+                contents,
+            ));
+        }
+        fields
+    }
+}
+
+impl<'a> Row<'a> {
+    fn from_node(
+        doc: &Document,
+        root: usize,
+        node: usize,
+        index: usize,
+        field: &'a Property,
+        parent_path: &[String],
+    ) -> Self {
+        let declaration = doc.declarations.get(&(node, index)).cloned();
+        let contents = match declaration.as_deref() {
+            Some("root.type") => Contents::Tag(field.value.clone(), Some(node)),
+            Some("root.tags") => Contents::List(
+                Items::Tags(Some(node)),
+                doc.tags
+                    .get(&node)
+                    .into_iter()
+                    .flatten()
+                    .map(|(tag, _)| tag.clone())
+                    .collect(),
+            ),
+            _ => Contents::Scalar,
+        };
+        let mut path = parent_path.to_vec();
+        path.push(
+            declaration
+                .clone()
+                .unwrap_or_else(|| format!("{index}/{}", field.name)),
+        );
+        Self {
+            property: Cow::Borrowed(field),
+            root,
+            path,
+            declaration,
+            node_property: Some((node, index)),
+            contents,
+        }
     }
 }
 
@@ -125,44 +195,23 @@ impl Page {
     ) -> Vec<Row<'a>> {
         let node = self.tree.selected;
         let mut rows = Vec::new();
-        let mut add = |root, field: &'a Property, key: Option<&str>| {
-            let contents = match key {
-                Some("root.type") => Contents::Tag(field.value.clone()),
-                Some("root.tags") => Contents::List(
-                    Items::Tags,
-                    self.document
-                        .tags
-                        .get(&node)
-                        .into_iter()
-                        .flatten()
-                        .map(|(tag, _)| tag.clone())
-                        .collect(),
-                ),
-                _ => Contents::Scalar,
-            };
-            let row = Row {
-                property: Cow::Borrowed(field),
-                declaration: key.map(str::to_owned),
-                path: vec![key.map_or_else(|| format!("{root}/{}", field.name), str::to_owned)],
-                root,
-                contents,
-            };
-            append(row, &self.document, folds, &mut Vec::new(), &mut rows);
-        };
         if let Some(inspection) = inspection {
             for (root, field) in inspection.iter().enumerate() {
-                add(root, field, super::metadata_key(&field.name));
+                let key = super::metadata_key(&field.name);
+                let row = Row {
+                    property: Cow::Borrowed(field),
+                    root,
+                    path: vec![key.unwrap_or(&field.name).into()],
+                    declaration: key.map(str::to_owned),
+                    node_property: None,
+                    contents: metadata_contents(field, key),
+                };
+                append(row, self, folds, &mut Vec::new(), &mut rows);
             }
         } else {
             for (root, (index, field)) in self.property_rows(node, list).enumerate() {
-                add(
-                    root,
-                    field,
-                    self.document
-                        .declarations
-                        .get(&(node, index))
-                        .map(String::as_str),
-                );
+                let row = Row::from_node(&self.document, root, node, index, field, &[]);
+                append(row, self, folds, &mut Vec::new(), &mut rows);
             }
         }
         rows
@@ -204,21 +253,43 @@ impl Page {
 
 fn append<'a>(
     mut row: Row<'a>,
-    doc: &Document,
+    page: &'a Page,
     folds: &Folds,
     ancestors: &mut Vec<String>,
     rows: &mut Vec<Row<'a>>,
 ) {
+    let doc = &page.document;
     let open = folds.opened.contains(&row.path);
+    if let Contents::Node(node) = row.contents {
+        let root = row.root;
+        let path = row.path.clone();
+        let fields = doc
+            .properties
+            .get(&node)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if fields.is_empty() {
+            row.contents = Contents::Scalar;
+        }
+        rows.push(row);
+        if open {
+            // Concrete outline children descend strictly. Tag-reference cycles apply within each node.
+            for (index, field) in fields.iter().enumerate() {
+                let child = Row::from_node(doc, root, node, index, field, &path);
+                append(child, page, folds, &mut Vec::new(), rows);
+            }
+        }
+        return;
+    }
     let mut tag = false;
     let children = match &row.contents {
-        Contents::Tag(id) if !ancestors.contains(id) => {
+        Contents::Tag(id, owner) if !ancestors.contains(id) => {
             if !open && doc.tag_definitions.tag_bases(id).is_some() {
                 vec![]
             } else if let Some(metadata) = doc.tag_definitions.inspect_tag(id) {
                 ancestors.push(id.clone());
                 tag = true;
-                tag_fields(metadata)
+                tag_fields(metadata, *owner)
             } else {
                 row.contents = Contents::Scalar;
                 vec![]
@@ -226,7 +297,7 @@ fn append<'a>(
         }
         Contents::List(kind, entries) if !entries.is_empty() => {
             if open {
-                entries.iter().map(|id| kind.field(id)).collect()
+                kind.fields(entries, page)
             } else {
                 vec![]
             }
@@ -238,11 +309,7 @@ fn append<'a>(
                         .into_iter()
                         .map(|field| {
                             let key = super::metadata_key(&field.name).map(str::to_owned);
-                            let contents = if key.as_deref() == Some("root.type") {
-                                Contents::Tag(field.value.clone())
-                            } else {
-                                Contents::Scalar
-                            };
+                            let contents = metadata_contents(&field, key.as_deref());
                             (field.name.clone(), field, key, contents)
                         })
                         .collect()
@@ -271,9 +338,10 @@ fn append<'a>(
                 root,
                 path,
                 declaration,
+                node_property: None,
                 contents,
             },
-            doc,
+            page,
             folds,
             ancestors,
             rows,
@@ -294,7 +362,15 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
-fn tag_fields(meta: TagMetadata) -> Vec<Field> {
+fn metadata_contents(field: &Property, key: Option<&str>) -> Contents {
+    if key == Some("root.type") {
+        Contents::Tag(field.value.clone(), None)
+    } else {
+        Contents::Scalar
+    }
+}
+
+fn tag_fields(meta: TagMetadata, owner: Option<usize>) -> Vec<Field> {
     let mut fields = Vec::new();
     let mut add = |name: &str, value, key: Option<&str>, contents| {
         fields.push((
@@ -308,7 +384,7 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
         "type",
         "tag".into(),
         Some("root.type"),
-        Contents::Tag("tag".into()),
+        Contents::Tag("tag".into(), None),
     );
     if let Some(description) = meta.description {
         add(
@@ -322,7 +398,7 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
         "base",
         meta.bases.join(", "),
         None,
-        Contents::List(Items::Tags, meta.bases),
+        Contents::List(Items::Tags(None), meta.bases),
     );
     if let Some(Rgb(r, g, b)) = meta.color {
         add(
@@ -355,7 +431,7 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
         "children",
         meta.children.join(", "),
         None,
-        Contents::List(Items::Children, meta.children),
+        Contents::List(Items::Children(owner), meta.children),
     );
     add(
         "properties",
@@ -365,3 +441,6 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
     );
     fields
 }
+
+#[cfg(test)]
+mod tests;

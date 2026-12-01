@@ -200,6 +200,14 @@ Use `j` / `k` or Down / Up to select a property. On `type: rust.fn`, press `l` t
 its declared children and extension permissions. On `tags`, press `l` to list the assigned tags, one per row. Select a
 tag and press `l` again to see its definition. Press `h` to fold a row or move to its parent.
 
+Inside `type: rust.fn`, the viewer groups the tag definition into two lists:
+
+- **Properties** lists what a function can have. For example, `root.show-when-empty` comes from the base tag, and
+  `rust.fn.visibility` comes from the Rust plugin. Unfold an entry to read its declaration.
+- **Children** lists the direct children the tag requires. Unfold `children`, select `where`, then press `l` to see
+  `type: rust.where` and `show-when-empty: false`. This works even on `fn ping() {}`, where the outline hides the child.
+  If the project overrides the setting for that child, the viewer shows the override.
+
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
 `property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
 path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
