@@ -1,11 +1,11 @@
 ---
 id: TASK-28
 title: Add node tags with inherited properties and colored outline labels
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 10:40'
+updated_date: '2026-12-01 11:19'
 labels: []
 dependencies: []
 references:
@@ -53,7 +53,7 @@ already present on a node. Creating, assigning, and listing custom tags belong t
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
 - [x] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 When AGENTS.md requires Cargo, the final summary records the maintainer’s passing `just check` after the last
+- [x] #4 When AGENTS.md requires Cargo, the final summary records the maintainer’s passing `just check` after the last
       fix.
 - [x] #5 For prose or planning changes alone, the documentation checks pass.
 <!-- DOD:END -->
@@ -98,5 +98,7 @@ Sync preserved deferred assignments, repaired a writable duplicate ID and proces
 was unreadable or a format declaration failed. Restoring access or the plugin recovered the deferred entries. An
 unchanged sync reused verified declarations without starting a component runtime.
 
-All 150 fast tests and 12 OpenSpec checks passed. The maintainer’s full just check remains pending.
+At the maintainer’s request, `just check` passed on commit `2b69b1b` after the last test fix. It passed formatting,
+Clippy, 414 workspace tests, the build and 11 recipe tests. All 150 fast tests, 86 native guest tests, two packaging
+tests and 12 strict OpenSpec checks passed.
 <!-- SECTION:FINAL_SUMMARY:END -->
