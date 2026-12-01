@@ -48,6 +48,12 @@ impl Motion {
 }
 
 impl ReadingCursor {
+    pub(crate) fn with_indent(indent: usize) -> Self {
+        let mut cursor = Self::default();
+        cursor.index.get_mut().indent = indent;
+        cursor
+    }
+
     pub(super) fn seek_row(&mut self, text: &str, width: usize, row: usize) {
         self.offset = self
             .locate(text, width, Position::Row(row))
@@ -141,6 +147,15 @@ impl ReadingCursor {
             self.preferred_column = None;
             let byte = adjacent(text, offset, motion, width).unwrap_or(offset);
             let index = if byte < current.start {
+                // A soft wrap has a visible predecessor. A dedented line may have only hidden spaces.
+                let indent = self.index.borrow().indent;
+                if indent > 0
+                    && self
+                        .locate(text, width, Position::Row(index.saturating_sub(1)))
+                        .is_some_and(|(_, row)| byte >= row.start + row.text.len())
+                {
+                    return;
+                }
                 index.saturating_sub(1)
             } else if byte != offset && byte >= current.start + current.text.len() {
                 index + 1

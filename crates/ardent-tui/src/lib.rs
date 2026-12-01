@@ -142,13 +142,17 @@ impl Page {
         );
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
+        let indent = self.body_indent();
         // A node can move within the file while the same wrapped passage remains on screen.
         if node.path == old.path
+            && indent == previous.body_indent()
             && let Some(text) = self.document.bytes.get(node.range.clone())
             && Some(text) == previous.document.bytes.get(old.range.clone())
         {
             self.scroll = previous.scroll;
             self.reading = std::mem::take(&mut previous.reading);
+        } else {
+            self.reading = render::source::ReadingCursor::with_indent(indent);
         }
         if node.path == old.path {
             self.restore_cursor(&mut previous);

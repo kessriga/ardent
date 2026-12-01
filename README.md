@@ -173,7 +173,9 @@ them. You can keep several nodes’ properties open while you read. For example,
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
 visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
 method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
-adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source.
+adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source. In a function
+body preview, both braces start at the left edge when they line up in the file. The code between them keeps its
+indentation relative to the function.
 
 In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
 The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole

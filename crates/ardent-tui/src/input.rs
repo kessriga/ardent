@@ -264,8 +264,7 @@ impl Browser {
             let old = page.tree.selected;
             page.tree.navigate(action);
             if old != page.tree.selected {
-                page.scroll = 0;
-                page.reading = Default::default();
+                page.reset_reading();
             }
         }
     }

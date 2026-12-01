@@ -17,6 +17,43 @@ use crate::Page;
 pub(crate) use cursor::{Motion, ReadingCursor};
 pub(super) use rows::{RowIndex, styled_rows, visible_rows};
 
+impl Page {
+    pub(crate) fn body_indent(&self) -> usize {
+        let body = &self.document.outline.nodes[self.tree.selected];
+        if body.type_tag != "rust.body" {
+            return 0;
+        }
+        let bytes = &self.document.bytes;
+        let Some(block) = bytes
+            .get(body.range.clone())
+            .and_then(|b| b.strip_suffix(b"}"))
+        else {
+            return 0;
+        };
+        let leading_indent = |line: &[u8]| {
+            line.iter()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count()
+        };
+        let closing_line = block.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+        let indent = leading_indent(closing_line);
+        if indent == closing_line.len() {
+            return indent;
+        }
+        // A closing brace beside a statement has no indentation of its own.
+        let opening_line = bytes[..body.range.start]
+            .rsplit(|&b| b == b'\n')
+            .next()
+            .unwrap_or_default();
+        leading_indent(opening_line)
+    }
+
+    pub(crate) fn reset_reading(&mut self) {
+        self.scroll = 0;
+        self.reading = ReadingCursor::with_indent(self.body_indent());
+    }
+}
+
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
     let node = &open.document.outline.nodes[open.tree.selected];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
@@ -167,6 +204,71 @@ mod tests {
             edits: Default::default(),
             bytes,
         })
+    }
+
+    #[test]
+    fn body_preview_aligns_braces_keeps_nested_indent_and_styles_original_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::keymap::Action;
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+
+        let text = "#[inline]\n\tfn f() {\r\n\t    call();\r\n\t\r\nraw\r\n\t}";
+        let brace = text.find('{').expect("body");
+        let call = text.find("call").expect("token");
+        let function = ScannedNode {
+            kind: "fn".into(),
+            declared_name: false,
+            label: "f".into(),
+            range: 0..text.len(),
+            label_ranges: vec![],
+            children: vec![ScannedNode {
+                kind: "body".into(),
+                declared_name: true,
+                label: "body".into(),
+                range: brace..text.len(),
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        };
+        let mut document = scanned_document("rust", "f.rs", text.into(), &[function]);
+        document.highlights = [Highlight {
+            range: call..call + 4,
+            category: Category::Keyword,
+        }]
+        .into();
+        let mut open = Page::new(document)?;
+        let mut terminal = Terminal::new(TestBackend::new(16, 6))?;
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), false);
+        })?;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(1, 5)].symbol(), "}");
+        assert_eq!(buffer[(5, 2)].symbol(), "c");
+
+        open.tree.navigate(Action::Next);
+        open.tree.navigate(Action::Unfold);
+        open.tree.navigate(Action::Next);
+        open.reset_reading();
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].symbol(), "{");
+        assert_eq!(buffer[(0, 4)].symbol(), "}");
+        assert_eq!(buffer[(4, 1)].symbol(), "c");
+        assert_eq!(buffer[(4, 1)].fg, Color::Magenta);
+        assert_eq!(buffer[(0, 3)].symbol(), "r");
+
+        // Moving left at the closing brace must keep the cursor on that brace.
+        navigate(&mut open, 16, 5, Motion::PageDown);
+        navigate(&mut open, 16, 5, Motion::Left);
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let cursor = terminal.backend_mut().get_cursor_position()?;
+        assert_eq!((cursor.x, cursor.y), (0, 4));
+        Ok(())
     }
 
     #[test]
