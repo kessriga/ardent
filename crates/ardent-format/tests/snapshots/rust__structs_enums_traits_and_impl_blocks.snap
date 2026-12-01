@@ -193,7 +193,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl Entry
   label: impl Entry
   kind: impl
-  type: rust.impl
+  type: rust.inherent-impl
   range: 525..616
   fingerprint: e428044bcf3deaa0
 - path: types.rs#impl Entry/fn new
@@ -241,7 +241,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl Scan for Entry
   label: impl Scan for Entry
   kind: impl
-  type: rust.impl
+  type: rust.trait-impl
   range: 618..745
   fingerprint: 494e19f5c5cc42c6
 - path: types.rs#impl Scan for Entry/type Output
@@ -301,7 +301,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl From<Vec<T>> for Kind
   label: impl From<Vec<T>> for Kind
   kind: impl
-  type: rust.impl
+  type: rust.trait-impl
   range: 747..865
   fingerprint: e142148df06dab38
 - path: types.rs#impl From<Vec<T>> for Kind/fn from
@@ -349,7 +349,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl fmt::Display for Entry
   label: impl fmt::Display for Entry
   kind: impl
-  type: rust.impl
+  type: rust.trait-impl
   range: 867..1012
   fingerprint: 8b1a7f4074b81579
 - path: types.rs#impl fmt::Display for Entry/fn fmt
@@ -403,13 +403,13 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl Send for Id
   label: impl Send for Id
   kind: impl
-  type: rust.impl
+  type: rust.trait-impl
   range: 1014..1034
   fingerprint: b4077211f45ddb72
 - path: types.rs#impl Sync for Id
   label: impl Sync for Id
   kind: impl
-  type: rust.impl
+  type: rust.trait-impl
   range: 1036..1062
   fingerprint: b96530d988e8f979
 - path: types.rs#union Bits

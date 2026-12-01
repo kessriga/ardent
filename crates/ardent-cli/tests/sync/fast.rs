@@ -1,5 +1,85 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "action_writes.rs"]
+mod action_writes;
+
+#[test]
+fn create_a_named_function_without_a_terminal() -> TestResult {
+    let project = Project::new()?;
+    let file = "src/engine#1.rs";
+    let parent = r"src/engine\#1.rs#impl Engine";
+    let other = r"src/engine\#1.rs#impl Default for Engine";
+    let original = "impl Default for Engine {}\nimpl Engine {}\n";
+    project.write(file, original)?;
+    let action = |args: &[&str]| {
+        super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .stdin(std::process::Stdio::null())
+            .output()
+    };
+    let list = action(&["list", parent])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(list.stdout)?.trim(),
+        "create rust.fn <name>"
+    );
+    let denied = action(&["list", other])?;
+    assert!(denied.status.success());
+    assert!(denied.stdout.is_empty());
+    for (node, trailing, expected) in [
+        (other, vec!["reset"], "not permitted"),
+        (parent, vec![], "name"),
+    ] {
+        let mut args = vec!["run", node, "create", "rust.fn"];
+        args.extend(trailing);
+        let rejected = action(&args)?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected));
+        assert_eq!(std::fs::read(project.path(file))?, original.as_bytes());
+    }
+    let create = ["run", parent, "create", "rust.fn", "reset"];
+    let result = action(&create)?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let child = format!("{parent}/fn reset");
+    assert_eq!(String::from_utf8(result.stdout)?.trim(), child);
+    let written = std::fs::read(project.path(file))?;
+    assert_eq!(
+        written,
+        b"impl Default for Engine {}\nimpl Engine {\n    fn reset() {}\n}\n"
+    );
+    let structure = ardent_core::structure::Structure::from_yaml(&project.structure(file)?)?;
+    assert!(
+        structure
+            .outline
+            .nodes
+            .iter()
+            .any(|n| n.path == child && n.type_tag == "rust.fn")
+    );
+    assert!(!action(&create)?.status.success());
+    assert_eq!(std::fs::read(project.path(file))?, written);
+    project.write("src/unrelated.rs", "fn (")?;
+    let result = action(&["run", parent, "create", "rust.fn", "start"])?;
+    let diagnostic = String::from_utf8(result.stderr)?;
+    assert!(!result.status.success());
+    assert!(
+        diagnostic.contains(&format!("Created {parent}/fn start. Sync failed")),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains("unrelated.rs"), "{diagnostic}");
+    assert!(std::fs::read_to_string(project.path(file))?.contains("fn start() {}"));
+    Ok(())
+}
+
 #[test]
 fn unavailable_tag_children_preserve_anchors_and_references_through_repair() -> TestResult {
     use std::fs;

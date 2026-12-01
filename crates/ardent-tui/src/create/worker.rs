@@ -1,0 +1,121 @@
+use std::io;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use ardent_core::actions::{CreateSignature, Created, SourceActions};
+use crossterm::event::KeyEvent;
+
+pub(super) enum Operation {
+    List,
+    Create {
+        kind: String,
+        arguments: Vec<String>,
+    },
+}
+
+pub(super) enum Response {
+    Types(Vec<CreateSignature>),
+    Created(Created),
+}
+
+pub(crate) struct Pending {
+    pub(super) parent: String,
+    pub(super) revision: String,
+    pub(super) input: Vec<KeyEvent>,
+    listing: bool,
+    state: Arc<AtomicU8>,
+    handle: Option<JoinHandle<io::Result<Response>>>,
+}
+
+const QUEUED: u8 = 0;
+const STARTED: u8 = 1;
+const CANCELLED: u8 = 2;
+
+impl Pending {
+    pub(super) fn start(
+        service: Arc<Mutex<dyn SourceActions + Send>>,
+        parent: String,
+        revision: String,
+        operation: Operation,
+    ) -> io::Result<Self> {
+        let listing = matches!(operation, Operation::List);
+        let state = Arc::new(AtomicU8::new(QUEUED));
+        let active = state.clone();
+        let target = parent.clone();
+        let hash = revision.clone();
+        let handle = thread::Builder::new()
+            .name("source-action".into())
+            .spawn(move || {
+                let mut service = service
+                    .lock()
+                    .map_err(|_| io::Error::other("source action service unavailable"))?;
+                active
+                    .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
+                    .map_err(|_| io::Error::other("source action cancelled"))?;
+                match operation {
+                    Operation::List => service.list(&target, &hash).map(Response::Types),
+                    Operation::Create { kind, arguments } => service
+                        .create(&target, &hash, &kind, &arguments)
+                        .map(Response::Created),
+                }
+            })?;
+        Ok(Self {
+            parent,
+            revision,
+            listing,
+            input: Vec::new(),
+            state,
+            handle: Some(handle),
+        })
+    }
+
+    pub(super) fn listing(&self) -> bool {
+        self.listing
+    }
+    pub(super) fn cancelled(&self) -> bool {
+        self.state.load(Ordering::Acquire) == CANCELLED
+    }
+    pub(crate) fn status(&self) -> Option<&'static str> {
+        if self.cancelled() {
+            None
+        } else if self.listing {
+            Some("Loading child types…")
+        } else {
+            Some("Creating child…")
+        }
+    }
+
+    pub(super) fn cancel(&self) -> bool {
+        if self.listing {
+            self.state.store(CANCELLED, Ordering::Release);
+            true
+        } else {
+            self.state
+                .compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        }
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    pub(super) fn join(&mut self) -> io::Result<Response> {
+        self.handle
+            .take()
+            .ok_or_else(|| io::Error::other("missing source action"))?
+            .join()
+            .map_err(|_| io::Error::other("source action worker stopped"))?
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // A confirmed write already in progress must finish before the terminal session exits.
+        if self.handle.is_some() {
+            self.cancel();
+            let _ = self.join();
+        }
+    }
+}

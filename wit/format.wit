@@ -153,3 +153,19 @@ interface tag-layouts {
 world source-tag-layouts {
     export tag-layouts;
 }
+
+interface source-creation {
+    record grant { owner: string, child-type: string }
+    record argument { name: string, required: bool }
+    record signature { child-type: string, arguments: list<argument> }
+    record insertion { offset: u32, bytes: list<u8> }
+
+    grants: func() -> list<grant>;
+    /// Parent is the zero-based scanner node index, or none for the file root.
+    signatures: func(source: list<u8>, parent: option<u32>) -> result<list<signature>, string>;
+    prepare: func(source: list<u8>, parent: option<u32>, child-type: string, arguments: list<string>) -> result<insertion, string>;
+}
+
+world source-actions {
+    export source-creation;
+}

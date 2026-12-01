@@ -125,7 +125,8 @@ fn event_loop(
             browser.apply(update, &load);
             frame = paint(&browser)?;
         }
-        if browser.poll_save(&load) {
+        let saved = browser.poll_save(&load);
+        if browser.poll_actions(&load) || saved {
             frame = paint(&browser)?;
         }
         if !event::poll(Duration::from_millis(75))? {

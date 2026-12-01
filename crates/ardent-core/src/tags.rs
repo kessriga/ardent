@@ -6,6 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::actions::CreateGrant;
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields};
@@ -45,6 +46,8 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<CreateGrant>,
     pub show_when_empty: Option<bool>,
     pub empty_spelling: Option<String>,
     pub children: Vec<String>,
@@ -58,6 +61,8 @@ pub struct FormatTag {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(default)]
+    actions: Vec<CreateGrant>,
     #[serde(
         default,
         rename = "show-when-empty",
@@ -342,6 +347,14 @@ impl TagDefinitions {
                 return Err(format!("{id}: invalid property name {name:?}"));
             }
             extensions::validate_children(id, &tag.children)?;
+            for grant in &tag.actions {
+                if !is_format_reference(grant.child_type(), &formats) {
+                    return Err(format!(
+                        "{id}: invalid create child type {:?}",
+                        grant.child_type()
+                    ));
+                }
+            }
             if tag.base.is_empty() {
                 return Err(format!("{id}: custom tags must inherit from #tag"));
             }
@@ -403,6 +416,30 @@ impl TagDefinitions {
             }
         }
         Ok(())
+    }
+
+    /// Child types granted by the node's type and assigned tags, including their bases.
+    pub fn create_grants(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<BTreeSet<&str>, AssignmentError> {
+        let mut allowed = BTreeSet::new();
+        let type_tag = Some(type_tag).filter(|id| self.formats.contains_key(*id));
+        self.visit_bases(
+            type_tag.into_iter().chain(tags.iter().map(String::as_str)),
+            |id| {
+                if let Some(grants) = self
+                    .custom
+                    .get(id)
+                    .map(|t| &t.actions)
+                    .or_else(|| self.formats.get(id).map(|t| &t.actions))
+                {
+                    allowed.extend(grants.iter().map(CreateGrant::child_type));
+                }
+            },
+        )?;
+        Ok(allowed)
     }
 
     fn declared_children(&self, id: &str) -> impl Iterator<Item = &String> {

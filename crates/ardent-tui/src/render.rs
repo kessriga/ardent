@@ -78,7 +78,11 @@ fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         })
     });
     let mut content = area;
-    for message in [editor_status, status].into_iter().flatten() {
+    let action_status = browser
+        .pending_action
+        .as_ref()
+        .and_then(|pending| pending.status());
+    for message in [editor_status, action_status, status].into_iter().flatten() {
         if content.height <= 1 {
             break;
         }
@@ -340,6 +344,26 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let selected = open.tree.selected;
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
+    if let Some(draft) = &open.create {
+        let insertion = node_position + 1;
+        let position = insertion + draft.focused_row();
+        let start = position.saturating_sub(height.saturating_sub(1));
+        let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
+        let line = |(index, property)| outline_line(open, index, property, nodes.width, theme);
+        let before = rows().take(insertion).skip(start).map(line);
+        let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
+        let after = rows().skip(insertion).map(line);
+        let visible = before
+            .chain(
+                draft_lines
+                    .into_iter()
+                    .skip(start.saturating_sub(insertion)),
+            )
+            .chain(after)
+            .take(height);
+        selected_list(frame, nodes, visible, position - start);
+        return;
+    }
     let properties = open.property_rows(selected, PropertyList::Inline).count();
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
@@ -435,7 +459,13 @@ fn property_line(
 ) -> Line<'static> {
     if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
         let label = format!("{row_prefix}{}: ", printable(&property.name));
-        return draft_line(label, draft, width.saturating_sub(2), style);
+        return editable_line(
+            label,
+            &draft.text,
+            draft.caret,
+            width.saturating_sub(2),
+            |text, start| style.line(text, start),
+        );
     }
     let name = prefix(&property.name, width);
     let text = if name.len() == property.name.len() {
@@ -470,14 +500,15 @@ fn prefix(text: &str, width: usize) -> &str {
 }
 
 /// Scroll the editable row horizontally so the cell under the caret stays in the pane.
-fn draft_line(
+pub(super) fn editable_line(
     label: String,
-    draft: &crate::editor::Draft,
+    text: &str,
+    caret_index: usize,
     width: usize,
-    style: &PropertyStyle,
+    style: impl FnOnce(String, usize) -> Line<'static>,
 ) -> Line<'static> {
-    let before = label + &printable(&draft.text[..draft.caret]);
-    let after = printable(&draft.text[draft.caret..]);
+    let before = label + &printable(&text[..caret_index]);
+    let after = printable(&text[caret_index..]);
     let mut tail = after.graphemes(true);
     let caret = tail.next().unwrap_or(" ");
     let mut available = width.saturating_sub(usize::from(caret.cell_width()).max(1));
@@ -490,7 +521,7 @@ fn draft_line(
         available -= cells;
         start = index;
     }
-    let mut line = style.line(before[start..].to_owned(), start);
+    let mut line = style(before[start..].to_owned(), start);
     line.spans
         .push(Span::styled(caret.to_owned(), Modifier::REVERSED));
     line.spans.push(Span::raw(tail.as_str().to_owned()));
@@ -546,7 +577,7 @@ fn page(
     }
 }
 
-fn printable(text: &str) -> String {
+pub(super) fn printable(text: &str) -> String {
     text.chars().map(display).collect()
 }
 

@@ -80,6 +80,43 @@ pub(super) fn duplicate(node: &str) -> String {
 type TagLabels = BTreeMap<usize, Vec<(String, Rgb)>>;
 type MemberKeys = BTreeMap<usize, Vec<String>>;
 
+/// Read the resolved assignment for the exact source node after sync has reconciled its anchor.
+pub(in crate::sync) fn assigned_tags(
+    dir: &Path,
+    file: &str,
+    node: &ardent_core::outline::Node,
+    definitions: &TagDefinitions,
+    conflicts: &BTreeSet<String>,
+) -> io::Result<Vec<String>> {
+    if conflicts.contains(&node.path) {
+        return Err(io::Error::other(duplicate(&node.path)));
+    }
+    let path = view_path(file, TAG_VIEW);
+    if super::blocked(dir, &path, &super::files::pending_endpoints(dir)?) {
+        return Err(io::Error::other(
+            "The tag assignment has a pending move. Retry after sync.",
+        ));
+    }
+    let tags = match read_regular(dir, &path).and_then(|bytes| parse(&bytes)) {
+        Ok(tags) => tags,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut entries = tags.entries.iter().filter(|entry| {
+        entry.anchor.link.path == node.path
+            && entry.anchor.link.status != ardent_core::view::Status::Orphan
+    });
+    let Some(entry) = entries.next() else {
+        return Ok(Vec::new());
+    };
+    if entries.next().is_some() {
+        return Err(io::Error::other(duplicate(&node.path)));
+    }
+    let assignment =
+        assignment(definitions, Some(&node.type_tag), &entry.fields).map_err(io::Error::other)?;
+    Ok(assignment.tags.into_iter().map(|(id, _)| id).collect())
+}
+
 pub(crate) fn tag_properties(
     root: &Path,
     path: &str,

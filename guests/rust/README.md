@@ -17,6 +17,17 @@ blocks. For example, `fn ping() {}` has no visible parts, while `fn ping() -> ()
 Both extension permissions on `rust.fn` are false. A project can add a child or a property to a function through an
 additional tag.
 
+## Create a function
+
+Select an inherent implementation such as `impl Engine` to create a named associated function. For example,
+`create rust.fn reset` inserts `fn reset() {}` before the closing brace. The name must be a Rust identifier and can use
+a raw spelling such as `r#type`. The plugin checks for an existing function or associated constant with that name in the
+selected block.
+
+An inherent implementation has type `rust.inherent-impl`. A trait implementation such as `impl Default for Engine` has
+type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
+`impl`. Use the refined names for exact type comparisons.
+
 ## Parser limitation
 
 This component uses tree-sitter-rust 0.24.2. Its grammar rejects Rust 2024 items marked `safe` inside an `unsafe extern`

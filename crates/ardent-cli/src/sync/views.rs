@@ -22,6 +22,7 @@ pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 mod files;
 mod tags;
+pub(super) use tags::assigned_tags;
 pub(crate) use tags::tag_properties;
 
 use context::Context;

@@ -6,6 +6,7 @@ use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
 use tree_sitter::Node as SyntaxNode;
 
+mod actions;
 mod functions;
 mod highlight;
 mod properties;
@@ -98,6 +99,8 @@ guest::tags::export!(Component with_types_in guest::tags);
 guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions);
 #[cfg(target_arch = "wasm32")]
 guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
+#[cfg(target_arch = "wasm32")]
+guest::actions::export!(Component with_types_in guest::actions);
 
 #[cfg(test)]
 mod tests {

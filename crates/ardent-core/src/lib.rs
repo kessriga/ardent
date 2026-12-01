@@ -1,5 +1,6 @@
 //! Ardent's unified document model: the outline tree that every source format maps onto.
 
+pub mod actions;
 pub mod config;
 pub mod highlight;
 pub mod layout;

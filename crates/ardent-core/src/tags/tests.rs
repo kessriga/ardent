@@ -6,6 +6,34 @@ use std::error::Error;
 const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
+#[test]
+fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Error>> {
+    let text = "schema: 1
+formats: {rust: {}}
+tag-definitions:
+  make: {base: [tag], color: '#110000', actions: [[create, rust.fn]]}
+  review: {base: [make], color: '#001100'}
+";
+    let tags = Config::from_yaml(text)?.tag_definitions;
+    let assigned = ["review".into(), "make".into()];
+    assert_eq!(
+        tags.create_grants("rust.impl", &assigned)?,
+        BTreeSet::from(["rust.fn"])
+    );
+    assert!(tags.create_grants("rust.impl", &[])?.is_empty());
+    for invalid in [
+        "[create, rust.fn, reset]",
+        "[delete, rust.fn]",
+        "[create, fn]",
+    ] {
+        let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
+            .expect_err("invalid declaration")
+            .to_string();
+        assert!(error.contains("make"), "{error}");
+    }
+    Ok(())
+}
+
 fn with_issue_priority(declaration: &str) -> String {
     let (before, remainder) = CONFIG
         .split_once("priority: ")

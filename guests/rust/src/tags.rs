@@ -1,6 +1,15 @@
 use ardent_format_guest::tags::{self, Declaration, Group, Guest, Value, ValueType};
 
 use super::{Component, ENGINE, properties};
+use tree_sitter::Node;
+
+pub(super) fn impl_type(node: Node<'_>) -> &'static str {
+    if node.child_by_field_name("trait").is_some() {
+        "trait-impl"
+    } else {
+        "inherent-impl"
+    }
+}
 
 impl Guest for Component {
     fn declarations() -> Vec<Declaration> {
@@ -27,6 +36,13 @@ impl Guest for Component {
         ] {
             declarations.push(tags::declaration(kind, &[]));
         }
+        for name in ["inherent-impl", "trait-impl"] {
+            declarations.push(Declaration {
+                name: name.into(),
+                bases: vec!["impl".into()],
+                members: Vec::new(),
+            });
+        }
         declarations.extend([
             tags::declaration("parameter", &[ty]),
             tags::declaration("return", &[ty]),
@@ -41,7 +57,7 @@ impl Guest for Component {
             engine
                 .collect(&source, |index, kind, syntax, _| {
                     let values = properties::read(kind, syntax, &source);
-                    if values.is_empty() {
+                    if values.is_empty() && kind != "impl" {
                         return None;
                     }
                     let fields = values
@@ -50,7 +66,12 @@ impl Guest for Component {
                         .collect();
                     Some(Group {
                         node: index,
-                        tag: kind.into(),
+                        tag: if kind == "impl" {
+                            impl_type(syntax)
+                        } else {
+                            kind
+                        }
+                        .into(),
                         fields,
                     })
                 })
@@ -75,6 +96,8 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ("const", "A constant declaration."),
             ("type", "A type alias or associated type declaration."),
             ("impl", "An implementation for a type."),
+            ("inherent-impl", "An inherent implementation for a type."),
+            ("trait-impl", "An implementation of a trait for a type."),
             ("macro", "A macro definition."),
             ("extern", "An external block."),
             ("variant", "An enumeration variant."),

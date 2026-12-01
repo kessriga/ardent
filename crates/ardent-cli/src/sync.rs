@@ -18,10 +18,12 @@ use ardent_format::patterns::{self, PatternError};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
 use ignore::gitignore::Gitignore;
 
+pub(crate) mod actions;
 mod cache_names;
 mod definition_edit;
 mod settings;
 pub(crate) mod source;
+mod source_insertion;
 mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
@@ -126,6 +128,11 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
         _ => None,
     };
+    run_with_lock(root, mode, edit_lock)
+}
+
+fn run_with_lock(root: &Path, mode: Run, held_lock: Option<File>) -> Result<Report, SyncError> {
+    let ardent_dir = root.join(ARDENT_DIR);
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => ConfigScope::parse,
@@ -138,7 +145,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             path: ardent_dir.join(config::FILE_NAME),
             source,
         })?;
-    let _lock = match edit_lock {
+    let _lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };

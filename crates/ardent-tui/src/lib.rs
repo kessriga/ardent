@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use ardent_core::actions::SourceActions;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -13,6 +14,7 @@ use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
+mod create;
 mod editor;
 mod explorer;
 mod input;
@@ -94,6 +96,8 @@ struct Page {
     document: Document,
     tree: Tree,
     cursor: Option<PropertyCursor>,
+    create: Option<Box<create::Draft>>,
+    created_path: Option<String>,
     reading: render::source::ReadingCursor,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
@@ -106,6 +110,8 @@ impl Page {
             document,
             tree,
             cursor: None,
+            create: None,
+            created_path: None,
             scroll: 0,
             reading: Default::default(),
         })
@@ -155,12 +161,25 @@ impl Page {
             self.reading = render::source::ReadingCursor::with_indent(indent);
         }
         if node.path == old.path {
+            self.create = previous.create.take();
             self.restore_cursor(&mut previous);
+        } else if previous.create.is_some() {
+            self.document
+                .diagnostics
+                .push("Draft closed because the selected parent is no longer available.".into());
         } else if previous.cursor.is_some() {
             self.cursor = Some(PropertyCursor {
                 error: Some("The selected node is no longer available.".into()),
                 ..PropertyCursor::default()
             });
+        }
+        if let Some(path) = previous.created_path.take() {
+            if !self.tree.reveal(&self.document.outline, &path) {
+                self.created_path = Some(path);
+            } else {
+                self.reading = render::source::ReadingCursor::with_indent(self.preview_indent());
+                self.scroll = 0;
+            }
         }
     }
 }
@@ -254,6 +273,8 @@ struct Browser {
     keymap_error: Option<String>,
     property_editor: PropertyEditor,
     closed_draft_message: Option<String>,
+    actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
+    pending_action: Option<create::Pending>,
     diagnostic_scroll: usize,
 }
 
@@ -271,6 +292,8 @@ impl Browser {
             keymap_error: None,
             property_editor: PropertyEditor::Standard,
             closed_draft_message: None,
+            actions: None,
+            pending_action: None,
             diagnostic_scroll: 0,
         }
     }
@@ -338,10 +361,9 @@ impl Browser {
                         Screen::Outline(page) => Some(page),
                         Screen::Unavailable { previous, .. } => previous,
                     };
-                    if page
-                        .and_then(|p| p.cursor)
-                        .is_some_and(|c| c.draft.is_some())
-                    {
+                    if page.is_some_and(|p| {
+                        p.create.is_some() || p.cursor.is_some_and(|c| c.draft.is_some())
+                    }) {
                         self.closed_draft_message = Some(format!(
                             "Draft closed because {} is no longer tracked.",
                             file.path
@@ -477,6 +499,33 @@ pub fn run_configured(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
+    terminal::run(configured(list, theme, preferences), load, refresh, save)
+}
+
+/// Opens the configured browser with a service that can create source children.
+///
+/// # Errors
+///
+/// Returns terminal and refresh errors as in [`run`]. Rejected insertions appear in the inline draft.
+pub fn run_with_actions(
+    list: FileList,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    load: impl Fn(&str) -> io::Result<Document>,
+    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    actions: impl SourceActions + Send + 'static,
+) -> io::Result<()> {
+    let mut browser = configured(list, theme, preferences);
+    browser.actions = Some(Arc::new(Mutex::new(actions)));
+    terminal::run(browser, load, refresh, save)
+}
+
+fn configured(
+    list: FileList,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+) -> Browser {
     let mut browser = Browser::new(list);
     browser.theme = theme;
     match preferences.and_then(|prefs| {
@@ -490,7 +539,7 @@ pub fn run_configured(
         }
         Err(error) => browser.keymap_error = Some(error),
     }
-    terminal::run(browser, load, refresh, save)
+    browser
 }
 
 #[cfg(test)]

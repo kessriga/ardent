@@ -8,6 +8,7 @@ use thiserror::Error;
 use wasmtime::component::{Component, InstancePre, Linker, TypedFunc};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
+mod actions;
 pub mod computed;
 mod diagnostic;
 mod highlight;
@@ -36,6 +37,8 @@ pub enum RuntimeError {
     Failure(String),
     #[error("view rejected fields: {0}")]
     ViewFields(String),
+    #[error("{0}")]
+    Action(String),
     #[error("invalid component result: {0}")]
     Invalid(&'static str),
 }

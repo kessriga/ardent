@@ -205,6 +205,38 @@ impl Drop for Session {
 }
 
 #[test]
+fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "impl Engine {}\nimpl Default for Engine {}\n")?;
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.keys(b"\rj")?;
+    session.wait_for("impl Engine")?;
+    session.keys(b"a")?;
+    session.wait_for("name:")?;
+    session.keys(b"reset\r")?;
+    session.wait_until("select the new function", |screen| {
+        screen
+            .contents()
+            .lines()
+            .filter_map(|row| row.split_once("││"))
+            .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
+    })?;
+    assert_eq!(
+        fs::read_to_string(path)?,
+        "impl Engine {\n    fn reset() {}\n}\nimpl Default for Engine {}\n"
+    );
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     use vt100::Color::{Idx, Rgb};
 

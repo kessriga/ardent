@@ -4,8 +4,8 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. The markdown-task view plugin shows stored deadlines on checkbox items. Run
-> `backlog milestone list` for milestone progress.
+> Rust supply outlines. Readers and agents can create a named function in a Rust inherent impl. The markdown-task view
+> plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -285,6 +285,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
+Project tags can grant source actions with `actions: [[create, rust.fn]]`. A node inherits grants from its type and
+additional tags. The active format plugin determines which granted child types it can insert under that parent.
+
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
 ```yaml
@@ -338,6 +341,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
+| Outline node | `a` | Start an inline draft for a permitted child type. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
@@ -361,6 +365,26 @@ After a refresh, the browser keeps the selected node if its node path still exis
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
 read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
 if it still exists.
+
+### Create a Rust function
+
+Select an inherent implementation such as `impl Engine` and press `a`. The inline draft selects `rust.fn` and focuses
+the name. Type `reset` and press Enter to insert `fn reset() {}`. Sync selects the new child. Escape discards a draft.
+If the name already exists in this block, type a replacement in the same row. When a plugin offers several child types,
+select one first and press Enter to edit its arguments. The Rust plugin offers this action on `rust.inherent-impl`.
+Trait implementations have type `rust.trait-impl`. Both types inherit from `rust.impl` and keep the structural kind
+`impl`. Update exact type comparisons to use the refined type.
+
+Scripts and agents can discover and run the same action from any directory in the project:
+
+```sh
+ardent action list 'src/engine.rs#impl Engine'
+ardent action run 'src/engine.rs#impl Engine' create rust.fn reset
+```
+
+The list prints `create rust.fn <name>`. A successful run prints the new node path. Creation checks the current source
+and tag permissions and preserves the surrounding bytes. Ardent serializes its own edits and checks again just before
+replacing the file. An external editor can still write between that final check and replacement.
 
 ### Show progress beside a heading
 
@@ -452,7 +476,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

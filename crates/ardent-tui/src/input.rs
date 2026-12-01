@@ -36,6 +36,9 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
+        if self.focus == Focus::Outline && self.create_key(key) {
+            return false;
+        }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
             if context == Context::Properties
                 && let Some(Screen::Outline(page)) =
@@ -156,6 +159,7 @@ impl Browser {
                     self.close();
                 }
             }
+            Some(Action::CreateChild) => self.start_create(),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }

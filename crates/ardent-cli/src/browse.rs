@@ -47,7 +47,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
     let save_root = root.clone();
-    ardent_tui::run_configured(
+    ardent_tui::run_with_actions(
         initial.files,
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
@@ -78,6 +78,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }))
         },
         move |target, value, active| sync::views::save_edit(&save_root, target, value, active),
+        sync::actions::Project(root.clone()),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE

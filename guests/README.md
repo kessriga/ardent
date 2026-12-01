@@ -99,6 +99,20 @@ a failed call or an invalid result leaves the outline and source preview availab
 
 ## Format type tags
 
+### Source creation
+
+Export the optional `source-actions` world to implement creation. Its `grants` function pairs a local tag name with the
+qualified type of a child it permits. On discovery, `signatures` receives the current source bytes and the selected
+parent's zero-based scanner index, or `none` for the file root. Return the child types supported at that location and
+the ordered argument names for each type. Each child type and each name within a signature can appear once.
+
+The host intersects those signatures with the node's tag permissions. To submit, it calls `prepare` with the same
+source, parent, qualified child type and trailing arguments. Validate the complete request and return an insertion
+offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
+advertises `rust.fn` with one required argument named `name` on an inherent implementation.
+
+### Tag declarations and values
+
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format
 name as a namespace. A scanner reporting `item` under the name `markdown` supplies the default type `markdown.item`. The
 host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.

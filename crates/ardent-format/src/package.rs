@@ -7,6 +7,7 @@ use std::str;
 use std::sync::Arc;
 
 use crate::SourceRows;
+use ardent_core::actions::CreateSignature;
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
@@ -413,6 +414,29 @@ impl FormatPlugin {
             .with_runtime(Runtime::compile_using, |runtime| {
                 runtime.outline(&self.name, path, source)
             })
+    }
+
+    /// Ask the verified format which child types it can insert into this source parent.
+    pub fn create_signatures(
+        &mut self,
+        source: &[u8],
+        parent: usize,
+    ) -> Result<Vec<CreateSignature>, RuntimeError> {
+        self.scanner
+            .with_runtime(Runtime::compile_using, |runtime| {
+                runtime.create_signatures(&self.name, source, parent)
+            })
+    }
+
+    /// Prepare a single insertion for the same source revision and source-only outline index.
+    pub fn prepare_create(
+        &mut self,
+        source: &[u8],
+        parent: usize,
+        child_type: &str,
+        arguments: &[String],
+    ) -> Result<(usize, Vec<u8>), RuntimeError> {
+        self.with_runtime(|runtime| runtime.prepare_create(source, parent, child_type, arguments))
     }
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.
