@@ -6,11 +6,12 @@ use std::path::Path;
 use ardent_core::config::{self, Config};
 use ardent_core::layout;
 use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::tags::TagDefinitions;
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 
-mod visibility;
+mod declaration;
 
 use super::source;
 use crate::staging::Stage;
@@ -21,10 +22,11 @@ pub(super) fn commit(
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
+    resolved: &TagDefinitions,
 ) -> io::Result<()> {
     let path = root.join(config::FILE_NAME);
     let original = read_config(&path)?;
-    let edited = edit(&original, target, value)?;
+    let edited = edit(&original, target, value, resolved)?;
     let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
     layout::write_atomic_checked(
         root,
@@ -63,17 +65,27 @@ fn stale() -> io::Error {
     io::Error::other("The property definition changed. Reopen it to edit its current value.")
 }
 
-fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> {
+fn edit(
+    original: &str,
+    target: &EditTarget,
+    value: &str,
+    resolved: &TagDefinitions,
+) -> io::Result<String> {
     let mut expected = Config::browse_settings(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
-    if target.kind == EditKind::PropertyVisibility {
-        visibility::edit(&mut expected, &doc, target, value)?;
+    if let EditKind::Declaration { field, local } = &target.kind {
+        expected.tag_definitions.use_format_metadata(resolved);
+        declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
     } else {
         edit_computed(&mut expected, &doc, target, value)?;
     }
     let rendered = file.to_string();
-    if Config::browse_settings(&rendered).map_err(io::Error::other)? != expected {
+    let mut candidate = Config::browse_settings(&rendered).map_err(io::Error::other)?;
+    if matches!(target.kind, EditKind::Declaration { .. }) {
+        candidate.tag_definitions.use_format_metadata(resolved);
+    }
+    if candidate != expected {
         return Err(io::Error::other(
             "Editing this YAML definition would change other settings.",
         ));
@@ -131,9 +143,12 @@ fn mapping_at<'a>(
         let inherited = mapping
             .merged(&doc.build_anchor_registry())
             .map_err(io::Error::other)?
-            .get(section)
-            .ok_or_else(stale)?;
-        mapping.set(section, inherited);
+            .get(section);
+        if let Some(inherited) = inherited {
+            mapping.set(section, inherited);
+        } else {
+            mapping.set(section, Mapping::new());
+        }
     }
     let mut resolved = doc
         .get_resolved(section)
@@ -144,7 +159,7 @@ fn mapping_at<'a>(
         resolved = resolved
             .as_mapping_mut()
             .and_then(|fields| fields.remove(key))
-            .ok_or_else(stale)?;
+            .unwrap_or_else(YamlValue::mapping);
         mapping = local_mapping(doc, &mapping, key, &resolved)?;
     }
     Ok((mapping, resolved))
@@ -169,6 +184,19 @@ fn local_mapping(
 mod tests {
     use super::*;
     use std::fs;
+
+    fn edit(original: &str, target: &EditTarget, value: &str) -> io::Result<String> {
+        super::edit(original, target, value, &TagDefinitions::default())
+    }
+
+    fn commit(
+        root: &Path,
+        target: &EditTarget,
+        value: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        super::commit(root, target, value, active, &TagDefinitions::default())
+    }
 
     const EVENING: &str = "notes.md#Evening/East ladder";
     const ORIGINAL: &str = "\

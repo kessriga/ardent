@@ -71,17 +71,17 @@ impl TagDefinitions {
         Some(("tag-extensions", member))
     }
 
-    /// Update the project declaration in place. Returns false if the key has no project-owned member.
-    pub fn set_project_property_visibility(&mut self, key: &str, visible: bool) -> bool {
-        let Some((owner, name)) = key.rsplit_once('.') else {
-            return false;
-        };
-        let member = self
-            .custom
+    pub(super) fn project_member_mut(&mut self, key: &str) -> Option<&mut MemberDefinition> {
+        let (owner, name) = key.rsplit_once('.')?;
+        self.custom
             .get_mut(owner)
             .and_then(|tag| tag.properties.0.get_mut(name))
-            .or_else(|| self.extensions.get_mut(owner)?.properties.0.get_mut(name));
-        let Some(member) = member else {
+            .or_else(|| self.extensions.get_mut(owner)?.properties.0.get_mut(name))
+    }
+
+    /// Update the project declaration in place. Returns false if the key has no project-owned member.
+    pub fn set_project_property_visibility(&mut self, key: &str, visible: bool) -> bool {
+        let Some(member) = self.project_member_mut(key) else {
             return false;
         };
         match member {

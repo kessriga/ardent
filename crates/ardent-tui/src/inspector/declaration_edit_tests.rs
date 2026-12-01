@@ -1,0 +1,398 @@
+use std::cell::Cell;
+use std::io;
+use std::sync::{Arc, mpsc};
+
+use ardent_core::config::Config;
+use ardent_core::properties::{DeclarationField, EditKind, Property};
+use ardent_core::theme::Rgb;
+use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
+use crossterm::event::KeyEvent;
+
+use crate::editor::PropertyList;
+use crate::render::{Paging, snapshot};
+use crate::tests::{editing_document, files};
+use crate::{Browser, Document};
+
+fn document(visible: bool) -> io::Result<Document> {
+    let mut doc = editing_document("tomorrow")?;
+    doc.tag_definitions = Config::from_yaml(&format!(
+        "schema: 1\ntag-definitions:\n  review: {{base: [tag], color: '#123456', properties: {{priority: {{type: integer, visible: {visible}}}}}}}"
+    )).map_err(io::Error::other)?.tag_definitions;
+    doc.tags.insert(1, vec![("review".into(), Rgb(1, 2, 3))]);
+    let rows = Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("properties");
+    doc.edits.clear();
+    for (i, (name, value, key)) in [
+        ("type", "markdown.paragraph", "root.type"),
+        ("tags", "#review", "root.tags"),
+        ("priority", "7", "review.priority"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rows[i] = Property {
+            name: name.into(),
+            value: value.into(),
+            inline: visible && i == 2,
+        };
+        doc.declarations.insert((1, i), key.into());
+    }
+    Ok(doc)
+}
+
+#[test]
+fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding() {
+    let visible = Cell::new(true);
+    let load = |_: &str| document(visible.get());
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('e'), Char('p'), Down, Down, Down, Char('e')] {
+        press(&mut browser, key);
+    }
+    assert!(browser.typing());
+    for key in [Backspace, Backspace, Backspace, Backspace, Char('x')] {
+        press(&mut browser, key);
+    }
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert!(matches!(
+                target.kind,
+                EditKind::Declaration {
+                    field: DeclarationField::PropertyVisibility,
+                    ..
+                }
+            ));
+            assert_eq!(target.field, "review.priority");
+            assert_eq!(target.entry, "tag-definitions");
+            assert_eq!(target.original, "true");
+            assert_eq!(text, "x");
+            Err(io::Error::other("expected a Boolean"))
+        },
+    );
+    let screen = |b: &Browser| snapshot(b, 90, 25).0.join("\n");
+    assert!(screen(&browser).contains("expected a Boolean"));
+    browser.refresh(files(None), &load);
+    assert!(browser.typing());
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+    assert!(screen(&browser).contains("> ⚬ visible: true"));
+    for key in [Char('e'), Backspace, Backspace, Backspace, Backspace] {
+        press(&mut browser, key);
+    }
+    for ch in "false".chars() {
+        press(&mut browser, Char(ch));
+    }
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, draft, _| {
+            assert_eq!(target.field, "review.priority");
+            assert_eq!(draft, "false");
+            visible.set(false);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(())).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    let after = screen(&browser);
+    assert!(
+        after.contains("review.priority") && after.contains("> ⚬ visible: false"),
+        "{after}"
+    );
+    press(&mut browser, Esc);
+    let cursor = browser.property_cursor().expect("property list");
+    assert!(cursor.list == PropertyList::Modal);
+    assert!(screen(&browser).contains("> ⚬ priority: 7"));
+}
+
+fn select(browser: &mut Browser, needle: &str, load: &impl Fn(&str) -> io::Result<Document>) {
+    for _ in 0..32 {
+        if snapshot(browser, 90, 32)
+            .0
+            .iter()
+            .any(|row| row.contains(needle))
+        {
+            return;
+        }
+        browser.key(Down, 5, false, load);
+    }
+    let text = snapshot(browser, 90, 32).0.join("\n");
+    assert!(text.contains(needle), "{needle}\n{text}");
+}
+
+#[test]
+fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("node")
+            .pop();
+        doc.declarations.remove(&(1, 2));
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key: KeyCode| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
+        press(&mut browser, key);
+    }
+    select(&mut browser, "> ▸ properties:", &load);
+    press(&mut browser, Right);
+    select(&mut browser, ">   ▸ property: review.priority", &load);
+    press(&mut browser, Right);
+    select(&mut browser, ">     ⚬ visible: false", &load);
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    press(&mut browser, Esc);
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .iter()
+            .any(|line| line.contains(">     ⚬ visible: false"))
+    );
+    press(&mut browser, Char('p'));
+    select(&mut browser, "> ⚬ visible: false", &load);
+    press(&mut browser, Char('e'));
+    assert!(!browser.typing());
+}
+
+fn save(
+    browser: &mut Browser,
+    load: &impl Fn(&str) -> io::Result<Document>,
+    expected: (&str, &str, DeclarationField),
+    apply: impl FnOnce(&str),
+) {
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        load,
+        |target, text, _| {
+            assert_eq!(
+                (target.entry.as_str(), target.field.as_str()),
+                (expected.0, expected.1)
+            );
+            assert!(
+                matches!(target.kind, EditKind::Declaration {field, ..} if field == expected.2)
+            );
+            apply(text);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(())).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(load));
+}
+
+#[test]
+fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> io::Result<()> {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+    use std::cell::RefCell;
+
+    let definitions = RefCell::new(Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  issue: {base: [tag], color: '#456789', properties: {priority: integer}}\n  review: {base: [issue], color: '#123456'}",
+    ).map_err(io::Error::other)?.tag_definitions);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions = definitions.borrow().clone();
+        doc.declarations.insert((1, 2), "issue.priority".into());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key: KeyCode| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
+        press(&mut browser, key);
+    }
+    select(&mut browser, "> ⚬ description:", &load);
+    press(&mut browser, Char('e'));
+    for ch in "Reviews".chars() {
+        press(&mut browser, Char(ch));
+    }
+    let store = |id: &str, field, text: &str| {
+        definitions
+            .borrow_mut()
+            .set_declaration_field("tag-definitions", id, field, text)
+            .expect("valid test edit")
+    };
+    save(
+        &mut browser,
+        &load,
+        (
+            "tag-definitions",
+            "review",
+            DeclarationField::TagDescription,
+        ),
+        |value| store("review", DeclarationField::TagDescription, value),
+    );
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("> ⚬ description: Reviews")
+    );
+
+    select(&mut browser, "> ⚬ color:", &load);
+    let preview = |browser: &Browser, expected: Color| {
+        let mut terminal = Terminal::new(TestBackend::new(90, 32)).expect("test terminal");
+        terminal
+            .draw(|frame| {
+                crate::render::draw(frame, browser);
+            })
+            .expect("draw test frame");
+        let buffer = terminal.backend().buffer();
+        let swatch = buffer
+            .content()
+            .iter()
+            .position(|cell| cell.symbol() == "■")
+            .expect("preview swatch");
+        assert_eq!(buffer.content()[swatch].fg, expected);
+        assert_eq!(buffer.content()[swatch + 2].symbol(), "#");
+        assert_eq!(buffer.content()[swatch + 2].fg, expected);
+    };
+    press(&mut browser, Char('e'));
+    for _ in 0..7 {
+        press(&mut browser, Backspace);
+    }
+    for ch in "#ab12cd".chars() {
+        press(&mut browser, Char(ch));
+    }
+    preview(&browser, Color::Rgb(0xab, 0x12, 0xcd));
+    press(&mut browser, Esc);
+    preview(&browser, Color::Rgb(0x12, 0x34, 0x56));
+
+    select(&mut browser, "> ▸ properties:", &load);
+    press(&mut browser, Right);
+    select(&mut browser, ">   ▸ property: issue.priority", &load);
+    press(&mut browser, Char('p'));
+    select(&mut browser, "> ⚬ description:", &load);
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("tag-definitions.issue.priority")
+    );
+    press(&mut browser, Char('e'));
+    press(&mut browser, Char('A'));
+    save(
+        &mut browser,
+        &load,
+        (
+            "tag-definitions",
+            "issue.priority",
+            DeclarationField::PropertyDescription,
+        ),
+        |value| {
+            store(
+                "issue.priority",
+                DeclarationField::PropertyDescription,
+                value,
+            )
+        },
+    );
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("> ⚬ description: A")
+    );
+    press(&mut browser, Char('e'));
+    press(&mut browser, Backspace);
+    save(
+        &mut browser,
+        &load,
+        (
+            "tag-definitions",
+            "issue.priority",
+            DeclarationField::PropertyDescription,
+        ),
+        |value| {
+            store(
+                "issue.priority",
+                DeclarationField::PropertyDescription,
+                value,
+            )
+        },
+    );
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    Ok(())
+}
+
+#[test]
+fn format_default_shows_its_owner_and_saves_to_the_selected_tag_extension() {
+    use ardent_core::tags::FormatTag;
+    use std::cell::RefCell;
+    let mut defs = Config::from_yaml("schema: 1\nformats: {rust: {}}")
+        .expect("configuration")
+        .tag_definitions;
+    defs.extend_format_metadata(
+        [(
+            "rust.params".into(),
+            FormatTag {
+                base: vec!["root".into()],
+                show_when_empty: Some(false),
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    let defs = RefCell::new(defs);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions = defs.borrow().clone();
+        doc.outline.nodes[1].type_tag = "rust.params".into();
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("properties")[0]
+            .value = "rust.params".into();
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('t')] {
+        press(&mut browser, key);
+    }
+    select(&mut browser, "> ⚬ show-when-empty:", &load);
+    let screen = |b: &Browser| snapshot(b, 90, 32).0.join("\n");
+    assert!(screen(&browser).contains("Format default from #rust.params"));
+    assert!(
+        screen(&browser).contains("Editing sets the default for #rust.params in this project.")
+    );
+    press(&mut browser, Char('e'));
+    for _ in 0..5 {
+        press(&mut browser, Backspace);
+    }
+    for ch in "true".chars() {
+        press(&mut browser, Char(ch));
+    }
+    save(
+        &mut browser,
+        &load,
+        (
+            "tag-extensions",
+            "rust.params",
+            DeclarationField::TagShowWhenEmpty,
+        ),
+        |value| {
+            defs.borrow_mut()
+                .set_declaration_field(
+                    "tag-extensions",
+                    "rust.params",
+                    DeclarationField::TagShowWhenEmpty,
+                    value,
+                )
+                .expect("set project default");
+        },
+    );
+    assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
+    assert!(screen(&browser).contains("Project default from #rust.params"));
+}

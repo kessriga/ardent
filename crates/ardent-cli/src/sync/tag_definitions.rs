@@ -17,13 +17,15 @@ use crate::tracked::Walk;
 /// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
+    edited_format_tag: Option<&str>,
     plugins: &mut [FormatPlugin],
     dir: &Path,
     walk: &Walk,
     files: &[(String, Option<String>)],
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
-    let required = definitions.format_bases();
+    let mut required = definitions.format_bases();
+    required.extend(edited_format_tag);
     if required.is_empty() {
         return Ok(());
     }

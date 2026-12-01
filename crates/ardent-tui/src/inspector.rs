@@ -1,11 +1,11 @@
 //! Inspect a property declaration while retaining the cursor in its enclosing list.
 
 use ardent_core::properties::{EditKind, Property};
-use ardent_core::tags::PropertyDefinition;
+use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 
-mod folds;
 #[cfg(test)]
-mod visibility_tests;
+mod declaration_edit_tests;
+mod folds;
 pub(crate) use folds::Folds;
 
 use crate::editor::{PropertyCursor, PropertyList};
@@ -62,10 +62,19 @@ impl Inspection {
     }
 }
 
-fn metadata(definition: PropertyDefinition) -> Vec<Property> {
+fn metadata(
+    definition: PropertyDefinition,
+    owner: &str,
+    definitions: &TagDefinitions,
+) -> Vec<Property> {
+    let description = definition.description.or_else(|| {
+        definitions
+            .project_property_source(owner)
+            .map(|_| String::new())
+    });
     [
         ("type", Some("property".to_owned())),
-        ("description", definition.description),
+        ("description", description),
         ("value-type", Some(definition.value_type)),
         ("visible", Some(definition.visible.to_string())),
     ]
@@ -136,7 +145,10 @@ impl Page {
                 } else {
                     self.document.definition(key)?
                 };
-                (key, metadata(definition))
+                (
+                    key,
+                    metadata(definition, key, &self.document.tag_definitions),
+                )
             }
             InspectionKind::Tag => {
                 let tag = row.tag_value()?;

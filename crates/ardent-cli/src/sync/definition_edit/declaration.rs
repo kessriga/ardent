@@ -1,0 +1,109 @@
+use std::io;
+
+use ardent_core::config::Config;
+use ardent_core::properties::{DeclarationField, EditTarget};
+use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
+use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
+
+use super::{local_mapping, mapping_at, stale};
+use crate::config_edit;
+
+pub(super) fn edit(
+    expected: &mut Config,
+    doc: &Document,
+    target: &EditTarget,
+    field: DeclarationField,
+    local: Option<&str>,
+    draft: &str,
+) -> io::Result<()> {
+    let definitions = &mut expected.tag_definitions;
+    let current = definitions
+        .declaration_edit(&target.field, field)
+        .ok_or_else(stale)?;
+    if target.row_name != field.name()
+        || target.entry != current.section
+        || target.original != current.value
+        || local != current.local.as_deref()
+    {
+        return Err(stale());
+    }
+    definitions
+        .set_declaration_field(current.section, &target.field, field, draft)
+        .map_err(io::Error::other)?;
+    let updated = definitions
+        .declaration_edit(&target.field, field)
+        .ok_or_else(stale)?;
+    if current.local == updated.local {
+        return Ok(());
+    }
+
+    let (mapping, resolved) = if field.is_property() {
+        let (owner, name) = target.field.rsplit_once('.').ok_or_else(stale)?;
+        property_mapping(doc, current.section, owner, name)?
+    } else {
+        mapping_at(doc, current.section, [target.field.as_str()])?
+    };
+    let fields = resolved.as_mapping().ok_or_else(stale)?;
+    let key = if field == DeclarationField::PropertyVisibility && fields.contains_key("inline") {
+        "inline"
+    } else {
+        field.name()
+    };
+    if let Some(previous) = fields.get(key) {
+        config_edit::detach_aliases(doc, &mapping, key, || Ok(previous.clone()))
+            .map_err(io::Error::other)?;
+    }
+    match field {
+        DeclarationField::PropertyVisibility | DeclarationField::TagShowWhenEmpty => {
+            mapping.set(key, draft.parse::<bool>().map_err(io::Error::other)?);
+        }
+        DeclarationField::PropertyDescription | DeclarationField::TagDescription
+            if draft.is_empty() =>
+        {
+            mapping.remove(key);
+            // An inherited description needs an explicit null to mask its merge source.
+            if mapping
+                .merged(&doc.build_anchor_registry())
+                .map_err(io::Error::other)?
+                .get(key)
+                .is_some()
+            {
+                mapping.set(key, ScalarValue::null());
+            }
+        }
+        _ => mapping.set(key, ScalarValue::double_quoted(draft)),
+    }
+    Ok(())
+}
+
+fn property_mapping(
+    doc: &Document,
+    section: &str,
+    owner: &str,
+    name: &str,
+) -> io::Result<(Mapping, YamlValue)> {
+    let (members, mut resolved) = mapping_at(doc, section, [owner, "properties"])?;
+    let declaration = resolved
+        .as_mapping_mut()
+        .and_then(|members| members.remove(name))
+        .ok_or_else(stale)?;
+    if declaration.is_scalar() {
+        config_edit::detach_aliases(doc, &members, name, || Ok(declaration.clone()))
+            .map_err(io::Error::other)?;
+        let detailed = Mapping::new_flow();
+        detailed.set("value-type", &declaration);
+        members.set(name, detailed);
+        // Only value-type existed; neither presentation field has aliases to detach.
+        return Ok((
+            members.get_mapping(name).ok_or_else(stale)?,
+            YamlValue::mapping(),
+        ));
+    }
+    Ok((
+        local_mapping(doc, &members, name, &declaration)?,
+        declaration,
+    ))
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,6 +7,21 @@ use indexmap::IndexSet;
 use super::{FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
 use crate::theme::Rgb;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclarationSource {
+    Core,
+    Format,
+    Project,
+}
+
+/// Effective empty-node visibility and the tag supplying it, before per-node overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowWhenEmpty<'a> {
+    pub value: bool,
+    pub owner: &'a str,
+    pub source: DeclarationSource,
+}
+
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
@@ -28,25 +43,54 @@ impl TagDefinitions {
         self.formats.extend(formats);
     }
 
+    /// Reuse the resolved format declarations when comparing project config revisions during a save.
+    pub fn use_format_metadata(&mut self, resolved: &Self) {
+        self.formats.clone_from(&resolved.formats);
+        self.deferred_bases.clone_from(&resolved.deferred_bases);
+    }
+
     /// The visibility of an empty node of this type before per-node overrides.
     pub fn show_when_empty(&self, type_tag: &str) -> bool {
-        let local = |id: &str| {
-            self.extensions
-                .get(id)
+        self.show_when_empty_source(type_tag).value
+    }
+
+    pub fn show_when_empty_source<'a>(&'a self, type_tag: &'a str) -> ShowWhenEmpty<'a> {
+        let local = |owner: &'a str| {
+            let project = self
+                .extensions
+                .get(owner)
                 .and_then(|tag| tag.show_when_empty)
-                .or_else(|| self.custom.get(id).and_then(|tag| tag.show_when_empty))
-                .or_else(|| self.formats.get(id).and_then(|tag| tag.show_when_empty))
+                .or_else(|| self.custom.get(owner).and_then(|tag| tag.show_when_empty));
+            if let Some(value) = project {
+                return Some(ShowWhenEmpty {
+                    value,
+                    owner,
+                    source: DeclarationSource::Project,
+                });
+            }
+            self.formats
+                .get(owner)?
+                .show_when_empty
+                .map(|value| ShowWhenEmpty {
+                    value,
+                    owner,
+                    source: DeclarationSource::Format,
+                })
         };
         if let Some(value) = local(type_tag) {
             return value;
         }
-        let mut show = local(ROOT).unwrap_or(true);
+        let mut effective = local(ROOT).unwrap_or(ShowWhenEmpty {
+            value: true,
+            owner: ROOT,
+            source: DeclarationSource::Core,
+        });
         let _ = self.visit_bases(std::iter::once(type_tag), |id| {
             if let Some(value) = local(id) {
-                show = value;
+                effective = value;
             }
         });
-        show
+        effective
     }
 
     /// Whether this node's own source range contains more than whitespace and its format's empty spelling.

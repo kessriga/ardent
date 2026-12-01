@@ -665,3 +665,146 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn empty_node_default_edits_override_the_selected_tag_and_report_the_original_owner()
+-> Result<(), Box<dyn Error>> {
+    use crate::properties::DeclarationField::TagShowWhenEmpty;
+    let yaml = r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  issue: {base: [tag], color: "#654321", show-when-empty: false}
+  review: {base: [issue], color: "#123456"}
+"##;
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    defs.extend_format_metadata(BTreeMap::from([(
+        "rust.params".into(),
+        FormatTag {
+            base: vec!["root".into()],
+            show_when_empty: Some(false),
+            ..Default::default()
+        },
+    )]));
+    assert_eq!(
+        defs.show_when_empty_source("review"),
+        ShowWhenEmpty {
+            value: false,
+            owner: "issue",
+            source: DeclarationSource::Project,
+        }
+    );
+    let edit = defs
+        .declaration_edit("review", TagShowWhenEmpty)
+        .ok_or("review")?;
+    assert_eq!(
+        (edit.section, edit.local, edit.value.as_str()),
+        ("tag-definitions", None, "false")
+    );
+    defs.set_declaration_field(edit.section, "review", TagShowWhenEmpty, "true")?;
+    assert_eq!(defs.show_when_empty_source("review").owner, "review");
+    assert!(!defs.show_when_empty("issue"));
+    let fields = Fields::from([("root.show-when-empty".into(), FieldValue::Flag(false))]);
+    assert_eq!(
+        defs.assignment_for_type(Some("review"), &fields)?
+            .properties[0]
+            .value,
+        "false"
+    );
+
+    assert_eq!(
+        defs.show_when_empty_source("rust.params").source,
+        DeclarationSource::Format
+    );
+    let edit = defs
+        .declaration_edit("rust.params", TagShowWhenEmpty)
+        .ok_or("rust.params")?;
+    assert_eq!((edit.section, edit.local), ("tag-extensions", None));
+    defs.set_declaration_field(edit.section, "rust.params", TagShowWhenEmpty, "true")?;
+    assert_eq!(
+        defs.show_when_empty_source("rust.params"),
+        ShowWhenEmpty {
+            value: true,
+            owner: "rust.params",
+            source: DeclarationSource::Project,
+        }
+    );
+    let mut reloaded = Config::from_yaml(yaml)?.tag_definitions;
+    reloaded.use_format_metadata(&defs);
+    assert!(!reloaded.show_when_empty("rust.params"));
+    assert_eq!(
+        reloaded.show_when_empty_source("tag"),
+        ShowWhenEmpty {
+            value: true,
+            owner: "root",
+            source: DeclarationSource::Core,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn editable_descriptions_and_color_belong_to_their_project_declarations()
+-> Result<(), Box<dyn Error>> {
+    use crate::properties::DeclarationField::*;
+    let yaml = r##"schema: 1
+tag-definitions:
+  issue: {base: [tag], color: "#654321", properties: {priority: integer}}
+  review: {base: [issue], color: "#123456"}
+tag-extensions:
+  review: {properties: {priority: {value-type: string, visible: true}}}
+"##;
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    for (key, field, section) in [
+        ("issue", TagDescription, "tag-definitions"),
+        ("issue.priority", PropertyDescription, "tag-definitions"),
+        ("review.priority", PropertyDescription, "tag-extensions"),
+    ] {
+        let edit = defs
+            .declaration_edit(key, field)
+            .ok_or("editable declaration")?;
+        assert_eq!(
+            (edit.local, edit.section, edit.value.as_str()),
+            (None, section, "")
+        );
+        defs.set_declaration_field(section, key, field, " first description ")?;
+        assert_eq!(
+            defs.declaration_edit(key, field)
+                .ok_or("edited")?
+                .local
+                .as_deref(),
+            Some(" first description ")
+        );
+        defs.set_declaration_field(section, key, field, "")?;
+        assert_eq!(
+            defs.declaration_edit(key, field).ok_or("cleared")?.local,
+            None
+        );
+    }
+    assert!(
+        defs.property_definition("review.priority")
+            .ok_or("review.priority")?
+            .visible
+    );
+    assert!(
+        !defs
+            .property_definition("issue.priority")
+            .ok_or("issue.priority")?
+            .visible
+    );
+    assert!(defs.declaration_edit("root", TagDescription).is_none());
+    assert!(
+        defs.declaration_edit("tag.color", PropertyDescription)
+            .is_none()
+    );
+    assert!(defs.declaration_edit("tag", TagColor).is_none());
+    assert!(
+        defs.set_declaration_field("tag-definitions", "review", TagColor, "#bad")
+            .is_err()
+    );
+    defs.set_declaration_field("tag-definitions", "review", TagColor, "#AbCDEF")?;
+    assert_eq!(
+        defs.inspect_tag("review").ok_or("review tag")?.color,
+        Some(Rgb(0xab, 0xcd, 0xef))
+    );
+    Ok(())
+}

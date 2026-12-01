@@ -22,7 +22,7 @@ tag-definitions:
     color: "#0000ff"
     children: [review]
     properties:
-      reviewer: string
+      reviewer: {value-type: string, visible: true}
       priority: {value-type: integer, visible: true, description: "Priority of the review."}
 computed:
   markdown:

@@ -12,11 +12,13 @@ use crate::view::{FieldValue, Fields};
 
 mod builtins;
 mod definition;
+mod edit;
 mod extensions;
 mod metadata;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
-pub use metadata::TagMetadata;
+pub use metadata::{DeclarationSource, ShowWhenEmpty, TagMetadata};
 
 #[cfg(test)]
 mod tests;
@@ -382,7 +384,7 @@ impl TagDefinitions {
     fn visit_bases<'a>(
         &'a self,
         ids: impl DoubleEndedIterator<Item = &'a str>,
-        mut visit: impl FnMut(&str),
+        mut visit: impl FnMut(&'a str),
     ) -> Result<(), AssignmentError> {
         let mut pending: Vec<_> = ids.rev().map(|id| (id, false)).collect();
         let mut seen = BTreeSet::new();

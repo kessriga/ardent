@@ -26,13 +26,19 @@ fn nested_tag_children_follow_a_renamed_parent_before_links_are_rewritten() -> T
 
 #[test]
 fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> TestResult {
-    use ardent_core::{outline::parent_path, structure::Structure, view::ViewFile};
+    use ardent_core::{config::Config, outline::parent_path, structure::Structure, view::ViewFile};
     use std::fs;
 
     const SOURCE: &str = include_str!("../../../../examples/rust/gauge.rs");
     const TAGS: &str = include_str!("../../../../examples/.ardent/views/rust/gauge.rs/@tags.yaml");
     const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
     const FUNCTION: &str = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe";
+    let config = Config::from_yaml(CONFIG)?;
+    let tags = ViewFile::from_yaml(TAGS)?;
+    let review = config.tag_definitions.assignment(&tags.entries[0].fields)?;
+    assert!(review.properties.iter().any(|property| {
+        property.key == "review.reviewer" && property.value == "Ada" && property.inline
+    }));
     let project = Project::new()?;
     project.write("rust/gauge.rs", SOURCE)?;
     project.write(

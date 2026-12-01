@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::patterns::{self, PatternError};
@@ -258,8 +258,24 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
     report.outlines_complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
     report.tag_definitions = config.tag_definitions;
+    // A first visibility override can target a format tag the project has never referenced.
+    let edited_format_tag = match &mode {
+        Run::Edit { target, .. }
+            if matches!(
+                target.kind,
+                EditKind::Declaration {
+                    field: DeclarationField::TagShowWhenEmpty,
+                    ..
+                }
+            ) && target.field.contains('.') =>
+        {
+            Some(target.field.as_str())
+        }
+        _ => None,
+    };
     tag_definitions::resolve(
         &mut report.tag_definitions,
+        edited_format_tag,
         &mut plugins,
         &ardent_dir,
         &walk,
@@ -288,8 +304,8 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                 value,
                 active,
             ),
-            EditKind::PropertyVisibility => {
-                definition_edit::commit(&ardent_dir, target, value, active)
+            EditKind::Declaration { .. } => {
+                definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
             }
             EditKind::String | EditKind::Formula => {
                 let valid = format.is_some_and(|format| format.name == target.plugin)
@@ -298,7 +314,15 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
                         .iter()
                         .any(|(path, err)| path == &target.file && err.is_none());
                 validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
-                    .and_then(|()| definition_edit::commit(&ardent_dir, target, value, active))
+                    .and_then(|()| {
+                        definition_edit::commit(
+                            &ardent_dir,
+                            target,
+                            value,
+                            active,
+                            &report.tag_definitions,
+                        )
+                    })
             }
         }
         .map_err(|source| SyncError::Io {

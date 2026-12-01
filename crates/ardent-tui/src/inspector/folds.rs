@@ -3,9 +3,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use ardent_core::outline;
-use ardent_core::properties::{EditKind, EditTarget, Property};
-use ardent_core::tags::TagMetadata;
-use ardent_core::theme::Rgb;
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
+use ardent_core::tags::{DeclarationSource, TagDefinitions, TagMetadata};
 
 mod values;
 use super::InspectionRows;
@@ -31,7 +30,7 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
-    Visibility(String),
+    Definition(String, DeclarationField),
     TagLeaf(String),
     Children(Vec<usize>),
     Tag(String, Option<usize>),
@@ -115,12 +114,11 @@ impl Row<'_> {
         doc.edits.get(&position)
     }
 
-    pub(crate) fn project_visibility(&self, doc: &Document) -> Option<(&str, &'static str)> {
-        let Contents::Visibility(key) = &self.contents else {
+    pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
+        let Contents::Definition(owner, field) = &self.contents else {
             return None;
         };
-        let (section, _) = doc.tag_definitions.project_property_source(key)?;
-        Some((key, section))
+        Some((owner, *field))
     }
 
     pub(crate) fn declaration_edit_target(
@@ -128,23 +126,58 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
-        let (key, section) = self.project_visibility(doc)?;
+        let (key, field) = self.declaration_owner()?;
+        let edit = doc.tag_definitions.declaration_edit(key, field)?;
         Some(EditTarget {
-            kind: EditKind::PropertyVisibility,
+            kind: EditKind::Declaration {
+                field,
+                local: edit.local,
+            },
             file: doc.outline.nodes.first()?.label.clone(),
             node: doc.outline.nodes.get(selected)?.path.clone(),
             plugin: String::new(),
-            entry: section.into(),
+            entry: edit.section.into(),
             field: key.into(),
-            row_name: "visible".into(),
-            original: self.property.value.clone(),
+            row_name: field.name().into(),
+            original: edit.value,
         })
+    }
+
+    pub(crate) fn declaration_hint(&self, doc: &Document) -> Option<String> {
+        let definitions = &doc.tag_definitions;
+        if let Some((id, field)) = self.declaration_owner() {
+            if field == DeclarationField::TagShowWhenEmpty {
+                let setting = definitions.show_when_empty_source(id);
+                return Some(format!(
+                    "{}\nEditing sets the default for #{id} in this project.",
+                    setting_hint(setting.owner, setting.source)
+                ));
+            }
+            let edit = definitions.declaration_edit(id, field)?;
+            return Some(format!(
+                "Project declaration · {}.{id}\nEditing changes every use of this declaration.",
+                edit.section
+            ));
+        }
+        let (node, row) = self.node_property?;
+        if self.declaration.as_deref() != Some("root.show-when-empty") {
+            return None;
+        }
+        if doc.edits.contains_key(&(node, row)) {
+            return Some("Stored override for this node".into());
+        }
+        let tag = &doc.outline.nodes.get(node)?.type_tag;
+        let setting = definitions.show_when_empty_source(tag);
+        Some(format!(
+            "{} · inherited by this node",
+            setting_hint(setting.owner, setting.source)
+        ))
     }
 
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
-            Contents::Scalar | Contents::Visibility(_) | Contents::TagLeaf(_)
+            Contents::Scalar | Contents::Definition(..) | Contents::TagLeaf(_)
         )
     }
 
@@ -165,6 +198,15 @@ impl Row<'_> {
             "  ".repeat(self.path.len().saturating_sub(1))
         )
     }
+}
+
+fn setting_hint(owner: &str, source: DeclarationSource) -> String {
+    let source = match source {
+        DeclarationSource::Core => "Core",
+        DeclarationSource::Format => "Format",
+        DeclarationSource::Project => "Project",
+    };
+    format!("{source} default from #{owner}")
 }
 
 impl Folds {
@@ -237,7 +279,10 @@ impl Page {
             }
             Some(InspectionRows::Tag(id)) => {
                 if let Some(metadata) = self.document.tag_definitions.inspect_tag(id) {
-                    for (root, field) in tag_fields(metadata).into_iter().enumerate() {
+                    for (root, field) in tag_fields(id, metadata, &self.document.tag_definitions)
+                        .into_iter()
+                        .enumerate()
+                    {
                         projection.field(root, &[], field, None, &mut vec![id.to_owned()]);
                     }
                 }
@@ -487,7 +532,7 @@ impl<'a> Projection<'a, '_> {
                     if let Some(metadata) = doc.tag_definitions.inspect_tag(id) {
                         ancestors.push(id.clone());
                         new_ancestor = true;
-                        tag_fields(metadata)
+                        tag_fields(id, metadata, &doc.tag_definitions)
                     } else {
                         vec![]
                     }
@@ -522,11 +567,11 @@ impl<'a> Projection<'a, '_> {
                 row.contents = Contents::Scalar;
                 vec![]
             }
-            Contents::Visibility(_) => vec![],
+            Contents::Definition(..) => vec![],
             Contents::Declaration(key) => {
                 if let Some(definition) = doc.definition(key) {
                     if open {
-                        super::metadata(definition)
+                        super::metadata(definition, key, &doc.tag_definitions)
                             .into_iter()
                             .map(|field| {
                                 let declaration =
@@ -569,12 +614,17 @@ fn property(name: &str, value: String) -> Property {
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
         Some("root.type") => Contents::Tag(field.value.clone(), None),
-        Some("property.visible") => Contents::Visibility(owner.into()),
+        Some("property.visible") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyVisibility)
+        }
+        Some("root.description") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyDescription)
+        }
         _ => Contents::Scalar,
     }
 }
 
-fn tag_fields(meta: TagMetadata) -> Vec<Field> {
+fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
     let mut fields = Vec::new();
     let mut add = |name: &str, value, key: Option<&str>, contents| {
         fields.push((
@@ -590,12 +640,16 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
         Some("root.type"),
         Contents::Tag("tag".into(), None),
     );
-    if let Some(description) = meta.description {
+    if let Some(description) = meta.description.or_else(|| {
+        definitions
+            .declaration_edit(owner, DeclarationField::TagDescription)
+            .map(|edit| edit.value)
+    }) {
         add(
             "description",
             description,
             Some("root.description"),
-            Contents::Scalar,
+            Contents::Definition(owner.into(), DeclarationField::TagDescription),
         );
     }
     add(
@@ -604,12 +658,12 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
         None,
         Contents::List(Items::Tags(None), meta.bases),
     );
-    if let Some(Rgb(r, g, b)) = meta.color {
+    if let Some(color) = meta.color {
         add(
             "color",
-            format!("#{r:02x}{g:02x}{b:02x}"),
+            color.to_string(),
             Some("tag.color"),
-            Contents::Scalar,
+            Contents::Definition(owner.into(), DeclarationField::TagColor),
         );
     }
     for (name, key, enabled) in [
@@ -623,14 +677,15 @@ fn tag_fields(meta: TagMetadata) -> Vec<Field> {
             "tag.allow-custom-properties",
             meta.allow_custom_properties,
         ),
-        (
-            "show-when-empty",
-            "root.show-when-empty",
-            meta.show_when_empty,
-        ),
     ] {
         add(name, enabled.to_string(), Some(key), Contents::Scalar);
     }
+    add(
+        "show-when-empty",
+        meta.show_when_empty.to_string(),
+        Some("root.show-when-empty"),
+        Contents::Definition(owner.into(), DeclarationField::TagShowWhenEmpty),
+    );
     add(
         "children",
         meta.children.join(", "),

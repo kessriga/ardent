@@ -318,16 +318,16 @@ impl Page {
             self.restore_inspections(&mut cursor);
         }
         if let Some(draft) = cursor.draft.as_ref()
-            && draft.target.kind == EditKind::PropertyVisibility
+            && matches!(draft.target.kind, EditKind::Declaration { .. })
             && !self.row_target(&cursor).is_some_and(|target| {
-                target.kind == draft.target.kind
+                matches!((&target.kind, &draft.target.kind), (EditKind::Declaration {field: new, ..}, EditKind::Declaration {field: old, ..}) if new == old)
                     && target.field == draft.target.field
                     && target.entry == draft.target.entry
             })
         {
             cursor.draft = None;
             cursor.error =
-                Some("The property declaration is no longer available for editing.".into());
+                Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
         }
         self.cursor = Some(cursor);

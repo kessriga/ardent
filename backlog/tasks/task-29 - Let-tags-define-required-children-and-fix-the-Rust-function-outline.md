@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 16:42'
+updated_date: '2026-12-01 17:38'
 labels: []
 dependencies:
   - TASK-28
@@ -20,6 +20,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-rust-function-preview-indent
   - openspec/changes/archive/2026-12-01-task-29-relative-source-previews
   - openspec/changes/archive/2026-12-01-task-29-edit-property-visibility
+  - openspec/changes/archive/2026-12-01-task-29-edit-tag-presentation
 type: feature
 ordinal: 29000
 ---
@@ -53,6 +54,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #16 Whole Rust function previews preserve indentation relative to their first source line.
 - [x] #17 All source-backed node previews handle indentation independently of their format or tag.
 - [x] #18 Editing visible on a project-owned declaration persists and updates inline rows across the project.
+- [x] #19 Edit descriptions, colors and empty-node defaults. The example reviewer appears inline.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -96,6 +98,9 @@ another format, file previews and cursor behavior.
 
 Edit inline visibility on project-owned property declarations in the browser. Preserve YAML and inherited ownership, and
 verify editing, save, refresh and reopening.
+
+Extend declaration editing to descriptions, tag colors and empty-node defaults. Verify ownership, project overrides,
+live presentation and the example reviewer.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -121,7 +126,9 @@ hides empty parts and shows the effective visibility of each child. Both propert
 t key opens the tag definition. Readers can select individual where predicates and their nested declarations. The Source
 pane determines relative indentation from the selected source range for every format. In the browser, Gauge’s comment,
 attribute, declaration and closing brace aligned at column zero, with its fields at four. A nested Markdown item showed
-two spaces of continuation indentation. Both file previews kept their original layout. Editing visible on
-review.reviewer showed Ada inline after reopening. Hiding it through the tag definition kept the stored value. All 183
-fast tests passed. The maintainer’s manual run of just check is pending.
+two spaces of continuation indentation. Both file previews kept their original layout. The example shows Ada inline by
+default. Editing the declaration changes inline visibility across the project. Readers can add or clear descriptions,
+preview and save a tag color and override empty-node defaults. A project override on rust.params revealed the empty
+parameter list after reopening. A node-specific false value kept the other list hidden. All 187 fast tests passed. The
+maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

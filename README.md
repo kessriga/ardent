@@ -223,10 +223,18 @@ path from the node to the open declaration, such as `item.2 › review.priority 
 selected. Use `e` there to edit a writable value. Read-only rows appear in gray. Use Page Down and Page Up to read long
 values.
 
-To show `reviewer: Ada` inline, press `p` on the function, select `reviewer: Ada`, then press `p` again. Select
-`visible: false`, press `e`, replace `false` with `true` and press Enter. Press `q` to close the viewer and Tab on the
-function to show its inline properties. This updates the `review.reviewer` declaration in `.ardent/config.yaml` for
-every node that uses it. Pressing `e` on `reviewer: Ada` itself changes the reviewer on that function.
+In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
+in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
+everywhere it is used. Editing `Ada` itself changes the reviewer on that function.
+
+To explain a property, press `p` on its row, select `description` and press `e`. You can add a missing description or
+clear an existing one. To describe or recolor a project tag, select the tag, press `t` and edit `description` or
+`color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
+
+To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
+`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. The viewer identifies the tag
+supplying the current default. Your change sets a default for `rust.params` in this project. Nodes with their own
+explicit setting keep it.
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
