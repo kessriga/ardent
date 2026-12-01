@@ -145,18 +145,11 @@ impl Row<'_> {
 
     pub(crate) fn declaration_hint(&self, doc: &Document) -> Option<String> {
         let definitions = &doc.tag_definitions;
-        if let Some((id, field)) = self.declaration_owner() {
-            if field == DeclarationField::TagShowWhenEmpty {
-                let setting = definitions.show_when_empty_source(id);
-                return Some(format!(
-                    "{}\nEditing sets the default for #{id} in this project.",
-                    setting_hint(setting.owner, setting.source)
-                ));
-            }
-            let edit = definitions.declaration_edit(id, field)?;
+        if let Some((id, DeclarationField::TagShowWhenEmpty)) = self.declaration_owner() {
+            let setting = definitions.show_when_empty_source(id);
             return Some(format!(
-                "Project declaration · {}.{id}\nEditing changes every use of this declaration.",
-                edit.section
+                "{}\nEditing sets the default for #{id} in this project.",
+                setting_hint(setting.owner, setting.source)
             ));
         }
         let (node, row) = self.node_property?;

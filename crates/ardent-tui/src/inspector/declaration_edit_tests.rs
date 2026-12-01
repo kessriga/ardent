@@ -273,12 +273,9 @@ fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> 
     select(&mut browser, ">   ▸ property: issue.priority", &load);
     press(&mut browser, Char('p'));
     select(&mut browser, "> ⚬ description:", &load);
-    assert!(
-        snapshot(&browser, 90, 32)
-            .0
-            .join("\n")
-            .contains("tag-definitions.issue.priority")
-    );
+    let screen = snapshot(&browser, 90, 32).0.join("\n");
+    assert!(!screen.contains("Project declaration"));
+    assert!(!screen.contains("Editing changes every use"));
     press(&mut browser, Char('e'));
     press(&mut browser, Char('A'));
     save(
