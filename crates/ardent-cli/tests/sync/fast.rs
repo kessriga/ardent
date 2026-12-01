@@ -72,6 +72,36 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
 }
 
 #[test]
+fn deferred_assignment_keeps_its_id_when_a_writable_duplicate_sorts_first() -> TestResult {
+    use ardent_core::view::ViewFile;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  review: {base: [tag, probe.text], color: '#0000ff'}\n")?;
+    let entry = "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {path: docs/spec.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n";
+    let deferred = ".ardent/views/docs/spec.md/@tags.yaml";
+    let writable = ".ardent/views/README.md/@tags.yaml";
+    project.write(deferred, entry)?;
+    project.write(
+        writable,
+        &entry
+            .replace("docs/spec.md", "README.md")
+            .replace("tags: [review]", "root.description: Readme"),
+    )?;
+    let result = project.sync()?;
+    result.assert_success();
+    assert!(result.stderr().contains("duplicate entry"));
+    let repaired = fs::read_to_string(project.path(writable))?;
+    let parsed = ViewFile::from_yaml(&repaired)?;
+    let id = parsed.entries[0].id.as_ref().ok_or("missing repaired ID")?;
+    assert_ne!(id, "4k2m9qx7tb");
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(writable))?, repaired);
+    assert_eq!(fs::read_to_string(project.path(deferred))?, entry);
+    Ok(())
+}
+
+#[test]
 fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     use super::{Run, common};
 

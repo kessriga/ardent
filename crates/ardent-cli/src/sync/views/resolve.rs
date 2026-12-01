@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::structure;
-use ardent_core::view::{AnchorIndex, ViewEntry};
+use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
 use super::{Candidate, Candidates, Context, Files, blocked, context, plugin_name, view_path};
@@ -62,11 +62,7 @@ pub(super) fn entries(
         for original in &file.view.entries {
             let mut entry = original.clone();
             resolve_refs(index, &mut entry, complete);
-            let target = if complete {
-                index.resolve(&mut entry.anchor.link)
-            } else {
-                index.resolve_exact(&mut entry.anchor.link)
-            };
+            let target = anchor(index, &mut entry.anchor.link, complete);
             let mut destination = path.clone();
             if let Some(source) = target {
                 destination = view_path(source, plugin);
@@ -114,6 +110,18 @@ pub(super) fn entries(
             .collect::<Vec<_>>()
     });
     Ok(candidates)
+}
+
+pub(super) fn anchor<'a>(
+    index: &AnchorIndex<'a>,
+    link: &mut Reference,
+    complete: bool,
+) -> Option<&'a str> {
+    if complete {
+        index.resolve(link)
+    } else {
+        index.resolve_exact(link)
+    }
 }
 
 fn resolve_refs(index: &AnchorIndex<'_>, entry: &mut ViewEntry, complete: bool) {

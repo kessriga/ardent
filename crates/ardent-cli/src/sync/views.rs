@@ -74,10 +74,10 @@ pub(super) fn sync(
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
     invalid_views: &HashSet<String>,
-    complete: bool,
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
+    let complete = report.outlines_complete;
     let preserve = |path: &Path| {
         path.file_stem()
             .and_then(|s| s.to_str())
@@ -164,16 +164,40 @@ fn reconcile(
         .values()
         .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
         .collect::<HashSet<_>>();
-    // A preserved file cannot relinquish a duplicate ID, even if its path sorts last.
+    // Entries that cannot be rewritten keep their IDs regardless of file order.
     let mut owners = BTreeMap::new();
-    for (path, file) in files.iter().filter(|(path, _)| preserve(path)) {
-        for id in file
-            .view
-            .entries
+    let mut reserve = |path: &Path, id: &str| {
+        if let Some(first) = owners.insert(id.to_owned(), path.to_owned()) {
+            let message = format!(
+                "duplicate entry {id} in {} and {} cannot be repaired while both entries are preserved",
+                root.join(first).display(),
+                root.join(path).display()
+            );
+            if !report.errors.contains(&message) {
+                report.errors.push(message);
+            }
+        }
+    };
+    for (path, file) in files
+        .iter()
+        .filter(|(path, _)| preserve(path) || blocked(root, path, unreadable))
+    {
+        for entry in &file.view.entries {
+            if let Some(id) = &entry.id {
+                reserve(path, id);
+            }
+        }
+    }
+    for (path, entries) in &candidates {
+        if preserve(path) || blocked(root, path, unreadable) {
+            continue;
+        }
+        for id in entries
             .iter()
-            .filter_map(|entry| entry.id.as_ref())
+            .filter(|candidate| !candidate.valid)
+            .filter_map(|candidate| candidate.entry.id.as_ref())
         {
-            owners.entry(id.clone()).or_insert_with(|| path.clone());
+            reserve(path, id);
         }
     }
     let mut moves = Vec::new();
@@ -188,6 +212,10 @@ fn reconcile(
         let mut next = ViewFile::default();
         let mut insert = Vec::new();
         for (old, candidate) in stored.view.entries.iter().zip(entries) {
+            if !candidate.valid {
+                next.entries.push(old.clone());
+                continue;
+            }
             let duplicate = old
                 .id
                 .as_ref()
@@ -199,10 +227,6 @@ fn reconcile(
                     }
                 });
             let mut entry = candidate.entry;
-            if !candidate.valid {
-                next.entries.push(old.clone());
-                continue;
-            }
             let new_id = entry.id.is_none() || duplicate.is_some();
             if new_id {
                 if let Some(first) = duplicate {

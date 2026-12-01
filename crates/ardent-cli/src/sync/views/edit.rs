@@ -55,7 +55,14 @@ pub(in crate::sync) fn commit(
             .map(|(path, outline)| (path.as_str(), outline)),
     );
     let path = view_path(&target.file, &target.plugin);
-    let mut files = snapshot(root, &context, &index, plugins, target)?;
+    let mut files = snapshot(
+        root,
+        &context,
+        &index,
+        plugins,
+        target,
+        report.outlines_complete,
+    )?;
     let mut owners = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -117,6 +124,7 @@ fn snapshot(
     index: &AnchorIndex<'_>,
     plugins: &mut [ViewPlugin],
     target: &EditTarget,
+    outlines_complete: bool,
 ) -> io::Result<files::Files> {
     let path = view_path(&target.file, &target.plugin);
     let mut errors = Vec::new();
@@ -147,7 +155,8 @@ fn snapshot(
             .flat_map(|(_, file)| &file.view.entries)
             .filter(|entry| {
                 let mut link = entry.anchor.link.clone();
-                index.resolve(&mut link).is_some() && link.path == target.node
+                resolve::anchor(index, &mut link, outlines_complete).is_some()
+                    && link.path == target.node
             });
         if assignments.next().is_none() {
             return Err(stale());

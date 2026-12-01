@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Candidates, Files, plugin_name, read_regular};
 use crate::sync::{Report, hash_part, source};
 
+const RECORD_SCHEMA: u32 = 2;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
@@ -82,14 +83,14 @@ struct Record {
 pub(super) fn cached(root: &Path, signature: &str) -> bool {
     let read = || {
         let bytes = read_regular(root, Path::new(RECORD)).ok()?;
-        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, 1).ok()
+        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, RECORD_SCHEMA).ok()
     };
     read().is_some_and(|record| record.signature == signature)
 }
 
 pub(super) fn save(root: &Path, signature: &str) -> io::Result<()> {
     let record = Record {
-        schema: 1,
+        schema: RECORD_SCHEMA,
         signature: signature.into(),
     };
     layout::write_atomic(root, RECORD, yaml::to_string(&record)?.as_bytes())

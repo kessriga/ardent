@@ -216,6 +216,21 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, saved);
     assert_eq!(fs::read_to_string(dir.join(VIEW_PATH))?, VIEW);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+
+    let old_entry = conflicting.replace("path: notes.md#", "path: old.md#");
+    layout::write_atomic(&dir, "views/old.md/@tags.yaml", old_entry.as_bytes())?;
+    fs::write(root.join("old.md"), NOTES)?;
+    fs::write(dir.join("cache/files/old.md"), "blocks the structure write")?;
+    save_edit(root, &refreshed, "5", &|| true)?;
+    let edited = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        edited.entries[0].fields["issue.priority"],
+        FieldValue::Integer(5)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("views/old.md/@tags.yaml"))?,
+        old_entry
+    );
     Ok(())
 }
 

@@ -80,6 +80,7 @@ pub struct Report {
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
+    outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     pub scanned: usize,
     pub removed: usize,
@@ -254,7 +255,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         };
         report.files.push((file.path.clone(), error));
     }
-    let complete =
+    report.outlines_complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
     report.tag_definitions = config.tag_definitions;
     tag_definitions::resolve(
@@ -308,7 +309,6 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         &walk.files,
         &mut views,
         &invalid_views,
-        complete,
         &mode,
         &mut report,
     ) {
