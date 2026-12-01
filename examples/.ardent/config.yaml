@@ -9,14 +9,16 @@ tag-definitions:
   issue:
     base: [tag]
     color: "#888888"
-    properties: {priority: integer}
+    properties:
+      priority: {type: integer, inline: true}
   urgent:
     base: [issue]
     color: "#ff0000"
   review:
     base: [issue]
     color: "#0000ff"
-    properties: {priority: integer}
+    properties:
+      priority: {type: integer, inline: true}
 computed:
   markdown:
     'markdown/shift-log.md#North Pier shift log/Evening shift/East ladder':

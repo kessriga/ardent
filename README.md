@@ -187,8 +187,9 @@ you to the same row. Press Esc from the list to return to the node. Its inline r
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
-“Send the report”. Press Tab to see `checked: false` followed by `deadline: 2026-12-01`. The first checkbox shows only
-its own state. Pressing `e` on a node with no inline properties keeps the outline keys active.
+“Send the report”. Press Tab to see `checked: false`, `deadline: 2026-12-01`, `issue.priority` and `review.priority`.
+The first checkbox shows only its own state. Pressing `e` on a node with no inline properties keeps the outline keys
+active.
 
 To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
 first row. Press `j` to move from the gray, read-only `checked` row to `deadline` and press `e` again. Replace the value
@@ -202,8 +203,9 @@ Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdo
 the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
-label. Press `p` to see `issue.priority` and `review.priority`. Edit the review priority, close the modal and reopen it.
-The issue priority keeps its value. The other checkbox has its own properties and no tag suffix.
+label. Both priorities appear inline because each tag declares `priority: {type: integer, inline: true}`. The short form
+`priority: integer` shows the value only in the property modal. Press `p` to open the modal and edit either priority.
+Editing the review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer

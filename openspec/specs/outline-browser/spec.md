@@ -651,6 +651,12 @@ writable custom values and show the type and tag assignments read-only.
 - **THEN** the editor shows exactly two priority rows labeled `issue.priority` and `review.priority`
 - **AND** saving a new value for `review.priority` preserves `issue.priority` in the same entry
 
+#### Scenario: Expand inherited tag properties inline
+
+- **WHEN** a reader presses Tab on the example checkbox with both priorities declared `inline: true`
+- **THEN** its inline rows show `issue.priority` and `review.priority` alongside its checkbox state and deadline
+- **AND** a member declared without inline visibility remains available in the property modal
+
 #### Scenario: A second route reaches the same declaration
 
 - **WHEN** a node inherits only `issue.priority` through two tags

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use crate::SourceRows;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
-use ardent_core::tags::{FormatTag, ValueType as CoreType};
+use ardent_core::tags::{FormatTag, MemberDefinition, ValueType as CoreType};
 
 use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError};
 
@@ -153,7 +153,13 @@ impl Runtime {
                         ValueType::Integer => CoreType::Integer,
                         ValueType::Number => CoreType::Number,
                     };
-                    (member.name, kind)
+                    (
+                        member.name,
+                        MemberDefinition::Detailed {
+                            kind,
+                            inline: member.inline,
+                        },
+                    )
                 })
                 .collect();
             let base = decl
@@ -531,7 +537,13 @@ mod tests {
         assert_eq!(rows.members[&1], ["rust.fn.visibility"]);
         assert!(rows.properties.is_empty());
         let schema = runtime.tag_definitions("rust")?;
-        assert_eq!(schema["rust.fn"].properties["visibility"], CoreType::String);
+        assert_eq!(
+            schema["rust.fn"].properties["visibility"],
+            MemberDefinition::Detailed {
+                kind: CoreType::String,
+                inline: true
+            }
+        );
         assert_eq!(schema["rust.file"].base, ["root"]);
         Ok(())
     }

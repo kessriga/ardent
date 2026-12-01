@@ -170,7 +170,7 @@ pub(crate) fn tag_properties(
             rows.push(Property {
                 name: property.label,
                 value: property.value,
-                inline: false,
+                inline: property.inline,
             });
         }
     }

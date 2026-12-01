@@ -26,12 +26,44 @@ fn diamond_inheritance_and_edits_keep_per_node_values() -> Result<(), Box<dyn Er
         ]
     );
     assert_eq!(node.properties.len(), 2);
+    assert!(node.properties.iter().all(|property| property.inline));
     assert_eq!(node.properties[0].label, "issue.priority");
     assert_eq!(node.properties[1].label, "review.priority");
     assert_eq!(node.properties[0], other.properties[0]);
     assert_eq!(node.properties[1].value, "1");
     assert_eq!(other.properties[1].value, "7");
     assert_eq!(view, ViewFile::from_yaml(&yaml::to_string(&view)?)?);
+    Ok(())
+}
+
+#[test]
+fn short_and_explicitly_hidden_declarations_stay_in_the_modal() -> Result<(), Box<dyn Error>> {
+    let entry = ViewFile::from_yaml(ENTRY)?;
+    for hidden in [
+        "integer",
+        "{type: integer}",
+        "{type: integer, inline: false}",
+    ] {
+        let config = CONFIG.replacen("{type: integer, inline: true}", hidden, 1);
+        let defs = Config::from_yaml(&config)?.tag_definitions;
+        let assignment = defs.assignment(&entry.entries[0].fields)?;
+        assert!(
+            !assignment
+                .properties
+                .iter()
+                .find(|p| p.key == "issue.priority")
+                .ok_or("missing issue priority")?
+                .inline
+        );
+        assert!(
+            assignment
+                .properties
+                .iter()
+                .find(|p| p.key == "review.priority")
+                .ok_or("missing review priority")?
+                .inline
+        );
+    }
     Ok(())
 }
 
@@ -68,7 +100,10 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
             "markdown.item".into(),
             FormatTag {
                 base: vec!["root".into()],
-                properties: BTreeMap::from([("done".into(), ValueType::Boolean)]),
+                properties: BTreeMap::from([(
+                    "done".into(),
+                    MemberDefinition::Type(ValueType::Boolean),
+                )]),
             },
         ),
     ]))?;
@@ -110,13 +145,14 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
         CONFIG.replace("base: [tag]", "base: [tag, unknown.checkbox]"),
         CONFIG.replace("base: [tag]", "base: [tag, markdown.invalid.path]"),
         CONFIG.replace("#888888", "gray"),
+        CONFIG.replace("inline: true", "inlien: true"),
         CONFIG.replace("  urgent:", "  root:"),
         CONFIG.replace("  urgent:", "  tag:"),
         CONFIG.replace("  urgent:", "  markdown.checkbox:"),
         CONFIG.replace("color: \"#888888\"", "unknown: true"),
         CONFIG.replace(
-            "{priority: integer}",
-            "{priority: integer, priority: boolean}",
+            "priority: {type: integer, inline: true}",
+            "priority: integer\n      priority: boolean",
         ),
     ] {
         assert!(Config::browse_settings(&invalid).is_err());

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 08:40'
+updated_date: '2026-12-01 08:59'
 labels: []
 dependencies: []
 references:
@@ -65,4 +65,7 @@ Implemented node type tags, inherited property declarations and colored custom t
 tag colors and both priorities. Editing and reopening review.priority preserved issue.priority, the stored deadline and
 the Markdown source. The bundled guests returned heading levels, checkbox state and Rust declaration properties. The
 agent gate and strict OpenSpec validation passed. The maintainer’s final just check is pending.
+
+Both example priorities now opt into the inline list through their declarations. A terminal check verified that Tab
+shows both values alongside checked and deadline. The final just check-fast passed 138 tests.
 <!-- SECTION:FINAL_SUMMARY:END -->

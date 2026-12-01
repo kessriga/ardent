@@ -588,10 +588,10 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 ### Requirement: Custom tag declarations and stored values
 
-Each project tag declaration SHALL give its base list, its own color as a six-digit RGB hex string beginning with `#`,
-and any member property definitions by local name and value type. A tag entry SHALL store additional tag IDs in
-`fields.tags` and member values under their declaration-qualified keys in `fields`. Ardent SHALL validate references and
-value types before accepting them and preserve invalid user data for correction.
+Each project tag SHALL declare its bases, a six-digit `#RRGGBB` color and each member's name and type. A member MAY give
+its type alone or a mapping with `type` and an optional boolean `inline` (default false). Entries SHALL store tag IDs in
+`fields.tags` and member values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value
+types and preserve invalid user data for correction.
 
 #### Scenario: Distinguish two stored priorities
 

@@ -1000,6 +1000,16 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &["item.2 #urgent #review", "Send the report"],
             &["#markdown.checkbox"],
         )?;
+        session.keys(b"\t")?;
+        session.wait_screen(
+            &[
+                "checked: false",
+                "deadline: 2026-12-01",
+                "issue.priority: 3",
+                "review.priority:",
+            ],
+            &["type: markdown.checkbox", "tags: #urgent", "Properties"],
+        )?;
         session.keys(b"p")?;
         session.wait_screen(
             &[

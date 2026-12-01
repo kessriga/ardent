@@ -26,7 +26,7 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FormatTag {
     pub base: Vec<String>,
-    pub properties: BTreeMap<String, ValueType>,
+    pub properties: BTreeMap<String, MemberDefinition>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -35,7 +35,7 @@ struct CustomTag {
     base: Vec<String>,
     color: Rgb,
     #[serde(default)]
-    properties: BTreeMap<String, ValueType>,
+    properties: BTreeMap<String, MemberDefinition>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -45,6 +45,28 @@ pub enum ValueType {
     Boolean,
     Integer,
     Number,
+}
+
+/// A short type name keeps a member in the property modal. An expanded declaration also controls its inline row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MemberDefinition {
+    Type(ValueType),
+    Detailed {
+        #[serde(rename = "type")]
+        kind: ValueType,
+        #[serde(default)]
+        inline: bool,
+    },
+}
+
+impl MemberDefinition {
+    fn settings(self) -> (ValueType, bool) {
+        match self {
+            Self::Type(kind) => (kind, false),
+            Self::Detailed { kind, inline } => (kind, inline),
+        }
+    }
 }
 
 impl ValueType {
@@ -79,6 +101,7 @@ impl ValueType {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagProperty {
+    pub inline: bool,
     pub key: String,
     pub label: String,
     pub value: String,
@@ -149,7 +172,7 @@ impl TagDefinitions {
         false
     }
 
-    fn declaration(&self, id: &str) -> Option<(&[String], &BTreeMap<String, ValueType>)> {
+    fn declaration(&self, id: &str) -> Option<(&[String], &BTreeMap<String, MemberDefinition>)> {
         if let Some(tag) = self.custom.get(id) {
             return Some((&tag.base, &tag.properties));
         }
@@ -274,13 +297,15 @@ impl TagDefinitions {
             let (owner, name) = key
                 .rsplit_once('.')
                 .ok_or_else(|| format!("undeclared or read-only property {key:?}"))?;
-            let ty = declarations
+            let (ty, inline) = declarations
                 .get(&(owner, name))
-                .ok_or_else(|| format!("undeclared property {key:?}"))?;
+                .ok_or_else(|| format!("undeclared property {key:?}"))?
+                .settings();
             let value = ty
                 .display(value)
                 .ok_or_else(|| format!("{key}: expected {ty:?}"))?;
             assignment.properties.push(TagProperty {
+                inline,
                 key: key.clone(),
                 label: labels[key.as_str()].to_owned(),
                 value,
@@ -309,7 +334,9 @@ impl TagDefinitions {
             .rsplit_once('.')
             .and_then(|(id, name)| self.declaration(id)?.1.get(name))
             .ok_or_else(|| format!("unknown declaration {key:?}"))?;
-        ty.parse(draft)
+        ty.settings()
+            .0
+            .parse(draft)
             .ok_or_else(|| format!("{key}: expected {ty:?}"))
     }
 }
