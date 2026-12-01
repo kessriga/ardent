@@ -1,7 +1,7 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 
-use ardent_core::properties::{EditKind, EditTargets, NodeProperties, Property};
+use ardent_core::properties::{EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition, TagDefinitions};
 
@@ -92,22 +92,13 @@ pub(super) fn finish(
         for (_, mut row, key, edit) in entries {
             let position = (node, rows.len());
             if let Some(key) = key {
-                definitions.entry(key.clone()).or_insert_with(|| {
-                    schema
+                if let Entry::Vacant(slot) = definitions.entry(key.clone())
+                    && let Some(definition) = schema
                         .property_definition(&key)
                         .or_else(|| details.definitions.get(&key).cloned())
-                        .unwrap_or_else(|| {
-                            let kind = if edit
-                                .as_ref()
-                                .is_some_and(|target| target.kind == EditKind::Formula)
-                            {
-                                "Dyn"
-                            } else {
-                                "String"
-                            };
-                            PropertyDefinition::new(kind, row.inline)
-                        })
-                });
+                {
+                    slot.insert(definition);
+                }
                 row.name = labels[key.as_str()].to_owned();
                 declarations.insert(position, key);
             }

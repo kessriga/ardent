@@ -1,6 +1,6 @@
 //! Inspect a property declaration while retaining the cursor in its enclosing list.
 
-use ardent_core::properties::Property;
+use ardent_core::properties::{EditKind, Property};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 
 use crate::editor::{PropertyCursor, PropertyList};
@@ -59,16 +59,39 @@ impl Document {
             .cloned()
             .or_else(|| TagDefinitions::default().property_definition(key))
     }
+
+    /// Return the declaration as displayed on this row. Legacy providers set visibility per row.
+    pub fn property_definition(
+        &self,
+        node: usize,
+        row: usize,
+    ) -> Option<(&str, PropertyDefinition)> {
+        let key = self.declarations.get(&(node, row))?;
+        let property = self.properties.get(&node)?.get(row)?;
+        let definition = self.definition(key).unwrap_or_else(|| {
+            let kind = match self.edits.get(&(node, row)).map(|edit| &edit.kind) {
+                Some(EditKind::Formula) => "Dyn",
+                _ => "String",
+            };
+            PropertyDefinition::new(kind, property.inline)
+        });
+        Some((key, definition))
+    }
 }
 
 impl Page {
-    fn selected_declaration(&self, cursor: &PropertyCursor) -> Option<&str> {
+    fn selected_declaration(&self, cursor: &PropertyCursor) -> Option<(&str, PropertyDefinition)> {
         let node = self.tree.selected;
         let (row, _) = self.property_rows(node, cursor.list).nth(cursor.row)?;
-        self.document
-            .declarations
-            .get(&(node, row))
-            .map(String::as_str)
+        self.document.property_definition(node, row)
+    }
+
+    fn nested_declaration(
+        &self,
+        inspection: &Inspection,
+    ) -> Option<(&'static str, PropertyDefinition)> {
+        let key = inspection.selected_key()?;
+        Some((key, self.document.definition(key)?))
     }
 
     pub(super) fn show_properties(&mut self) {
@@ -82,17 +105,16 @@ impl Page {
         if cursor.error.is_some() {
             return;
         }
-        let key = match cursor.inspections.last() {
-            Some(inspection) => inspection.selected_key(),
+        let declaration = match cursor.inspections.last() {
+            Some(inspection) => self.nested_declaration(inspection),
             None => self.selected_declaration(cursor),
         };
-        let Some(key) = key else { return };
+        let Some((key, definition)) = declaration else {
+            return;
+        };
         if cursor.inspections.iter().any(|entry| entry.key == key) {
             return;
         }
-        let Some(definition) = self.document.definition(key) else {
-            return;
-        };
         let inspection = Inspection {
             key: key.to_owned(),
             rows: metadata(definition),
@@ -109,15 +131,15 @@ impl Page {
             cursor.inspections.clear();
             return;
         }
-        let mut key = self.selected_declaration(cursor);
+        let mut declaration = self.selected_declaration(cursor);
         let mut retained = 0;
         for inspection in &mut cursor.inspections {
-            if key != Some(inspection.key.as_str()) {
-                break;
-            }
-            let Some(definition) = self.document.definition(&inspection.key) else {
+            let Some((key, definition)) = declaration else {
                 break;
             };
+            if key != inspection.key {
+                break;
+            }
             let rows = metadata(definition);
             if rows != inspection.rows {
                 let old = inspection.rows.get(inspection.row);
@@ -130,7 +152,7 @@ impl Page {
                 inspection.rows = rows;
             }
             retained += 1;
-            key = inspection.selected_key();
+            declaration = self.nested_declaration(inspection);
         }
         cursor.inspections.truncate(retained);
     }
@@ -148,6 +170,29 @@ mod tests {
     use crate::render::snapshot;
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
+
+    #[test]
+    fn legacy_property_visibility_belongs_to_the_selected_row() {
+        let mut doc = editing_document("tomorrow").expect("test document");
+        let properties = std::sync::Arc::make_mut(&mut doc.properties);
+        for (node, inline) in [(0, false), (1, true)] {
+            properties.insert(
+                node,
+                vec![Property {
+                    name: "flag".into(),
+                    value: node.to_string(),
+                    inline,
+                }],
+            );
+            doc.declarations
+                .insert((node, 0), "probe.entry.flag".into());
+        }
+        for (node, expected) in [(0, false), (1, true)] {
+            let (key, definition) = doc.property_definition(node, 0).expect("legacy property");
+            assert_eq!(key, "probe.entry.flag");
+            assert_eq!(definition, PropertyDefinition::new("String", expected));
+        }
+    }
 
     #[test]
     fn inspect_from_either_list_and_return_to_the_selected_row() {
