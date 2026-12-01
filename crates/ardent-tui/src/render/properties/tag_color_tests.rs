@@ -87,8 +87,7 @@ fn value_colors(buffer: &Buffer, prefix: &str, value: &str) -> Vec<Color> {
 }
 
 #[test]
-fn assigned_tags_and_named_children_use_their_own_colors_in_values_and_definitions()
--> io::Result<()> {
+fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<()> {
     let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
@@ -106,8 +105,8 @@ fn assigned_tags_and_named_children_use_their_own_colors_in_values_and_definitio
     for (prefix, value, color) in [
         ("tag: ", "urgent", RED),
         ("tag: ", "review", BLUE),
-        ("children: ", "review", BLUE),
-        ("child: ", "review", BLUE),
+        ("children: ", "review", Color::DarkGray),
+        ("child: ", "review", Color::DarkGray),
     ] {
         assert_eq!(
             value_colors(&expanded, prefix, value),
@@ -125,7 +124,7 @@ fn assigned_tags_and_named_children_use_their_own_colors_in_values_and_definitio
     assert_eq!(value_colors(&definition, "base: ", "urgent"), vec![RED; 6]);
     assert_eq!(
         value_colors(&definition, "children: ", "review"),
-        vec![BLUE; 6]
+        vec![Color::DarkGray; 6]
     );
     Ok(())
 }

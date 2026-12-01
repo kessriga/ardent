@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 18:08'
+updated_date: '2026-12-01 18:49'
 labels: []
 dependencies:
   - TASK-28
@@ -23,6 +23,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-edit-tag-presentation
   - openspec/changes/archive/2026-12-01-task-29-remove-declaration-hints
   - openspec/changes/archive/2026-12-01-task-29-color-tag-references
+  - openspec/changes/archive/2026-12-01-task-29-distinguish-child-names
 type: feature
 ordinal: 29000
 ---
@@ -135,6 +136,7 @@ two spaces of continuation indentation. Both file previews kept their original l
 default. Editing the declaration changes inline visibility across the project. Readers can add or clear descriptions,
 preview and save a tag color and override empty-node defaults. A project override on rust.params revealed the empty
 parameter list after reopening. A node-specific false value kept the other list hidden. Tag references now keep their
-color in the property viewer, including children and wrapped lists. Markdown checkboxes appear gray as soon as inline
-properties open. All 192 fast tests passed. The maintainer’s manual run of just check is pending.
+color in the property viewer, including wrapped lists. Child names use the ordinary row color even when they match a
+tag. Markdown checkboxes appear gray as soon as inline properties open. All 192 fast tests passed. The maintainer’s
+manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -9,16 +9,10 @@ enum Header {
     Assigned(usize),
 }
 
-#[derive(Clone)]
-pub(super) struct NamedChild {
-    pub index: usize,
-    pub name: String,
-}
-
 pub(super) struct Group {
     header: Header,
     pub values: Vec<usize>,
-    pub children: Vec<NamedChild>,
+    pub children: Vec<usize>,
 }
 
 pub(super) struct NodeGroups {
@@ -90,12 +84,7 @@ impl NodeGroups {
                                 .named_children(node, page.tree.direct_children(node))
                         });
                         if let Some(indices) = children.get(name.as_str()) {
-                            group
-                                .children
-                                .extend(indices.iter().map(|&index| NamedChild {
-                                    index,
-                                    name: name.clone(),
-                                }));
+                            group.children.extend(indices);
                         }
                     }
                 }

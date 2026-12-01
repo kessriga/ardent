@@ -27,8 +27,6 @@ impl Row<'_> {
                     .map(|(_, color)| (id.len(), *color));
                 assigned.or_else(|| tag(id))
             }
-            Contents::ChildName(id) => tag(id),
-            Contents::Node(child) => tag(&child.name),
             Contents::Declaration(id) => {
                 return definitions
                     .property_owner_color(id, value)
@@ -44,7 +42,7 @@ impl Row<'_> {
                     .map(|(id, color)| (id.as_str(), Some((id.len(), *color))));
                 return list_colors(value, " ", "#", entries);
             }
-            Contents::List(Items::Tags(None) | Items::Children, ids) => {
+            Contents::List(Items::Tags(None), ids) => {
                 return list_colors(value, ", ", "", ids.iter().map(|id| (id.as_str(), tag(id))));
             }
             Contents::List(Items::Properties, keys) => {
@@ -58,20 +56,11 @@ impl Row<'_> {
                     }),
                 );
             }
-            Contents::Children(children) => {
-                return list_colors(
-                    value,
-                    ", ",
-                    "",
-                    children.iter().map(|child| {
-                        (
-                            doc.outline.nodes[child.index].label.as_str(),
-                            tag(&child.name),
-                        )
-                    }),
-                );
-            }
-            Contents::Definition(..) | Contents::Scalar => None,
+            Contents::Children(_)
+            | Contents::Node(_)
+            | Contents::List(Items::Children, _)
+            | Contents::Definition(..)
+            | Contents::Scalar => None,
         };
         single
             .map(|(end, color)| (0..end, color))
@@ -80,7 +69,6 @@ impl Row<'_> {
     }
 }
 
-/// Use each entry's original length. Child names may themselves contain commas or multibyte characters.
 fn list_colors<'a>(
     value: &str,
     separator: &str,

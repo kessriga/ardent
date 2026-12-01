@@ -491,10 +491,9 @@ fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Resu
 }
 
 #[test]
-fn colored_child_names_keep_the_declaration_identity_of_numbered_siblings() -> io::Result<()> {
+fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
     use ardent_core::config::Config;
 
-    let color = Rgb(0x12, 0x34, 0x56);
     let mut doc = function_document(false);
     doc.tag_definitions = Config::from_yaml(
         "schema: 1\ntag-definitions:\n  helper: {base: [tag], color: '#123456', children: ['🍎, note', helper]}",
@@ -522,13 +521,10 @@ fn colored_child_names_keep_the_declaration_identity_of_numbered_siblings() -> i
             .expect("visible row");
         row.value_tag_colors(&page.document)
     };
-    assert_eq!(
-        colored(&page, "children", "where, helper.1, helper.2"),
-        [(7..13, color), (17..23, color)]
-    );
+    assert!(colored(&page, "children", "where, helper.1, helper.2").is_empty());
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
-    assert_eq!(colored(&page, "child", "helper.2"), [(0..6, color)]);
+    assert!(colored(&page, "child", "helper.2").is_empty());
     select(&mut page, "child", "helper.2");
     page.navigate_property(Action::Unfold);
     assert!(colored(&page, "description", "second helper").is_empty());
@@ -542,10 +538,6 @@ fn colored_child_names_keep_the_declaration_identity_of_numbered_siblings() -> i
         .iter()
         .find(|row| row.property.name == "children")
         .expect("required child names");
-    let start = "🍎, note, ".len();
-    assert_eq!(
-        children.value_tag_colors(&page.document),
-        [(start..start + "helper".len(), color)]
-    );
+    assert!(children.value_tag_colors(&page.document).is_empty());
     Ok(())
 }

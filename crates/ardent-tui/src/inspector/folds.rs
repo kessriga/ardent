@@ -12,7 +12,7 @@ use super::InspectionRows;
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::Action;
 use crate::{Document, Page};
-use values::{NamedChild, NodeGroups};
+use values::NodeGroups;
 
 #[derive(Default)]
 pub(crate) struct Folds {
@@ -33,10 +33,9 @@ enum Contents {
     Scalar,
     Definition(String, DeclarationField),
     TagLeaf(String, Option<usize>),
-    ChildName(String),
-    Children(Vec<NamedChild>),
+    Children(Vec<usize>),
     Tag(String, Option<usize>),
-    Node(NamedChild),
+    Node(usize),
     List(Items, Vec<String>),
     Declaration(String),
 }
@@ -57,7 +56,7 @@ impl Items {
                 Some(id.into()),
                 Contents::Declaration(id.into()),
             ),
-            Self::Children => ("child", None, Contents::ChildName(id.into())),
+            Self::Children => ("child", None, Contents::Scalar),
         };
         (id.into(), property(name, id.into()), declaration, contents)
     }
@@ -148,10 +147,7 @@ impl Row<'_> {
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
-            Contents::Scalar
-                | Contents::Definition(..)
-                | Contents::TagLeaf(..)
-                | Contents::ChildName(_)
+            Contents::Scalar | Contents::Definition(..) | Contents::TagLeaf(..)
         )
     }
 
@@ -335,9 +331,7 @@ impl Page {
                 .direct_children(parent)
                 .find(|&index| nodes[index].path == child_path)?;
             let groups = NodeGroups::new(self, parent);
-            let root = groups.owner_path(&mut path, |group| {
-                group.children.iter().any(|entry| entry.index == child)
-            })?;
+            let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
             outer_root.get_or_insert(root);
             path.push("children".into());
             path.push(child_path.to_owned());
@@ -458,7 +452,7 @@ impl<'a> Projection<'a, '_> {
                         let labels = group
                             .children
                             .iter()
-                            .map(|child| doc.outline.nodes[child.index].label.as_str())
+                            .map(|&i| doc.outline.nodes[i].label.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
                         self.field(
@@ -477,10 +471,10 @@ impl<'a> Projection<'a, '_> {
                 }
                 return;
             }
-            Contents::Node(child) => {
-                let node = child.index;
+            Contents::Node(node) => {
+                let node = *node;
                 if self.page.properties(node).is_empty() {
-                    row.contents = Contents::ChildName(child.name.clone());
+                    row.contents = Contents::Scalar;
                 }
                 self.rows.push(row);
                 if open {
@@ -513,13 +507,13 @@ impl<'a> Projection<'a, '_> {
             }
             Contents::Children(nodes) if open => nodes
                 .iter()
-                .map(|entry| {
-                    let child = &doc.outline.nodes[entry.index];
+                .map(|&node| {
+                    let child = &doc.outline.nodes[node];
                     (
                         child.path.clone(),
                         property("child", child.label.clone()),
                         None,
-                        Contents::Node(entry.clone()),
+                        Contents::Node(node),
                     )
                 })
                 .collect(),
