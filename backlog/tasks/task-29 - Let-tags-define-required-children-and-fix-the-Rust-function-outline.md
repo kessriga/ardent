@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:14'
-updated_date: '2026-12-01 15:44'
+updated_date: '2026-12-01 15:54'
 labels: []
 dependencies:
   - TASK-28
@@ -17,6 +17,7 @@ references:
   - openspec/changes/archive/2026-12-01-task-29-group-node-properties
   - openspec/changes/archive/2026-12-01-task-29-rust-where-predicates
   - openspec/changes/archive/2026-12-01-task-29-rust-body-preview-indent
+  - openspec/changes/archive/2026-12-01-task-29-rust-function-preview-indent
 type: feature
 ordinal: 29000
 ---
@@ -47,6 +48,7 @@ children and properties, including children with no corresponding Rust source.
 - [x] #13 The top-level row and tag-group row show and edit the same supplied value.
 - [x] #14 Function where clauses list selectable predicates in order, and local items belong to their predicate.
 - [x] #15 Rust body previews align both braces and preserve relative indentation and source navigation.
+- [x] #16 Whole Rust function previews preserve indentation relative to their first source line.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -82,6 +84,8 @@ the example and rebuild the Rust package.
 
 Align Rust function body previews with their opening brace. Verify relative indentation, source styling and cursor
 movement with the shift-log example.
+
+Use the starting line of a Rust function to align its full preview. Check the nested entries function and file view.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -103,9 +107,10 @@ containing a comment or a visible child still has content.
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Each tag controls extensions to its own children and properties. Rust functions have five stable part paths. The browser
-hides empty parts and shows the effective visibility of each child. The property viewer shows supplied values at the top
-level and under their contributing tags. Both rows edit the same value. The t key opens the tag definition. Readers can
-select individual where predicates and their nested declarations. In the shift-log example, the body preview aligns both
-braces at column zero and preserves the indentation of the loop. The enclosing function keeps its original source
-indentation. All 178 fast tests passed. The maintainer’s manual run of just check is pending.
+hides empty parts and shows the effective visibility of each child. Both property rows edit the same supplied value. The
+t key opens the tag definition. Readers can select individual where predicates and their nested declarations. In the
+shift-log example, both Rust body previews and whole-function previews display relative indentation. Selecting
+morning::entries aligned the declaration and closing brace at column zero, the array brackets at four and the entries at
+eight. The file preview kept the original indentation. All 179 fast tests passed. The maintainer’s manual run of just
+check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -18,40 +18,47 @@ pub(crate) use cursor::{Motion, ReadingCursor};
 pub(super) use rows::{RowIndex, styled_rows, visible_rows};
 
 impl Page {
-    pub(crate) fn body_indent(&self) -> usize {
-        let body = &self.document.outline.nodes[self.tree.selected];
-        if body.type_tag != "rust.body" {
-            return 0;
-        }
+    pub(crate) fn preview_indent(&self) -> usize {
+        let node = &self.document.outline.nodes[self.tree.selected];
         let bytes = &self.document.bytes;
-        let Some(block) = bytes
-            .get(body.range.clone())
-            .and_then(|b| b.strip_suffix(b"}"))
-        else {
-            return 0;
+        let opening_indent = || {
+            bytes
+                .get(..node.range.start)
+                .and_then(|before| before.rsplit(|&b| b == b'\n').next())
+                .map_or(0, leading_indent)
         };
-        let leading_indent = |line: &[u8]| {
-            line.iter()
-                .take_while(|b| matches!(b, b' ' | b'\t'))
-                .count()
-        };
-        let closing_line = block.rsplit(|&b| b == b'\n').next().unwrap_or_default();
-        let indent = leading_indent(closing_line);
-        if indent == closing_line.len() {
-            return indent;
+        match node.type_tag.as_str() {
+            "rust.fn" => opening_indent(),
+            "rust.body" => {
+                let Some(block) = bytes
+                    .get(node.range.clone())
+                    .and_then(|b| b.strip_suffix(b"}"))
+                else {
+                    return 0;
+                };
+                let closing_line = block.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+                let indent = leading_indent(closing_line);
+                if indent == closing_line.len() {
+                    indent
+                } else {
+                    // A closing brace beside a statement uses the opening line's indentation.
+                    opening_indent()
+                }
+            }
+            _ => 0,
         }
-        // A closing brace beside a statement has no indentation of its own.
-        let opening_line = bytes[..body.range.start]
-            .rsplit(|&b| b == b'\n')
-            .next()
-            .unwrap_or_default();
-        leading_indent(opening_line)
     }
 
     pub(crate) fn reset_reading(&mut self) {
         self.scroll = 0;
-        self.reading = ReadingCursor::with_indent(self.body_indent());
+        self.reading = ReadingCursor::with_indent(self.preview_indent());
     }
+}
+
+fn leading_indent(line: &[u8]) -> usize {
+    line.iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()
 }
 
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
@@ -268,6 +275,61 @@ mod tests {
         })?;
         let cursor = terminal.backend_mut().get_cursor_position()?;
         assert_eq!((cursor.x, cursor.y), (0, 4));
+        Ok(())
+    }
+
+    #[test]
+    fn function_preview_discounts_the_first_lines_indentation() -> io::Result<()> {
+        use crate::keymap::Action;
+        use crate::tests::scanned_document;
+        use ardent_core::outline::ScannedNode;
+
+        for (enclosing_indent, lines) in [
+            (
+                "        ",
+                vec![
+                    "pub fn entries() -> [u8; 1] {",
+                    "    [",
+                    "        1,",
+                    "    ]",
+                    "}",
+                ],
+            ),
+            (
+                "\t",
+                vec!["#[inline]", "fn entry(", "    &self,", ") -> u8;"],
+            ),
+        ] {
+            let text = lines
+                .iter()
+                .map(|line| format!("{enclosing_indent}{line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let range = enclosing_indent.len()..text.len();
+            let function = ScannedNode {
+                kind: "fn".into(),
+                declared_name: false,
+                label: "entry".into(),
+                range: range.clone(),
+                label_ranges: vec![],
+                children: vec![],
+            };
+            let mut page = Page::new(scanned_document(
+                "rust",
+                "entries.rs",
+                text.clone(),
+                &[function],
+            ))?;
+            assert_eq!(page.preview_indent(), 0);
+            page.tree.navigate(Action::Next);
+            page.reset_reading();
+            let displayed = page
+                .reading
+                .visible_rows(&text[range], 80, 0)
+                .map(|row| row.text)
+                .collect::<Vec<_>>();
+            assert_eq!(displayed, lines);
+        }
         Ok(())
     }
 

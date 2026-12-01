@@ -142,10 +142,10 @@ impl Page {
         );
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
-        let indent = self.body_indent();
+        let indent = self.preview_indent();
         // A node can move within the file while the same wrapped passage remains on screen.
         if node.path == old.path
-            && indent == previous.body_indent()
+            && indent == previous.preview_indent()
             && let Some(text) = self.document.bytes.get(node.range.clone())
             && Some(text) == previous.document.bytes.get(old.range.clone())
         {

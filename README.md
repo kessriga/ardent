@@ -175,7 +175,9 @@ visibility and types where they apply. Expand a function to see the parts that c
 method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
 adds an empty `review` child and sets the reviewer to Ada. Select any Rust part to preview its source. In a function
 body preview, both braces start at the left edge when they line up in the file. The code between them keeps its
-indentation relative to the function.
+indentation relative to the function. When you select a whole function, the preview starts at its first token. For
+example, in `morning::entries` in `examples/rust/shift_log.rs`, the closing brace lines up with `pub fn`, and the array
+brackets are indented four spaces.
 
 In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
 The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
