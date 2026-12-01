@@ -272,7 +272,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Source | Ctrl+u / Ctrl+d | Move up / down half the visible source height. |
 | Source, Outline or Explorer | Page Up / Page Down | Page through the passage or displayed diagnostics. |
 | Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
-| Navigation | `q` | Quit. Ctrl+c also quits from a value editor or while a save is pending. |
+| Property navigation | `q` | Close all inspection levels and return to the selected node. |
+| Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.

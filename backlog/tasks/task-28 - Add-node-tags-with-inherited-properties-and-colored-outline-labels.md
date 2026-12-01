@@ -5,13 +5,14 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 21:59'
-updated_date: '2026-12-01 09:38'
+updated_date: '2026-12-01 09:51'
 labels: []
 dependencies: []
 references:
   - openspec/changes/archive/2026-12-01-task-28-node-tags
   - openspec/changes/archive/2026-12-01-task-28-property-inspection
   - openspec/changes/archive/2026-12-01-task-28-property-breadcrumbs
+  - openspec/changes/archive/2026-12-01-task-28-close-property-viewer
 type: feature
 ordinal: 28000
 ---
@@ -44,6 +45,7 @@ already present on a node. Creating, assigning, and listing custom tags belong t
       value-type and visible from #property.
 - [x] #14 Pressing p on a selected property inspects its declaration. Esc restores the previous row.
 - [x] #15 The property viewer shows the inspection path on its bottom border.
+- [x] #16 One q closes property navigation at any depth and returns to the selected node.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,6 +70,9 @@ Order properties by declaration and inheritance. Add the common description fiel
 recursive inspector to the property key, and exercise both entry points in the terminal.
 
 Show the selected node and open declarations on the bottom border. Verify entering, leaving and resizing the viewer.
+
+Route q from property navigation to the selected node. Exercise both entry points and verify value entry and browser
+quit.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
@@ -85,4 +90,8 @@ The maintainer’s full just check remains pending.
 The property viewer shows the inspection path on its bottom border. A terminal run followed the example checkbox through
 review.priority and value-type, then returned through both levels with Esc. Render tests covered the same path from
 inline selection and the modal, including a narrow border. All 143 fast tests passed after this change.
+
+In property navigation, q now closes all levels and returns to the selected node. A terminal run verified this from the
+modal and inline row selection, then quit with a second q from the node. The final just check-fast passed 144 tests. The
+maintainer’s full just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

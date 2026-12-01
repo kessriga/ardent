@@ -33,9 +33,17 @@ impl Browser {
         let key = keymap::normalize_event(event);
         let context = self.context();
         let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
-        if (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
-            || (context != Context::Editor && plain && key.code == KeyCode::Char('q'))
-        {
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
+            return true;
+        }
+        if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
+            if context == Context::Properties
+                && let Some(Screen::Outline(page)) =
+                    self.opened.as_mut().map(|file| &mut file.screen)
+            {
+                page.cursor = None;
+                return false;
+            }
             return true;
         }
         let cursor = self.property_cursor();
@@ -271,6 +279,49 @@ mod tests {
     use super::*;
     use crate::render;
     use crate::tests::{editing_document, files};
+
+    #[test]
+    fn q_closes_property_navigation_at_any_depth_then_quits_from_the_node() {
+        use KeyCode::{Char, Down, Tab};
+        let load = |_: &str| {
+            let mut doc = editing_document("tomorrow")?;
+            doc.declarations.insert((1, 1), "root.description".into());
+            Ok(doc)
+        };
+        for start in [Char('e'), Char('p')] {
+            for depth in [0, 1, 2] {
+                let mut browser = Browser::new(files(None));
+                browser.enter(&load);
+                let press = |browser: &mut Browser, key| {
+                    browser.handle_key(KeyEvent::from(key), &Paging::default(), &load, |_, _, _| {
+                        Err(io::Error::other("unexpected save"))
+                    })
+                };
+                press(&mut browser, Down);
+                press(&mut browser, Tab);
+                let before = render::snapshot(&browser, 70, 18).0;
+                press(&mut browser, start);
+                if start == Char('p') {
+                    press(&mut browser, Down);
+                }
+                for _ in 0..depth {
+                    press(&mut browser, Char('p'));
+                }
+                assert_eq!(
+                    browser
+                        .property_cursor()
+                        .expect("property navigation")
+                        .inspections
+                        .len(),
+                    depth
+                );
+                assert!(!press(&mut browser, Char('q')));
+                assert_eq!(browser.context(), Context::Outline);
+                assert_eq!(render::snapshot(&browser, 70, 18).0, before);
+                assert!(press(&mut browser, Char('q')));
+            }
+        }
+    }
 
     #[test]
     fn editor_accepts_altgr_text_and_both_terminal_encodings_of_enter() {

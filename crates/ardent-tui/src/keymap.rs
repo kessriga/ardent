@@ -195,6 +195,9 @@ impl Chord {
     }
 
     fn reserved(self, context: Context) -> Option<&'static str> {
+        if context == Context::Properties && self == key(Char('q')) {
+            return Some("close property viewer");
+        }
         if self == ctrl('c') || (context != Context::Editor && self == key(Char('q'))) {
             return Some("quit");
         }

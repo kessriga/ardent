@@ -931,7 +931,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
     session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
-    session.keys(b"q")?;
+    session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
 
@@ -951,7 +951,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
         "deadline: 2028-02-28",
     ])?;
     assert_eq!(fs::read(&stored)?, committed);
-    other.keys(b"q")?;
+    other.keys(b"\x03")?;
     other.wait_restored()?;
     assert!(other.child.wait()?.success());
     let lock = File::options()
@@ -1048,6 +1048,11 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     let mut reopened = open()?;
     reopened.wait_for("review.priority: 2")?;
     reopened.keys(b"q")?;
+    reopened.wait_screen(
+        &["item.2 #urgent #review", "Send the report"],
+        &["┌─Properties", "type: markdown.checkbox"],
+    )?;
+    reopened.keys(b"q")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());
     assert_eq!(fs::read_to_string(deadline)?, original_deadline);
@@ -1099,7 +1104,7 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     session.wait_for("NORMAL")?;
     session.keys(b"\r")?;
     session.wait_screen(&["deadline: 2032-12-01"], &["NORMAL", "INSERT", "Saving…"])?;
-    session.keys(b"q")?;
+    session.keys(b"\x03")?;
     assert!(session.child.wait()?.success());
     assert!(fs::read_to_string(stored)?.contains("2032-12-01"));
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
