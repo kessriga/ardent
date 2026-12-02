@@ -4,6 +4,37 @@ use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_value
 mod action_writes;
 
 #[test]
+fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
+    let project = Project::new()?;
+    let source = "impl Engine {}\n";
+    project.write("engine.md", source)?;
+    assert_eq!(project.sync()?.code(), Some(0));
+    let cached = project.structure("engine.md")?;
+    project.write(".ardent/plugins/markdown/plugin.yaml", "invalid: [")?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}, rust: {files: ['*.md']}}\n",
+    )?;
+    let parent = "engine.md#impl Engine";
+    for args in [
+        vec!["list", parent],
+        vec!["run", parent, "create", "rust.fn", "reset"],
+    ] {
+        let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()?;
+        assert!(!output.status.success());
+        assert!(String::from_utf8(output.stderr)?.contains("format plugin is unavailable"));
+        assert!(output.stdout.is_empty());
+        assert_eq!(std::fs::read_to_string(project.path("engine.md"))?, source);
+        assert_eq!(project.structure("engine.md")?, cached);
+    }
+    Ok(())
+}
+
+#[test]
 fn create_a_named_function_without_a_terminal() -> TestResult {
     let project = Project::new()?;
     let file = "src/engine#1.rs";

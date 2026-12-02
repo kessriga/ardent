@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::io;
 
 use ardent_core::config::ConfigScope;
-use ardent_core::layout::ARDENT_DIR;
+use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, InstalledPackages};
 
@@ -23,7 +23,7 @@ pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin,
         sync::project_patterns(root, &config).map_err(io::Error::other)?;
     let mut report = Report::default();
     let mut invalid = HashSet::new();
-    let (mut formats, _) = sync::load_plugins(
+    let (mut formats, unavailable) = sync::load_plugins(
         project,
         cache.as_deref(),
         overrides,
@@ -47,6 +47,11 @@ pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin,
         .iter()
         .find(|f| f.path == file)
         .ok_or_else(|| io::Error::other(format!("{file}: source is not tracked")))?;
+    if !unavailable.is_empty()
+        && let Some((text, _)) = sync::read_structure_text(&dir.join(layout::structure_path(file)))
+    {
+        sync::check_cached_owner(&text, &unavailable)?;
+    }
     let mut definitions = config.tag_definitions;
     tag_definitions::resolve(
         &mut definitions,

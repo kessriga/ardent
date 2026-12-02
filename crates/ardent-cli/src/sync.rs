@@ -611,19 +611,12 @@ fn sync_file(
     let (size, mtime) = (metadata.len(), metadata.modified()?);
     let structure_path = layout::structure_path(path);
     let cached = read_structure_text(&ardent_dir.join(&structure_path));
-    // Incomplete discovery can hide a pattern conflict with the previous owner.
-    if !unavailable.is_empty()
-        && let Some((text, _)) = &cached
-        && Stamp::from_structure_yaml(text)
-            .ok()
-            .is_some_and(|stamp| unavailable.contains(stamp.format.as_str()))
+    if let Some((text, _)) = &cached
+        && let Err(error) = check_cached_owner(text, unavailable)
     {
         return match check {
             SourceCheck::Stamp => Ok((Outcome::Unchanged, blake3::hash(text.as_bytes()))),
-            SourceCheck::Content => Err(io::Error::other(
-                "cannot refresh the outline while its format plugin is unavailable",
-            )
-            .into()),
+            SourceCheck::Content => Err(error.into()),
         };
     }
     // The cache directory can have its new spelling while the last good outline still has its old path.
@@ -662,6 +655,20 @@ fn sync_file(
     let yaml = Structure::new(stamp, outline).to_yaml()?;
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;
     Ok((outcome, blake3::hash(yaml.as_bytes())))
+}
+
+// Incomplete discovery can hide a pattern conflict with the cached owner.
+fn check_cached_owner(text: &str, unavailable: &HashSet<&str>) -> io::Result<()> {
+    if !unavailable.is_empty()
+        && Stamp::from_structure_yaml(text)
+            .ok()
+            .is_some_and(|stamp| unavailable.contains(stamp.format.as_str()))
+    {
+        return Err(io::Error::other(
+            "cannot refresh the outline while its format plugin is unavailable",
+        ));
+    }
+    Ok(())
 }
 
 /// The structure file at `path` and the time it was written, or `None` when it is missing or cannot be read, so that
