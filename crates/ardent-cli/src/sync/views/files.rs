@@ -23,8 +23,17 @@ pub(super) type Files = BTreeMap<PathBuf, Stored>;
 
 pub(super) fn discover(
     root: &Path,
+    names: CacheNames<'_>,
+    errors: &mut Vec<String>,
+) -> io::Result<(Files, HashSet<PathBuf>)> {
+    discover_matching(root, names, errors, |_| true)
+}
+
+pub(super) fn discover_matching(
+    root: &Path,
     mut names: CacheNames<'_>,
     errors: &mut Vec<String>,
+    include: impl Fn(&Path) -> bool,
 ) -> io::Result<(Files, HashSet<PathBuf>)> {
     let mut unreadable = HashSet::new();
     let mut files = Files::new();
@@ -88,6 +97,7 @@ pub(super) fn discover(
                 dirs.push(relative.to_owned());
             } else if !source.as_os_str().is_empty()
                 && relative.extension().is_some_and(|ext| ext == "yaml")
+                && include(relative)
             {
                 match read_regular(root, relative).and_then(|bytes| {
                     Ok(Stored {

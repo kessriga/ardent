@@ -5,10 +5,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::actions::{CreateSignature, Created, SourceActions};
-use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
-use ardent_core::structure::{self, Stamp};
+use ardent_core::structure;
+use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
+
+mod discovery;
 
 use super::{Report, Run, source, source_insertion, views};
 
@@ -50,74 +53,107 @@ fn tracked(report: &Report, file: &str) -> io::Result<()> {
     }
 }
 
+fn try_project_lock(dir: &Path) -> io::Result<File> {
+    let (_, file) =
+        super::open_project_lock(dir).map_err(|error| io::Error::other(error.to_string()))?;
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Project is busy. Retry after sync.",
+        ),
+        std::fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(file)
+}
+
+fn project_lock(dir: &Path, revision: Option<&str>) -> io::Result<File> {
+    match revision {
+        Some(_) => try_project_lock(dir),
+        None => super::lock(dir).map_err(|error| io::Error::other(error.to_string())),
+    }
+}
+
+fn permitted_signatures(
+    plugin: &mut FormatPlugin,
+    bytes: &[u8],
+    index: usize,
+    type_tag: &str,
+    definitions: &mut TagDefinitions,
+    assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
+) -> io::Result<Vec<CreateSignature>> {
+    let mut signatures = plugin
+        .create_signatures(bytes, index)
+        .map_err(io::Error::other)?;
+    if signatures.is_empty() {
+        return Ok(signatures);
+    }
+    definitions.extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
+    let mut grants = definitions
+        .create_grants(type_tag, &[])
+        .map_err(io::Error::other)?;
+    if signatures
+        .iter()
+        .any(|s| !grants.contains(s.child_type.as_str()))
+    {
+        match assigned(definitions).and_then(|tags| {
+            definitions
+                .create_grants(type_tag, &tags)
+                .map_err(io::Error::other)
+        }) {
+            Ok(assigned) => grants.extend(assigned),
+            Err(error) if grants.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
+    Ok(signatures)
+}
+
+fn refresh_after_create(root: &Path, file: &str, lock: File) -> io::Result<()> {
+    let mut report = refresh(root, file, lock)?;
+    tracked(&report, file)?;
+    for (path, error) in report.files {
+        if let Some(error) = error {
+            report.errors.push(format!("{path}: {error}"));
+        }
+    }
+    if report.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(report.errors.join("\n")))
+    }
+}
+
 impl Project {
     fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {
         let dir = self.0.join(ARDENT_DIR);
-        let lock = match revision {
-            Some(_) => {
-                let (_, file) =
-                    super::open_project_lock(&dir).map_err(|e| io::Error::other(e.to_string()))?;
-                file.try_lock().map_err(|e| match e {
-                    std::fs::TryLockError::WouldBlock => io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        "Project is busy. Retry Create child after sync.",
-                    ),
-                    std::fs::TryLockError::Error(e) => e,
-                })?;
-                file
-            }
-            None => super::lock(&dir).map_err(|error| io::Error::other(error.to_string()))?,
-        };
+        let lock = project_lock(&dir, revision)?;
         let file = source_file(parent);
-        let mut report = refresh(&self.0, &file, lock.try_clone()?)?;
-        tracked(&report, &file)?;
-        let cached = source::open_regular(&dir.join(layout::structure_path(&file)))?;
-        let stamp =
-            Stamp::from_structure_yaml(&io::read_to_string(cached)?).map_err(io::Error::other)?;
+        let (mut plugin, mut definitions) = discovery::format(&self.0, &file)?;
         let bytes = source::read_relative(&self.0, Path::new(&file))?;
-        let hash = structure::content_hash(&bytes);
-        if hash != stamp.hash || revision.is_some_and(|r| r != hash) {
+        if revision.is_some_and(|expected| expected != structure::content_hash(&bytes)) {
             return Err(io::Error::other(
                 "Source changed. Reopen Create child on the current revision.",
             ));
         }
-        let mut plugin = report
-            .browse_formats
-            .into_iter()
-            .find(|plugin| super::built_by(&stamp, plugin))
-            .ok_or_else(|| io::Error::other("the selected format plugin is unavailable"))?;
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
-        let mut signatures = Vec::new();
-        if let Some(index) = index {
-            report
-                .tag_definitions
-                .extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
-            let node = &outline.nodes[index];
-            let tags = views::assigned_tags(
-                &dir,
-                &file,
-                node,
-                &report.tag_definitions,
-                &report.conflicting_tag_nodes,
-            )?;
-            // A failed sync can leave an assignment at its previous anchor.
-            let verified_tags = if report.errors.is_empty() && report.outlines_complete {
-                tags.as_slice()
-            } else {
-                &[]
-            };
-            let grants = report
-                .tag_definitions
-                .create_grants(&node.type_tag, verified_tags)
-                .map_err(io::Error::other)?;
-            if !grants.is_empty() {
-                signatures = plugin
-                    .create_signatures(&bytes, index)
-                    .map_err(io::Error::other)?;
-                signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
+        let signatures = match index {
+            Some(index) => {
+                let node = &outline.nodes[index];
+                permitted_signatures(
+                    &mut plugin,
+                    &bytes,
+                    index,
+                    &node.type_tag,
+                    &mut definitions,
+                    |definitions| {
+                        views::discovered_tags(&dir, &file, &outline, node, &bytes, definitions)
+                    },
+                )?
             }
-        }
+            None => Vec::new(),
+        };
         Ok(Selection {
             lock,
             file,
@@ -169,20 +205,7 @@ impl Project {
             insertion,
             &mut selection.plugin,
         )?;
-        let refresh_error = refresh(&self.0, &selection.file, selection.lock)
-            .and_then(|mut report| {
-                tracked(&report, &selection.file)?;
-                for (file, error) in report.files {
-                    if let Some(error) = error {
-                        report.errors.push(format!("{file}: {error}"));
-                    }
-                }
-                if report.errors.is_empty() {
-                    Ok(())
-                } else {
-                    Err(io::Error::other(report.errors.join("\n")))
-                }
-            })
+        let refresh_error = refresh_after_create(&self.0, &selection.file, selection.lock)
             .err()
             .map(|error| error.to_string());
         Ok(Created {
@@ -193,6 +216,12 @@ impl Project {
 }
 
 impl SourceActions for Project {
+    fn refresh(&mut self, node_path: &str) -> io::Result<()> {
+        let file = source_file(node_path);
+        let lock = try_project_lock(&self.0.join(ARDENT_DIR))?;
+        refresh_after_create(&self.0, &file, lock)
+    }
+
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {
         self.discover(parent, Some(revision))
     }

@@ -19,6 +19,9 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
             .stdin(std::process::Stdio::null())
             .output()
     };
+    let stored = ".ardent/views/docs/spec.md/@tags.yaml";
+    let view = "schema: 1\nentries: []\n";
+    project.write(stored, view)?;
     let list = action(&["list", parent])?;
     assert!(
         list.status.success(),
@@ -29,6 +32,9 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         String::from_utf8(list.stdout)?.trim(),
         "create rust.fn <name>"
     );
+    assert!(!project.structure_path(file).exists());
+    assert!(!project.structure_path("docs/spec.md").exists());
+    assert_eq!(std::fs::read_to_string(project.path(stored))?, view);
     let denied = action(&["list", other])?;
     assert!(denied.status.success());
     assert!(denied.stdout.is_empty());

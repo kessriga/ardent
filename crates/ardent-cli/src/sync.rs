@@ -287,7 +287,7 @@ fn run_with_lock(root: &Path, mode: Run, held_lock: Option<File>) -> Result<Repo
         &mut plugins,
         &ardent_dir,
         &walk,
-        &report.files,
+        tag_definitions::Sources::Synced(&report.files),
         &mut report.errors,
     )
     .map_err(|reason| SyncError::Config {

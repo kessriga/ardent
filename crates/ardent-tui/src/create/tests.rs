@@ -31,8 +31,13 @@ impl SourceActions for Fixture {
             .lock()
             .expect("submissions")
             .push(args.to_vec());
-        if args.first().is_some_and(|name| name == "duplicate") {
-            return Err(io::Error::other("name already exists"));
+        if args
+            .first()
+            .is_some_and(|name| name.starts_with("duplicate"))
+        {
+            return Err(io::Error::other(
+                "name already exists in this implementation",
+            ));
         }
         let name = args.first().map_or("new", String::as_str);
         Ok(Created {
@@ -40,8 +45,18 @@ impl SourceActions for Fixture {
                 "notes.md#{} {name}",
                 kind.strip_prefix("rust.").expect("Rust type")
             ),
-            refresh_error: None,
+            refresh_error: (name == "retry").then(|| "initial refresh failed".into()),
         })
+    }
+
+    fn refresh(&mut self, node_path: &str) -> io::Result<()> {
+        assert_eq!(node_path, "notes.md#fn retry");
+        let mut calls = self.submissions.lock().expect("submissions");
+        calls.push(vec!["refresh".into()]);
+        if calls.len() == 2 {
+            return Err(io::Error::other("refresh is busy"));
+        }
+        Ok(())
     }
 }
 
@@ -212,6 +227,7 @@ fn cancel_a_queued_submission_before_the_service_can_take_it() -> io::Result<()>
     let mut pending = Pending::start(
         fixture.clone(),
         "notes.md".into(),
+        "notes.md".into(),
         structure::content_hash(b"before"),
         Operation::Create {
             kind: "rust.fn".into(),
@@ -273,5 +289,85 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
+    );
+}
+
+#[test]
+fn narrow_draft_shows_wrapped_rejection_below_a_long_name() {
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[("name", true)])],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('a'), &load);
+    for c in "duplicate_with_a_name_far_wider_than_the_terminal".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let lines = snapshot(&browser, 24, 16).0;
+    assert!(lines.iter().any(|row| row.contains("name already exists")));
+    assert!(lines.iter().any(|row| row.contains("implementation")));
+}
+
+#[test]
+fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[("name", true)])],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| {
+        let refreshed = calls.lock().expect("submissions").len() == 3;
+        Ok(document(refreshed.then_some("fn retry")))
+    };
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('a'), &load);
+    for c in "retry".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let feedback = snapshot(&browser, 40, 20).0.join("\n");
+    assert!(feedback.contains("Child created. Press a"));
+    assert!(feedback.contains("initial refresh failed"));
+
+    browser.refresh(files(Some("watcher error")), &load);
+    press(&mut browser, Esc, &load);
+    assert_eq!(browser.focus, crate::Focus::Explorer);
+    press(&mut browser, Char('a'), &load);
+    assert_eq!(calls.lock().expect("submissions").len(), 1);
+    press(&mut browser, Enter, &load);
+    assert!(matches!(browser.screen(), Some(Screen::Unavailable { .. })));
+    browser.key(Char('a'), 12, false, &load);
+    browser.key(Char('a'), 12, false, &load);
+    browser.key(KeyCode::BackTab, 12, false, &load);
+    browser.finish_action(&load);
+    assert_eq!(browser.focus, crate::Focus::Explorer);
+    press(&mut browser, KeyCode::BackTab, &load);
+    assert!(
+        snapshot(&browser, 40, 20)
+            .0
+            .join("\n")
+            .contains("refresh is busy")
+    );
+    browser.refresh(files(None), &load);
+    press(&mut browser, Char('a'), &load);
+    assert!(browser.refresh_failures.is_empty());
+    assert_eq!(
+        calls.lock().expect("submissions").as_slice(),
+        &[
+            vec!["retry".to_owned()],
+            vec!["refresh".to_owned()],
+            vec!["refresh".to_owned()]
+        ]
+    );
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        unreachable!("open file")
+    };
+    assert_eq!(
+        page.document.outline.nodes[page.tree.selected].path,
+        "notes.md#fn retry"
     );
 }

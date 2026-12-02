@@ -8,6 +8,9 @@ use crossterm::event::KeyEvent;
 
 pub(super) enum Operation {
     List,
+    Refresh {
+        selected: Option<String>,
+    },
     Create {
         kind: String,
         arguments: Vec<String>,
@@ -17,13 +20,22 @@ pub(super) enum Operation {
 pub(super) enum Response {
     Types(Vec<CreateSignature>),
     Created(Created),
+    Refreshed { selected: Option<String> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    List,
+    Create,
+    Refresh,
 }
 
 pub(crate) struct Pending {
+    pub(super) file: String,
     pub(super) parent: String,
     pub(super) revision: String,
     pub(super) input: Vec<KeyEvent>,
-    listing: bool,
+    activity: Activity,
     state: Arc<AtomicU8>,
     handle: Option<JoinHandle<io::Result<Response>>>,
 }
@@ -35,11 +47,16 @@ const CANCELLED: u8 = 2;
 impl Pending {
     pub(super) fn start(
         service: Arc<Mutex<dyn SourceActions + Send>>,
+        file: String,
         parent: String,
         revision: String,
         operation: Operation,
     ) -> io::Result<Self> {
-        let listing = matches!(operation, Operation::List);
+        let activity = match &operation {
+            Operation::List => Activity::List,
+            Operation::Create { .. } => Activity::Create,
+            Operation::Refresh { .. } => Activity::Refresh,
+        };
         let state = Arc::new(AtomicU8::new(QUEUED));
         let active = state.clone();
         let target = parent.clone();
@@ -55,6 +72,9 @@ impl Pending {
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 match operation {
                     Operation::List => service.list(&target, &hash).map(Response::Types),
+                    Operation::Refresh { selected } => service
+                        .refresh(&target)
+                        .map(|()| Response::Refreshed { selected }),
                     Operation::Create { kind, arguments } => service
                         .create(&target, &hash, &kind, &arguments)
                         .map(Response::Created),
@@ -63,7 +83,8 @@ impl Pending {
         Ok(Self {
             parent,
             revision,
-            listing,
+            file,
+            activity,
             input: Vec::new(),
             state,
             handle: Some(handle),
@@ -71,23 +92,29 @@ impl Pending {
     }
 
     pub(super) fn listing(&self) -> bool {
-        self.listing
+        self.activity == Activity::List
     }
+    pub(super) fn refreshing(&self) -> bool {
+        self.activity == Activity::Refresh
+    }
+
     pub(super) fn cancelled(&self) -> bool {
         self.state.load(Ordering::Acquire) == CANCELLED
     }
     pub(crate) fn status(&self) -> Option<&'static str> {
         if self.cancelled() {
             None
-        } else if self.listing {
-            Some("Loading child types…")
         } else {
-            Some("Creating child…")
+            Some(match self.activity {
+                Activity::List => "Loading child types…",
+                Activity::Create => "Creating child…",
+                Activity::Refresh => "Refreshing created child…",
+            })
         }
     }
 
     pub(super) fn cancel(&self) -> bool {
-        if self.listing {
+        if self.listing() {
             self.state.store(CANCELLED, Ordering::Release);
             true
         } else {

@@ -215,6 +215,27 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    let area = if let Some(failure) = browser
+        .open_path()
+        .and_then(|path| browser.refresh_failures.get(path))
+    {
+        let keys = browser.keymap.keys(Context::Outline, Action::CreateChild);
+        let prompt = format!("Child created. Press {keys} in Outline to retry refresh.");
+        let rows: Vec<_> = wrapped(&prompt, area.width.into())
+            .map(Line::from)
+            .chain(
+                wrapped(&failure.error, area.width.into()).map(|row| Line::styled(row, Color::Red)),
+            )
+            .take(usize::from(area.height.saturating_sub(1)))
+            .collect();
+        let [banner, panes] =
+            Layout::vertical([Constraint::Length(rows.len() as u16), Constraint::Min(0)])
+                .areas(area);
+        frame.render_widget(Paragraph::new(rows), banner);
+        panes
+    } else {
+        area
+    };
     let title = browser.open_path().map_or_else(
         || "Outline".to_owned(),
         |path| format!("Outline  {}", printable(path)),
@@ -245,7 +266,12 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         return Paging::default();
     };
     if area.height == 1 {
-        if browser.focus == Focus::Source {
+        if browser.focus == Focus::Source
+            || open
+                .create
+                .as_ref()
+                .is_some_and(|draft| draft.error.is_some())
+        {
             return source_content(frame, area, open, browser);
         }
         outline_rows(frame, area, open, &browser.theme.colors);
@@ -254,9 +280,13 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     // A rejected draft shows its reason in Source even if the reader had minimized it.
     let minimized = browser.minimized.filter(|pane| {
         *pane != Focus::Source
-            || open.cursor.as_ref().is_none_or(|cursor| {
-                cursor.list != PropertyList::Inline || cursor.row_error().is_none()
-            })
+            || (open
+                .create
+                .as_ref()
+                .is_none_or(|draft| draft.error.is_none())
+                && open.cursor.as_ref().is_none_or(|cursor| {
+                    cursor.list != PropertyList::Inline || cursor.row_error().is_none()
+                }))
     });
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
@@ -282,7 +312,16 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         minimized_pane(frame, source_area, "Source (minimized)");
         return Paging::default();
     }
-    let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
+    let label = if open
+        .create
+        .as_ref()
+        .is_some_and(|draft| draft.error.is_some())
+    {
+        "Create child error"
+    } else {
+        "Source"
+    };
+    let body = pane(frame, source_area, label, browser.focus == Focus::Source);
     source_content(frame, body, open, browser)
 }
 
@@ -311,6 +350,17 @@ fn modal_errors(
 }
 
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
+    if let Some(draft) = &open.create
+        && let Some(error) = &draft.error
+    {
+        return page(
+            frame,
+            body,
+            wrapped(error, body.width.into())
+                .skip(draft.error_scroll)
+                .map(|row| Line::styled(row, Color::Red)),
+        );
+    }
     if let Some(cursor) = &open.cursor
         && cursor.list == PropertyList::Inline
         && let Some(error) = cursor.row_error()

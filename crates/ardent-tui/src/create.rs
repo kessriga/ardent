@@ -5,7 +5,7 @@ use std::io;
 use ardent_core::actions::CreateSignature;
 use ardent_core::structure;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 mod arguments;
 mod worker;
@@ -15,13 +15,19 @@ use worker::{Operation, Response};
 
 use crate::{Action, Browser, Document, Screen, render};
 
+pub(super) struct RefreshFailure {
+    node_path: String,
+    pub(super) error: String,
+}
+
 pub(super) struct Draft {
     parent: String,
     revision: String,
     types: Vec<CreateSignature>,
     chosen: usize,
     step: Step,
-    error: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) error_scroll: usize,
 }
 
 enum Step {
@@ -38,6 +44,7 @@ impl Draft {
             chosen: 0,
             step: Step::Type,
             error: None,
+            error_scroll: 0,
         };
         if draft.types.len() == 1 {
             draft.choose();
@@ -83,9 +90,7 @@ impl Draft {
                 let signature = &self.types[self.chosen];
                 let kind = render::printable(&signature.child_type);
                 if values.is_empty() {
-                    let mut line = Line::from(format!("{lead}{kind}  Enter to create"));
-                    self.append_error(&mut line);
-                    return vec![line];
+                    return vec![Line::from(format!("{lead}{kind}  Enter to create"))];
                 }
                 signature
                     .arguments
@@ -97,7 +102,7 @@ impl Draft {
                         if *focus != i {
                             return Line::from(label + value);
                         }
-                        let mut line = if *selected {
+                        if *selected {
                             Line::from(vec![
                                 Span::raw(label),
                                 Span::styled(value.clone(), Modifier::REVERSED),
@@ -106,21 +111,10 @@ impl Draft {
                             render::editable_line(label, value, *caret, width, |text, _| {
                                 Line::from(text)
                             })
-                        };
-                        self.append_error(&mut line);
-                        line
+                        }
                     })
                     .collect()
             }
-        }
-    }
-
-    fn append_error(&self, line: &mut Line<'static>) {
-        if let Some(message) = &self.error {
-            line.spans.push(Span::styled(
-                format!("  {}", render::printable(message)),
-                Color::Red,
-            ));
         }
     }
 
@@ -145,12 +139,16 @@ impl Draft {
             Step::Fields(fields) if event.code == KeyCode::Enter => {
                 match fields.submit(signature) {
                     Ok(args) => return Some(args),
-                    Err(message) => self.error = Some(message),
+                    Err(message) => {
+                        self.error = Some(message);
+                        self.error_scroll = 0;
+                    }
                 }
             }
             Step::Fields(fields) => {
                 if fields.edit(event.code) {
                     self.error = None;
+                    self.error_scroll = 0;
                 }
             }
         }
@@ -160,6 +158,23 @@ impl Draft {
 
 impl Browser {
     pub(super) fn start_create(&mut self) {
+        if let Some(failure) = self
+            .open_path()
+            .and_then(|path| self.refresh_failures.get(path))
+        {
+            let selected = match self.screen() {
+                Some(Screen::Outline(page)) => {
+                    Some(page.document.outline.nodes[page.tree.selected].path.clone())
+                }
+                _ => None,
+            };
+            self.start_action(
+                failure.node_path.clone(),
+                String::new(),
+                Operation::Refresh { selected },
+            );
+            return;
+        }
         let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
             return;
         };
@@ -168,8 +183,11 @@ impl Browser {
         self.start_action(parent, revision, Operation::List);
     }
 
-    pub(super) fn create_key(&mut self, event: KeyEvent) -> bool {
+    pub(super) fn create_key(&mut self, event: KeyEvent, frame: &render::Paging) -> bool {
         if let Some(pending) = &mut self.pending_action {
+            if pending.refreshing() {
+                return false;
+            }
             if event.code == KeyCode::Esc && event.modifiers.is_empty() && pending.cancel() {
                 if let Some(Screen::Outline(page)) =
                     self.opened.as_mut().map(|file| &mut file.screen)
@@ -195,6 +213,19 @@ impl Browser {
             page.create = None;
             return true;
         }
+        if draft.error.is_some() && event.modifiers.is_empty() {
+            match event.code {
+                KeyCode::PageUp => {
+                    draft.error_scroll = draft.error_scroll.saturating_sub(frame.page_height);
+                    return true;
+                }
+                KeyCode::PageDown if frame.more => {
+                    draft.error_scroll = draft.error_scroll.saturating_add(frame.page_height);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let Some(arguments) = draft.key(event) else {
             return true;
         };
@@ -210,7 +241,10 @@ impl Browser {
         if self.pending_action.is_some() {
             return;
         }
-        match Pending::start(service.clone(), parent, revision, op) {
+        let Some(file) = self.open_path().map(str::to_owned) else {
+            return;
+        };
+        match Pending::start(service.clone(), file, parent, revision, op) {
             Ok(pending) => {
                 self.pending_action = Some(pending);
                 self.closed_draft_message = None;
@@ -239,13 +273,15 @@ impl Browser {
         if pending.cancelled() {
             return;
         }
-        let page = self
-            .opened
-            .as_mut()
-            .and_then(|file| match &mut file.screen {
-                Screen::Outline(page) => Some(page),
-                Screen::Unavailable { previous, .. } => previous.as_mut(),
-            });
+        let same_file = self.open_path() == Some(pending.file.as_str());
+        let page =
+            self.opened
+                .as_mut()
+                .filter(|_| same_file)
+                .and_then(|file| match &mut file.screen {
+                    Screen::Outline(page) => Some(page),
+                    Screen::Unavailable { previous, .. } => previous.as_mut(),
+                });
         match outcome {
             Ok(Response::Types(types)) => {
                 let Some(page) = page else { return };
@@ -264,29 +300,46 @@ impl Browser {
                 )));
                 page.tree.navigate(Action::Unfold);
                 for key in std::mem::take(&mut pending.input) {
-                    self.create_key(key);
+                    self.create_key(key, &render::Paging::default());
                 }
             }
             Ok(Response::Created(created)) => {
-                let still_open = page.is_some_and(|page| {
-                    if !page
-                        .document
-                        .outline
-                        .nodes
-                        .iter()
-                        .any(|node| node.path == pending.parent)
-                    {
-                        return false;
-                    }
+                if let Some(page) = page {
                     page.create = None;
-                    page.created_path = Some(created.node_path);
-                    true
-                });
+                }
                 if let Some(error) = created.refresh_error {
-                    self.closed_draft_message =
-                        Some(format!("Child created. Refresh failed: {error}"));
-                } else if still_open && let Some(file) = self.opened.take() {
-                    self.reload(file, None, load);
+                    self.refresh_failures.insert(
+                        pending.file.clone(),
+                        RefreshFailure {
+                            node_path: created.node_path,
+                            error,
+                        },
+                    );
+                } else if same_file {
+                    self.show_created(created.node_path, load);
+                }
+            }
+            Ok(Response::Refreshed { selected }) => {
+                let still_selecting = self.focus == crate::Focus::Outline
+                    && page.is_none_or(|page| {
+                        page.cursor.is_none()
+                            && selected.as_ref().is_none_or(|path| {
+                                *path == page.document.outline.nodes[page.tree.selected].path
+                            })
+                    });
+                if let Some(failure) = self.refresh_failures.remove(&pending.file)
+                    && same_file
+                {
+                    if still_selecting {
+                        self.show_created(failure.node_path, load);
+                    } else if let Some(file) = self.opened.take() {
+                        self.reload(file, None, load);
+                    }
+                }
+            }
+            Err(error) if pending.refreshing() => {
+                if let Some(failure) = self.refresh_failures.get_mut(&pending.file) {
+                    failure.error = error.to_string();
                 }
             }
             Err(error) => {
@@ -294,12 +347,29 @@ impl Browser {
                     && let Some(draft) = page.and_then(|page| page.create.as_mut())
                 {
                     draft.error = Some(error.to_string());
+                    draft.error_scroll = 0;
                     if let Step::Fields(fields) = &mut draft.step {
                         fields.selected = true;
                     }
                 } else {
                     self.closed_draft_message = Some(error.to_string());
                 }
+            }
+        }
+    }
+
+    fn show_created(&mut self, path: String, load: &impl Fn(&str) -> io::Result<Document>) {
+        let Some(file) = self.opened.take() else {
+            return;
+        };
+        self.reload(file, None, load);
+        if let Some(file) = &mut self.opened {
+            let page = match &mut file.screen {
+                Screen::Outline(page) => Some(page),
+                Screen::Unavailable { previous, .. } => previous.as_mut(),
+            };
+            if let Some(page) = page {
+                page.select_created(path);
             }
         }
     }

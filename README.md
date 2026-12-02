@@ -370,10 +370,11 @@ if it still exists.
 
 Select an inherent implementation such as `impl Engine` and press `a`. The inline draft selects `rust.fn` and focuses
 the name. Type `reset` and press Enter to insert `fn reset() {}`. Sync selects the new child. Escape discards a draft.
-If the name already exists in this block, type a replacement in the same row. When a plugin offers several child types,
-select one first and press Enter to edit its arguments. The Rust plugin offers this action on `rust.inherent-impl`.
-Trait implementations have type `rust.trait-impl`. Both types inherit from `rust.impl` and keep the structural kind
-`impl`. Update exact type comparisons to use the refined type.
+If the name already exists in this block, the reason appears below the outline and the name stays selected for
+correction. If the function was written but sync failed, fix the reported problem and press the Create child key again
+to retry sync. When a plugin offers several child types, select one first and press Enter to edit its arguments. The
+Rust plugin offers this action on `rust.inherent-impl`. Trait implementations have type `rust.trait-impl`. Both types
+inherit from `rust.impl` and keep the structural kind `impl`. Update exact type comparisons to use the refined type.
 
 Scripts and agents can discover and run the same action from any directory in the project:
 
@@ -382,9 +383,10 @@ ardent action list 'src/engine.rs#impl Engine'
 ardent action run 'src/engine.rs#impl Engine' create rust.fn reset
 ```
 
-The list prints `create rust.fn <name>`. A successful run prints the new node path. Creation checks the current source
-and tag permissions and preserves the surrounding bytes. Ardent serializes its own edits and checks again just before
-replacing the file. An external editor can still write between that final check and replacement.
+The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
+structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
+preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
+external editor can still write between that final check and replacement.
 
 ### Show progress beside a heading
 

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-01 23:47'
+updated_date: '2026-12-02 07:32'
 labels: []
 dependencies:
   - TASK-28
@@ -55,13 +55,18 @@ behavior of `move` and `delete` are future work.
 2. Refine the Rust impl types and prepare a named function insertion in the Rust plugin.
 3. Validate and apply complete requests through the same host operation for the CLI and the outline.
 4. Verify source preservation, error behavior and the new child after sync. See the linked OpenSpec tasks for checks.
+
+5. Address PR review: preserve file metadata and concurrent permission changes, make discovery read-only and resolve
+   grants at the selected node, then verify visible name errors and refresh-only recovery.
 <!-- SECTION:PLAN:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run the same
-request with ardent action. The format plugin validates the name and prepares the insertion. The host checks the parent,
-permissions and source revision before publishing it. The fast gate passed all 203 tests, including competing creates, a
-denied request and a committed edit followed by a sync error. The maintainer’s manual run of just check is pending.
+request with ardent action. Discovery leaves structures and views untouched. Valid project tags still grant creation
+when an unrelated file has a syntax error. Creation checks source metadata before replacement. The outline shows
+long-name errors and can retry a failed refresh after insertion. The final fast gate passed all 207 tests on macOS. An
+80-column terminal check confirmed that retry selects the new child and inserts it exactly once. Windows-specific tests
+await a Windows runner. The maintainer’s manual run of just check is pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -174,12 +174,16 @@ impl Page {
             });
         }
         if let Some(path) = previous.created_path.take() {
-            if !self.tree.reveal(&self.document.outline, &path) {
-                self.created_path = Some(path);
-            } else {
-                self.reading = render::source::ReadingCursor::with_indent(self.preview_indent());
-                self.scroll = 0;
-            }
+            self.select_created(path);
+        }
+    }
+
+    fn select_created(&mut self, path: String) {
+        if self.tree.reveal(&self.document.outline, &path) {
+            self.created_path = None;
+            self.reset_reading();
+        } else {
+            self.created_path = Some(path);
         }
     }
 }
@@ -275,6 +279,7 @@ struct Browser {
     closed_draft_message: Option<String>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     pending_action: Option<create::Pending>,
+    refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
 }
 
@@ -294,6 +299,7 @@ impl Browser {
             closed_draft_message: None,
             actions: None,
             pending_action: None,
+            refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
         }
     }
@@ -427,6 +433,9 @@ impl Browser {
         if let Some(file) = &mut self.opened {
             match &mut file.screen {
                 Screen::Outline(page) => {
+                    if let Some(draft) = &mut page.create {
+                        draft.error_scroll = 0;
+                    }
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;
                         cursor.value.scroll = 0;

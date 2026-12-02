@@ -36,7 +36,7 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.focus == Focus::Outline && self.create_key(key) {
+        if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
         }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {

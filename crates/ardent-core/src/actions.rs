@@ -53,4 +53,7 @@ pub trait SourceActions {
         child_type: &str,
         arguments: &[String],
     ) -> io::Result<Created>;
+
+    /// Retry sync for an already committed child without issuing another edit.
+    fn refresh(&mut self, node_path: &str) -> io::Result<()>;
 }

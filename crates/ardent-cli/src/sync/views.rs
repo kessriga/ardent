@@ -15,14 +15,15 @@ use super::source::read_relative as read_regular;
 use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
+mod action_tags;
 pub(crate) mod children;
+pub(super) use action_tags::discovered_tags;
 mod context;
 mod edit;
 pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 mod files;
 mod tags;
-pub(super) use tags::assigned_tags;
 pub(crate) use tags::tag_properties;
 
 use context::Context;
