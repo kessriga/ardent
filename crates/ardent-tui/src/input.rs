@@ -185,6 +185,7 @@ impl Browser {
         {
             return;
         }
+        self.cancel_pending_open();
         self.cancel_pending_operator();
         if target != Focus::Explorer {
             self.last_right = target;
@@ -201,7 +202,11 @@ impl Browser {
             if paging {
                 scroll(&mut self.diagnostic_scroll, action, frame);
             } else {
+                let previous = self.explorer.selected();
                 self.explorer.navigate(action);
+                if previous != self.explorer.selected() {
+                    self.cancel_pending_open();
+                }
             }
             return;
         }

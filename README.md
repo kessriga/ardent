@@ -164,13 +164,16 @@ exits with status 1.
 ### Browse a project
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
-`ardent browse`. Run `ardent --help` to list the commands. The browser checks its input and output before syncing. The
-explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then Enter
-on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow. Source
-shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your keys go.
-Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label.
-Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its split or
-minimized line when you visit Explorer.
+`ardent browse`. Run `ardent --help` to list the commands. The browser shows the explorer while it syncs. The bottom
+status bar then shows how many of the project’s formats are ready. If you open a file while its format loads, the
+browser opens it when ready. You can move to another file or quit at any time.
+
+The explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then
+Enter on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow.
+Source shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your
+keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its
+original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
+split or minimized line when you visit Explorer.
 
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows

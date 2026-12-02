@@ -36,10 +36,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .update_notice
         .as_deref()
         .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
+    let startup = browser.startup.as_ref().map(|state| state.status());
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
+        .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();
     let width = usize::from(screen.width);

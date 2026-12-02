@@ -81,6 +81,7 @@ pub struct Report {
     pub read_denied: Vec<String>,
     /// Verified formats available to highlight documents from this browser sync.
     pub browse_formats: Vec<FormatPlugin>,
+    pub(crate) tracked_files: Vec<tracked::TrackedFile>,
     pub(crate) views: Vec<ViewPlugin>,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
@@ -375,6 +376,7 @@ fn run_with_lock(
         report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {
+        report.tracked_files = walk.files;
         report.browse_formats = plugins;
         report.views = views;
         report.compilation_dir = cache_dir;

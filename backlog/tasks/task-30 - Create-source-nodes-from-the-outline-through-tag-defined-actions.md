@@ -5,12 +5,13 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-02 09:51'
+updated_date: '2026-12-02 12:30'
 labels: []
 dependencies:
   - TASK-28
 references:
   - openspec/changes/archive/2026-12-02-task-30-create-source-nodes
+  - openspec/changes/archive/2026-12-02-task-30-browser-startup
 type: feature
 ordinal: 30000
 ---
@@ -64,6 +65,10 @@ behavior of `move` and `delete` are future work.
 
 7. Share each verified format runtime within the project session across the browser, source actions, and sync. Check
    package replacement, current-source validation, and release timings with the same one-file terminal fixture.
+
+8. Draw the browser before initial sync. On the existing worker, warm the verified formats used by tracked files, report
+   progress and defer an early open while keeping navigation responsive. Verify terminal disconnect and live-terminal
+   signal cleanup with real pseudo-terminals.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -79,15 +84,21 @@ cache measured median draft opening at 124 ms (previously 2.58 s). Enter to file
 selection took 117 ms (7.46 s). First launch of a fresh project was similar at 3.15 s (3.04 s). The same live browser
 rejected an externally changed source, revoked a create grant after replacing a same-version component, and recovered
 from a guest trap.
+
+The browser draws before initial sync and prepares the formats used by tracked files on the sync worker. In three
+release runs after cleaning up old sessions, the Rust format took 128–140 ms to prepare, and opening a small Rust file
+after preparation took 1.3–2.1 ms. The older seconds-scale timings were collected with many orphaned sessions consuming
+CPU. Disconnecting the terminal used to leave Crossterm spinning on a dead input stream. The Unix polling backend now
+returns on deadline and the browser detects the disconnect.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run it with
-ardent action. The bottom message bar keeps progress and errors visible while Source stays open. Discovery, creation,
-and sync share the verified format instance within the project session. Before writing, the host rechecks the installed
-package, current source, and tag grants. An 80-column terminal check exercised same-version plugin replacement, a stale
-draft, trap recovery and refresh after a committed edit. The fast gate passed all 207 tests on macOS. Windows-specific
-tests and the maintainer’s full just check are pending.
+ardent action. Discovery, creation and sync share the verified format instance. The host rechecks the installed package,
+current source and tag grants before writing. The status bar shows create errors and startup progress. The browser
+accepts input during initial sync and format preparation. Release pseudo-terminal checks on macOS covered queued opens,
+format selection, quitting with the project lock held, terminal disconnect and live-terminal signal cleanup. All 208
+fast tests passed. Windows and the maintainer’s full just check are pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

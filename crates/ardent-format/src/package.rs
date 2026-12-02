@@ -362,6 +362,7 @@ enum Loaded<R> {
 type SharedScanner = Arc<Mutex<Loaded<Runtime>>>;
 
 /// A verified format package. The stamp and the running scanner use the same component bytes.
+#[derive(Clone)]
 pub struct FormatPlugin {
     pub name: String,
     pub version: String,
@@ -408,6 +409,18 @@ impl FormatPlugin {
             verification_record: verified.record,
             scanner: Arc::new(Mutex::new(verified.loaded)),
         })
+    }
+
+    /// Whether this session already has a usable instance and its query is ready.
+    pub fn is_prepared(&self) -> bool {
+        self.scanner.try_lock().is_ok_and(
+            |scanner| matches!(&*scanner, Loaded::Active(runtime) if runtime.is_prepared()),
+        )
+    }
+
+    /// Instantiate the verified scanner and prepare its optional outline query for browsing.
+    pub fn warm_up(&self) -> Result<(), RuntimeError> {
+        self.with_runtime(Runtime::warm_up)
     }
 
     /// Scans with the verified component, compiling on first use after a verification cache hit.

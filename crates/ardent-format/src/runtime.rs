@@ -157,6 +157,16 @@ impl Runtime {
         Ok(value)
     }
 
+    pub(crate) fn is_prepared(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|instance| instance.prepare_query.is_none())
+    }
+
+    pub(crate) fn warm_up(&mut self) -> Result<(), RuntimeError> {
+        self.call(Instance::prepare)
+    }
+
     pub fn describe(&mut self) -> Result<Metadata, RuntimeError> {
         let metadata = self.call(|i| {
             i.store.set_fuel(CALL_FUEL)?;

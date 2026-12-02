@@ -36,20 +36,13 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let (themes, palette) = ThemeWatcher::start(&root)?;
     let project = sync::Project::new(root.clone());
     let mut refresh = Refresh::start(project.clone())?;
-    let initial = refresh.initial()?;
     let mut invalid_selector = false;
-    let mut failed = initial.failed;
-    let mut plugins = DocumentPlugins::new(initial.formats);
-    plugins.views = initial.views;
-    plugins.conflicting_tag_nodes = initial.conflicting_tag_nodes;
-    plugins.authored_view_nodes = initial.authored_view_nodes;
-    plugins.tag_definitions = initial.tag_definitions;
-    plugins.compilation_dir = initial.compilation_dir;
-    let plugins = RefCell::new(plugins);
+    let mut failed = false;
+    let plugins = RefCell::new(DocumentPlugins::default());
     let observed = Cell::new(None);
     let save_project = project.clone();
     ardent_tui::run_with_actions(
-        initial.files,
+        None,
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
@@ -65,7 +58,13 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 invalid_selector = update.invalid_selector;
                 return Ok(Some(BrowserUpdate::Theme(update.palette)));
             }
-            Ok(refresh.ready(open_path, observed.take())?.map(|update| {
+            Ok(refresh.ready(open_path, observed.take())?.map(|event| {
+                let (update, startup) = match event {
+                    refresh::Event::Files(update, startup) => (update, startup),
+                    refresh::Event::Prepared { format, error } => {
+                        return BrowserUpdate::Prepared { format, error };
+                    }
+                };
                 failed = update.failed;
                 let mut plugins = plugins.borrow_mut();
                 plugins.formats = update.formats;
@@ -75,7 +74,13 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 plugins.tag_definitions = update.tag_definitions;
                 plugins.compilation_dir = update.compilation_dir;
                 themes.recheck();
-                BrowserUpdate::Files(update.files)
+                match startup {
+                    Some(formats) => BrowserUpdate::Startup {
+                        files: update.files,
+                        formats,
+                    },
+                    None => BrowserUpdate::Files(update.files),
+                }
             }))
         },
         move |target, value, active| sync::views::save_edit(&save_project, target, value, active),

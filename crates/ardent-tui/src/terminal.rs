@@ -138,7 +138,7 @@ fn event_loop(
             frame = paint(&browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.
-        let wait_ms = if browser.pending_action.is_some() {
+        let wait_ms = if browser.pending_action.is_some() || browser.startup.is_some() {
             16
         } else {
             75

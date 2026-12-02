@@ -129,7 +129,9 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
     let selected = browser.explorer.selected();
     let start = (selected + 1).saturating_sub(list_height);
     if entries.is_empty() {
-        frame.render_widget("No tracked source files", files);
+        if browser.startup.is_none() {
+            frame.render_widget("No tracked source files", files);
+        }
     } else {
         let items = entries
             .iter()

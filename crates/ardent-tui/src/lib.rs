@@ -21,16 +21,19 @@ mod input;
 mod inspector;
 mod keymap;
 mod render;
+mod startup;
 mod terminal;
 mod tree;
 
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
+pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
 
 /// Tracked source files and project diagnostics from one sync.
+#[derive(Default)]
 pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
@@ -51,6 +54,16 @@ pub struct BrowserTheme {
 /// Project sync and theme reloads can finish independently.
 pub enum BrowserUpdate {
     Files(FileList),
+    /// The initial sync completed. Each format owns the listed project-relative files.
+    Startup {
+        files: FileList,
+        formats: FormatWarmup,
+    },
+    /// The startup worker finished one format, possibly with a diagnostic.
+    Prepared {
+        format: String,
+        error: Option<String>,
+    },
     Theme(BrowserTheme),
 }
 
@@ -267,6 +280,7 @@ enum Focus {
 struct Browser {
     theme: BrowserTheme,
     list: FileList,
+    startup: Option<FormatWarmup>,
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
@@ -289,6 +303,7 @@ impl Browser {
             theme: BrowserTheme::default(),
             explorer: Explorer::new(&list.files),
             list,
+            startup: None,
             opened: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
@@ -313,6 +328,7 @@ impl Browser {
     }
 
     fn close(&mut self) {
+        self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
         self.last_right = Focus::Outline;
@@ -332,6 +348,11 @@ impl Browser {
 
     fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
         match update {
+            BrowserUpdate::Startup { files, formats } => {
+                self.startup = formats.pending();
+                self.refresh(files, load);
+            }
+            BrowserUpdate::Prepared { format, error } => self.format_prepared(&format, error, load),
             BrowserUpdate::Files(files) => self.refresh(files, load),
             BrowserUpdate::Theme(theme) => {
                 if self.theme.diagnostic != theme.diagnostic {
@@ -416,6 +437,14 @@ impl Browser {
             return;
         }
         if let Some((path, error)) = self.list.file(&entry.path) {
+            if error.is_none()
+                && self
+                    .startup
+                    .as_mut()
+                    .is_some_and(|startup| startup.defer(path))
+            {
+                return;
+            }
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
             self.opened = Some(OpenFile {
@@ -514,13 +543,13 @@ pub fn run_configured(
     terminal::run(configured(list, theme, preferences), load, refresh, save)
 }
 
-/// Opens the configured browser with a service that can create source children.
+/// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
 ///
 /// # Errors
 ///
 /// Returns terminal and refresh errors as in [`run`]. Rejected insertions appear in the inline draft.
 pub fn run_with_actions(
-    list: FileList,
+    list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
@@ -528,7 +557,12 @@ pub fn run_with_actions(
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
-    let mut browser = configured(list, theme, preferences);
+    let list = list.into();
+    let discovering = list.is_none();
+    let mut browser = configured(list.unwrap_or_default(), theme, preferences);
+    if discovering {
+        browser.startup = Some(FormatWarmup::default());
+    }
     browser.actions = Some(Arc::new(Mutex::new(actions)));
     terminal::run(browser, load, refresh, save)
 }
