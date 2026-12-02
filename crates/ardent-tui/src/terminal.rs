@@ -48,8 +48,9 @@ pub(super) fn run(
     terminal::enable_raw_mode()?;
     let result: io::Result<Option<i32>> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
-        let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
-        event_loop(
+        let mut sink = io::sink();
+        let mut terminal = Terminal::new(CrosstermBackend::new(&mut output as &mut dyn Write))?;
+        let result = event_loop(
             &mut terminal,
             &mut bar,
             browser,
@@ -66,7 +67,10 @@ pub(super) fn run(
                     None
                 }
             },
-        )
+        );
+        // We restore the cursor below. Ratatui's Drop prints to stderr, which can also be disconnected.
+        *terminal.backend_mut() = CrosstermBackend::new(&mut sink);
+        result
     })();
     // Attempt both restorations even if the screen write fails. Deliver a pending signal after cleanup.
     let style = if bar {
@@ -76,6 +80,10 @@ pub(super) fn run(
     };
     let screen = execute!(output, Show, LeaveAlternateScreen);
     let input = terminal::disable_raw_mode();
+    #[cfg(unix)]
+    if terminal_disconnected()? {
+        return Ok(());
+    }
     style?;
     screen?;
     input?;
@@ -135,6 +143,10 @@ fn event_loop(
         } else {
             75
         };
+        #[cfg(unix)]
+        if terminal_disconnected()? {
+            return Ok(None);
+        }
         if !event::poll(Duration::from_millis(wait_ms))? {
             continue;
         }
@@ -165,5 +177,20 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(unix)]
+fn terminal_disconnected() -> io::Result<bool> {
+    use rustix::event::{self as unix, PollFd, PollFlags, Timespec};
+
+    let stdin = io::stdin();
+    let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+    match unix::poll(&mut fds, Some(&Timespec::default())) {
+        Ok(_) => Ok(fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)),
+        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }

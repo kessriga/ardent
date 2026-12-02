@@ -646,6 +646,28 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
 }
 
 #[test]
+fn terminal_disconnect_exits_an_idle_browser() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &[])?;
+    let (master, slave) = pty::open_terminal(12)?;
+    let mut session = Session::open(project.path(), &slave, master)?;
+    session.wait_for("No tracked source files")?;
+    drop(std::mem::replace(
+        &mut session.master,
+        File::open("/dev/null")?,
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("browser survived terminal disconnect"));
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn interruption_restores_an_empty_browser() -> io::Result<()> {
     let project = common::temp_dir()?;
     common::create_project(project.path(), &[])?;
