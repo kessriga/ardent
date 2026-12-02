@@ -57,10 +57,12 @@ impl Guest for Component {
             }
             _ => return Err(edit.constraint),
         };
-        // A written closing delimiter may have separated the old value from the next keyword.
-        if source
-            .get(edit.end as usize)
-            .is_some_and(u8::is_ascii_alphabetic)
+        // Keep compact signatures when the replacement still separates itself from the next keyword.
+        let ends_in_word = text.ends_with(|ch: char| ch == '_' || !ch.is_ascii_punctuation());
+        if (insert || ends_in_word)
+            && source
+                .get(edit.end as usize)
+                .is_some_and(u8::is_ascii_alphabetic)
         {
             text.push(' ');
         }
@@ -139,6 +141,22 @@ mod tests {
         let edit = Component::prepare(bytes.clone(), 0, property.into(), value.into())?;
         bytes.splice(edit.start as usize..edit.end as usize, edit.bytes);
         String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn preserves_compact_signatures_when_the_value_ends_in_a_delimiter() -> Result<(), String> {
+        let source = "pub(crate)fn f<T>()->(u8)where T: Copy {0}";
+        assert_eq!(set(source, "visibility", "pub(crate)")?, source);
+        assert_eq!(set(source, "declared-type", "(u8)")?, source);
+        assert_eq!(
+            set(source, "visibility", "pub(super)")?,
+            "pub(super)fn f<T>()->(u8)where T: Copy {0}"
+        );
+        assert_eq!(
+            set(source, "declared-type", "Vec<T>")?,
+            "pub(crate)fn f<T>()->Vec<T>where T: Copy {0}"
+        );
+        Ok(())
     }
 
     #[test]
