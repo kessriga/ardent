@@ -129,7 +129,13 @@ fn event_loop(
         if browser.poll_actions(&load) || saved {
             frame = paint(&browser)?;
         }
-        if !event::poll(Duration::from_millis(75))? {
+        // A completed action can repaint only after the terminal input wait returns.
+        let wait_ms = if browser.pending_action.is_some() {
+            16
+        } else {
+            75
+        };
+        if !event::poll(Duration::from_millis(wait_ms))? {
             continue;
         }
         match event::read()? {
