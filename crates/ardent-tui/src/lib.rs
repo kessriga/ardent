@@ -86,6 +86,8 @@ impl FileList {
 
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
+    /// Revision of the source and owning format used for action discovery and execution.
+    pub action_revision: String,
     /// Sorted, disjoint syntax spans in these source bytes. An empty list displays plain text.
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
@@ -683,6 +685,7 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
+            action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),

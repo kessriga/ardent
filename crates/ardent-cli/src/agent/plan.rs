@@ -121,7 +121,8 @@ impl Plan {
     pub(super) fn review(
         &self,
         project: &Project,
-        revisions: &BTreeMap<String, String>,
+        revisions: &mut BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<String>> {
         if self.steps.is_empty() {
             return Err(io::Error::other("The agent proposed no actions"));
@@ -134,27 +135,26 @@ impl Plan {
             }
             match &action.target {
                 Target::Node { node_path } => {
-                    let revision = expected(revisions, node_path)?;
+                    expected(revisions, node_path)?;
+                    let file = actions::source_file(node_path);
+                    let available = project.available_actions(node_path, Some(active))?;
+                    super::observe(revisions, &file, &available.revision)?;
                     let first = &action.arguments[0];
-                    let permitted =
-                        match action.verb {
-                            Verb::Create => project
-                                .discover(node_path, Some(revision))?
-                                .iter()
-                                .any(|s| {
-                                    s.child_type == *first
-                                        && action.arguments.len() - 1 <= s.arguments.len()
-                                        && !s
-                                            .arguments
-                                            .iter()
-                                            .skip(action.arguments.len() - 1)
-                                            .any(|a| a.required)
-                                }),
-                            Verb::Set => project
-                                .discover_properties(node_path, Some(revision))?
-                                .iter()
-                                .any(|p| p.node_path == *node_path && p.property == *first),
-                        };
+                    let permitted = match action.verb {
+                        Verb::Create => available.create.iter().any(|s| {
+                            s.child_type == *first
+                                && action.arguments.len() - 1 <= s.arguments.len()
+                                && !s
+                                    .arguments
+                                    .iter()
+                                    .skip(action.arguments.len() - 1)
+                                    .any(|a| a.required)
+                        }),
+                        Verb::Set => available
+                            .set
+                            .iter()
+                            .any(|p| p.node_path == *node_path && p.property == *first),
+                    };
                     if !permitted {
                         return Err(io::Error::other(format!(
                             "Action is unavailable: {}",

@@ -10,7 +10,11 @@ use ardent_format::{FormatPlugin, InstalledPackages};
 use crate::sync::{self, Project, Report, settings, tag_definitions};
 use crate::{tracked, update, xdg};
 
-pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin, TagDefinitions)> {
+pub(super) fn format(
+    project: &Project,
+    file: &str,
+    planning: Option<&dyn Fn() -> bool>,
+) -> io::Result<(FormatPlugin, TagDefinitions)> {
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
@@ -31,6 +35,9 @@ pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin,
         &mut report,
         HashSet::new(),
         |name| {
+            if planning.is_some_and(|active| !active()) {
+                return Err("Planning cancelled".into());
+            }
             if update::pending(&dir, name)? {
                 return Err(format!(
                     "format {name} has a pending update; run sync first"
@@ -41,7 +48,16 @@ pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin,
             })
         },
     );
-    let walk = tracked::walk(root, &patterns);
+    let walk = if let Some(active) = planning {
+        let scope = config
+            .tag_definitions
+            .format_bases()
+            .is_empty()
+            .then_some(file);
+        patterns.readable_walk(root, scope, active)?
+    } else {
+        tracked::walk(root, &patterns)
+    };
     let selected = walk
         .files
         .iter()
@@ -59,7 +75,7 @@ pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin,
         &mut formats,
         &dir,
         &walk,
-        tag_definitions::Sources::Live(root),
+        tag_definitions::Sources::Live(root, planning.unwrap_or(&|| true)),
         &mut report.errors,
     )
     .map_err(io::Error::other)?;

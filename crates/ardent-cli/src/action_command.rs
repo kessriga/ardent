@@ -8,10 +8,18 @@ use crate::sync::{self, Project};
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// List permitted actions and their ordered arguments for a node path.
-    List { node_path: String },
+    List {
+        node_path: String,
+        /// Print a revision that action run can require.
+        #[arg(long)]
+        with_revision: bool,
+    },
     /// Execute a complete action without interactive input.
     Run {
         node_path: String,
+        /// Require the source and owning format seen by action list.
+        #[arg(long)]
+        revision: Option<String>,
         #[command(subcommand)]
         action: Action,
     },
@@ -33,11 +41,17 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
     let project = Project::new(sync::find_root(dir).map_err(|error| error.to_string())?);
     let mut output = io::stdout().lock();
     match command {
-        Command::List { node_path } => {
-            for signature in project
-                .discover(&node_path, None)
-                .map_err(|e| e.to_string())?
-            {
+        Command::List {
+            node_path,
+            with_revision,
+        } => {
+            let actions = project
+                .available_actions(&node_path, None)
+                .map_err(|e| e.to_string())?;
+            if with_revision {
+                writeln!(output, "revision {}", actions.revision).map_err(|e| e.to_string())?;
+            }
+            for signature in actions.create {
                 let mut line = format!("create {}", signature.child_type);
                 for arg in signature.arguments {
                     if arg.required {
@@ -48,10 +62,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 }
                 writeln!(output, "{line}").map_err(|e| e.to_string())?;
             }
-            for action in project
-                .discover_properties(&node_path, None)
-                .map_err(|e| e.to_string())?
-            {
+            for action in actions.set {
                 writeln!(
                     output,
                     "set {} <value> on {} ({})",
@@ -62,10 +73,11 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
         }
         Command::Run {
             node_path,
+            revision,
             action: Action::Set { property, value },
         } => {
             let (changed, _) = project
-                .set_at(&node_path, None, &property, &value)
+                .set_at(&node_path, revision.as_deref(), &property, &value)
                 .map_err(|e| e.to_string())?;
             if let Some(error) = changed.refresh_error {
                 return Err(format!(
@@ -77,6 +89,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
         }
         Command::Run {
             node_path,
+            revision,
             action:
                 Action::Create {
                     child_type,
@@ -84,7 +97,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 },
         } => {
             let created = project
-                .execute(&node_path, None, &child_type, &arguments)
+                .execute(&node_path, revision.as_deref(), &child_type, &arguments)
                 .map_err(|e| e.to_string())?;
             if let Some(error) = created.refresh_error {
                 return Err(format!(

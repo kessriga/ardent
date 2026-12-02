@@ -252,6 +252,11 @@ fn load(
         &mut edits,
     );
     Ok(Document {
+        action_revision: structure::action_revision(
+            &structure.stamp.hash,
+            &structure.stamp.format,
+            &structure.stamp.format_hash,
+        ),
         hidden_empty_nodes,
         tag_definitions,
         property_definitions,

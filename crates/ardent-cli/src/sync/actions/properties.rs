@@ -90,18 +90,44 @@ impl Project {
         path: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
-        let mut selection = self.select(path, revision)?;
-        Ok(selection
-            .property_grants(self)?
+        let mut selection = self.select(path, revision, None)?;
+        selection.property_actions(self)
+    }
+
+    pub(crate) fn available_actions(
+        &self,
+        path: &str,
+        active: Option<&dyn Fn() -> bool>,
+    ) -> io::Result<super::AvailableActions> {
+        let mut selection = self.select(path, None, active)?;
+        let revision = super::action_revision(
+            &selection.plugin,
+            &structure::content_hash(&selection.bytes),
+        );
+        let set = selection.property_actions(self)?;
+        Ok(super::AvailableActions {
+            revision,
+            set,
+            create: selection.signatures,
+        })
+    }
+}
+
+impl Selection {
+    fn property_actions(&mut self, project: &Project) -> io::Result<Vec<PropertyAction>> {
+        Ok(self
+            .property_grants(project)?
             .into_iter()
             .map(|g| PropertyAction {
-                node_path: selection.outline.nodes[g.target].path.clone(),
+                node_path: self.outline.nodes[g.target].path.clone(),
                 property: g.edit.property,
                 constraint: g.edit.constraint,
             })
             .collect())
     }
+}
 
+impl Project {
     pub(crate) fn set_at(
         &self,
         path: &str,
@@ -109,7 +135,7 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        let mut selection = self.select(path, revision)?;
+        let mut selection = self.select(path, revision, None)?;
         let grant = selection
             .property_grants(self)?
             .into_iter()
@@ -183,7 +209,7 @@ impl Project {
                 node_path: path.to_owned(),
                 refresh_error,
             },
-            structure::content_hash(&candidate),
+            super::action_revision(&selection.plugin, &structure::content_hash(&candidate)),
         ))
     }
 }

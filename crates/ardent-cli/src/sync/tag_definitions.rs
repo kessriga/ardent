@@ -17,7 +17,7 @@ use crate::tracked::Walk;
 
 pub(super) enum Sources<'a> {
     Synced(&'a [(String, Option<String>)]),
-    Live(&'a Path),
+    Live(&'a Path, &'a dyn Fn() -> bool),
 }
 
 /// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
@@ -48,7 +48,7 @@ pub(super) fn resolve(
         }
         let declarations = match sources {
             Sources::Synced(_) => cache::declarations(dir, plugin, errors),
-            Sources::Live(_) => plugin.tag_definitions(),
+            Sources::Live(..) => plugin.tag_definitions(),
         };
         let declarations = match declarations {
             Ok(declarations) => declarations,
@@ -80,7 +80,8 @@ pub(super) fn resolve(
                         .and_then(|yaml| Structure::from_yaml(&yaml).map_err(io::Error::other))
                         .map(|structure| structure.outline)
                 }
-                Sources::Live(root) => source::read_relative(root, Path::new(&file.path))
+                Sources::Live(_, active) if !active() => return Err("Planning cancelled".into()),
+                Sources::Live(root, _) => source::read_relative(root, Path::new(&file.path))
                     .and_then(|bytes| plugin.outline(&file.path, &bytes).map_err(io::Error::other)),
             };
             let Outline { nodes } = match outline {

@@ -677,6 +677,7 @@ mod tests {
             }];
         }
         let page = Page::new(Document {
+            action_revision: String::new(),
             outline: Outline::build("test", "a", b"a", &children),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -960,6 +961,7 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
@@ -1002,6 +1004,7 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
@@ -1042,6 +1045,7 @@ mod tests {
             children: vec![],
         };
         let mut open = Page::new(crate::Document {
+            action_revision: String::new(),
             outline: Outline::build("test", "a", &bytes, &[child]),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),

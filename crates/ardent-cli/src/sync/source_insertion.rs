@@ -221,8 +221,11 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
     #[cfg(windows)]
     let file = {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        // Windows can defer the last-write timestamp until a writer closes its handle.
+        const FILE_SHARE_READ_DELETE: u32 = 0x5;
         let file = File::options()
             .read(true)
+            .share_mode(FILE_SHARE_READ_DELETE)
             .custom_flags(0x00200000)
             .open(directory.path.join(name))?;
         if file.metadata()?.file_attributes() & 0x400 != 0 {

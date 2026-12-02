@@ -294,8 +294,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create, rust.fn]]`. A node inherits grants from its type and
-additional tags. The active format plugin determines which granted child types it can insert under that parent.
+Project tags can grant source actions with `actions: [[create, rust.fn], [set, rust.fn.visibility]]`. For `set`, use the
+property’s declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin
+determines which granted actions it supports on that node.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -395,6 +396,10 @@ cd examples
 ardent action list 'rust/shift_log.rs#mod log/mod morning'
 ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
 ```
+
+Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
+prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set visibility pub` or to a
+`create` action. Ardent rejects the edit if the source, owning format, or installed component changed.
 
 The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
 structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and

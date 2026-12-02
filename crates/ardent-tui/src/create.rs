@@ -4,7 +4,7 @@ use std::io;
 use std::time::Instant;
 
 use ardent_core::actions::CreateSignature;
-use ardent_core::structure;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -206,7 +206,7 @@ impl Browser {
             return;
         };
         let parent = page.document.outline.nodes[page.tree.selected].path.clone();
-        let revision = structure::content_hash(&page.document.bytes);
+        let revision = page.document.action_revision.clone();
         self.start_action(parent, revision, Operation::List);
     }
 
@@ -318,7 +318,7 @@ impl Browser {
             && self.focus == crate::Focus::Outline
             && page.as_ref().is_some_and(|page| {
                 page.document.outline.nodes[page.tree.selected].path == pending.parent
-                    && structure::content_hash(&page.document.bytes) == pending.revision
+                    && page.document.action_revision.clone() == pending.revision
             });
         match outcome {
             Ok(Response::Types(types)) => {

@@ -110,16 +110,19 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     let initial = b"fn reset() {}\n";
     fs::write(&file, initial)?;
     let project = Project::new(dir.path());
-    let revisions = BTreeMap::from([("a.rs".to_owned(), structure::content_hash(initial))]);
+    let mut revisions = BTreeMap::from([("a.rs".to_owned(), structure::content_hash(initial))]);
     let proposal = |property| {
         serde_json::from_value::<Plan>(json!({"steps":[
             {"verb":"set","target":{"node_path":"a.rs#fn reset"},"arguments":[property, "pub"]}
         ]}))
     };
     let visibility = proposal("visibility")?;
-    assert_eq!(visibility.review(&project, &revisions)?.len(), 1);
+    assert_eq!(
+        visibility.review(&project, &mut revisions, &|| true)?.len(),
+        1
+    );
     let unavailable = proposal("declared-type")?
-        .review(&project, &revisions)
+        .review(&project, &mut revisions, &|| true)
         .expect_err("function has no declared-type action");
     assert!(
         unavailable.to_string().contains("unavailable"),
@@ -128,10 +131,29 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     let changed = b"fn reset() { let x = 1; }\n";
     fs::write(&file, changed)?;
     let stale = visibility
-        .review(&project, &revisions)
+        .review(&project, &mut revisions, &|| true)
         .expect_err("revision changed after discovery");
     assert!(stale.to_string().contains("Source changed"), "{stale}");
     assert_eq!(fs::read(&file)?, changed);
+    fs::write(&file, initial)?;
+    let component = package.join("format.wasm");
+    let mut rebuilt = fs::read(&component)?;
+    rebuilt.extend_from_slice(&[0, 1, 0]);
+    fs::write(&component, rebuilt)?;
+    let saved = revisions.get("a.rs").expect("reviewed revision");
+    let rejected = project
+        .set_at("a.rs#fn reset", Some(saved), "visibility", "pub")
+        .expect_err("changed format");
+    assert!(
+        rejected.to_string().contains("Source changed"),
+        "{rejected}"
+    );
+    assert!(
+        visibility
+            .review(&project, &mut revisions, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read(&file)?, initial);
     Ok(())
 }
 
@@ -157,7 +179,7 @@ fn navigates_a_tag_child_without_offering_it_a_source_edit() -> io::Result<()> {
     )?;
     let project = Project::new(dir.path());
     let bytes = fs::read(dir.path().join(file))?;
-    let outline = project.agent_outline(file, &bytes)?;
+    let (outline, _) = project.agent_outline(file, &bytes, &|| true)?;
     let node = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe/review";
     assert!(outline.nodes.iter().any(|n| n.path == node));
     assert!(project.discover_properties(node, None)?.is_empty());

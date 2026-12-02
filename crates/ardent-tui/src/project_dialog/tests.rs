@@ -36,7 +36,7 @@ impl HostedAgent for Agent {
         assert_eq!(request.file, "notes.md");
         assert_eq!(request.node_path, "notes.md");
         assert_eq!(request.prompt, "reset");
-        assert!(!request.revision.is_empty());
+        assert_eq!(request.revision, load("notes.md")?.action_revision);
         feedback.status("Reading project");
         let applied = Arc::clone(&self.0);
         AgentPlan::new(
@@ -200,7 +200,7 @@ impl SourceActions for Properties {
             (node, property, value),
             ("notes.md#fn reset/return", "declared-type", "u32")
         );
-        assert!(!rev.is_empty());
+        assert_eq!(rev, load("notes.md")?.action_revision);
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(Created {
             node_path: node.into(),

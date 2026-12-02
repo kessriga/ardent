@@ -27,6 +27,11 @@ pub struct Stamp {
     pub format_hash: String,
 }
 
+/// Bind an action to the source bytes and the verified format that supplied its outline.
+pub fn action_revision(source_hash: &str, format: &str, component_hash: &str) -> String {
+    format!("{source_hash}:{component_hash}:{format}")
+}
+
 impl Stamp {
     /// Read the stamp independently of the node schema so sync can identify the owner of an outdated cache.
     pub fn from_structure_yaml(text: &str) -> Result<Self, ReadError> {

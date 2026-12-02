@@ -5,7 +5,6 @@ mod plan;
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::structure;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
 
@@ -41,13 +40,14 @@ impl HostedAgent for Project {
                 "Codex credentials must be stored outside the open project",
             ));
         }
-        let bytes = self.outline_source(&request.file)?;
-        if structure::content_hash(&bytes) != request.revision {
+        let active = || feedback.active();
+        let bytes = self.outline_source(&request.file, &active)?;
+        let (outline, revision) = self.agent_outline(&request.file, &bytes, &active)?;
+        if revision != request.revision {
             return Err(io::Error::other(
                 "Source changed before planning. Refresh the selection and submit a new request.",
             ));
         }
-        let outline = self.agent_outline(&request.file, &bytes)?;
         if !outline
             .nodes
             .iter()
@@ -71,7 +71,7 @@ impl HostedAgent for Project {
             feedback,
             revisions: request.observed_revisions,
         };
-        tools.observe(&request.file, request.revision)?;
+        observe(&mut tools.revisions, &request.file, &request.revision)?;
         let response = codex::plan(&root, &prompt.to_string(), &mut tools)?;
         let response: Response = serde_json::from_str(&response).map_err(io::Error::other)?;
         let plan = match response.reply {
@@ -86,7 +86,7 @@ impl HostedAgent for Project {
                 return Err(io::Error::other("Codex returned an empty question"));
             }
         };
-        let descriptions = plan.review(self, &tools.revisions)?;
+        let descriptions = plan.review(self, &mut tools.revisions, &active)?;
         let revisions = tools.revisions;
         let project = self.clone();
         AgentPlan::new(descriptions, move |feedback| {
@@ -103,42 +103,49 @@ struct ProjectTools<'a> {
     revisions: BTreeMap<String, String>,
 }
 
-impl ProjectTools<'_> {
-    fn observe(&mut self, file: &str, revision: String) -> io::Result<String> {
-        let seen = self
-            .revisions
-            .entry(file.to_owned())
-            .or_insert_with(|| revision.clone());
-        if *seen != revision {
-            return Err(io::Error::other(
-                "Source changed during planning. Submit a new request.",
-            ));
-        }
-        Ok(revision)
+// A raw source read can precede action discovery, which also pins the format owner.
+fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str) -> io::Result<()> {
+    let seen = revisions
+        .entry(file.to_owned())
+        .or_insert_with(|| revision.to_owned());
+    if seen == revision
+        || seen
+            .split_once(':')
+            .is_some_and(|(source, _)| source == revision)
+    {
+        return Ok(());
     }
+    if revision
+        .split_once(':')
+        .is_some_and(|(source, _)| source == seen)
+    {
+        *seen = revision.to_owned();
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "Source changed during planning. Review the current source and format.",
+    ))
 }
 
-impl Project {
-    fn action_signatures(&self, node: &str, revision: &str) -> io::Result<Vec<Value>> {
-        let mut actions = Vec::new();
-        for signature in self.discover(node, Some(revision))? {
-            let mut parameters = vec![
-                json!({"name":"child_type","type":"string","required":true,"allowed":[signature.child_type]}),
-            ];
-            parameters.extend(signature.arguments.iter().map(|arg|
+fn action_signatures(node: &str, available: actions::AvailableActions) -> Vec<Value> {
+    let mut actions = Vec::new();
+    for signature in available.create {
+        let mut parameters = vec![
+            json!({"name":"child_type","type":"string","required":true,"allowed":[signature.child_type]}),
+        ];
+        parameters.extend(signature.arguments.iter().map(|arg|
                 json!({"name":arg.name,"type":"string","required":arg.required,"constraint":arg.constraint})));
-            actions.push(json!({"verb":"create","node_path":node,"parameters":parameters}));
-        }
-        for action in self.discover_properties(node, Some(revision))? {
-            actions.push(
-                json!({"verb":"set","node_path":action.node_path,"parameters":[
-                    {"name":"property","type":"string","required":true,"allowed":[action.property]},
-                    {"name":"value","type":"string","required":true,"constraint":action.constraint}
-                ]}),
-            );
-        }
-        Ok(actions)
+        actions.push(json!({"verb":"create","node_path":node,"parameters":parameters}));
     }
+    for action in available.set {
+        actions.push(
+            json!({"verb":"set","node_path":action.node_path,"parameters":[
+                {"name":"property","type":"string","required":true,"allowed":[action.property]},
+                {"name":"value","type":"string","required":true,"constraint":action.constraint}
+            ]}),
+        );
+    }
+    actions
 }
 
 impl codex::Tools for ProjectTools<'_> {
@@ -149,7 +156,9 @@ impl codex::Tools for ProjectTools<'_> {
                 .ok_or_else(|| io::Error::other(format!("missing {key}")))
         };
         match name {
-            "list_files" => Ok(json!(self.project.readable_files()?)),
+            "list_files" => Ok(json!(
+                self.project.readable_files(&|| self.feedback.active())?
+            )),
             "read_file" => {
                 let file = argument("path")?;
                 let offset = args
@@ -163,24 +172,27 @@ impl codex::Tools for ProjectTools<'_> {
                 let page = self
                     .snapshots
                     .page(self.project, file, offset, || self.feedback.active())?;
-                self.observe(file, page.revision.clone())?;
+                observe(&mut self.revisions, file, &page.revision)?;
                 let mut reply = json!(page);
                 reply["path"] = json!(file);
                 Ok(reply)
             }
             "outline" => {
                 let file = argument("path")?;
-                let bytes = self.project.outline_source(file)?;
-                let revision = self.observe(file, structure::content_hash(&bytes))?;
-                let outline = self.project.agent_outline(file, &bytes)?;
+                let active = || self.feedback.active();
+                let bytes = self.project.outline_source(file, &active)?;
+                let (outline, revision) = self.project.agent_outline(file, &bytes, &active)?;
+                observe(&mut self.revisions, file, &revision)?;
                 Ok(json!({"path":file,"revision":revision,"nodes":outline.nodes}))
             }
             "actions" => {
                 let node = argument("node_path")?;
                 let file = actions::source_file(node);
-                let bytes = self.project.outline_source(&file)?;
-                let revision = self.observe(&file, structure::content_hash(&bytes))?;
-                let signatures = self.project.action_signatures(node, &revision)?;
+                let active = || self.feedback.active();
+                let actions = self.project.available_actions(node, Some(&active))?;
+                let revision = actions.revision.clone();
+                observe(&mut self.revisions, &file, &revision)?;
+                let signatures = action_signatures(node, actions);
                 Ok(json!({"revision":revision,"actions":signatures}))
             }
             _ => Err(io::Error::other("unknown project read tool")),

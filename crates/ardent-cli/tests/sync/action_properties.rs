@@ -23,7 +23,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     );
     let function = String::from_utf8(created.stdout)?.trim().to_owned();
     let returns = format!("{function}/return");
-    let listed = action(&["list", &function])?;
+    let listed = action(&["list", "--with-revision", &function])?;
     assert!(
         listed.status.success(),
         "{}",
@@ -32,8 +32,44 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     let actions = String::from_utf8(listed.stdout)?;
     assert!(actions.contains(&format!("set declared-type <value> on {returns}")));
     assert!(actions.contains(&format!("set visibility <value> on {function}")));
+    let revision = actions
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("revision "))
+        .expect("revision");
+    let guarded = action(&[
+        "run",
+        "--revision",
+        revision,
+        &returns,
+        "set",
+        "declared-type",
+        "u32",
+    ])?;
+    assert!(
+        guarded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&guarded.stderr)
+    );
+    let before = fs::read(project.path(file))?;
+    for (node, args) in [
+        (function.as_str(), ["set", "visibility", "pub"]),
+        (parent, ["create", "rust.fn", "stale"]),
+    ] {
+        let rejected = action(&[
+            "run",
+            "--revision",
+            revision,
+            node,
+            args[0],
+            args[1],
+            args[2],
+        ])?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("Source changed"));
+        assert_eq!(fs::read(project.path(file))?, before);
+    }
     for (node, property, value) in [
-        (returns.as_str(), "declared-type", "u32"),
         (function.as_str(), "visibility", "pub"),
         (function.as_str(), "visibility", "pub(crate)"),
         (returns.as_str(), "declared-type", "Result<u32, E>"),

@@ -104,6 +104,26 @@ impl<'a> Patterns<'a> {
         self.formats.push((name, files));
     }
 
+    pub(crate) fn readable_walk(
+        &self,
+        root: &Path,
+        scope: Option<&str>,
+        active: &dyn Fn() -> bool,
+    ) -> std::io::Result<Walk> {
+        let paths = project_files(root, self.exclude.clone(), scope, active)?;
+        let mut walk = Walk {
+            errors: paths.errors,
+            ..Walk::default()
+        };
+        for path in paths.paths {
+            project_files::check(active)?;
+            if let [format] = self.formats_of(Path::new(&path))[..] {
+                walk.files.push(TrackedFile { path, format });
+            }
+        }
+        Ok(walk)
+    }
+
     /// The indexes of the formats whose `files` patterns match `relative` itself, not one of its parent directories.
     fn formats_of(&self, relative: &Path) -> Vec<usize> {
         self.formats
@@ -171,40 +191,8 @@ fn linked_worktree(entry: &DirEntry) -> bool {
         && entry.path().join(".git").is_file()
 }
 
-/// Enumerate project files for read-only access independently of scanner coverage.
-pub(crate) fn project_files(
-    root: &Path,
-    exclude: Gitignore,
-    scope: Option<&str>,
-) -> std::io::Result<Vec<String>> {
-    let filter = Filter {
-        root: root.into(),
-        exclude,
-        nested_projects: Arc::default(),
-        scope: scope.map(|path| root.join(path)),
-    };
-    let mut files = Vec::new();
-    for entry in walker(root, filter) {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error)
-                if error
-                    .io_error()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
-            {
-                continue;
-            }
-            Err(error) => return Err(std::io::Error::other(error)),
-        };
-        if entry.file_type().is_some_and(|ty| ty.is_file())
-            && let Some(path) = entry.path().strip_prefix(root).ok().and_then(source_path)
-        {
-            files.push(path);
-        }
-    }
-    files.sort();
-    Ok(files)
-}
+mod project_files;
+pub(crate) use project_files::project_files;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind {
@@ -431,7 +419,8 @@ mod tests {
         }
         fs::write(root.join(".gitignore"), "ignored/\n")?;
         let exclude = patterns::compile(root, &patterns(&["excluded/"]))?;
-        let files = |scope| project_files(root, exclude.clone(), scope);
+        let files =
+            |scope| project_files(root, exclude.clone(), scope, &|| true).map(|walk| walk.paths);
         assert_eq!(files(None)?, [".gitignore", "scripts/caller.py"]);
         assert_eq!(files(Some("scripts/caller.py"))?, ["scripts/caller.py"]);
         for path in [
@@ -465,11 +454,11 @@ mod tests {
         let exclude = patterns::compile(root, &[])?;
         let private = root.join("unreadable");
         fs::set_permissions(&private, fs::Permissions::from_mode(0o000))?;
-        let scoped = project_files(root, exclude.clone(), Some("visible.rs"));
-        let listed = project_files(root, exclude, None);
+        let scoped = project_files(root, exclude.clone(), Some("visible.rs"), &|| true);
+        let listed = project_files(root, exclude, None, &|| true);
         fs::set_permissions(&private, fs::Permissions::from_mode(0o700))?;
-        assert_eq!(scoped?, ["visible.rs"]);
-        assert!(listed?.iter().any(|file| file == "visible.rs"));
+        assert_eq!(scoped?.paths, ["visible.rs"]);
+        assert!(listed?.paths.iter().any(|file| file == "visible.rs"));
         Ok(())
     }
 

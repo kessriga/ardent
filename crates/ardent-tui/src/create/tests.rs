@@ -8,6 +8,7 @@ use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 use super::*;
 use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
+use ardent_core::structure;
 
 struct Fixture {
     types: Vec<CreateSignature>,
@@ -27,7 +28,7 @@ impl SourceActions for Fixture {
         args: &[String],
     ) -> io::Result<Created> {
         assert_eq!(parent, "notes.md");
-        assert_eq!(revision, structure::content_hash(b"before"));
+        assert_eq!(revision, "fixture:rust:before");
         self.submissions
             .lock()
             .expect("submissions")
@@ -274,11 +275,8 @@ fn refreshing_a_draft_keeps_its_original_revision() {
         unreachable!("open file")
     };
     let draft = page.create.as_ref().expect("draft survives refresh");
-    assert_eq!(draft.revision, structure::content_hash(b"before"));
-    assert_ne!(
-        draft.revision,
-        structure::content_hash(&page.document.bytes)
-    );
+    assert_eq!(draft.revision, "fixture:rust:before");
+    assert_ne!(draft.revision, page.document.action_revision);
     press(&mut browser, Esc, &reload);
     assert!(submissions.lock().expect("submissions").is_empty());
 }

@@ -27,6 +27,16 @@ struct Selection {
     definitions: TagDefinitions,
 }
 
+pub(crate) struct AvailableActions {
+    pub revision: String,
+    pub create: Vec<CreateSignature>,
+    pub set: Vec<PropertyAction>,
+}
+
+fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
+    structure::action_revision(hash, &plugin.name, &plugin.format_hash)
+}
+
 pub(crate) fn source_file(node_path: &str) -> String {
     let mut file = String::new();
     let mut chars = node_path.chars();
@@ -130,8 +140,13 @@ fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<(
 }
 
 impl Project {
-    pub(crate) fn agent_outline(&self, file: &str, bytes: &[u8]) -> io::Result<Outline> {
-        let (mut plugin, mut definitions) = discovery::format(self, file)?;
+    pub(crate) fn agent_outline(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(Outline, String)> {
+        let (mut plugin, mut definitions) = discovery::format(self, file, Some(active))?;
         let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
@@ -145,16 +160,33 @@ impl Project {
                 .read()
                 .unwrap_or_else(|e| e.into_inner()),
         )?;
-        Ok(outline)
+        Ok((
+            outline,
+            action_revision(&plugin, &structure::content_hash(bytes)),
+        ))
     }
 
-    fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {
+    fn select(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+        planning: Option<&dyn Fn() -> bool>,
+    ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
-        let lock = project_lock(&dir, revision)?;
+        let lock = if planning.is_some() {
+            try_project_lock(&dir)?
+        } else {
+            project_lock(&dir, revision)?
+        };
         let file = source_file(parent);
-        let (mut plugin, mut definitions) = discovery::format(self, &file)?;
-        let bytes = source::read_relative(&self.root, Path::new(&file))?;
-        if revision.is_some_and(|expected| expected != structure::content_hash(&bytes)) {
+        let (mut plugin, mut definitions) = discovery::format(self, &file, planning)?;
+        let bytes = match planning {
+            Some(active) => self.outline_source(&file, active)?,
+            None => source::read_relative(&self.root, Path::new(&file))?,
+        };
+        if revision.is_some_and(|expected| {
+            expected != action_revision(&plugin, &structure::content_hash(&bytes))
+        }) {
             return Err(io::Error::other(
                 "Source changed. Review the action again on the current revision.",
             ));
@@ -194,7 +226,7 @@ impl Project {
         parent: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<CreateSignature>> {
-        Ok(self.select(parent, revision)?.signatures)
+        Ok(self.select(parent, revision, None)?.signatures)
     }
 
     pub(crate) fn execute(
@@ -214,7 +246,7 @@ impl Project {
         child_type: &str,
         args: &[String],
     ) -> io::Result<(Created, String)> {
-        let mut selection = self.select(parent, revision)?;
+        let mut selection = self.select(parent, revision, None)?;
         let index = selection
             .index
             .filter(|_| {
@@ -247,7 +279,7 @@ impl Project {
                 node_path,
                 refresh_error,
             },
-            published_revision,
+            action_revision(&selection.plugin, &published_revision),
         ))
     }
 }

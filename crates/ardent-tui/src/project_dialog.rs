@@ -13,7 +13,7 @@ pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
 };
 use ardent_core::actions::{Created, PropertyAction, SourceActions};
-use ardent_core::structure;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::create::arguments::Arguments;
@@ -279,7 +279,7 @@ impl Browser {
         let request = AgentRequest {
             file: self.open_path().unwrap_or_default().to_owned(),
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
-            revision: structure::content_hash(&page.document.bytes),
+            revision: page.document.action_revision.clone(),
             prompt: String::new(),
             clarifications: Vec::new(),
             observed_revisions: Default::default(),
