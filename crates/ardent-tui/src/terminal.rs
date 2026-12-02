@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
@@ -147,6 +147,7 @@ fn event_loop(
             browser.apply(update, &load);
             frame = paint(&browser)?;
         }
+        let expired = browser.expire_confirmation(Instant::now());
         let saved = browser.poll_save(&load);
         if let Some(keys) = browser.poll_actions(&load) {
             frame = paint(&browser)?;
@@ -156,7 +157,7 @@ fn event_loop(
                 }
                 frame = paint(&browser)?;
             }
-        } else if saved {
+        } else if saved || expired {
             frame = paint(&browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.
@@ -169,7 +170,11 @@ fn event_loop(
         if terminal_disconnected()? {
             return Ok(None);
         }
-        if !event::poll(Duration::from_millis(wait_ms))? {
+        let mut wait = Duration::from_millis(wait_ms);
+        if let Some((_, since)) = &browser.confirmation {
+            wait = wait.min(browser.message_hold.saturating_sub(since.elapsed()));
+        }
+        if !event::poll(wait)? {
             continue;
         }
         match event::read()? {

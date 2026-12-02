@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ardent_core::actions::SourceActions;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
@@ -292,6 +293,8 @@ struct Browser {
     keymap: Keymap,
     keymap_error: Option<String>,
     property_editor: PropertyEditor,
+    message_hold: Duration,
+    confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     pending_action: Option<create::Pending>,
@@ -313,6 +316,8 @@ impl Browser {
             keymap: Keymap::default(),
             keymap_error: None,
             property_editor: PropertyEditor::Standard,
+            message_hold: Duration::from_millis(BrowserPreferences::default().message_hold_ms),
+            confirmation: None,
             closed_draft_message: None,
             actions: None,
             pending_action: None,
@@ -336,6 +341,12 @@ impl Browser {
         self.last_right = Focus::Outline;
         self.minimized = None;
         self.focus = Focus::Explorer;
+    }
+
+    fn expire_confirmation(&mut self, now: Instant) -> bool {
+        self.confirmation
+            .take_if(|(_, since)| now.duration_since(*since) >= self.message_hold)
+            .is_some()
     }
 
     fn messages(&self) -> impl Iterator<Item = &str> {
@@ -583,12 +594,13 @@ fn configured(
     browser.theme = theme;
     match preferences.and_then(|prefs| {
         Keymap::new(&prefs)
-            .map(|map| (map, prefs.property_editor))
+            .map(|map| (map, prefs))
             .map_err(|err| err.to_string())
     }) {
-        Ok((map, preset)) => {
+        Ok((map, prefs)) => {
             browser.keymap = map;
-            browser.property_editor = preset;
+            browser.property_editor = prefs.property_editor;
+            browser.message_hold = Duration::from_millis(prefs.message_hold_ms);
         }
         Err(error) => browser.keymap_error = Some(error),
     }

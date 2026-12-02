@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ardent_core::actions::{CreateArgument, Created, SourceActions};
 use ardent_core::outline::ScannedNode;
@@ -143,6 +144,19 @@ fn name_correction_and_creation_run_through_outline_input() {
         "notes.md#fn q"
     );
     assert!(page.tree.visible().any(|i| i == page.tree.selected));
+    let (_, since) = browser
+        .confirmation
+        .as_ref()
+        .expect("creation confirmation");
+    let since = *since;
+    browser.refresh(files(None), &load);
+    assert!(!browser.expire_confirmation(since + Duration::from_millis(999)));
+    assert_eq!(
+        snapshot(&browser, 110, 30).0.last().expect("status"),
+        "Created notes.md#fn q"
+    );
+    assert!(browser.expire_confirmation(since + Duration::from_secs(1)));
+    assert_eq!(snapshot(&browser, 110, 30).0.last().expect("status"), "");
 }
 
 #[test]

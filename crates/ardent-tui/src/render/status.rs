@@ -41,6 +41,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
+        .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();

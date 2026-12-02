@@ -1,6 +1,7 @@
 //! An unsaved child row belongs to the revision on which the reader began the edit.
 
 use std::io;
+use std::time::Instant;
 
 use ardent_core::actions::CreateSignature;
 use ardent_core::structure;
@@ -248,6 +249,7 @@ impl Browser {
         match Pending::start(service.clone(), file, parent, revision, op) {
             Ok(pending) => {
                 self.pending_action = Some(pending);
+                self.confirmation = None;
                 self.closed_draft_message = None;
             }
             Err(error) => self.closed_draft_message = Some(error.to_string()),
@@ -377,6 +379,9 @@ impl Browser {
             return;
         };
         self.reload(file, None, load);
+        if !self.message_hold.is_zero() {
+            self.confirmation = Some((format!("Created {path}"), Instant::now()));
+        }
         if let Some(file) = &mut self.opened {
             let page = match &mut file.screen {
                 Screen::Outline(page) => Some(page),
