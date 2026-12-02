@@ -139,10 +139,61 @@ impl Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        // A confirmed write already in progress must finish before the terminal session exits.
-        if self.handle.is_some() {
-            self.cancel();
-            let _ = self.join();
+        self.cancel();
+        // Only a confirmed write that has started needs to hold the terminal open.
+        if self.activity == Activity::Create
+            && self.state.load(Ordering::Acquire) == STARTED
+            && let Some(handle) = self.handle.take()
+        {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn shutdown_only_waits_for_started_writes() {
+        for activity in [Activity::List, Activity::Refresh, Activity::Create] {
+            let (release, wait) = mpsc::channel();
+            let handle = thread::spawn(move || {
+                wait.recv().expect("release worker");
+                Ok(Response::Types(Vec::new()))
+            });
+            let pending = Pending {
+                file: String::new(),
+                parent: String::new(),
+                revision: String::new(),
+                input: Vec::new(),
+                activity,
+                state: Arc::new(AtomicU8::new(STARTED)),
+                handle: Some(handle),
+            };
+            let (starting, dropping) = mpsc::channel();
+            let (finished, dropped) = mpsc::channel();
+            let shutdown = thread::spawn(move || {
+                starting.send(()).expect("announce shutdown");
+                drop(pending);
+                finished.send(()).expect("report shutdown");
+            });
+            dropping.recv().expect("shutdown has started");
+            if activity == Activity::Create {
+                assert_eq!(
+                    dropped.recv_timeout(Duration::from_millis(100)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                );
+                release.send(()).expect("allow write to finish");
+            } else {
+                dropped
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("shutdown should detach background work");
+                release.send(()).expect("allow detached worker to finish");
+            }
+            shutdown.join().expect("shutdown thread");
         }
     }
 }
