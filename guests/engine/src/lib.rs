@@ -35,6 +35,13 @@ pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;
 
+pub mod actions {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-actions", pub_export_macro: true });
+    pub use exports::ardent::format::source_creation::{
+        Argument, Grant, Guest, Insertion, Signature,
+    };
+}
+
 pub mod properties {
     wit_bindgen::generate!({ path: "../../wit", world: "source-properties", pub_export_macro: true });
     pub use exports::ardent::format::node_properties::{Group, Guest, Property};

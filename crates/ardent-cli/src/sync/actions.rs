@@ -1,0 +1,241 @@
+//! Discover and submit source edits against a freshly verified project snapshot.
+
+use std::fs::File;
+use std::io;
+use std::path::Path;
+
+use ardent_core::actions::{CreateSignature, Created, SourceActions};
+use ardent_core::layout::ARDENT_DIR;
+use ardent_core::outline::Outline;
+use ardent_core::structure;
+use ardent_core::tags::TagDefinitions;
+use ardent_format::FormatPlugin;
+
+mod discovery;
+
+use super::{Project, Report, Run, source, source_insertion, views};
+
+struct Selection {
+    lock: File,
+    file: String,
+    bytes: Vec<u8>,
+    outline: Outline,
+    index: Option<usize>,
+    plugin: FormatPlugin,
+    signatures: Vec<CreateSignature>,
+}
+
+fn source_file(node_path: &str) -> String {
+    let mut file = String::new();
+    let mut chars = node_path.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '#' => break,
+            '\\' => file.extend(chars.next()),
+            other => file.push(other),
+        }
+    }
+    file
+}
+
+fn refresh(project: &Project, file: &str, lock: File) -> io::Result<Report> {
+    super::run_with_lock(
+        project,
+        Run::Browse { verify: Some(file) },
+        Some(lock),
+        None,
+    )
+    .map_err(|error| io::Error::other(error.to_string()))
+}
+
+fn tracked(report: &Report, file: &str) -> io::Result<()> {
+    match report.files.iter().find(|(path, _)| path == file) {
+        Some((_, None)) => Ok(()),
+        Some((_, Some(error))) => Err(io::Error::other(error.clone())),
+        None => Err(io::Error::other(format!("{file}: source is not tracked"))),
+    }
+}
+
+fn try_project_lock(dir: &Path) -> io::Result<File> {
+    let (_, file) =
+        super::open_project_lock(dir).map_err(|error| io::Error::other(error.to_string()))?;
+    file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Project is busy. Retry after sync.",
+        ),
+        std::fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(file)
+}
+
+fn project_lock(dir: &Path, revision: Option<&str>) -> io::Result<File> {
+    match revision {
+        Some(_) => try_project_lock(dir),
+        None => super::lock(dir).map_err(|error| io::Error::other(error.to_string())),
+    }
+}
+
+fn permitted_signatures(
+    plugin: &mut FormatPlugin,
+    bytes: &[u8],
+    index: usize,
+    type_tag: &str,
+    definitions: &mut TagDefinitions,
+    assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
+) -> io::Result<Vec<CreateSignature>> {
+    let mut signatures = plugin
+        .create_signatures(bytes, index)
+        .map_err(io::Error::other)?;
+    if signatures.is_empty() {
+        return Ok(signatures);
+    }
+    definitions.extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
+    let mut grants = definitions
+        .create_grants(type_tag, &[])
+        .map_err(io::Error::other)?;
+    if signatures
+        .iter()
+        .any(|s| !grants.contains(s.child_type.as_str()))
+    {
+        match assigned(definitions).and_then(|tags| {
+            definitions
+                .create_grants(type_tag, &tags)
+                .map_err(io::Error::other)
+        }) {
+            Ok(assigned) => grants.extend(assigned),
+            Err(error) if grants.is_empty() => return Err(error),
+            Err(_) => {}
+        }
+    }
+    signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
+    Ok(signatures)
+}
+
+fn refresh_after_create(project: &Project, file: &str, lock: File) -> io::Result<()> {
+    let mut report = refresh(project, file, lock)?;
+    tracked(&report, file)?;
+    for (path, error) in report.files {
+        if let Some(error) = error {
+            report.errors.push(format!("{path}: {error}"));
+        }
+    }
+    if report.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(report.errors.join("\n")))
+    }
+}
+
+impl Project {
+    fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {
+        let dir = self.root.join(ARDENT_DIR);
+        let lock = project_lock(&dir, revision)?;
+        let file = source_file(parent);
+        let (mut plugin, mut definitions) = discovery::format(self, &file)?;
+        let bytes = source::read_relative(&self.root, Path::new(&file))?;
+        if revision.is_some_and(|expected| expected != structure::content_hash(&bytes)) {
+            return Err(io::Error::other(
+                "Source changed. Reopen Create child on the current revision.",
+            ));
+        }
+        let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
+        let index = outline.nodes.iter().position(|node| node.path == parent);
+        let signatures = match index {
+            Some(index) => {
+                let node = &outline.nodes[index];
+                permitted_signatures(
+                    &mut plugin,
+                    &bytes,
+                    index,
+                    &node.type_tag,
+                    &mut definitions,
+                    |definitions| {
+                        views::discovered_tags(&dir, &file, &outline, node, &bytes, definitions)
+                    },
+                )?
+            }
+            None => Vec::new(),
+        };
+        Ok(Selection {
+            lock,
+            file,
+            bytes,
+            outline,
+            index,
+            plugin,
+            signatures,
+        })
+    }
+
+    pub(crate) fn discover(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+    ) -> io::Result<Vec<CreateSignature>> {
+        Ok(self.select(parent, revision)?.signatures)
+    }
+
+    pub(crate) fn execute(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+        child_type: &str,
+        args: &[String],
+    ) -> io::Result<Created> {
+        let mut selection = self.select(parent, revision)?;
+        let index = selection
+            .index
+            .filter(|_| {
+                selection
+                    .signatures
+                    .iter()
+                    .any(|s| s.child_type == child_type)
+            })
+            .ok_or_else(|| {
+                io::Error::other(format!("create {child_type} is not permitted on {parent}"))
+            })?;
+        let insertion = selection
+            .plugin
+            .prepare_create(&selection.bytes, index, child_type, args)
+            .map_err(io::Error::other)?;
+        let node_path = source_insertion::commit(
+            &self.root,
+            &selection.file,
+            &selection.bytes,
+            &selection.outline.nodes[index],
+            child_type,
+            insertion,
+            &mut selection.plugin,
+        )?;
+        let refresh_error = refresh_after_create(self, &selection.file, selection.lock)
+            .err()
+            .map(|error| error.to_string());
+        Ok(Created {
+            node_path,
+            refresh_error,
+        })
+    }
+}
+
+impl SourceActions for Project {
+    fn refresh(&mut self, node_path: &str) -> io::Result<()> {
+        let file = source_file(node_path);
+        let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
+        refresh_after_create(self, &file, lock)
+    }
+
+    fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {
+        self.discover(parent, Some(revision))
+    }
+
+    fn create(
+        &mut self,
+        parent: &str,
+        revision: &str,
+        child_type: &str,
+        arguments: &[String],
+    ) -> io::Result<Created> {
+        self.execute(parent, Some(revision), child_type, arguments)
+    }
+}

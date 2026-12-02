@@ -107,6 +107,7 @@ impl DocumentPlugins {
         Ok(definitions)
     }
 
+    #[cfg(test)]
     pub(super) fn new(formats: Vec<FormatPlugin>) -> Self {
         Self {
             formats,

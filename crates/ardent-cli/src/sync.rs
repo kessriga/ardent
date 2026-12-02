@@ -7,6 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
@@ -15,13 +16,18 @@ use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::patterns::{self, PatternError};
-use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
+use ardent_format::{
+    FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin,
+};
 use ignore::gitignore::Gitignore;
 
+pub(crate) mod actions;
 mod cache_names;
 mod definition_edit;
 mod settings;
 pub(crate) mod source;
+mod source_insertion;
+mod startup;
 mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
@@ -76,6 +82,7 @@ pub struct Report {
     pub read_denied: Vec<String>,
     /// Verified formats available to highlight documents from this browser sync.
     pub browse_formats: Vec<FormatPlugin>,
+    pub(crate) tracked_files: Vec<tracked::TrackedFile>,
     pub(crate) views: Vec<ViewPlugin>,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
@@ -100,9 +107,25 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+/// The project and the format instances shared by its sync, preview and action workers.
+#[derive(Clone)]
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
+    formats: Arc<FormatSession>,
+}
+
+impl Project {
+    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            formats: Arc::default(),
+        }
+    }
+}
+
 /// Runs a sync in the project of `working_dir`.
 pub fn run(working_dir: &Path) -> Result<Report, SyncError> {
-    run_at(&find_root(working_dir)?, Run::Once)
+    run_at(&Project::new(find_root(working_dir)?), Run::Once)
 }
 
 pub(crate) enum Run<'a> {
@@ -119,13 +142,32 @@ pub(crate) enum Run<'a> {
 
 /// Sync this project even if an enclosing directory is also a project. A browser can request a
 /// content check for one source when its open preview has evidence that the stamp is stale.
-pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
-    let ardent_dir = root.join(ARDENT_DIR);
+pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> {
+    let ardent_dir = project.root.join(ARDENT_DIR);
     // Saving rechecks ownership and enablement after any competing project write.
     let edit_lock = match mode {
         Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
         _ => None,
     };
+    run_with_lock(project, mode, edit_lock, None)
+}
+
+/// Publish progress for verification and scanning before the initial file list is available.
+pub(crate) fn initial_browse(
+    project: &Project,
+    status: &dyn Fn(String),
+) -> Result<Report, SyncError> {
+    run_with_lock(project, Run::Browse { verify: None }, None, Some(status))
+}
+
+fn run_with_lock(
+    project: &Project,
+    mode: Run,
+    held_lock: Option<File>,
+    startup_status: Option<&dyn Fn(String)>,
+) -> Result<Report, SyncError> {
+    let root = project.root.as_path();
+    let ardent_dir = root.join(ARDENT_DIR);
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => ConfigScope::parse,
@@ -138,7 +180,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             path: ardent_dir.join(config::FILE_NAME),
             source,
         })?;
-    let _lock = match edit_lock {
+    let _lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
@@ -198,14 +240,19 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         }
     }
     let (mut plugins, unavailable) = load_plugins(
-        root,
+        project,
+        cache_dir.as_deref(),
         overrides,
         &mut patterns,
         &mut report,
         blocked,
         |name| {
             read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
-                packages.load_format(name)
+                packages.load_format_with_verification(name, || {
+                    if let Some(status) = startup_status {
+                        status(format!("Verifying format {name}"));
+                    }
+                })
             })
         },
     );
@@ -224,6 +271,8 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         StaleStructures::Keep
     };
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
+    let mut preparation =
+        startup_status.map(|status| startup::Preparation::new(&walk.files, &plugins, status));
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
         let verify = match mode {
@@ -237,7 +286,15 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
             SourceCheck::Stamp
         };
         let outcome = match source::open_regular(&root.join(&file.path)) {
-            Ok(source) => sync_file(source, &ardent_dir, &file.path, plugin, &unavailable, check),
+            Ok(source) => sync_file(
+                source,
+                &ardent_dir,
+                &file.path,
+                plugin,
+                &unavailable,
+                check,
+                preparation.as_mut(),
+            ),
             Err(error) => {
                 if error.kind() == io::ErrorKind::PermissionDenied {
                     report.read_denied.push(file.path.clone());
@@ -280,7 +337,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         &mut plugins,
         &ardent_dir,
         &walk,
-        &report.files,
+        tag_definitions::Sources::Synced(&report.files),
         &mut report.errors,
     )
     .map_err(|reason| SyncError::Config {
@@ -343,6 +400,7 @@ pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
         report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {
+        report.tracked_files = walk.files;
         report.browse_formats = plugins;
         report.views = views;
         report.compilation_dir = cache_dir;
@@ -469,7 +527,8 @@ fn read_package<T>(
 }
 
 fn load_plugins<'a>(
-    root: &Path,
+    project: &Project,
+    cache_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
     patterns: &mut Patterns<'a>,
     report: &mut Report,
@@ -495,7 +554,11 @@ fn load_plugins<'a>(
                 continue;
             }
         };
-        match patterns::compile_defaults(root, &plugin.default_files, &plugin.default_prefixes) {
+        match patterns::compile_defaults(
+            &project.root,
+            &plugin.default_files,
+            &plugin.default_prefixes,
+        ) {
             Ok(defaults) => {
                 patterns.add(name, files.unwrap_or(defaults));
                 plugins.push(plugin);
@@ -506,6 +569,7 @@ fn load_plugins<'a>(
             }
         }
     }
+    project.formats.retain_verified(&mut plugins, cache_dir);
     (plugins, unavailable)
 }
 
@@ -566,24 +630,18 @@ fn sync_file(
     plugin: &mut FormatPlugin,
     unavailable: &HashSet<&str>,
     check: SourceCheck,
+    preparation: Option<&mut startup::Preparation>,
 ) -> Result<(Outcome, blake3::Hash), Box<dyn Error>> {
     let metadata = file.metadata()?;
     let (size, mtime) = (metadata.len(), metadata.modified()?);
     let structure_path = layout::structure_path(path);
     let cached = read_structure_text(&ardent_dir.join(&structure_path));
-    // Incomplete discovery can hide a pattern conflict with the previous owner.
-    if !unavailable.is_empty()
-        && let Some((text, _)) = &cached
-        && Stamp::from_structure_yaml(text)
-            .ok()
-            .is_some_and(|stamp| unavailable.contains(stamp.format.as_str()))
+    if let Some((text, _)) = &cached
+        && let Err(error) = check_cached_owner(text, unavailable)
     {
         return match check {
             SourceCheck::Stamp => Ok((Outcome::Unchanged, blake3::hash(text.as_bytes()))),
-            SourceCheck::Content => Err(io::Error::other(
-                "cannot refresh the outline while its format plugin is unavailable",
-            )
-            .into()),
+            SourceCheck::Content => Err(error.into()),
         };
     }
     // The cache directory can have its new spelling while the last good outline still has its old path.
@@ -617,11 +675,30 @@ fn sync_file(
             return Ok((Outcome::Unchanged, blake3::hash(text.as_bytes())));
         }
         Some((old, _, _)) if old.stamp.hash == stamp.hash => (old.outline, Outcome::Restamped),
-        _ => (plugin.outline(path, &source)?, Outcome::Scanned),
+        _ => {
+            if let Some(progress) = preparation {
+                progress.prepare(plugin)?;
+            }
+            (plugin.outline(path, &source)?, Outcome::Scanned)
+        }
     };
     let yaml = Structure::new(stamp, outline).to_yaml()?;
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;
     Ok((outcome, blake3::hash(yaml.as_bytes())))
+}
+
+// Incomplete discovery can hide a pattern conflict with the cached owner.
+fn check_cached_owner(text: &str, unavailable: &HashSet<&str>) -> io::Result<()> {
+    if !unavailable.is_empty()
+        && Stamp::from_structure_yaml(text)
+            .ok()
+            .is_some_and(|stamp| unavailable.contains(stamp.format.as_str()))
+    {
+        return Err(io::Error::other(
+            "cannot refresh the outline while its format plugin is unavailable",
+        ));
+    }
+    Ok(())
 }
 
 /// The structure file at `path` and the time it was written, or `None` when it is missing or cannot be read, so that
@@ -764,6 +841,7 @@ mod tests {
                 &mut plugin,
                 &HashSet::new(),
                 check,
+                None,
             )
         };
         let (first, digest) = scan(SourceCheck::Stamp)?;

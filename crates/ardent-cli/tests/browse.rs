@@ -101,19 +101,20 @@ impl Session {
     }
 
     // Diagnostics can wrap in the middle of a word after the absolute project path.
-    fn wait_document_text(&mut self, expected: &[&str]) -> io::Result<()> {
+    fn wait_status_text(&mut self, expected: &str) -> io::Result<String> {
         let compact = |s: &str| s.split_whitespace().collect::<String>();
-        let needles: Vec<_> = expected.iter().map(|s| compact(s)).collect();
-        self.wait_until(&format!("show {expected:?} in the document"), |screen| {
-            let document = screen
+        let needle = compact(expected);
+        self.wait_until(&format!("show {expected:?} below the panes"), |screen| {
+            screen
                 .contents()
-                .lines()
-                .filter_map(|line| line.split_once("││"))
-                .flat_map(|(_, row)| row.trim_end_matches('│').split_whitespace())
-                .collect::<String>();
-            needles.iter().all(|needle| document.contains(needle))
-        })?;
-        Ok(())
+                .rsplit_once('┘')
+                .is_some_and(|(_, bar)| compact(bar).contains(&needle))
+        })
+    }
+
+    fn open_selected_file(&mut self) -> io::Result<()> {
+        self.keys(b"\r")?;
+        self.wait_focused_pane("Outline")
     }
 
     fn wait_focused_pane(&mut self, title: &str) -> io::Result<()> {
@@ -205,6 +206,39 @@ impl Drop for Session {
 }
 
 #[test]
+fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "impl Engine {}\nimpl Default for Engine {}\n")?;
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j")?;
+    session.wait_for("impl Engine")?;
+    session.keys(b"a")?;
+    session.wait_for("name:")?;
+    session.keys(b"reset\r")?;
+    session.wait_until("select the new function", |screen| {
+        screen
+            .contents()
+            .lines()
+            .filter_map(|row| row.split_once("││"))
+            .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
+    })?;
+    assert_eq!(
+        fs::read_to_string(path)?,
+        "impl Engine {\n    fn reset() {}\n}\nimpl Default for Engine {}\n"
+    );
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     use vt100::Color::{Idx, Rgb};
 
@@ -243,7 +277,8 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
-    session.keys(b"\r\x1b[C")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C")?;
     session.wait_source_color(">     One", 6, Rgb(0x80, 0xbb, 0xff))?;
     session.keys(b"]")?;
     session.wait_source_color(">     Two", 6, Rgb(0x80, 0xbb, 0xff))?;
@@ -317,7 +352,7 @@ fn an_unsupported_config_schema_ends_a_live_browser() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(24)?;
     pty::resize_to(&slave, 24, 58)?;
     let mut session = Session::open(project.path(), &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("No tracked source files")?;
     fs::write(
         &config,
         "schema: 1\nformats: {html: {}}\ntheme: [daylight]\n",
@@ -614,6 +649,49 @@ fn keeps_the_directory_explorer_beside_the_open_outline() -> io::Result<()> {
 }
 
 #[test]
+fn browser_can_quit_while_initial_sync_waits_for_the_project_lock() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &[])?;
+    let dir = project.path().join(".ardent/cache");
+    fs::create_dir_all(&dir)?;
+    let lock = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("lock"))?;
+    lock.lock()?;
+    let (master, slave) = pty::open_terminal(12)?;
+    let mut session = Session::open(project.path(), &slave, master)?;
+    session.wait_for("Finding project files")?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn terminal_disconnect_exits_an_idle_browser() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &[])?;
+    let (master, slave) = pty::open_terminal(12)?;
+    let mut session = Session::open(project.path(), &slave, master)?;
+    session.wait_for("No tracked source files")?;
+    drop(std::mem::replace(
+        &mut session.master,
+        File::open("/dev/null")?,
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("browser survived terminal disconnect"));
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn interruption_restores_an_empty_browser() -> io::Result<()> {
     let project = common::temp_dir()?;
     common::create_project(project.path(), &[])?;
@@ -681,7 +759,7 @@ fn healthy_file_refreshes_with_an_unreadable_ignored_directory() -> io::Result<(
     fs::write(&notes, "# Before\n")?;
     let (master, slave) = pty::open_terminal(12)?;
     let mut session = Session::open(root, &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("notes.md")?;
     session.keys(b"\r")?;
     session.wait_for("# Before")?;
     fs::write(notes, "# After\n")?;
@@ -705,7 +783,7 @@ fn losing_a_nested_project_never_syncs_the_enclosing_project() -> io::Result<()>
     fs::write(outer.join("parent.md"), "# Parent\n")?;
     let (master, slave) = pty::open_terminal(12)?;
     let mut session = Session::open(&inner, &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("No tracked source files")?;
     fs::rename(inner.join(".ardent"), outer.join("moved-inner"))?;
     session.wait_restored()?;
     assert!(!session.child.wait()?.success());
@@ -723,7 +801,7 @@ fn rechecks_an_open_file_when_a_restore_preserves_its_stamp() -> io::Result<()> 
     let time = File::open(&notes)?.metadata()?.modified()?;
     let (master, slave) = pty::open_terminal(12)?;
     let mut session = Session::open(root, &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("notes.md")?;
     session.keys(b"\r")?;
     session.wait_for("# First")?;
     let replacement = root.join("replacement");
@@ -755,7 +833,7 @@ fn restoring_read_permission_recovers_without_another_edit() -> io::Result<()> {
     }
     let (master, slave) = pty::open_terminal(12)?;
     let mut session = Session::open(root, &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("private.md")?;
     session.keys(b"\r")?;
     session.wait_for("Permission denied")?;
     fs::set_permissions(&notes, fs::Permissions::from_mode(0o600))?;
@@ -776,7 +854,7 @@ fn repairs_an_open_syntax_error_without_a_size_or_mtime_change() -> io::Result<(
     let time = source.metadata()?.modified()?;
     let (master, slave) = pty::open_terminal(12)?;
     let mut session = Session::open(root, &slave, master)?;
-    session.wait_for("Explorer")?;
+    session.wait_for("notes.rs")?;
     session.keys(b"\r")?;
     session.wait_for("syntax error")?;
     fs::write(&source, "fn item(){}")?;
@@ -822,7 +900,8 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
     let (master, slave) = pty::open_terminal(24)?;
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("steps.md")?;
-    session.keys(b"\r\x1b[C\x1b[C")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C")?;
     session.wait_screen(&["item.1", "item.2"], &[])?;
     // Enter the first item, expand it, enter its list, expand, then select the lone child.
     session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C")?;
@@ -883,7 +962,8 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
         &["Ctrl+h", "focus.explorer", "focus.source", "notes.md"],
         &[],
     )?;
-    session.keys(b"\r\x0a")?;
+    session.open_selected_file()?;
+    session.keys(b"\x0a")?;
     session.wait_focused_pane("Source")?;
     session.wait_screen(&["# Notes"], &["focus.explorer"])?;
     session.keys(b"\x08")?;
@@ -915,7 +995,8 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
         let (master, slave) = pty::open_terminal(30)?;
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
-        session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.open_selected_file()?;
+        session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
         session.wait_for("Send the report")?;
         session.keys(b"e")?;
         Ok(session)
@@ -923,7 +1004,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut session = open()?;
     session.wait_for("deadline: next Friday")?;
     session.keys(b"\x1b[Beq\r")?;
-    session.wait_document_text(&["Enter a valid date in YYYY-MM-DD format."])?;
+    session.wait_status_text("Enter a valid date in YYYY-MM-DD format.")?;
     assert_eq!(fs::read_to_string(&stored)?, legacy);
     session.keys(b"\x1b")?;
     session.wait_screen(&["deadline: next Friday"], &["YYYY-MM-DD", "Editing"])?;
@@ -946,10 +1027,8 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     other.wait_screen(&["deadline: 2028-02-27"], &["Editing", "Saving…"])?;
     let committed = fs::read(&stored)?;
     reopened.keys(b"\r")?;
-    reopened.wait_document_text(&[
-        "This property changed or is no longer editable.",
-        "deadline: 2028-02-28",
-    ])?;
+    let screen = reopened.wait_status_text("This property changed or is no longer editable.")?;
+    assert!(screen.contains("deadline: 2028-02-28"));
     assert_eq!(fs::read(&stored)?, committed);
     other.keys(b"\x03")?;
     other.wait_restored()?;
@@ -1004,7 +1083,8 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         let (master, slave) = pty::open_terminal(30)?;
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
-        session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.open_selected_file()?;
+        session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
         session.wait_screen(
             &["item.2 #urgent #review", "Send the report"],
             &["#markdown.checkbox"],
@@ -1128,7 +1208,8 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
-    session.keys(b"\r\x1b[C\x1b[C\x1b[C\x1b[Be")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[Be")?;
     session.wait_screen(&["deadline: 2026-12-01"], &[])?;
     session.keys(b"ne")?;
     session.wait_for("NORMAL")?;
@@ -1183,7 +1264,8 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
         let (master, slave) = pty::open_terminal(30)?;
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
-        session.keys(b"\r\x1b[C\x1b[C\x1b[C\t")?;
+        session.open_selected_file()?;
+        session.keys(b"\x1b[C\x1b[C\x1b[C\t")?;
         session.wait_screen(&["checked: false", "Inventory supplies"], &["deadline:"])?;
         session.keys(b"\x1b[B\t")?;
         Ok(session)
@@ -1316,7 +1398,8 @@ entries:
     let (master, slave) = pty::open_terminal(30)?;
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("b.md")?;
-    session.keys(b"\r\t")?;
+    session.open_selected_file()?;
+    session.keys(b"\t")?;
     session.wait_screen(
         &["last-label: Before", "link-summary: deadline: tomorrow"],
         &[],
@@ -1342,7 +1425,8 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let (master, slave) = pty::open_terminal(28)?;
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("b.rs")?;
-    session.keys(b"\r\x1b[C\x1b[C\x1b[C\t\x1b[B\t")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\t\x1b[B\t")?;
     session.wait_screen(
         &["⚬ checked: true", "⚬ checked: false", "- [ ] Pending"],
         &[],

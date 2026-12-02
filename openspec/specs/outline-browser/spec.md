@@ -893,3 +893,93 @@ base style as soon as the reader opens them with Tab.
 - **WHEN** a reader presses Tab on a Markdown checkbox
 - **THEN** its source-backed `checked` field appears gray in the outline and when selected with `e` or opened with `p`
 - **AND** a nearby writable property retains its writable style
+
+### Requirement: Keep a message bar below the browser panes
+
+The browser SHALL reserve a full-width message bar whenever the terminal has at least two rows. The bar SHALL show
+creation progress, validation errors and refresh failures.
+
+#### Scenario: An operation finishes
+
+- **WHEN** the current operation finishes and no message remains
+- **THEN** the empty bar stays visible below the panes
+
+### Requirement: Create a child through an inline draft
+
+Create child SHALL open a temporary draft row beneath the selected parent when at least one child type is permitted. The
+row SHALL select the sole available type automatically or offer an inline choice among permitted types. It SHALL show
+the arguments for the chosen type and focus the first required field, if any. The draft SHALL stay local to the browser
+until the reader submits a complete request with Enter.
+
+#### Scenario: Name the function before committing the edit
+
+- **WHEN** a reader invokes Create child on an inherent impl that permits only `rust.fn`
+- **THEN** the draft appears under that impl with the name field focused
+- **AND** typing `reset` and pressing Enter submits `create rust.fn reset` and selects the new child after sync
+
+#### Scenario: Choose among permitted types
+
+- **WHEN** several child types are permitted
+- **THEN** the draft offers those types and displays the chosen type's arguments in declaration order
+- **AND** choosing a type with no required arguments leaves it ready for Enter without writing source
+
+#### Scenario: Correct a duplicate name
+
+- **WHEN** the Rust plugin rejects the submitted name because the selected impl already contains it
+- **THEN** the message bar shows the reason, the name stays selected for correction, and the source pane keeps its
+  contents and minimized state
+
+#### Scenario: Cancel a draft
+
+- **WHEN** a reader presses Escape while choosing a type or editing the draft
+- **THEN** the draft disappears, the parent is selected and the source file keeps its original bytes
+
+#### Scenario: Inspect a trait impl
+
+- **WHEN** the selected trait impl has no permitted child types
+- **THEN** Create child is unavailable and no draft appears
+
+### Requirement: Responsive browser startup
+
+The browser SHALL draw before waiting for its initial sync and show startup activity in the status bar. After
+discovering tracked files, it SHALL prepare their verified format plugins in the background. The status bar SHALL
+identify the format being prepared and the count completed out of the total. The browser SHALL accept navigation and
+quit during preparation.
+
+#### Scenario: Open a file while its format loads
+
+- **WHEN** the reader opens a file whose format is still loading
+- **THEN** the browser opens it when its format is ready if the reader still wants that file
+- **AND** the browser can open a file from a ready format while other formats load
+
+#### Scenario: Finish loading
+
+- **WHEN** preparation finishes
+- **THEN** startup progress clears and the next open uses the prepared instance
+- **AND** a preparation failure is reported without preventing other formats from loading
+
+### Requirement: Exit on terminal disconnect
+
+The browser SHALL exit when its interactive terminal disconnects.
+
+#### Scenario: Close an idle terminal
+
+- **WHEN** the terminal closes while the browser waits for input
+- **THEN** the Ardent process exits without another keystroke or termination request
+
+### Requirement: Hold the creation confirmation
+
+After successful creation and sync the browser SHALL show the created node path in the bottom message bar. It SHALL read
+`browser.message_hold_ms` from the personal configuration as a nonnegative integer number of milliseconds, with a
+default of 1000. A value of zero SHALL suppress the confirmation. The browser SHALL remain responsive during the hold
+and clear the confirmation at expiry even without further input. Errors and active operations SHALL take precedence.
+
+#### Scenario: Refresh while the confirmation is visible
+
+- **WHEN** a file refresh arrives during the one-second default hold
+- **THEN** the confirmation remains visible until the hold ends or another action supersedes it
+
+#### Scenario: Configure the duration
+
+- **WHEN** the reader sets `browser.message_hold_ms` to 2000 and creates a child
+- **THEN** the idle browser displays the confirmation for two seconds

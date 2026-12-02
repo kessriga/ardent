@@ -1,0 +1,543 @@
+//! Validate one source insertion and publish it while the caller owns the project lock.
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{self, Write};
+use std::ops::Range;
+use std::path::{Component, Path, PathBuf};
+
+use ardent_core::outline::{self, Node, Outline};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
+use same_file::Handle;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+mod unix_metadata;
+#[cfg(windows)]
+mod windows_metadata;
+
+use super::source;
+use crate::{staging::Stage, update};
+
+pub(super) fn commit(
+    root: &Path,
+    file: &str,
+    original: &[u8],
+    parent: &Node,
+    child_type: &str,
+    (offset, inserted): (usize, Vec<u8>),
+    plugin: &mut FormatPlugin,
+) -> io::Result<String> {
+    let source_path = Path::new(file);
+    let target = Target::open(root, source_path, original)?;
+    let candidate = insert(original, parent, offset, &inserted)?;
+    let result = plugin.outline(file, &candidate).map_err(io::Error::other)?;
+    let child = inserted_child(&result, parent, child_type, offset..offset + inserted.len())?;
+    target.replace(original, &candidate)?;
+    Ok(child.path.clone())
+}
+
+fn insert(original: &[u8], parent: &Node, offset: usize, bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let range = parent
+        .source_range()
+        .ok_or_else(|| io::Error::other("the parent has no source"))?;
+    if bytes.is_empty()
+        || range.end > original.len()
+        || !(range.start..=range.end).contains(&offset)
+    {
+        return Err(io::Error::other(
+            "invalid insertion into the selected parent",
+        ));
+    }
+    let size = original
+        .len()
+        .checked_add(bytes.len())
+        .filter(|n| *n <= MAX_SOURCE_BYTES)
+        .ok_or_else(|| io::Error::other("inserted source exceeds the format size limit"))?;
+    let mut result = Vec::with_capacity(size);
+    result.extend_from_slice(&original[..offset]);
+    result.extend_from_slice(bytes);
+    result.extend_from_slice(&original[offset..]);
+    Ok(result)
+}
+
+fn inserted_child<'a>(
+    outline: &'a Outline,
+    parent: &Node,
+    child_type: &str,
+    inserted: Range<usize>,
+) -> io::Result<&'a Node> {
+    let expected = parent.range.start..parent.range.end + inserted.len();
+    if !outline
+        .nodes
+        .iter()
+        .any(|n| n.path == parent.path && n.type_tag == parent.type_tag && n.range == expected)
+    {
+        return Err(io::Error::other(
+            "the insertion changed the selected parent",
+        ));
+    }
+    let mut children = outline.nodes.iter().filter(|n| {
+        outline::parent_path(&n.path) == Some(parent.path.as_str())
+            && n.range.start < inserted.end
+            && inserted.start < n.range.end
+    });
+    let child = children.next().filter(|n| {
+        n.type_tag == child_type
+            && n.range.start >= inserted.start
+            && n.range.end <= inserted.end
+            && !n.range.is_empty()
+    });
+    match (child, children.next()) {
+        (Some(child), None) => Ok(child),
+        _ => Err(io::Error::other(
+            "the insertion must create one direct child of the requested type",
+        )),
+    }
+}
+
+struct Target<'a> {
+    root: &'a Path,
+    relative_dir: &'a Path,
+    name: &'a OsStr,
+    directory: Directory,
+    revision: Revision,
+}
+
+impl<'a> Target<'a> {
+    fn open(root: &'a Path, relative: &'a Path, original: &[u8]) -> io::Result<Self> {
+        if !relative
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(io::Error::other("invalid tracked source path"));
+        }
+        let name = relative
+            .file_name()
+            .ok_or_else(|| io::Error::other("missing source file name"))?;
+        let relative_dir = relative
+            .parent()
+            .ok_or_else(|| io::Error::other("missing source directory"))?;
+        let directory = Directory::open(root, relative_dir)?;
+        let revision = directory.revision(name, original)?;
+        Ok(Self {
+            root,
+            relative_dir,
+            name,
+            directory,
+            revision,
+        })
+    }
+
+    fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
+        let path = self.directory.pinned_path()?;
+        let current_dir = Directory::open(self.root, self.relative_dir)?;
+        if self.directory.identity()? != current_dir.identity()? {
+            return Err(stale());
+        }
+        let stage = Stage::new(&path)?;
+        let staging_dir = Directory::open(stage.path(), Path::new(""))?;
+        let staged_path = staging_dir.pinned_path()?.join("candidate");
+        let reference = path.join(self.name);
+        #[cfg(windows)]
+        let pin = windows_metadata::pin_source(&reference, &self.revision.identity)?;
+        let mut staged = staging_dir.create_candidate(&staged_path, &reference)?;
+        staged.write_all(candidate)?;
+        update::prepare_access(&staged_path, &reference).map_err(io::Error::other)?;
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+        unix_metadata::preserve(self.revision.identity.as_file(), &staged)?;
+        #[cfg(windows)]
+        self.revision.metadata.verify_copy(&staged_path, &staged)?;
+        staged.sync_all()?;
+        drop(staged);
+
+        let current_dir = Directory::open(self.root, self.relative_dir)?;
+        if self.directory.identity()? != current_dir.identity()?
+            || self.revision != current_dir.revision(self.name, original)?
+        {
+            return Err(stale());
+        }
+        #[cfg(windows)]
+        drop(pin);
+        self.directory.publish(&staging_dir, self.name)
+    }
+}
+
+fn stale() -> io::Error {
+    io::Error::other("the selected source changed; refresh the outline and retry")
+}
+
+#[derive(PartialEq, Eq)]
+struct Revision {
+    identity: Handle,
+    // Unix ctime covers permission and ownership changes as well as file contents.
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(windows)]
+    modified: std::time::SystemTime,
+    #[cfg(windows)]
+    metadata: windows_metadata::MetadataStamp,
+}
+
+struct Directory {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(windows)]
+    path: PathBuf,
+    #[cfg(windows)]
+    pins: Vec<File>,
+}
+
+impl Directory {
+    #[cfg(unix)]
+    fn open(root: &Path, relative: &Path) -> io::Result<Self> {
+        use rustix::fs::{self as posix, Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut file = File::open(root)?;
+        for part in relative.components() {
+            file = File::from(posix::openat(
+                &file,
+                part.as_os_str(),
+                flags,
+                Mode::empty(),
+            )?);
+        }
+        Ok(Self { file })
+    }
+
+    #[cfg(windows)]
+    fn open(root: &Path, relative: &Path) -> io::Result<Self> {
+        use std::os::windows::fs::MetadataExt;
+        let mut path = root.to_owned();
+        let mut pins = vec![crate::windows_access::pin_directory(root)?];
+        for part in relative.components() {
+            path.push(part);
+            let dir = crate::windows_access::pin_directory(&path)?;
+            if dir.metadata()?.file_attributes() & 0x400 != 0 {
+                return Err(io::Error::other("tracked directory is a reparse point"));
+            }
+            pins.push(dir);
+        }
+        Ok(Self { path, pins })
+    }
+
+    // Path-based staging and ACL APIs must address the same directory as renameat.
+    #[cfg(target_os = "macos")]
+    fn pinned_path(&self) -> io::Result<PathBuf> {
+        Ok(unix_metadata::inode_path(&self.file.metadata()?))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn pinned_path(&self) -> io::Result<PathBuf> {
+        use std::os::fd::AsRawFd;
+        Ok(Path::new("/dev/fd").join(self.file.as_raw_fd().to_string()))
+    }
+
+    #[cfg(windows)]
+    fn pinned_path(&self) -> io::Result<PathBuf> {
+        Ok(self.path.clone())
+    }
+
+    #[cfg(unix)]
+    fn create_candidate(&self, _path: &Path, _reference: &Path) -> io::Result<File> {
+        use rustix::fs::{self as posix, Mode, OFlags};
+        Ok(File::from(posix::openat(
+            &self.file,
+            "candidate",
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?))
+    }
+
+    #[cfg(windows)]
+    fn create_candidate(&self, path: &Path, reference: &Path) -> io::Result<File> {
+        // CopyFileExW retains named streams, extended attributes and security resource properties.
+        std::fs::copy(reference, path)?;
+        let candidate = File::options().write(true).open(path)?;
+        candidate.set_len(0)?;
+        Ok(candidate)
+    }
+
+    fn identity(&self) -> io::Result<Handle> {
+        #[cfg(unix)]
+        let file = &self.file;
+        #[cfg(windows)]
+        let file = self
+            .pins
+            .last()
+            .ok_or_else(|| io::Error::other("missing directory pin"))?;
+        Handle::from_file(file.try_clone()?)
+    }
+
+    fn revision(&self, name: &OsStr, expected: &[u8]) -> io::Result<Revision> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        #[cfg(unix)]
+        let (file, links) = {
+            use rustix::fs::{self as posix, AtFlags, FileType, Mode, OFlags};
+            let before = posix::statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
+                return Err(io::Error::other("expected a regular source file"));
+            }
+            let file = File::from(posix::openat(
+                &self.file,
+                name,
+                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?);
+            let metadata = file.metadata()?;
+            if metadata.mode() & 0o7000 != 0 {
+                return Err(io::Error::other(
+                    "cannot replace a source file with special mode bits",
+                ));
+            }
+            (file, metadata.nlink())
+        };
+        #[cfg(windows)]
+        let (file, links) = {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            let path = self.path.join(name);
+            // CopyFileEx requires a read-only source handle. Check write access while pinning this name.
+            let writable = File::options()
+                .write(true)
+                .share_mode(0x3)
+                .custom_flags(0x00200000)
+                .open(&path)?;
+            let file = File::options()
+                .read(true)
+                .custom_flags(0x00200000)
+                .open(&path)?;
+            drop(writable);
+            if file.metadata()?.file_attributes() & 0x400 != 0 {
+                return Err(io::Error::other("tracked file is a reparse point"));
+            }
+            let links = winapi_util::file::information(&file)?.number_of_links();
+            (file, links)
+        };
+        let metadata = file.metadata()?;
+        let readonly = metadata.permissions().readonly();
+        #[cfg(target_os = "macos")]
+        let readonly = readonly && !unix_metadata::mode_overridden_by_acl(&metadata)?;
+        if !metadata.is_file() || links != 1 || readonly {
+            return Err(io::Error::other(
+                "source must be a writable regular file with one link",
+            ));
+        }
+        if metadata.len() != expected.len() as u64
+            || source::read(&file, metadata.len(), MAX_SOURCE_BYTES)? != expected
+        {
+            return Err(stale());
+        }
+        Ok(Revision {
+            identity: Handle::from_file(file)?,
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            modified: metadata.modified()?,
+            #[cfg(windows)]
+            metadata: windows_metadata::MetadataStamp::read(&self.path.join(name), &metadata)?,
+        })
+    }
+
+    #[cfg(unix)]
+    fn publish(&self, stage: &Directory, name: &OsStr) -> io::Result<()> {
+        // Address the destination by its open directory even if an ancestor is renamed.
+        rustix::fs::renameat(&stage.file, "candidate", &self.file, name)?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn publish(&self, stage: &Directory, name: &OsStr) -> io::Result<()> {
+        std::fs::rename(stage.path.join("candidate"), self.path.join(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn node(path: &str, ty: &str, range: Range<usize>) -> Node {
+        Node {
+            path: path.into(),
+            label: String::new(),
+            kind: String::new(),
+            named_sibling: None,
+            type_tag: ty.into(),
+            range,
+            fingerprint: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_new_direct_child_inside_the_insertion_is_accepted() {
+        let path = "src.rs#impl Engine";
+        let parent = node(path, "rust.inherent-impl", 0..14);
+        let mut outline = Outline {
+            nodes: vec![
+                node(path, "rust.inherent-impl", 0..29),
+                node("src.rs#impl Engine/fn reset", "rust.fn", 14..27),
+                node("src.rs#impl Engine/fn reset/body", "rust.body", 25..27),
+            ],
+        };
+        assert!(inserted_child(&outline, &parent, "rust.fn", 13..28).is_ok());
+        assert!(inserted_child(&outline, &parent, "rust.fn", 18..28).is_err());
+        assert!(inserted_child(&outline, &parent, "rust.body", 13..28).is_err());
+        outline
+            .nodes
+            .push(node("src.rs#impl Engine/const X", "rust.const", 27..28));
+        assert!(inserted_child(&outline, &parent, "rust.fn", 13..28).is_err());
+        outline.nodes.remove(3);
+        outline.nodes[1].path = String::from("src.rs#impl Other/fn reset");
+        assert!(inserted_child(&outline, &parent, "rust.fn", 13..28).is_err());
+    }
+
+    #[test]
+    fn byte_insertion_preserves_every_original_byte() -> io::Result<()> {
+        let parent = node("a.rs#impl A", "rust.inherent-impl", 2..11);
+        let bytes = b"\r\nimpl A {}\r\n";
+        assert_eq!(
+            insert(bytes, &parent, 10, b"fn go() {}")?,
+            b"\r\nimpl A {fn go() {}}\r\n"
+        );
+        assert!(insert(bytes, &parent, 1, b"x").is_err());
+        assert!(insert(bytes, &parent, 12, b"x").is_err());
+        assert!(insert(bytes, &parent, 10, b"").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_changed_contents_and_replacement_with_identical_bytes() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = Path::new("source.rs");
+        let file = root.path().join(path);
+        fs::write(&file, b"one")?;
+        let target = Target::open(root.path(), path, b"one")?;
+        fs::write(&file, b"two")?;
+        assert!(target.replace(b"one", b"edited").is_err());
+        assert_eq!(fs::read(&file)?, b"two");
+        fs::rename(&file, root.path().join("previous"))?;
+        fs::write(&file, b"one")?;
+        assert!(target.replace(b"one", b"edited").is_err());
+        assert_eq!(fs::read(&file)?, b"one");
+        assert!(Target::open(root.path(), Path::new("../source.rs"), b"one").is_err());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_a_changed_windows_dacl_before_publication() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let relative = Path::new("source.rs");
+        let path = root.path().join(relative);
+        fs::write(&path, b"source")?;
+        let target = Target::open(root.path(), relative, b"source")?;
+        let script = r#"
+            $ErrorActionPreference = 'Stop'
+            $file = [IO.FileInfo]::new($env:ARDENT_SOURCE_PATH)
+            $acl = $file.GetAccessControl()
+            $acl.SetAccessRuleProtection($true, $true)
+            $file.SetAccessControl($acl)
+        "#;
+        let change = crate::windows_access::powershell(script)?
+            .env("ARDENT_SOURCE_PATH", &path)
+            .output()?;
+        assert!(
+            change.status.success(),
+            "{}",
+            String::from_utf8_lossy(&change.stderr)
+        );
+        assert!(target.replace(b"source", b"edited").is_err());
+        assert_eq!(fs::read(path)?, b"source");
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn refuses_source_file_flags_missing_from_the_candidate() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let relative = Path::new("source.rs");
+        let path = root.path().join(relative);
+        fs::write(&path, b"source")?;
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("/usr/bin/chflags")
+                .arg("nodump")
+                .arg(&path)
+                .status()?;
+            assert!(status.success());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{self as posix, IFlags};
+            use rustix::io::Errno;
+            let file = File::open(&path)?;
+            let flags = match posix::ioctl_getflags(&file) {
+                Ok(flags) => flags,
+                Err(Errno::NOTTY | Errno::NOTSUP) => return Ok(()),
+                Err(err) => return Err(err.into()),
+            };
+            match posix::ioctl_setflags(&file, flags | IFlags::NODUMP) {
+                Ok(()) => {}
+                Err(Errno::NOTTY | Errno::NOTSUP) => return Ok(()),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let target = Target::open(root.path(), relative, b"source")?;
+        assert!(target.replace(b"source", b"edited").is_err());
+        assert_eq!(fs::read(path)?, b"source");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_still_addresses_the_open_directory_after_a_rename() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let original = root.path().join("original");
+        let moved = root.path().join("moved");
+        fs::create_dir(&original)?;
+        let pinned = Directory::open(root.path(), Path::new("original"))?;
+        fs::rename(&original, &moved)?;
+        fs::create_dir(&original)?;
+
+        let stage = Stage::new(&pinned.pinned_path()?)?;
+        let candidate_dir = Directory::open(stage.path(), Path::new(""))?;
+        let name = candidate_dir.pinned_path()?.join("candidate");
+        candidate_dir
+            .create_candidate(&name, &name)?
+            .write_all(b"staged")?;
+        assert_eq!(fs::read(name)?, b"staged");
+        assert_eq!(original.read_dir()?.count(), 0);
+        assert_eq!(moved.read_dir()?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_access_and_rejects_linked_or_read_only_targets() -> io::Result<()> {
+        use std::os::unix::fs::{self as unix, PermissionsExt};
+        let root = tempfile::tempdir()?;
+        let relative = Path::new("sub/source.rs");
+        let file = root.path().join(relative);
+        let dir = root.path().join("sub");
+        fs::create_dir(&dir)?;
+        fs::write(&file, b"first")?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640))?;
+        Target::open(root.path(), relative, b"first")?.replace(b"first", b"second")?;
+        assert_eq!(fs::read(&file)?, b"second");
+        assert_eq!(file.metadata()?.permissions().mode() & 0o777, 0o640);
+        fs::hard_link(&file, root.path().join("hard.rs"))?;
+        assert!(Target::open(root.path(), relative, b"second").is_err());
+        fs::remove_file(root.path().join("hard.rs"))?;
+        unix::symlink(&file, root.path().join("link.rs"))?;
+        assert!(Target::open(root.path(), Path::new("link.rs"), b"second").is_err());
+        let target = Target::open(root.path(), relative, b"second")?;
+        let moved = root.path().join("moved");
+        fs::rename(&dir, &moved)?;
+        unix::symlink(&moved, &dir)?;
+        assert!(target.replace(b"second", b"third").is_err());
+        assert!(Target::open(root.path(), relative, b"second").is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o400))?;
+        assert!(Target::open(root.path(), Path::new("moved/source.rs"), b"second").is_err());
+        assert_eq!(fs::read(&file)?, b"second");
+        Ok(())
+    }
+}

@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 yaml-edit = { version = "0.3.6", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["event", "fs", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "process", "termios"] }
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

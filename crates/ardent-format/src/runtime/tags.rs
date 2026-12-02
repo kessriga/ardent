@@ -197,6 +197,7 @@ impl Runtime {
             tag.allow_custom_children = layout.allow_custom_children;
             tag.allow_custom_properties = layout.allow_custom_properties;
         }
+        self.add_create_grants(format, &mut types)?;
         Ok(types)
     }
 
@@ -245,7 +246,7 @@ struct Registry<'a> {
     ordered_members: BTreeMap<&'a str, &'a [Member]>,
 }
 
-fn segment(name: &str) -> bool {
+pub(super) fn segment(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()

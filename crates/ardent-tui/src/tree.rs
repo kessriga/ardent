@@ -167,6 +167,19 @@ impl Tree {
         }
     }
 
+    pub(crate) fn reveal(&mut self, outline: &Outline, path: &str) -> bool {
+        let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
+            return false;
+        };
+        self.selected = index;
+        let mut parent = self.rows[index].parent;
+        while let Some(index) = parent {
+            self.rows[index].expanded = true;
+            parent = self.rows[index].parent;
+        }
+        true
+    }
+
     /// Carry expansion and selection across a sync by node path. Row indices belong to one outline.
     pub(crate) fn restore(&mut self, outline: &Outline, old: &Tree, previous: &Outline) {
         let open: HashMap<_, _> = old

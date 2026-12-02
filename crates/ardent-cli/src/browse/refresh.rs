@@ -1,6 +1,6 @@
 //! Run sync and the filesystem checks on a worker so a slow project cannot hold up terminal input.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, ViewPlugin};
-use ardent_tui::FileList;
+use ardent_tui::{FileList, FormatWarmup};
 
 use super::watch::{Batch, Changes};
 use crate::sync::{self, Run, source};
@@ -121,18 +121,27 @@ pub(super) struct Update {
     pub tag_definitions: TagDefinitions,
 }
 
+pub(super) enum Event {
+    StartupStatus(String),
+    Files(Box<Update>, Option<FormatWarmup>),
+    Prepared {
+        format: String,
+        error: Option<String>,
+    },
+}
+
 pub(super) struct Refresh {
-    updates: Receiver<io::Result<Update>>,
+    updates: Receiver<io::Result<Event>>,
     previews: mpsc::Sender<Option<Preview>>,
     displayed: Option<String>,
 }
 
 impl Refresh {
-    pub(super) fn start(root: PathBuf) -> io::Result<Self> {
+    pub(super) fn start(project: sync::Project) -> io::Result<Self> {
         let (sender, updates) = mpsc::sync_channel(1);
         let (previews, opened) = mpsc::channel();
         thread::Builder::new().spawn(move || {
-            if let Err(error) = watch(&root, &sender, opened) {
+            if let Err(error) = watch(&project, &sender, opened) {
                 let _ = sender.send(Err(error));
             }
         })?;
@@ -143,15 +152,11 @@ impl Refresh {
         })
     }
 
-    pub(super) fn initial(&self) -> io::Result<Update> {
-        self.updates.recv().map_err(io::Error::other)?
-    }
-
     pub(super) fn ready(
         &mut self,
         path: Option<&str>,
         observed: Option<Preview>,
-    ) -> io::Result<Option<Update>> {
+    ) -> io::Result<Option<Event>> {
         // Successful loads supply their exact revision. Error screens can open without loading
         // a document, and returning to the picker ends monitoring of the former source.
         if self.displayed.as_deref() != path || observed.is_some() {
@@ -172,10 +177,11 @@ impl Refresh {
 }
 
 fn watch(
-    root: &Path,
-    updates: &SyncSender<io::Result<Update>>,
+    project: &sync::Project,
+    updates: &SyncSender<io::Result<Event>>,
     opened: Receiver<Option<Preview>>,
 ) -> io::Result<()> {
+    let root = project.root.as_path();
     // Register before the first sync to catch edits that happen during the scan.
     let mut changes = Changes::new(root)?;
     let mut denied: Vec<String> = Vec::new();
@@ -184,6 +190,7 @@ fn watch(
     let mut available = Ok(update::Report::default());
     let mut checked = Instant::now();
     loop {
+        let startup = initial;
         let batch = if initial {
             initial = false;
             Some(Batch {
@@ -213,8 +220,14 @@ fn watch(
         if batch.is_none() && verify.is_none() && !repaired {
             continue;
         }
-        let report = sync::run_at(root, Run::Browse { verify })
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let report = if startup {
+            sync::initial_browse(project, &|message| {
+                let _ = updates.send(Ok(Event::StartupStatus(message)));
+            })
+        } else {
+            sync::run_at(project, Run::Browse { verify })
+        }
+        .map_err(|error| io::Error::other(error.to_string()))?;
         if let Some(open) = &preview
             && report
                 .files
@@ -252,25 +265,61 @@ fn watch(
                 None
             }
         };
+        let mut warmup = Vec::new();
+        let startup_files = startup.then(|| {
+            let mut formats = BTreeMap::<String, BTreeSet<String>>::new();
+            for file in report.tracked_files {
+                let name = &report.browse_formats[file.format].name;
+                formats.entry(name.clone()).or_default().insert(file.path);
+            }
+            let mut ready = 0;
+            for plugin in &report.browse_formats {
+                if formats.contains_key(&plugin.name) {
+                    if plugin.is_prepared() {
+                        formats.remove(&plugin.name);
+                        ready += 1;
+                    } else {
+                        warmup.push(plugin.clone());
+                    }
+                }
+            }
+            warmup.sort_by(|a, b| a.name.cmp(&b.name));
+            FormatWarmup::new(formats, ready)
+        });
         let list = FileList {
             files: report.files,
             messages,
             update_notice,
         };
         if updates
-            .send(Ok(Update {
-                files: list,
-                failed,
-                formats: report.browse_formats,
-                views: report.views,
-                compilation_dir: report.compilation_dir,
-                authored_view_nodes: report.authored_view_nodes,
-                conflicting_tag_nodes: report.conflicting_tag_nodes,
-                tag_definitions: report.tag_definitions,
-            }))
+            .send(Ok(Event::Files(
+                Box::new(Update {
+                    files: list,
+                    failed,
+                    formats: report.browse_formats,
+                    views: report.views,
+                    compilation_dir: report.compilation_dir,
+                    authored_view_nodes: report.authored_view_nodes,
+                    conflicting_tag_nodes: report.conflicting_tag_nodes,
+                    tag_definitions: report.tag_definitions,
+                }),
+                startup_files,
+            )))
             .is_err()
         {
             return Ok(());
+        }
+        for plugin in warmup {
+            let error = plugin.warm_up().err().map(|error| error.to_string());
+            if updates
+                .send(Ok(Event::Prepared {
+                    format: plugin.name,
+                    error,
+                }))
+                .is_err()
+            {
+                return Ok(());
+            }
         }
     }
 }

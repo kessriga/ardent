@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
@@ -48,8 +48,9 @@ pub(super) fn run(
     terminal::enable_raw_mode()?;
     let result: io::Result<Option<i32>> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
-        let mut terminal = Terminal::new(CrosstermBackend::new(&mut output))?;
-        event_loop(
+        let mut sink = io::sink();
+        let mut terminal = Terminal::new(CrosstermBackend::new(&mut output as &mut dyn Write))?;
+        let result = event_loop(
             &mut terminal,
             &mut bar,
             browser,
@@ -66,7 +67,10 @@ pub(super) fn run(
                     None
                 }
             },
-        )
+        );
+        // We restore the cursor below. Ratatui's Drop prints to stderr, which can also be disconnected.
+        *terminal.backend_mut() = CrosstermBackend::new(&mut sink);
+        result
     })();
     // Attempt both restorations even if the screen write fails. Deliver a pending signal after cleanup.
     let style = if bar {
@@ -76,6 +80,10 @@ pub(super) fn run(
     };
     let screen = execute!(output, Show, LeaveAlternateScreen);
     let input = terminal::disable_raw_mode();
+    #[cfg(unix)]
+    if terminal_disconnected()? {
+        return Ok(());
+    }
     style?;
     screen?;
     input?;
@@ -116,6 +124,20 @@ fn event_loop(
         terminal.draw(|frame| paging = render::draw(frame, browser))?;
         Ok(paging)
     };
+    let dispatch = |browser: &mut Browser, key, frame: &Paging| {
+        browser.handle_key(key, frame, &load, |target, draft, lifetime| {
+            let (tx, rx) = mpsc::channel();
+            let save = Arc::clone(&save);
+            let target = target.clone();
+            let draft = draft.to_owned();
+            thread::Builder::new()
+                .name("property-save".into())
+                .spawn(move || {
+                    let _ = tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
+                })?;
+            Ok(rx)
+        })
+    };
     let mut frame = paint(&browser)?;
     loop {
         if let Some(signal) = interrupted() {
@@ -125,29 +147,41 @@ fn event_loop(
             browser.apply(update, &load);
             frame = paint(&browser)?;
         }
-        if browser.poll_save(&load) {
+        let expired = browser.expire_confirmation(Instant::now());
+        let saved = browser.poll_save(&load);
+        if let Some(keys) = browser.poll_actions(&load) {
+            frame = paint(&browser)?;
+            for key in keys {
+                if dispatch(&mut browser, key, &frame) {
+                    return Ok(None);
+                }
+                frame = paint(&browser)?;
+            }
+        } else if saved || expired {
             frame = paint(&browser)?;
         }
-        if !event::poll(Duration::from_millis(75))? {
+        // A completed action can repaint only after the terminal input wait returns.
+        let wait_ms = if browser.pending_action.is_some() || browser.startup.is_some() {
+            16
+        } else {
+            75
+        };
+        #[cfg(unix)]
+        if terminal_disconnected()? {
+            return Ok(None);
+        }
+        let mut wait = Duration::from_millis(wait_ms);
+        if let Some((_, since)) = &browser.confirmation {
+            wait = wait.min(browser.message_hold.saturating_sub(since.elapsed()));
+        }
+        if !event::poll(wait)? {
             continue;
         }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 #[cfg(windows)]
                 let key = crate::keymap::windows_text_event(key);
-                if browser.handle_key(key, &frame, &load, |target, draft, lifetime| {
-                    let (tx, rx) = mpsc::channel();
-                    let save = Arc::clone(&save);
-                    let target = target.clone();
-                    let draft = draft.to_owned();
-                    thread::Builder::new()
-                        .name("property-save".into())
-                        .spawn(move || {
-                            let _ =
-                                tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
-                        })?;
-                    Ok(rx)
-                }) {
+                if dispatch(&mut browser, key, &frame) {
                     return Ok(None);
                 }
                 frame = paint(&browser)?;
@@ -158,5 +192,20 @@ fn event_loop(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(unix)]
+fn terminal_disconnected() -> io::Result<bool> {
+    use rustix::event::{self as unix, PollFd, PollFlags, Timespec};
+
+    let stdin = io::stdin();
+    let mut fds = [PollFd::new(&stdin, PollFlags::IN)];
+    match unix::poll(&mut fds, Some(&Timespec::default())) {
+        Ok(_) => Ok(fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)),
+        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }

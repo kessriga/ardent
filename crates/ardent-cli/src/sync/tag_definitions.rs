@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ardent_core::{
     layout,
+    outline::Outline,
     structure::Structure,
     tags::{FormatTag, TagDefinitions},
 };
@@ -14,6 +15,11 @@ mod cache;
 use super::source;
 use crate::tracked::Walk;
 
+pub(super) enum Sources<'a> {
+    Synced(&'a [(String, Option<String>)]),
+    Live(&'a Path),
+}
+
 /// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
@@ -21,7 +27,7 @@ pub(super) fn resolve(
     plugins: &mut [FormatPlugin],
     dir: &Path,
     walk: &Walk,
-    files: &[(String, Option<String>)],
+    sources: Sources,
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
     let mut required = definitions.format_bases();
@@ -40,7 +46,11 @@ pub(super) fn resolve(
         if missing.is_empty() {
             continue;
         }
-        let declarations = match cache::declarations(dir, plugin, errors) {
+        let declarations = match sources {
+            Sources::Synced(_) => cache::declarations(dir, plugin, errors),
+            Sources::Live(_) => plugin.tag_definitions(),
+        };
+        let declarations = match declarations {
             Ok(declarations) => declarations,
             Err(error) => {
                 errors.push(format!("format plugin {}: {error}", plugin.name));
@@ -51,30 +61,37 @@ pub(super) fn resolve(
         schemas.extend(declarations);
         missing.retain(|id| !schemas.contains_key(*id));
         let mut incomplete = !walk.errors.is_empty();
-        for (file, (_, error)) in walk.files.iter().zip(files) {
+        for (i, file) in walk.files.iter().enumerate() {
             if missing.is_empty() {
                 break;
             }
             if file.format != index {
                 continue;
             }
-            if error.is_some() {
-                incomplete = true;
-                continue;
-            }
-            let path = dir.join(layout::structure_path(&file.path));
-            let structure = source::open_regular(&path)
-                .and_then(io::read_to_string)
-                .and_then(|yaml| Structure::from_yaml(&yaml).map_err(io::Error::other));
-            let structure = match structure {
-                Ok(structure) => structure,
+            let outline = match sources {
+                Sources::Synced(files) if files[i].1.is_some() => {
+                    incomplete = true;
+                    continue;
+                }
+                Sources::Synced(_) => {
+                    let path = dir.join(layout::structure_path(&file.path));
+                    source::open_regular(&path)
+                        .and_then(io::read_to_string)
+                        .and_then(|yaml| Structure::from_yaml(&yaml).map_err(io::Error::other))
+                        .map(|structure| structure.outline)
+                }
+                Sources::Live(root) => source::read_relative(root, Path::new(&file.path))
+                    .and_then(|bytes| plugin.outline(&file.path, &bytes).map_err(io::Error::other)),
+            };
+            let Outline { nodes } = match outline {
+                Ok(outline) => outline,
                 Err(error) => {
-                    errors.push(format!("{}: {error}", path.display()));
+                    errors.push(format!("{}: {error}", file.path));
                     incomplete = true;
                     continue;
                 }
             };
-            for node in structure.outline.nodes {
+            for node in nodes {
                 if missing.remove(node.type_tag.as_str()) {
                     schemas.insert(
                         node.type_tag,

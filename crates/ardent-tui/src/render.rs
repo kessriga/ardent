@@ -3,6 +3,7 @@
 mod formula;
 mod properties;
 mod property_style;
+mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
 pub(super) mod source;
@@ -32,22 +33,22 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let mut paging = draw_panes(frame, browser);
+    let (area, status_paging) = status::draw(frame, browser);
+    let mut paging = draw_panes(frame, area, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, open, cursor);
+        paging = properties::draw(frame, area, open, cursor);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
         if let Some(name) = draft.formula_name() {
-            paging = formula::draw(frame, draft, name, cursor);
+            paging = formula::draw(frame, area, draft, name, cursor);
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
-            let area = frame.area();
             let buffer = frame.buffer_mut();
             if let Some(pos) = area
                 .positions()
@@ -58,45 +59,24 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
             }
         }
     }
-    paging
+    status_paging.unwrap_or(paging)
 }
 
-fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let area = frame.area();
-    let (status, diagnostic) = match browser.list.update_notice.as_deref() {
-        Some(text) if text.len() <= usize::from(area.width) && area.height >= 8 => {
-            (Some(text), None)
-        }
-        notice => (None, notice),
-    };
-    let editor_status = browser.property_cursor().and_then(|cursor| {
-        let draft = cursor.draft.as_ref()?;
-        Some(if draft.saving() {
-            "Saving…"
-        } else {
-            draft.mode_label().unwrap_or("Editing")
-        })
-    });
-    let mut content = area;
-    for message in [editor_status, status].into_iter().flatten() {
-        if content.height <= 1 {
-            break;
-        }
-        let [panes, line] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(content);
-        frame.render_widget(message, line);
-        content = panes;
-    }
-
+fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    let diagnostic = browser
+        .list
+        .update_notice
+        .as_deref()
+        .filter(|notice| notice.len() > usize::from(area.width) || area.height < 7);
     if area.width < 60 {
         return match browser.focus {
-            Focus::Explorer => explorer(frame, content, browser, diagnostic),
-            Focus::Outline | Focus::Source => document(frame, content, browser),
+            Focus::Explorer => explorer(frame, area, browser, diagnostic),
+            Focus::Outline | Focus::Source => document(frame, area, browser),
         };
     }
     let sidebar_width = (area.width / 3).min(36);
     let [sidebar, reader] =
-        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(content);
+        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(area);
     let messages = explorer(frame, sidebar, browser, diagnostic);
     let reading = document(frame, reader, browser);
     match browser.focus {
@@ -149,7 +129,9 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
     let selected = browser.explorer.selected();
     let start = (selected + 1).saturating_sub(list_height);
     if entries.is_empty() {
-        frame.render_widget("No tracked source files", files);
+        if browser.startup.is_none() {
+            frame.render_widget("No tracked source files", files);
+        }
     } else {
         let items = entries
             .iter()
@@ -247,13 +229,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         outline_rows(frame, area, open, &browser.theme.colors);
         return Paging::default();
     }
-    // A rejected draft shows its reason in Source even if the reader had minimized it.
-    let minimized = browser.minimized.filter(|pane| {
-        *pane != Focus::Source
-            || open.cursor.as_ref().is_none_or(|cursor| {
-                cursor.list != PropertyList::Inline || cursor.row_error().is_none()
-            })
-    });
+    let minimized = browser.minimized;
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
         Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(1)],
@@ -307,18 +283,6 @@ fn modal_errors(
 }
 
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
-    if let Some(cursor) = &open.cursor
-        && cursor.list == PropertyList::Inline
-        && let Some(error) = cursor.row_error()
-    {
-        return page(
-            frame,
-            body,
-            wrapped(error, body.width.into())
-                .skip(cursor.error_scroll)
-                .map(Line::from),
-        );
-    }
     source::draw(
         frame,
         body,
@@ -340,6 +304,26 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let selected = open.tree.selected;
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
+    if let Some(draft) = &open.create {
+        let insertion = node_position + 1;
+        let position = insertion + draft.focused_row();
+        let start = position.saturating_sub(height.saturating_sub(1));
+        let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
+        let line = |(index, property)| outline_line(open, index, property, nodes.width, theme);
+        let before = rows().take(insertion).skip(start).map(line);
+        let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
+        let after = rows().skip(insertion).map(line);
+        let visible = before
+            .chain(
+                draft_lines
+                    .into_iter()
+                    .skip(start.saturating_sub(insertion)),
+            )
+            .chain(after)
+            .take(height);
+        selected_list(frame, nodes, visible, position - start);
+        return;
+    }
     let properties = open.property_rows(selected, PropertyList::Inline).count();
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
@@ -435,7 +419,13 @@ fn property_line(
 ) -> Line<'static> {
     if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
         let label = format!("{row_prefix}{}: ", printable(&property.name));
-        return draft_line(label, draft, width.saturating_sub(2), style);
+        return editable_line(
+            label,
+            &draft.text,
+            draft.caret,
+            width.saturating_sub(2),
+            |text, start| style.line(text, start),
+        );
     }
     let name = prefix(&property.name, width);
     let text = if name.len() == property.name.len() {
@@ -470,14 +460,15 @@ fn prefix(text: &str, width: usize) -> &str {
 }
 
 /// Scroll the editable row horizontally so the cell under the caret stays in the pane.
-fn draft_line(
+pub(super) fn editable_line(
     label: String,
-    draft: &crate::editor::Draft,
+    text: &str,
+    caret_index: usize,
     width: usize,
-    style: &PropertyStyle,
+    style: impl FnOnce(String, usize) -> Line<'static>,
 ) -> Line<'static> {
-    let before = label + &printable(&draft.text[..draft.caret]);
-    let after = printable(&draft.text[draft.caret..]);
+    let before = label + &printable(&text[..caret_index]);
+    let after = printable(&text[caret_index..]);
     let mut tail = after.graphemes(true);
     let caret = tail.next().unwrap_or(" ");
     let mut available = width.saturating_sub(usize::from(caret.cell_width()).max(1));
@@ -490,7 +481,7 @@ fn draft_line(
         available -= cells;
         start = index;
     }
-    let mut line = style.line(before[start..].to_owned(), start);
+    let mut line = style(before[start..].to_owned(), start);
     line.spans
         .push(Span::styled(caret.to_owned(), Modifier::REVERSED));
     line.spans.push(Span::raw(tail.as_str().to_owned()));
@@ -546,7 +537,7 @@ fn page(
     }
 }
 
-fn printable(text: &str) -> String {
+pub(super) fn printable(text: &str) -> String {
     text.chars().map(display).collect()
 }
 
@@ -850,13 +841,13 @@ mod tests {
                 let (rows, _) = snapshot(&browser, width, 20);
                 let left = if width < 60 { 0 } else { width / 3 };
                 let pane_width = usize::from(width - left);
-                let row = if minimized == Focus::Outline { 0 } else { 19 };
+                let row = if minimized == Focus::Outline { 0 } else { 18 };
                 let rule: String = rows[row].chars().skip(usize::from(left)).collect();
                 assert_eq!(
                     rule,
                     format!("──{label}{}", "─".repeat(pane_width - label.len() - 2))
                 );
-                let adjacent = if row == 0 { &rows[1] } else { &rows[18] };
+                let adjacent = if row == 0 { &rows[1] } else { &rows[17] };
                 assert_eq!(
                     adjacent.chars().nth(usize::from(left)),
                     Some(if row == 0 { '┌' } else { '└' })
@@ -950,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn a_four_row_terminal_uses_the_last_row_for_pageable_source() {
+    fn a_four_row_terminal_keeps_one_pageable_source_row_above_the_bar() {
         use crate::{Document, FileList};
         use ardent_core::outline::Outline;
         use crossterm::event::KeyCode;
@@ -984,12 +975,12 @@ mod tests {
             rows[1].contains("> ") && rows[1].contains("a.md"),
             "{rows:?}"
         );
-        assert_eq!(rows[2], "─Source");
-        assert_eq!(rows[3], "first");
+        assert_eq!(rows[2], "first");
+        assert_eq!(rows[3], "");
         assert_eq!(paging.page_height, 1);
         assert!(paging.more);
         browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
-        assert_eq!(snapshot(&browser, 24, 4).0[3], "second");
+        assert_eq!(snapshot(&browser, 24, 4).0[2], "second");
     }
 
     #[test]

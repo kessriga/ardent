@@ -13,7 +13,7 @@ use super::{Context, Contribution, context, files, read_regular, resolve, tags, 
 use crate::sync::{self, CacheNames, Report, Run};
 
 pub(crate) fn save_edit(
-    project: &Path,
+    project: &sync::Project,
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,

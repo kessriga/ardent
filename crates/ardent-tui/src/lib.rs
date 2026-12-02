@@ -2,8 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use ardent_core::actions::SourceActions;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -13,22 +15,26 @@ use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
+mod create;
 mod editor;
 mod explorer;
 mod input;
 mod inspector;
 mod keymap;
 mod render;
+mod startup;
 mod terminal;
 mod tree;
 
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
+pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
 
 /// Tracked source files and project diagnostics from one sync.
+#[derive(Default)]
 pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
@@ -48,7 +54,19 @@ pub struct BrowserTheme {
 
 /// Project sync and theme reloads can finish independently.
 pub enum BrowserUpdate {
+    /// Activity reported by the initial sync before the explorer receives the file list.
+    StartupStatus(String),
     Files(FileList),
+    /// The initial sync completed. Each format owns the listed project-relative files.
+    Startup {
+        files: FileList,
+        formats: FormatWarmup,
+    },
+    /// The startup worker finished one format, possibly with a diagnostic.
+    Prepared {
+        format: String,
+        error: Option<String>,
+    },
     Theme(BrowserTheme),
 }
 
@@ -94,6 +112,8 @@ struct Page {
     document: Document,
     tree: Tree,
     cursor: Option<PropertyCursor>,
+    create: Option<Box<create::Draft>>,
+    created_path: Option<String>,
     reading: render::source::ReadingCursor,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
@@ -106,6 +126,8 @@ impl Page {
             document,
             tree,
             cursor: None,
+            create: None,
+            created_path: None,
             scroll: 0,
             reading: Default::default(),
         })
@@ -155,12 +177,29 @@ impl Page {
             self.reading = render::source::ReadingCursor::with_indent(indent);
         }
         if node.path == old.path {
+            self.create = previous.create.take();
             self.restore_cursor(&mut previous);
+        } else if previous.create.is_some() {
+            self.document
+                .diagnostics
+                .push("Draft closed because the selected parent is no longer available.".into());
         } else if previous.cursor.is_some() {
             self.cursor = Some(PropertyCursor {
                 error: Some("The selected node is no longer available.".into()),
                 ..PropertyCursor::default()
             });
+        }
+        if let Some(path) = previous.created_path.take() {
+            self.select_created(path);
+        }
+    }
+
+    fn select_created(&mut self, path: String) {
+        if self.tree.reveal(&self.document.outline, &path) {
+            self.created_path = None;
+            self.reset_reading();
+        } else {
+            self.created_path = Some(path);
         }
     }
 }
@@ -244,6 +283,7 @@ enum Focus {
 struct Browser {
     theme: BrowserTheme,
     list: FileList,
+    startup: Option<FormatWarmup>,
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
@@ -253,7 +293,12 @@ struct Browser {
     keymap: Keymap,
     keymap_error: Option<String>,
     property_editor: PropertyEditor,
+    message_hold: Duration,
+    confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
+    actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
+    pending_action: Option<create::Pending>,
+    refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
 }
 
@@ -263,6 +308,7 @@ impl Browser {
             theme: BrowserTheme::default(),
             explorer: Explorer::new(&list.files),
             list,
+            startup: None,
             opened: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
@@ -270,7 +316,12 @@ impl Browser {
             keymap: Keymap::default(),
             keymap_error: None,
             property_editor: PropertyEditor::Standard,
+            message_hold: Duration::from_millis(BrowserPreferences::default().message_hold_ms),
+            confirmation: None,
             closed_draft_message: None,
+            actions: None,
+            pending_action: None,
+            refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
         }
     }
@@ -284,11 +335,18 @@ impl Browser {
     }
 
     fn close(&mut self) {
+        self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
         self.focus = Focus::Explorer;
+    }
+
+    fn expire_confirmation(&mut self, now: Instant) -> bool {
+        self.confirmation
+            .take_if(|(_, since)| now.duration_since(*since) >= self.message_hold)
+            .is_some()
     }
 
     fn messages(&self) -> impl Iterator<Item = &str> {
@@ -303,6 +361,16 @@ impl Browser {
 
     fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
         match update {
+            BrowserUpdate::StartupStatus(message) => {
+                if let Some(startup) = &mut self.startup {
+                    startup.sync_status = Some(message);
+                }
+            }
+            BrowserUpdate::Startup { files, formats } => {
+                self.startup = formats.pending();
+                self.refresh(files, load);
+            }
+            BrowserUpdate::Prepared { format, error } => self.format_prepared(&format, error, load),
             BrowserUpdate::Files(files) => self.refresh(files, load),
             BrowserUpdate::Theme(theme) => {
                 if self.theme.diagnostic != theme.diagnostic {
@@ -338,10 +406,9 @@ impl Browser {
                         Screen::Outline(page) => Some(page),
                         Screen::Unavailable { previous, .. } => previous,
                     };
-                    if page
-                        .and_then(|p| p.cursor)
-                        .is_some_and(|c| c.draft.is_some())
-                    {
+                    if page.is_some_and(|p| {
+                        p.create.is_some() || p.cursor.is_some_and(|c| c.draft.is_some())
+                    }) {
                         self.closed_draft_message = Some(format!(
                             "Draft closed because {} is no longer tracked.",
                             file.path
@@ -388,6 +455,14 @@ impl Browser {
             return;
         }
         if let Some((path, error)) = self.list.file(&entry.path) {
+            if error.is_none()
+                && self
+                    .startup
+                    .as_mut()
+                    .is_some_and(|startup| startup.defer(path))
+            {
+                return;
+            }
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
             self.opened = Some(OpenFile {
@@ -403,8 +478,14 @@ impl Browser {
     fn resized(&mut self) {
         self.diagnostic_scroll = 0;
         if let Some(file) = &mut self.opened {
+            if let Some(failure) = self.refresh_failures.get_mut(&file.path) {
+                failure.scroll = 0;
+            }
             match &mut file.screen {
                 Screen::Outline(page) => {
+                    if let Some(draft) = &mut page.create {
+                        draft.error_scroll = 0;
+                    }
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;
                         cursor.value.scroll = 0;
@@ -477,20 +558,53 @@ pub fn run_configured(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
+    terminal::run(configured(list, theme, preferences), load, refresh, save)
+}
+
+/// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
+///
+/// # Errors
+///
+/// Returns terminal and refresh errors as in [`run`]. Rejected insertions appear in the inline draft.
+pub fn run_with_actions(
+    list: impl Into<Option<FileList>>,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    load: impl Fn(&str) -> io::Result<Document>,
+    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    actions: impl SourceActions + Send + 'static,
+) -> io::Result<()> {
+    let list = list.into();
+    let discovering = list.is_none();
+    let mut browser = configured(list.unwrap_or_default(), theme, preferences);
+    if discovering {
+        browser.startup = Some(FormatWarmup::default());
+    }
+    browser.actions = Some(Arc::new(Mutex::new(actions)));
+    terminal::run(browser, load, refresh, save)
+}
+
+fn configured(
+    list: FileList,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+) -> Browser {
     let mut browser = Browser::new(list);
     browser.theme = theme;
     match preferences.and_then(|prefs| {
         Keymap::new(&prefs)
-            .map(|map| (map, prefs.property_editor))
+            .map(|map| (map, prefs))
             .map_err(|err| err.to_string())
     }) {
-        Ok((map, preset)) => {
+        Ok((map, prefs)) => {
             browser.keymap = map;
-            browser.property_editor = preset;
+            browser.property_editor = prefs.property_editor;
+            browser.message_hold = Duration::from_millis(prefs.message_hold_ms);
         }
         Err(error) => browser.keymap_error = Some(error),
     }
-    terminal::run(browser, load, refresh, save)
+    browser
 }
 
 #[cfg(test)]
@@ -1262,24 +1376,24 @@ mod tests {
             "second warning".into(),
             "last warning".into(),
         ];
-        let (first_rows, first) = snapshot(&browser, 30, 6);
+        let (first_rows, first) = snapshot(&browser, 30, 7);
         assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
         assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
-        let (last_rows, last) = snapshot(&browser, 30, 6);
+        let (last_rows, last) = snapshot(&browser, 30, 7);
         assert!(!last.more);
         assert!(last_rows.iter().any(|row| row.contains("second warning")));
         assert!(last_rows.iter().any(|row| row.contains("last warning")));
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
-        assert_eq!(snapshot(&browser, 30, 6).0, first_rows);
+        assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
 
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let mut changed = files(None);
         changed.messages.push("new warning".into());
         browser.refresh(changed, &document);
         assert!(
-            snapshot(&browser, 30, 6)
+            snapshot(&browser, 30, 7)
                 .0
                 .iter()
                 .any(|row| row.contains("new warning"))
@@ -1329,13 +1443,11 @@ mod tests {
     }
 
     #[test]
-    fn narrow_outline_uses_the_bottom_row_for_the_source_border() {
+    fn narrow_outline_keeps_an_idle_bar_below_the_source_border() {
         let browser = reading_passage();
         let rows = snapshot(&browser, 24, 12).0;
-        assert_eq!(
-            rows.last().expect("bottom border"),
-            &format!("└{}┘", "─".repeat(22))
-        );
+        assert_eq!(rows[rows.len() - 2], format!("└{}┘", "─".repeat(22)));
+        assert_eq!(rows.last().expect("message bar"), "");
         assert!(rows.iter().any(|row| row.contains("passage")));
         assert!(
             rows.iter()

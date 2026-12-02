@@ -8,6 +8,7 @@ use thiserror::Error;
 use wasmtime::component::{Component, InstancePre, Linker, TypedFunc};
 use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
+mod actions;
 pub mod computed;
 mod diagnostic;
 mod highlight;
@@ -36,6 +37,8 @@ pub enum RuntimeError {
     Failure(String),
     #[error("view rejected fields: {0}")]
     ViewFields(String),
+    #[error("{0}")]
+    Action(String),
     #[error("invalid component result: {0}")]
     Invalid(&'static str),
 }
@@ -152,6 +155,16 @@ impl Runtime {
         // A trap poisons the instance. Only a completed call puts it back into service.
         self.active = Some(instance);
         Ok(value)
+    }
+
+    pub(crate) fn is_prepared(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|instance| instance.prepare_query.is_none())
+    }
+
+    pub(crate) fn warm_up(&mut self) -> Result<(), RuntimeError> {
+        self.call(Instance::prepare)
     }
 
     pub fn describe(&mut self) -> Result<Metadata, RuntimeError> {

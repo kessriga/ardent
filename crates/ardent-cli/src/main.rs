@@ -1,3 +1,4 @@
+mod action_command;
 mod browse;
 mod config_edit;
 mod init;
@@ -32,6 +33,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Discover and run a permitted source action on a node.
+    Action {
+        #[command(subcommand)]
+        command: action_command::Command,
+    },
     /// Choose the plugins enabled in a new or existing project
     Init,
     /// Manage installed user and project plugins
@@ -54,6 +60,7 @@ fn main() -> ExitCode {
         Err(err) => return fail(format_args!("cannot read the working directory: {err}")),
     };
     match command {
+        Command::Action { command } => status(action_command::run(&working_dir, command)),
         Command::Init => status(init::run(&working_dir)),
         Command::Plugin { command } => status(plugin_command::run(&working_dir, command)),
         Command::Update => match update::run(&working_dir) {

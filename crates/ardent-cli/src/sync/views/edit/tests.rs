@@ -45,6 +45,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
+    let session = sync::Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(
         dir.join("config.yaml"),
@@ -60,7 +61,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         .insert("markdown.checkbox.checked".into(), FieldValue::Flag(true));
     let invalid = yaml::to_string(&conflicting)?;
     layout::write_atomic(&dir, TAG_PATH, invalid.as_bytes())?;
-    let report = sync::run_at(root, Run::Browse { verify: None })
+    let report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     let diagnostic = "markdown.checkbox.checked is supplied by the node's type #markdown.checkbox";
     assert!(
@@ -98,7 +99,8 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         row_name: "review.priority".into(),
         original: "1".into(),
     };
-    let rejected = save_edit(root, &target, "2", &|| true).expect_err("native property conflict");
+    let rejected =
+        save_edit(&session, &target, "2", &|| true).expect_err("native property conflict");
     assert!(rejected.to_string().contains(diagnostic), "{rejected}");
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, invalid);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
@@ -109,6 +111,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
+    let session = sync::Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(dir.join("config.yaml"), CONFIG)?;
     let mut example = ViewFile::from_yaml(TAGS)?;
@@ -117,7 +120,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         .insert("issue.priority".into(), FieldValue::Integer(3));
     layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&example)?.as_bytes())?;
     layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes())?;
-    let report = sync::run_at(root, Run::Browse { verify: None })
+    let report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let structure = Structure::from_yaml(&fs::read_to_string(
@@ -164,7 +167,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         .values()
         .find(|edit| edit.field == "review.priority")
         .ok_or("missing review priority")?;
-    save_edit(root, review, "2", &|| true)?;
+    save_edit(&session, review, "2", &|| true)?;
     let reopened = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     assert_eq!(
         reopened.entries[0].fields["issue.priority"],
@@ -179,21 +182,21 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         .insert("tags".into(), FieldValue::Texts(vec!["urgent".into()]));
     example.entries[0].fields.shift_remove("review.priority");
     fs::write(dir.join(TAG_PATH), yaml::to_string(&example)?)?;
-    save_edit(root, target, "4", &|| true)?;
+    save_edit(&session, target, "4", &|| true)?;
     let saved = fs::read_to_string(dir.join(TAG_PATH))?;
     let view = ViewFile::from_yaml(&saved)?;
     assert_eq!(
         view.entries[0].fields["issue.priority"],
         FieldValue::Integer(4)
     );
-    assert!(save_edit(root, target, "6", &|| true).is_err());
+    assert!(save_edit(&session, target, "6", &|| true).is_err());
     let mut refreshed = target.clone();
     refreshed.original = "4".into();
     refreshed.kind = EditKind::Tag {
         declaration: ValueType::Integer,
         original: FieldValue::Integer(4),
     };
-    assert!(save_edit(root, &refreshed, "wrong", &|| true).is_err());
+    assert!(save_edit(&session, &refreshed, "wrong", &|| true).is_err());
     fs::write(
         dir.join("config.yaml"),
         CONFIG.replacen("value-type: integer", "value-type: string", 1),
@@ -201,7 +204,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let retyped = saved.replace("issue.priority: 4", "issue.priority: \"4\"");
     fs::write(dir.join(TAG_PATH), &retyped)?;
     assert!(
-        save_edit(root, &refreshed, "5", &|| true)
+        save_edit(&session, &refreshed, "5", &|| true)
             .expect_err("retyped field")
             .to_string()
             .contains("changed")
@@ -211,12 +214,12 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     fs::write(dir.join(TAG_PATH), &saved)?;
     let conflicting = TAGS.replace("8m2tw4g6kp", "4m2tw4g6kp");
     layout::write_atomic(&dir, "views/old.md/@tags.yaml", conflicting.as_bytes())?;
-    let rejected = save_edit(root, &refreshed, "5", &|| true).expect_err("ambiguous owner");
+    let rejected = save_edit(&session, &refreshed, "5", &|| true).expect_err("ambiguous owner");
     assert!(
         rejected.to_string().contains("Multiple @tags.yaml entries"),
         "{rejected}"
     );
-    let conflict = sync::run_at(root, Run::Browse { verify: None })
+    let conflict = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     assert!(conflict.conflicting_tag_nodes.contains(&target.node));
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, saved);
@@ -227,7 +230,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     layout::write_atomic(&dir, "views/old.md/@tags.yaml", old_entry.as_bytes())?;
     fs::write(root.join("old.md"), NOTES)?;
     fs::write(dir.join("cache/files/old.md"), "blocks the structure write")?;
-    save_edit(root, &refreshed, "5", &|| true)?;
+    save_edit(&session, &refreshed, "5", &|| true)?;
     let edited = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     assert_eq!(
         edited.entries[0].fields["issue.priority"],
@@ -245,6 +248,7 @@ fn a_pending_move_protects_the_edit_until_sync_recovers_the_duplicate() -> Resul
 {
     let project = project()?;
     let root = project.path();
+    let session = sync::Project::new(root);
     let ardent = root.join(layout::ARDENT_DIR);
     let old = "views/old.md/markdown-task.yaml";
     layout::write_atomic(&ardent, VIEW_PATH, VIEW.as_bytes())?;
@@ -266,19 +270,19 @@ fn a_pending_move_protects_the_edit_until_sync_recovers_the_duplicate() -> Resul
     layout::write_atomic(&ardent, "cache/view-move.yaml", receipt.as_bytes())?;
     let assert_blocked = || -> Result<(), Box<dyn Error>> {
         let error =
-            save_edit(root, &target, "2028-02-29", &|| true).expect_err("move still pending");
+            save_edit(&session, &target, "2028-02-29", &|| true).expect_err("move still pending");
         assert!(error.to_string().contains("pending move"), "{error}");
         assert_eq!(fs::read(ardent.join(VIEW_PATH))?, VIEW.as_bytes());
         Ok(())
     };
     assert_blocked()?;
-    let sync = || sync::run_at(root, Run::Once).map_err(|e| io::Error::other(e.to_string()));
+    let sync = || sync::run_at(&session, Run::Once).map_err(|e| io::Error::other(e.to_string()));
     assert!(!sync()?.errors.is_empty());
     assert_blocked()?;
     fs::write(ardent.join(old), VIEW)?;
     assert!(sync()?.errors.is_empty());
     assert!(!ardent.join(old).exists());
-    save_edit(root, &target, "2028-02-29", &|| true)?;
+    save_edit(&session, &target, "2028-02-29", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(ardent.join(VIEW_PATH))?)?;
     assert_eq!(saved.entries.len(), 1);
     assert_eq!(saved.entries[0].id, entry.id);
@@ -294,6 +298,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
 {
     let project = project()?;
     let root = project.path();
+    let session = sync::Project::new(root);
     let ardent = root.join(layout::ARDENT_DIR);
     let view_path = ardent.join(VIEW_PATH);
     let mut view = ViewFile::from_yaml(VIEW)?;
@@ -304,7 +309,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         .insert("deadline".into(), FieldValue::Text("next Friday".into()));
     view.entries.push(second);
     layout::write_atomic(&ardent, VIEW_PATH, yaml::to_string(&view)?.as_bytes())?;
-    let mut report = sync::run_at(root, Run::Browse { verify: None })
+    let mut report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|e| io::Error::other(e.to_string()))?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let structure = Structure::from_yaml(&fs::read_to_string(
@@ -345,28 +350,28 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     fs::write(&view_path, &before)?;
     let mut missing_row = target.clone();
     missing_row.row_name = "old display name".into();
-    assert!(save_edit(root, &missing_row, "2028-02-29", &|| true).is_err());
+    assert!(save_edit(&session, &missing_row, "2028-02-29", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, before);
-    let reason = save_edit(root, target, "2026-02-29", &|| true).expect_err("invalid leap day");
+    let reason = save_edit(&session, target, "2026-02-29", &|| true).expect_err("invalid leap day");
     assert!(reason.to_string().contains("YYYY-MM-DD"), "{reason}");
     assert_eq!(fs::read_to_string(&view_path)?, before);
 
-    assert!(save_edit(root, target, "2028-02-29", &|| false).is_err());
+    assert!(save_edit(&session, target, "2028-02-29", &|| false).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, before);
-    save_edit(root, target, "2028-02-29", &|| true)?;
+    save_edit(&session, target, "2028-02-29", &|| true)?;
     let bytes = fs::read_to_string(&view_path)?;
     concurrent.entries[1]
         .fields
         .insert("deadline".into(), FieldValue::Text("2028-02-29".into()));
     assert_eq!(ViewFile::from_yaml(&bytes)?, concurrent);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
-    assert!(save_edit(root, target, "2029-01-01", &|| true).is_err());
+    assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, bytes);
 
     concurrent.entries.remove(1);
     let removed = yaml::to_string(&concurrent)?;
     fs::write(&view_path, &removed)?;
-    assert!(save_edit(root, target, "2029-01-01", &|| true).is_err());
+    assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, removed);
     Ok(())
 }

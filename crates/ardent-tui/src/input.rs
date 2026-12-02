@@ -36,6 +36,9 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
+        if self.focus == Focus::Outline && self.create_key(key, frame) {
+            return false;
+        }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
             if context == Context::Properties
                 && let Some(Screen::Outline(page)) =
@@ -156,6 +159,7 @@ impl Browser {
                     self.close();
                 }
             }
+            Some(Action::CreateChild) => self.start_create(),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }
@@ -181,6 +185,7 @@ impl Browser {
         {
             return;
         }
+        self.cancel_pending_open();
         self.cancel_pending_operator();
         if target != Focus::Explorer {
             self.last_right = target;
@@ -197,13 +202,25 @@ impl Browser {
             if paging {
                 scroll(&mut self.diagnostic_scroll, action, frame);
             } else {
+                let previous = self.explorer.selected();
                 self.explorer.navigate(action);
+                if previous != self.explorer.selected() {
+                    self.cancel_pending_open();
+                }
             }
             return;
         }
         let Some(file) = self.opened.as_mut() else {
             return;
         };
+        if paging
+            && self.focus == Focus::Outline
+            && !matches!(&file.screen, Screen::Outline(page) if page.cursor.is_some() || page.create.is_some())
+            && let Some(failure) = self.refresh_failures.get_mut(&file.path)
+        {
+            scroll(&mut failure.scroll, action, frame);
+            return;
+        }
         let page = match &mut file.screen {
             Screen::Outline(page) => page,
             Screen::Unavailable { scroll: offset, .. } => {

@@ -1,0 +1,208 @@
+//! Read the selected source node's tag assignments when checking create permissions.
+
+use std::io;
+use std::path::Path;
+
+use ardent_core::layout;
+use ardent_core::outline::{Node, Outline};
+use ardent_core::structure::{self, Structure};
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::view::{AnchorIndex, Status, ViewFile};
+
+use super::tags::{assignment, duplicate, is_tag_file};
+use super::{files, read_regular, view_path};
+use crate::sync::CacheNames;
+
+/// Inspect authored tag files without running anchor recovery or rewriting their locations.
+pub(in crate::sync) fn discovered_tags(
+    dir: &Path,
+    file: &str,
+    outline: &Outline,
+    node: &Node,
+    source: &[u8],
+    definitions: &TagDefinitions,
+) -> io::Result<Vec<String>> {
+    let path = view_path(file, TAG_VIEW);
+    let (mut files, mut unreadable) =
+        files::discover_matching(dir, CacheNames::default(), &mut Vec::new(), is_tag_file)?;
+    unreadable.extend(files::pending_endpoints(dir)?);
+    if super::blocked(dir, &path, &unreadable) {
+        return Err(io::Error::other(
+            "The selected tag assignment is unavailable.",
+        ));
+    }
+    let Some(local) = files.remove(&path) else {
+        return Ok(Vec::new());
+    };
+    let tags = exact_assignment(&local.view, node, source, definitions)?;
+    if tags.is_empty() {
+        return Ok(tags);
+    }
+    let index = AnchorIndex::new([(file, outline)]);
+    for entry in &local.view.entries {
+        if entry.anchor.link.path == node.path {
+            continue;
+        }
+        let mut link = entry.anchor.link.clone();
+        if index.resolve(&mut link).is_some() && link.path == node.path {
+            return Err(io::Error::other(duplicate(&node.path)));
+        }
+    }
+    for (other, stored) in files {
+        if stored
+            .view
+            .entries
+            .iter()
+            .any(|e| e.anchor.link.path == node.path)
+        {
+            return Err(io::Error::other(duplicate(&node.path)));
+        }
+        let mut matches = stored
+            .view
+            .entries
+            .iter()
+            .filter(|e| e.anchor.link.fingerprint == node.fingerprint)
+            .peekable();
+        if matches.peek().is_none() {
+            continue;
+        }
+        // A missing anchor with the same fingerprint may move onto this node at the next sync.
+        let snapshot = current_tag_source(dir, &other);
+        if !matches.all(|e| {
+            snapshot
+                .as_ref()
+                .is_some_and(|outline| outline.nodes.iter().any(|n| n.path == e.anchor.link.path))
+        }) {
+            return Err(io::Error::other(
+                "A tag assignment may have moved to the selected node. Run sync and retry.",
+            ));
+        }
+    }
+    Ok(tags)
+}
+
+fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
+    let file = tag_file.parent()?.strip_prefix("views").ok()?;
+    let bytes = read_regular(dir.parent()?, file).ok()?;
+    let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+    let cached = read_regular(dir, Path::new(&layout::structure_path(&name))).ok()?;
+    let state = Structure::from_yaml(std::str::from_utf8(&cached).ok()?).ok()?;
+    (state.stamp.hash == structure::content_hash(&bytes)
+        && state.outline.matches_source_path(&name))
+    .then_some(state.outline)
+}
+
+fn exact_assignment(
+    tags: &ViewFile,
+    node: &Node,
+    source: &[u8],
+    definitions: &TagDefinitions,
+) -> io::Result<Vec<String>> {
+    let mut entries = tags
+        .entries
+        .iter()
+        .filter(|entry| entry.anchor.link.path == node.path);
+    let Some(entry) = entries.next() else {
+        return Ok(Vec::new());
+    };
+    if entries.next().is_some() {
+        return Err(io::Error::other(duplicate(&node.path)));
+    }
+    let mut anchor = entry.anchor.clone();
+    if anchor.has_quote() {
+        let bytes = source
+            .get(node.range.clone())
+            .ok_or_else(|| io::Error::other("tag assignment is outside the selected source"))?;
+        anchor.resolve_quote(bytes, &node.path);
+    }
+    if anchor.link.status != Status::Confirmed || anchor.link.fingerprint != node.fingerprint {
+        return Err(io::Error::other(format!(
+            "The tag assignment for {} is stale or unconfirmed",
+            node.path
+        )));
+    }
+    let assignment =
+        assignment(definitions, Some(&node.type_tag), &entry.fields).map_err(io::Error::other)?;
+    Ok(assignment.tags.into_iter().map(|(id, _)| id).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::config::Config;
+    use ardent_core::structure::Stamp;
+    use std::{error::Error, fs};
+
+    #[test]
+    fn action_grants_require_a_current_unambiguous_assignment_on_the_selected_node()
+    -> Result<(), Box<dyn Error>> {
+        let project = tempfile::tempdir()?;
+        let dir = project.path().join(layout::ARDENT_DIR);
+        let file = "doc.rs";
+        let source = b"impl A {}";
+        let outline = Outline::build("rust", file, source, &[]);
+        let node = &outline.nodes[0];
+        let definitions = Config::from_yaml(
+            "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  make: {base: [tag], color: '#110000', actions: [[create, rust.fn]]}\n",
+        )?
+        .tag_definitions;
+        let path = dir.join(view_path(file, TAG_VIEW));
+        fs::create_dir_all(path.parent().ok_or("missing view directory")?)?;
+        let valid = format!(
+            "  - anchor: {{path: doc.rs, fingerprint: '{}', status: confirmed, quote: 'impl'}}\n    fields: {{tags: [make]}}\n",
+            node.fingerprint
+        );
+        let write = |entries: &str| fs::write(&path, format!("schema: 1\nentries:\n{entries}"));
+        let lookup = || {
+            let view = super::super::parse(&fs::read(&path)?)?;
+            exact_assignment(&view, node, source, &definitions)
+        };
+        let unrelated = valid
+            .replace("path: doc.rs", "path: other.rs")
+            .replace("[make]", "[missing]");
+        write(&format!("{valid}{unrelated}"))?;
+        assert_eq!(lookup()?, ["make"]);
+        for invalid in [
+            valid.replace("confirmed", "unconfirmed, was: old.rs"),
+            valid.replace("confirmed", "orphan"),
+            valid.replace(&node.fingerprint, "0123456789abcdef"),
+            valid.replace("quote: 'impl'", "quote: 'absent'"),
+            valid.replace("[make]", "[missing]"),
+            format!("{valid}{valid}"),
+        ] {
+            write(&invalid)?;
+            assert!(lookup().is_err(), "{invalid}");
+        }
+        write(&unrelated)?;
+        assert!(lookup()?.is_empty());
+
+        write(&valid)?;
+        let discover = || discovered_tags(&dir, file, &outline, node, source, &definitions);
+        let other = "other.rs";
+        let remote = dir.join(view_path(other, TAG_VIEW));
+        fs::create_dir_all(remote.parent().ok_or("missing view directory")?)?;
+        fs::write(&remote, "unrelated invalid YAML")?;
+        assert_eq!(discover()?, ["make"]);
+        fs::write(&remote, format!("schema: 1\nentries:\n{valid}"))?;
+        assert!(discover().is_err());
+        fs::write(&remote, format!("schema: 1\nentries:\n{unrelated}"))?;
+        assert!(discover().is_err());
+        fs::write(project.path().join(other), source)?;
+        let cached = dir.join(layout::structure_path(other));
+        fs::create_dir_all(cached.parent().ok_or("missing structure directory")?)?;
+        let stamp = Stamp {
+            size: source.len() as u64,
+            mtime: std::time::UNIX_EPOCH,
+            hash: structure::content_hash(source),
+            format: "rust".into(),
+            format_version: "1".into(),
+            format_hash: String::new(),
+        };
+        fs::write(
+            cached,
+            Structure::new(stamp, Outline::build("rust", other, source, &[])).to_yaml()?,
+        )?;
+        assert_eq!(discover()?, ["make"]);
+        Ok(())
+    }
+}

@@ -9,6 +9,41 @@ use std::path::Path;
 
 use ardent_core::yaml;
 
+#[test]
+fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let source = b"impl A {}\nimpl A {}\nimpl Default for A {}\n";
+    let outline = rust.outline("a.rs", source)?;
+    let parent = &outline.nodes[2];
+    assert_eq!(parent.type_tag, "rust.inherent-impl");
+    assert_eq!(outline.nodes[3].type_tag, "rust.trait-impl");
+    let definitions = rust.tag_definitions()?;
+    let ty = &definitions[&parent.type_tag];
+    assert_eq!(ty.base, ["rust.impl"]);
+    assert_eq!(ty.actions[0].child_type(), "rust.fn");
+    let signature = rust
+        .create_signatures(source, 2)?
+        .pop()
+        .ok_or("missing signature")?;
+    assert_eq!(signature.child_type, "rust.fn");
+    assert_eq!(signature.arguments[0].name, "name");
+    assert!(signature.arguments[0].required);
+    assert!(rust.create_signatures(source, 3)?.is_empty());
+    assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
+    let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
+    let mut candidate = source.to_vec();
+    candidate.splice(offset..offset, bytes);
+    let edited = rust.outline("a.rs", &candidate)?;
+    let expected = format!("{}/fn reset", parent.path);
+    assert!(
+        edited
+            .nodes
+            .iter()
+            .any(|node| node.type_tag == "rust.fn" && node.path == expected)
+    );
+    Ok(())
+}
+
 fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
     let source = fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))

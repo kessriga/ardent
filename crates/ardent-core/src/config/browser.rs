@@ -31,11 +31,22 @@ impl BindingKeys {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct BrowserPreferences {
     pub keymap: BTreeMap<String, BTreeMap<String, BindingKeys>>,
     pub property_editor: PropertyEditor,
+    pub message_hold_ms: u64,
+}
+
+impl Default for BrowserPreferences {
+    fn default() -> Self {
+        Self {
+            keymap: BTreeMap::new(),
+            property_editor: PropertyEditor::default(),
+            message_hold_ms: 1_000,
+        }
+    }
 }
 
 impl BrowserPreferences {
@@ -70,6 +81,17 @@ mod tests {
         assert_eq!(
             prefs.keymap["focus"]["explorer"].as_slice(),
             ["Ctrl+Left", "Alt+h"]
+        );
+        assert_eq!(prefs.message_hold_ms, 1_000);
+        for millis in [0, 2500] {
+            let yaml = format!("schema: 1\nbrowser: {{message_hold_ms: {millis}}}");
+            assert_eq!(
+                BrowserPreferences::from_yaml(&yaml)?.message_hold_ms,
+                millis
+            );
+        }
+        assert!(
+            BrowserPreferences::from_yaml("schema: 1\nbrowser: {message_hold_ms: -1}").is_err()
         );
         let keys = BrowserPreferences::from_yaml(
             "schema: 1\nbrowser: {keymap: {source: {next: [n, Y]}}}",

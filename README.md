@@ -4,8 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. The markdown-task view plugin shows stored deadlines on checkbox items. Run
-> `backlog milestone list` for milestone progress.
+> Rust supply outlines. Readers and agents can create a named function in a Rust inline module or inherent impl. The
+> markdown-task view plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone
+> progress.
 
 ## Idea
 
@@ -135,6 +136,10 @@ one project's compiled code. The project ID is the BLAKE3 digest of its canonica
 or inside the current project, Ardent compiles in memory. Ardent recompiles on demand. Installed packages, settings and
 structure files live outside these caches.
 
+While a project is open, previews, source actions, and sync reuse each format plugin’s in-memory instance and its
+prepared outline query. Ardent rechecks the installed package before each action. Changing the manifest or component
+loads a new instance. Quitting releases these instances.
+
 ### Sync a project
 
 For each tracked file, Ardent keeps:
@@ -160,13 +165,17 @@ exits with status 1.
 ### Browse a project
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
-`ardent browse`. Run `ardent --help` to list the commands. The browser checks its input and output before syncing. The
-explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then Enter
-on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow. Source
-shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your keys go.
-Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its original label.
-Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its split or
-minimized line when you visit Explorer.
+`ardent browse`. Run `ardent --help` to list the commands. The browser shows the explorer while it syncs. The bottom
+status bar names each format as Ardent verifies it. During preparation it shows the current format and how many of the
+project’s formats are ready. If you open a file while its format loads, the browser opens it when ready. You can move to
+another file or quit at any time.
+
+The explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then
+Enter on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow.
+Source shows the selected node’s text below the outline. Each pane has a label, and the active border shows where your
+keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `Install.2`. A lone node shows its
+original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
+split or minimized line when you visit Explorer.
 
 In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
 them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
@@ -285,6 +294,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
+Project tags can grant source actions with `actions: [[create, rust.fn]]`. A node inherits grants from its type and
+additional tags. The active format plugin determines which granted child types it can insert under that parent.
+
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
 ```yaml
@@ -338,6 +350,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
+| Outline node | `a` | Start an inline draft for a permitted child type. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
@@ -361,6 +374,32 @@ After a refresh, the browser keeps the selected node if its node path still exis
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
 read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
 if it still exists.
+
+### Create a Rust function
+
+Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `a`, type
+`reset` and press Enter. The draft creates `fn reset() {}` inside `morning`. The outline selects the new function and
+the bottom bar confirms creation for one second by default. To try an associated function, select `impl Entry` under
+`mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress and errors. If the name
+already exists in this block, the bar shows the reason, Source stays visible, and the name stays selected for
+correction. If the function was written but sync failed, fix the reported problem and press the Create child key again
+to retry sync. When a plugin offers several child types, select one first and press Enter to edit its arguments. The
+Rust plugin offers this action on inline modules and inherent implementations. An external declaration such as
+`mod morning;` has no body to edit. The two implementation types, `rust.inherent-impl` and `rust.trait-impl`, inherit
+from `rust.impl` and keep the structural kind `impl`. Trait implementations do not offer this action.
+
+Scripts and agents can discover and run the same action in the example project:
+
+```sh
+cd examples
+ardent action list 'rust/shift_log.rs#mod log/mod morning'
+ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
+```
+
+The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
+structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
+preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
+external editor can still write between that final check and replacement.
 
 ### Show progress beside a heading
 
@@ -426,6 +465,7 @@ Add a `browser` section to your personal `$XDG_CONFIG_HOME/ardent/config.yaml` (
 schema: 1
 browser:
   property_editor: vim
+  message_hold_ms: 1000
   keymap:
     focus:
       explorer: Ctrl+Left
@@ -435,8 +475,11 @@ browser:
       next: n
 ```
 
-This maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one wrapped row
-with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
+`message_hold_ms` sets how long the bottom bar shows a creation confirmation, in milliseconds. It defaults to 1000. Set
+it to 0 to hide confirmations. Validation errors stay visible while you correct them.
+
+This keymap maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one
+wrapped row with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
 `.ardent/config.yaml` contains a `browser` section. Each entry replaces all default keys for that action. Omitted
 actions retain their defaults. Keys can be printable characters, named keys such as Space or PageDown, or chords such as
 Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for
@@ -452,7 +495,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

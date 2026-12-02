@@ -4,7 +4,9 @@ mod package;
 pub mod patterns;
 mod runtime;
 
-pub use package::{FormatPlugin, InstalledPackages, Package, PluginError, ViewPlugin};
+pub use package::{
+    FormatPlugin, FormatSession, InstalledPackages, Package, PluginError, ViewPlugin,
+};
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
 };

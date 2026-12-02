@@ -395,8 +395,8 @@ entries:
         if !visible {
             fs::remove_file(&deadline)?;
         }
-        let report =
-            sync::run_at(root, Run::Browse { verify: None }).map_err(|error| error.to_string())?;
+        let report = sync::run_at(&sync::Project::new(root), Run::Browse { verify: None })
+            .map_err(|error| error.to_string())?;
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         let mut plugins = DocumentPlugins::new(report.browse_formats);
         plugins.views = report.views;

@@ -19,8 +19,12 @@ use super::{Paging, modal_errors, pane, printable, property_line, property_text,
 use crate::Page;
 use crate::editor::PropertyCursor;
 
-pub(super) fn draw(frame: &mut Frame<'_>, open: &Page, cursor: &PropertyCursor) -> Paging {
-    let screen = frame.area();
+pub(super) fn draw(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    open: &Page,
+    cursor: &PropertyCursor,
+) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
     let area = Rect::new(
@@ -377,7 +381,7 @@ mod tests {
         let wide = snapshot(&browser, 160, 30).0.join("\n");
         assert!(wide.contains("SUFFIX"), "{wide}");
         assert!(wide.contains("👩‍💻"));
-        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        let screen = |browser: &Browser| snapshot(browser, 40, 6);
         let (initial, first_page) = screen(&browser);
         assert!(initial.join("\n").contains("> ⚬ name"));
         assert!(first_page.more);
@@ -424,7 +428,7 @@ mod tests {
         for key in [Down, Char('p')] {
             browser.key(key, 0, false, &load);
         }
-        let screen = |browser: &Browser| snapshot(browser, 40, 5);
+        let screen = |browser: &Browser| snapshot(browser, 40, 6);
         for _ in 0..34 {
             let (_, page) = screen(&browser);
             assert!(page.more);
