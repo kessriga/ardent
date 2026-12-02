@@ -28,6 +28,12 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(signature.child_type, "rust.fn");
     assert_eq!(signature.arguments[0].name, "name");
     assert!(signature.arguments[0].required);
+    assert!(
+        signature.arguments[0]
+            .constraint
+            .as_deref()
+            .is_some_and(|text| text.contains("identifier"))
+    );
     assert!(rust.create_signatures(source, 3)?.is_empty());
     assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
     let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
@@ -41,6 +47,31 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
             .iter()
             .any(|node| node.type_tag == "rust.fn" && node.path == expected)
     );
+    Ok(())
+}
+
+#[test]
+fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let mut source = b"impl A { fn reset() {} }".to_vec();
+    let tags = rust.tag_definitions()?;
+    assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.visibility"]);
+    assert_eq!(
+        tags["rust.return"].set_properties,
+        ["rust.return.declared-type"]
+    );
+    assert!(tags["rust.parameter"].set_properties.is_empty());
+    let edits = rust.property_edits(&source, 2)?;
+    let edit = edits
+        .iter()
+        .find(|edit| edit.target_type == "rust.return")
+        .ok_or("missing return grant")?;
+    assert_eq!(edit.property, "declared-type");
+    let (range, bytes) = rust.prepare_property(&source, 2, "declared-type", "u32")?;
+    assert_eq!(range, edit.range);
+    source.splice(range, bytes);
+    assert_eq!(source, b"impl A { fn reset() -> u32 {} }");
+    assert!(rust.property_edits(&source, 1)?.is_empty());
     Ok(())
 }
 

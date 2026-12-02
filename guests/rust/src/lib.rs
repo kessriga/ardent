@@ -10,6 +10,7 @@ mod actions;
 mod functions;
 mod highlight;
 mod properties;
+mod property_actions;
 mod tags;
 
 struct Component;
@@ -101,6 +102,8 @@ guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions
 guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 #[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
+#[cfg(target_arch = "wasm32")]
+guest::property_actions::export!(Component with_types_in guest::property_actions);
 
 #[cfg(test)]
 mod tests {

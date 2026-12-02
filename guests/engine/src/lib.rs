@@ -42,6 +42,13 @@ pub mod actions {
     };
 }
 
+pub mod property_actions {
+    wit_bindgen::generate!({ path: "../../wit", world: "property-actions", pub_export_macro: true });
+    pub use exports::ardent::format::source_property_edits::{
+        Grant, Guest, PropertyEdit, Replacement,
+    };
+}
+
 pub mod properties {
     wit_bindgen::generate!({ path: "../../wit", world: "source-properties", pub_export_macro: true });
     pub use exports::ardent::format::node_properties::{Group, Guest, Property};

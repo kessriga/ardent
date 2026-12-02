@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use ardent_core::actions::{CreateSignature, Created, SourceActions};
+use ardent_core::actions::{CreateSignature, Created, PropertyAction, SourceActions};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
 use ardent_core::structure;
@@ -12,6 +12,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
 mod discovery;
+mod properties;
 
 use super::{Project, Report, Run, source, source_insertion, views};
 
@@ -23,9 +24,10 @@ struct Selection {
     index: Option<usize>,
     plugin: FormatPlugin,
     signatures: Vec<CreateSignature>,
+    definitions: TagDefinitions,
 }
 
-fn source_file(node_path: &str) -> String {
+pub(crate) fn source_file(node_path: &str) -> String {
     let mut file = String::new();
     let mut chars = node_path.chars();
     while let Some(c) = chars.next() {
@@ -112,7 +114,7 @@ fn permitted_signatures(
     Ok(signatures)
 }
 
-fn refresh_after_create(project: &Project, file: &str, lock: File) -> io::Result<()> {
+fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<()> {
     let mut report = refresh(project, file, lock)?;
     tracked(&report, file)?;
     for (path, error) in report.files {
@@ -128,6 +130,11 @@ fn refresh_after_create(project: &Project, file: &str, lock: File) -> io::Result
 }
 
 impl Project {
+    pub(crate) fn agent_outline(&self, file: &str, bytes: &[u8]) -> io::Result<Outline> {
+        let (mut plugin, _) = discovery::format(self, file)?;
+        plugin.outline(file, bytes).map_err(io::Error::other)
+    }
+
     fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
         let lock = project_lock(&dir, revision)?;
@@ -136,7 +143,7 @@ impl Project {
         let bytes = source::read_relative(&self.root, Path::new(&file))?;
         if revision.is_some_and(|expected| expected != structure::content_hash(&bytes)) {
             return Err(io::Error::other(
-                "Source changed. Reopen Create child on the current revision.",
+                "Source changed. Review the action again on the current revision.",
             ));
         }
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
@@ -165,6 +172,7 @@ impl Project {
             index,
             plugin,
             signatures,
+            definitions,
         })
     }
 
@@ -183,6 +191,16 @@ impl Project {
         child_type: &str,
         args: &[String],
     ) -> io::Result<Created> {
+        Ok(self.create_at(parent, revision, child_type, args)?.0)
+    }
+
+    pub(crate) fn create_at(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+        child_type: &str,
+        args: &[String],
+    ) -> io::Result<(Created, String)> {
         let mut selection = self.select(parent, revision)?;
         let index = selection
             .index
@@ -199,7 +217,7 @@ impl Project {
             .plugin
             .prepare_create(&selection.bytes, index, child_type, args)
             .map_err(io::Error::other)?;
-        let node_path = source_insertion::commit(
+        let (node_path, published_revision) = source_insertion::commit(
             &self.root,
             &selection.file,
             &selection.bytes,
@@ -208,21 +226,37 @@ impl Project {
             insertion,
             &mut selection.plugin,
         )?;
-        let refresh_error = refresh_after_create(self, &selection.file, selection.lock)
+        let refresh_error = refresh_after_edit(self, &selection.file, selection.lock)
             .err()
             .map(|error| error.to_string());
-        Ok(Created {
-            node_path,
-            refresh_error,
-        })
+        Ok((
+            Created {
+                node_path,
+                refresh_error,
+            },
+            published_revision,
+        ))
     }
 }
 
 impl SourceActions for Project {
+    fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {
+        self.discover_properties(node, Some(revision))
+    }
+
+    fn set(
+        &mut self,
+        node: &str,
+        revision: &str,
+        property: &str,
+        value: &str,
+    ) -> io::Result<Created> {
+        Ok(self.set_at(node, Some(revision), property, value)?.0)
+    }
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
-        refresh_after_create(self, &file, lock)
+        refresh_after_edit(self, &file, lock)
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {

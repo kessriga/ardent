@@ -21,6 +21,7 @@ mod explorer;
 mod input;
 mod inspector;
 mod keymap;
+mod project_dialog;
 mod render;
 mod startup;
 mod terminal;
@@ -29,6 +30,7 @@ mod tree;
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
+pub use project_dialog::{AgentFeedback, AgentPlan, AgentRequest, CommittedAgentEdit, HostedAgent};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
@@ -297,6 +299,8 @@ struct Browser {
     confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
+    agent: Option<Arc<dyn HostedAgent>>,
+    dialog: Option<project_dialog::Dialog>,
     pending_action: Option<create::Pending>,
     refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
@@ -320,6 +324,8 @@ impl Browser {
             confirmation: None,
             closed_draft_message: None,
             actions: None,
+            agent: None,
+            dialog: None,
             pending_action: None,
             refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
@@ -575,14 +581,46 @@ pub fn run_with_actions(
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
-    let list = list.into();
+    let browser = action_browser(list.into(), theme, preferences, actions);
+    terminal::run(browser, load, refresh, save)
+}
+
+/// Opens the project browser with a hosted agent and the same actions used by the outline.
+///
+/// # Errors
+///
+/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the agent dialog.
+pub fn run_with_agent(
+    list: impl Into<Option<FileList>>,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    load: impl Fn(&str) -> io::Result<Document>,
+    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    services: (
+        impl SourceActions + Send + 'static,
+        impl HostedAgent + 'static,
+    ),
+) -> io::Result<()> {
+    let (actions, agent) = services;
+    let mut browser = action_browser(list.into(), theme, preferences, actions);
+    browser.agent = Some(Arc::new(agent));
+    terminal::run(browser, load, refresh, save)
+}
+
+fn action_browser(
+    list: Option<FileList>,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    actions: impl SourceActions + Send + 'static,
+) -> Browser {
     let discovering = list.is_none();
     let mut browser = configured(list.unwrap_or_default(), theme, preferences);
     if discovering {
         browser.startup = Some(FormatWarmup::default());
     }
     browser.actions = Some(Arc::new(Mutex::new(actions)));
-    terminal::run(browser, load, refresh, save)
+    browser
 }
 
 fn configured(

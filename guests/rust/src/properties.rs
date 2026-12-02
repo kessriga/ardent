@@ -37,6 +37,16 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     result
 }
 
+pub(super) fn function_allows_visibility(node: Node<'_>) -> bool {
+    !node
+        .parent()
+        .and_then(|parent| parent.parent())
+        .is_some_and(|owner| {
+            owner.kind() == "trait_item"
+                || (owner.kind() == "impl_item" && owner.child_by_field_name("trait").is_some())
+        })
+}
+
 fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
     let owner = node.parent().and_then(|parent| parent.parent());
     match kind {
@@ -53,10 +63,7 @@ fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
             }
         }
         "fn" | "type" | "const" => {
-            if owner.is_some_and(|owner| {
-                owner.kind() == "trait_item"
-                    || (owner.kind() == "impl_item" && owner.child_by_field_name("trait").is_some())
-            }) {
+            if !function_allows_visibility(node) {
                 return None;
             }
         }

@@ -69,6 +69,7 @@ fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
             .map(|(name, required)| CreateArgument {
                 name: (*name).into(),
                 required: *required,
+                constraint: None,
             })
             .collect(),
     }

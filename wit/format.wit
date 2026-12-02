@@ -169,3 +169,26 @@ interface source-creation {
 world source-actions {
     export source-creation;
 }
+
+interface source-property-edits {
+    record grant { owner: string, property: string }
+    record property-edit {
+        target-type: string,
+        property: string,
+        start: u32,
+        end: u32,
+        constraint: string,
+    }
+    record replacement { start: u32, end: u32, bytes: list<u8> }
+
+    /// Default permissions on properties declared by the component's own node types.
+    grants: func() -> list<grant>;
+    creation-constraint: func(child-type: string, argument: string) -> option<string>;
+    /// Owner is the scanner index of the declaration containing the editable property.
+    edits: func(source: list<u8>, owner: u32) -> result<list<property-edit>, string>;
+    prepare: func(source: list<u8>, owner: u32, property: string, value: string) -> result<replacement, string>;
+}
+
+world property-actions {
+    export source-property-edits;
+}

@@ -33,6 +33,11 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
+    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
+        let area = frame.area();
+        draw_panes(frame, area, browser);
+        return dialog.draw(frame, area);
+    }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
@@ -521,7 +526,7 @@ fn selected_list(
 }
 
 /// Only decode and hold the rows that reach the viewport, plus one to decide whether Page Down can advance.
-fn page(
+pub(super) fn page(
     frame: &mut Frame<'_>,
     area: Rect,
     mut rows: impl Iterator<Item = Line<'static>>,
@@ -569,7 +574,7 @@ fn display(ch: char) -> char {
     }
 }
 
-fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
+pub(super) fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
     styled_rows(text, width, |_| Style::default()).map(|line| line.to_string())
 }
 

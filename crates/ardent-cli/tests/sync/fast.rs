@@ -3,6 +3,9 @@ use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_value
 #[path = "action_writes.rs"]
 mod action_writes;
 
+#[path = "action_properties.rs"]
+mod action_properties;
+
 #[test]
 fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let project = Project::new()?;

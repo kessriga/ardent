@@ -1,4 +1,5 @@
 mod action_command;
+mod agent;
 mod browse;
 mod config_edit;
 mod init;

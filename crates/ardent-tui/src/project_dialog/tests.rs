@@ -1,0 +1,233 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use ardent_core::actions::CreateSignature;
+use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
+
+use super::*;
+use crate::render::snapshot;
+use crate::tests::{editing_document, files};
+
+fn load(_: &str) -> io::Result<Document> {
+    editing_document("tomorrow")
+}
+
+fn press(browser: &mut Browser, key: KeyCode) {
+    browser.key(key, 5, false, &load);
+}
+
+fn finish(browser: &mut Browser) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while browser
+        .dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.worker.is_some())
+    {
+        browser.poll_dialog(&load);
+        assert!(Instant::now() < deadline, "worker did not finish");
+        thread::yield_now();
+    }
+}
+
+struct Agent(Arc<AtomicUsize>);
+
+impl HostedAgent for Agent {
+    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentPlan> {
+        assert_eq!(request.file, "notes.md");
+        assert_eq!(request.node_path, "notes.md");
+        assert_eq!(request.prompt, "reset");
+        assert!(!request.revision.is_empty());
+        feedback.status("Reading project");
+        let applied = Arc::clone(&self.0);
+        AgentPlan::new(
+            vec![
+                "create rust.fn reset on notes.md".into(),
+                "set declared-type u32 on step 1/return".into(),
+            ],
+            move |progress| {
+                applied.fetch_add(1, Ordering::SeqCst);
+                progress.status("Created notes.md#fn reset");
+                Ok(())
+            },
+        )
+    }
+}
+
+#[test]
+fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(writes.clone())));
+    browser.enter(&load);
+    for decision in [Char('n'), Esc, Char('y')] {
+        press(&mut browser, Char('A'));
+        for character in "reset".chars() {
+            press(&mut browser, Char(character));
+        }
+        press(&mut browser, Enter);
+        finish(&mut browser);
+        let rows = snapshot(&browser, 68, 20).0.join("\n");
+        assert!(rows.contains("1. create rust.fn reset"));
+        assert!(rows.contains("2. set declared-type u32"));
+        assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
+        press(&mut browser, Enter);
+        assert_eq!(writes.load(Ordering::SeqCst), 0);
+        press(&mut browser, decision);
+        if decision == Char('y') {
+            press(&mut browser, decision);
+            finish(&mut browser);
+            assert_eq!(writes.load(Ordering::SeqCst), 1);
+            let rows = snapshot(&browser, 68, 20).0.join("\n");
+            assert!(rows.contains("Created notes.md#fn reset"));
+        } else {
+            assert!(browser.dialog.is_none());
+            assert_eq!(writes.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+struct Properties(Arc<AtomicUsize>);
+
+struct FailsAfterCommit(Arc<AtomicUsize>);
+
+impl HostedAgent for FailsAfterCommit {
+    fn plan(&self, _: AgentRequest, _: &AgentFeedback) -> io::Result<AgentPlan> {
+        let writes = self.0.clone();
+        AgentPlan::new(
+            vec!["create reset".into(), "set its return type".into()],
+            move |feedback| {
+                writes.fetch_add(2, Ordering::SeqCst);
+                feedback.status("Step 1 completed: notes.md#fn reset");
+                Err(io::Error::other(CommittedAgentEdit {
+                    step: 2,
+                    node_path: "notes.md#fn reset/return".into(),
+                    error: "busy".into(),
+                }))
+            },
+        )
+    }
+}
+
+#[test]
+fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(FailsAfterCommit(writes.clone())));
+    browser.actions = Some(Arc::new(Mutex::new(Properties(writes.clone()))));
+    browser.enter(&load);
+    for key in [Char('A'), Char('a'), Enter] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    press(&mut browser, Char('y'));
+    finish(&mut browser);
+    let before = snapshot(&browser, 85, 22).0.join("\n");
+    assert!(before.contains("Step 2 wrote notes.md#fn reset/return. Sync failed: busy"));
+    assert!(before.contains("Enter retry sync"));
+    press(&mut browser, Enter);
+    finish(&mut browser);
+    let after = snapshot(&browser, 85, 22).0.join("\n");
+    assert!(after.contains("Step 1 completed: notes.md#fn reset"));
+    assert!(after.contains("Synced notes.md#fn reset/return"));
+    assert_eq!(writes.load(Ordering::SeqCst), 2);
+}
+
+struct WaitingAgent(Mutex<mpsc::Receiver<()>>);
+
+impl HostedAgent for WaitingAgent {
+    fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentPlan> {
+        self.0
+            .lock()
+            .expect("wait for selection change")
+            .recv()
+            .expect("continue");
+        AgentPlan::new(vec![format!("create on {}", request.node_path)], |_| Ok(()))
+    }
+}
+
+#[test]
+fn browsing_during_planning_preserves_the_request_selection() {
+    let (release, wait) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
+    browser.enter(&load);
+    for key in [Char('A'), Char('a'), Enter, Tab, Down] {
+        press(&mut browser, key);
+    }
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        unreachable!("open file")
+    };
+    assert_ne!(
+        page.document.outline.nodes[page.tree.selected].path,
+        "notes.md"
+    );
+    release.send(()).expect("continue planning");
+    finish(&mut browser);
+    let rows = snapshot(&browser, 68, 20).0.join("\n");
+    assert!(rows.contains("Target: notes.md"));
+    assert!(rows.contains("1. create on notes.md"));
+    press(&mut browser, Esc);
+    assert!(browser.dialog.is_none());
+}
+
+impl SourceActions for Properties {
+    fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
+        Ok(vec![])
+    }
+    fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
+        Err(io::Error::other("unexpected create"))
+    }
+    fn properties(&mut self, _: &str, _: &str) -> io::Result<Vec<PropertyAction>> {
+        Ok(vec![PropertyAction {
+            node_path: "notes.md#fn reset/return".into(),
+            property: "declared-type".into(),
+            constraint: "Rust type".into(),
+        }])
+    }
+    fn set(&mut self, node: &str, rev: &str, property: &str, value: &str) -> io::Result<Created> {
+        assert_eq!(
+            (node, property, value),
+            ("notes.md#fn reset/return", "declared-type", "u32")
+        );
+        assert!(!rev.is_empty());
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(Created {
+            node_path: node.into(),
+            refresh_error: Some("busy".into()),
+        })
+    }
+    fn refresh(&mut self, path: &str) -> io::Result<()> {
+        assert_eq!(path, "notes.md#fn reset/return");
+        Ok(())
+    }
+}
+
+#[test]
+fn the_property_action_uses_its_discovered_target_and_can_retry_only_sync() {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Properties(writes.clone()))));
+    browser.enter(&load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('s'));
+    finish(&mut browser);
+    assert!(
+        snapshot(&browser, 70, 18)
+            .0
+            .join("\n")
+            .contains("set declared-type on notes.md#fn reset/return")
+    );
+    for key in [Tab, Enter, Char('u'), Char('3'), Char('2'), Enter] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    assert!(
+        snapshot(&browser, 70, 18)
+            .0
+            .join("\n")
+            .contains("Enter retry sync")
+    );
+    press(&mut browser, Enter);
+    finish(&mut browser);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}

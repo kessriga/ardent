@@ -1,6 +1,7 @@
 //! A tag grants creation of a type. Its format plugin describes the arguments for each invocation.
 
 use std::io;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,24 @@ pub struct CreateSignature {
 pub struct CreateArgument {
     pub name: String,
     pub required: bool,
+    pub constraint: Option<String>,
+}
+
+/// One property the owning format can edit at the given revision.
+#[derive(Clone, Debug)]
+pub struct PropertyEdit {
+    pub target_type: String,
+    pub property: String,
+    pub range: Range<usize>,
+    pub constraint: String,
+}
+
+/// The concrete node path may designate a hidden child of the selected node.
+#[derive(Clone, Debug, Serialize)]
+pub struct PropertyAction {
+    pub node_path: String,
+    pub property: String,
+    pub constraint: String,
 }
 
 /// A write has committed even if the following sync failed.
@@ -44,6 +63,20 @@ pub struct Created {
 
 /// Actions available for the source revision displayed by an interactive caller.
 pub trait SourceActions {
+    fn properties(&mut self, _node: &str, _revision: &str) -> io::Result<Vec<PropertyAction>> {
+        Ok(Vec::new())
+    }
+
+    fn set(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _property: &str,
+        _value: &str,
+    ) -> io::Result<Created> {
+        Err(io::Error::other("no property edit is available"))
+    }
+
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>>;
 
     fn create(

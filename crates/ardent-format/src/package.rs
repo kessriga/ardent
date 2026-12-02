@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::str;
 use std::sync::{Arc, Mutex};
@@ -10,7 +11,7 @@ mod session;
 pub use session::FormatSession;
 
 use crate::SourceRows;
-use ardent_core::actions::CreateSignature;
+use ardent_core::actions::{CreateSignature, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
@@ -470,6 +471,26 @@ impl FormatPlugin {
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
         self.with_runtime(|runtime| runtime.prepare_create(source, parent, child_type, arguments))
+    }
+
+    /// Discover source properties the format grants on this declaration and its signature parts.
+    pub fn property_edits(
+        &mut self,
+        source: &[u8],
+        owner_index: usize,
+    ) -> Result<Vec<PropertyEdit>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.property_edits(&self.name, source, owner_index))
+    }
+
+    /// Prepare a replacement on the same declaration and source revision used for discovery.
+    pub fn prepare_property(
+        &mut self,
+        source: &[u8],
+        owner_index: usize,
+        property: &str,
+        value: &str,
+    ) -> Result<(Range<usize>, Vec<u8>), RuntimeError> {
+        self.with_runtime(|runtime| runtime.prepare_property(source, owner_index, property, value))
     }
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.

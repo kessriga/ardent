@@ -37,10 +37,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .as_deref()
         .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
     let startup = browser.startup.as_ref().map(|state| state.status());
+    let create_help = match browser.screen() {
+        Some(Screen::Outline(page)) => page
+            .create
+            .as_deref()
+            .and_then(|draft| draft.argument_help()),
+        _ => None,
+    };
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
+        .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
         .or(startup.as_deref())
         .or(notice)

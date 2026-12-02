@@ -19,6 +19,8 @@ pub(crate) enum Command {
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
+    /// Set a granted source property on this node.
+    Set { property: String, value: String },
     /// Create a child of this type using the format plugin's arguments.
     Create {
         child_type: String,
@@ -46,6 +48,32 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 }
                 writeln!(output, "{line}").map_err(|e| e.to_string())?;
             }
+            for action in project
+                .discover_properties(&node_path, None)
+                .map_err(|e| e.to_string())?
+            {
+                writeln!(
+                    output,
+                    "set {} <value> on {} ({})",
+                    action.property, action.node_path, action.constraint
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Command::Run {
+            node_path,
+            action: Action::Set { property, value },
+        } => {
+            let (changed, _) = project
+                .set_at(&node_path, None, &property, &value)
+                .map_err(|e| e.to_string())?;
+            if let Some(error) = changed.refresh_error {
+                return Err(format!(
+                    "Updated {}. Sync failed: {error}",
+                    changed.node_path
+                ));
+            }
+            writeln!(output, "{}", changed.node_path).map_err(|e| e.to_string())?;
         }
         Command::Run {
             node_path,

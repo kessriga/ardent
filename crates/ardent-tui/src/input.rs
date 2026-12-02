@@ -36,6 +36,9 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
+        if self.dialog_key(key, frame) {
+            return false;
+        }
         if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
         }
@@ -160,6 +163,7 @@ impl Browser {
                 }
             }
             Some(Action::CreateChild) => self.start_create(),
+            Some(action @ (Action::AskAgent | Action::SetProperty)) => self.open_dialog(action),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }

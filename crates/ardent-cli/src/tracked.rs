@@ -171,6 +171,41 @@ fn linked_worktree(entry: &DirEntry) -> bool {
         && entry.path().join(".git").is_file()
 }
 
+/// Enumerate project files for read-only access independently of scanner coverage.
+pub(crate) fn project_files(
+    root: &Path,
+    exclude: Gitignore,
+    scope: Option<&str>,
+) -> std::io::Result<Vec<String>> {
+    let filter = Filter {
+        root: root.into(),
+        exclude,
+        nested_projects: Arc::default(),
+        scope: scope.map(|path| root.join(path)),
+    };
+    let mut files = Vec::new();
+    for entry in walker(root, filter) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error)
+                if error
+                    .io_error()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(std::io::Error::other(error)),
+        };
+        if entry.file_type().is_some_and(|ty| ty.is_file())
+            && let Some(path) = entry.path().strip_prefix(root).ok().and_then(source_path)
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind {
     File,
@@ -376,6 +411,66 @@ mod tests {
 
     fn paths(walk: &Walk) -> Vec<&str> {
         walk.files.iter().map(|file| file.path.as_str()).collect()
+    }
+
+    #[test]
+    fn project_reads_find_unformatted_sources_and_apply_the_same_boundaries_on_direct_requests()
+    -> Result<(), Box<dyn Error>> {
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        for path in [
+            "scripts/caller.py",
+            "ignored/hidden.py",
+            "excluded/hidden.py",
+            ".git/config",
+            ".ardent/config.yaml",
+            "nested/.ardent/config.yaml",
+            "nested/src/hidden.py",
+        ] {
+            write(root, path)?;
+        }
+        fs::write(root.join(".gitignore"), "ignored/\n")?;
+        let exclude = patterns::compile(root, &patterns(&["excluded/"]))?;
+        let files = |scope| project_files(root, exclude.clone(), scope);
+        assert_eq!(files(None)?, [".gitignore", "scripts/caller.py"]);
+        assert_eq!(files(Some("scripts/caller.py"))?, ["scripts/caller.py"]);
+        for path in [
+            ".git/config",
+            ".ardent/config.yaml",
+            "nested/src/hidden.py",
+            "excluded/hidden.py",
+            "ignored/hidden.py",
+            "../outside.py",
+        ] {
+            assert!(files(Some(path))?.is_empty(), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            let other = tempfile::tempdir()?;
+            write(other.path(), "outside.py")?;
+            std::os::unix::fs::symlink(other.path(), root.join("alias"))?;
+            assert!(files(Some("alias/outside.py"))?.is_empty());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_subtrees_do_not_block_reads_elsewhere() -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        write(root, "visible.rs")?;
+        write(root, "unreadable/hidden.rs")?;
+        let exclude = patterns::compile(root, &[])?;
+        let private = root.join("unreadable");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0))?;
+        let scoped = project_files(root, exclude.clone(), Some("visible.rs"));
+        let listed = project_files(root, exclude, None);
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700))?;
+        assert_eq!(scoped?, ["visible.rs"]);
+        assert!(listed?.iter().any(|file| file == "visible.rs"));
+        Ok(())
     }
 
     #[test]

@@ -29,6 +29,15 @@ An inherent implementation has type `rust.inherent-impl`. A trait implementation
 type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
 `impl`. Use the refined names for exact type comparisons.
 
+## Set a function property
+
+Set `visibility` on a function to insert or replace a written modifier such as `pub` or `pub(crate)`. Functions in a
+trait declaration or a trait implementation inherit their visibility.
+
+Set `declared-type` on the function's `return` child to insert or replace one written Rust type. For example, applying
+`set declared-type u32` to the return child of `fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the
+function body. Both actions are available by default.
+
 ## Parser limitation
 
 This component uses tree-sitter-rust 0.24.2. Its grammar rejects Rust 2024 items marked `safe` inside an `unsafe extern`

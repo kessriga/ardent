@@ -198,6 +198,7 @@ impl Runtime {
             tag.allow_custom_properties = layout.allow_custom_properties;
         }
         self.add_create_grants(format, &mut types)?;
+        self.add_property_grants(format, &mut types)?;
         Ok(types)
     }
 

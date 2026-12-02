@@ -14,6 +14,7 @@ mod diagnostic;
 mod highlight;
 mod nodes;
 mod properties;
+mod property_edits;
 mod tags;
 pub(crate) mod view;
 mod wasi;
@@ -26,6 +27,17 @@ const MEMORY_BYTES: usize = 64 << 20;
 /// Maximum source bytes that can fit in the linear memory receiving a scan's input.
 pub const MAX_SOURCE_BYTES: usize = MEMORY_BYTES;
 const CALL_FUEL: u64 = 5_000_000_000;
+
+fn source_node_index(source: &[u8], index: usize) -> Result<Option<u32>, RuntimeError> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(RuntimeError::Invalid("source exceeds action input limit"));
+    }
+    index
+        .checked_sub(1)
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| RuntimeError::Invalid("node index exceeds format limit"))
+}
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {

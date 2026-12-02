@@ -46,6 +46,8 @@ pub struct TagDefinitions {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    #[serde(skip)]
+    pub set_properties: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<CreateGrant>,
     pub show_when_empty: Option<bool>,
@@ -437,6 +439,26 @@ impl TagDefinitions {
                 {
                     allowed.extend(grants.iter().map(CreateGrant::child_type));
                 }
+            },
+        )?;
+        Ok(allowed)
+    }
+
+    /// Resolve a source property's qualified declaration through the target's effective tags.
+    pub fn grants_property(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        key: &str,
+    ) -> Result<bool, AssignmentError> {
+        let mut allowed = false;
+        self.visit_bases(
+            std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
+            |id| {
+                allowed |= self
+                    .formats
+                    .get(id)
+                    .is_some_and(|tag| tag.set_properties.iter().any(|name| name == key));
             },
         )?;
         Ok(allowed)

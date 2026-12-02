@@ -111,6 +111,14 @@ source, parent, qualified child type and trailing arguments. Validate the comple
 offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
 advertises `rust.fn` with one required argument named `name` on an inherent implementation.
 
+The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
+`grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner
+index, `edits` describes each supported property's target type, name, accepted value and source range. A zero-width
+range marks an insertion point. On submission `prepare` receives the same declaration, property and value and returns
+the bounded replacement. For a written property, return the requested value verbatim. For a missing property, the host
+also accepts a separating space after the value and the return annotation prefix ` -> ` before it. The host checks the
+resulting property and surrounding outline before publication.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format

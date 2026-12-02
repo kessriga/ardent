@@ -24,6 +24,7 @@ use ignore::gitignore::Gitignore;
 pub(crate) mod actions;
 mod cache_names;
 mod definition_edit;
+mod project_reads;
 mod settings;
 pub(crate) mod source;
 mod source_insertion;

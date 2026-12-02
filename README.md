@@ -4,9 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers and agents can create a named function in a Rust inline module or inherent impl. The
-> markdown-task view plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone
-> progress.
+> Rust supply outlines. Readers can create a Rust function, set its visibility and return type, or approve a hosted
+> agent's plan to do the same. The markdown-task view plugin shows stored deadlines on checkbox items. Run
+> `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -400,6 +400,24 @@ The list prints `create rust.fn <name>`. Listing reads the current source and ta
 structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
 preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
 external editor can still write between that final check and replacement.
+
+### Ask an agent to edit the selection
+
+Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `A` and enter “add a function
+called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
+login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
+
+The agent can list project files and read their complete text, including callers or tests without an outline. Git ignore
+rules, project exclusions and nested-project boundaries apply. Source read for the request can be sent to the signed-in
+model. Local shell commands are disabled.
+
+Review the two steps in the modal: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on the
+new function's `return` child. Press `y` to accept, or `n` or Esc to dismiss. Ardent writes and syncs each step. The
+result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
+
+To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
+or set the return child's `declared-type`, even when the child is hidden. You can rebind these keys with
+`outline.ask_agent` and `outline.set_property`.
 
 ### Show progress beside a heading
 
