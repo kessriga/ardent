@@ -1050,6 +1050,9 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 
 #[test]
 fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
+    // This example also loads computed properties. Keep their cold compilation outside the input deadline.
+    let cache = common::test_home().join("cache/ardent/compiled/shared");
+    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["markdown", "rust", "markdown-task"])?;
