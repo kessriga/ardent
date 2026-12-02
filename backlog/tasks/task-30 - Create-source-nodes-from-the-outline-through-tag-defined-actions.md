@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-02 12:30'
+updated_date: '2026-12-02 13:47'
 labels: []
 dependencies:
   - TASK-28
@@ -69,6 +69,10 @@ behavior of `move` and `delete` are future work.
 8. Draw the browser before initial sync. On the existing worker, warm the verified formats used by tracked files, report
    progress and defer an early open while keeping navigation responsive. Verify terminal disconnect and live-terminal
    signal cleanup with real pseudo-terminals.
+
+9. Share the cached format ownership check with action discovery, report startup format preparation during initial sync,
+   replay buffered keys when creation is unavailable, detach read-only discovery at shutdown, and keep the Vim mode
+   visible during validation. Verify against regressions and the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -90,15 +94,21 @@ release runs after cleaning up old sessions, the Rust format took 128–140 ms t
 after preparation took 1.3–2.1 ms. The older seconds-scale timings were collected with many orphaned sessions consuming
 CPU. Disconnecting the terminal used to leave Crossterm spinning on a dead input stream. The Unix polling backend now
 returns on deadline and the browser detects the disconnect.
+
+The final review found that action discovery could ignore an unavailable cached format owner. Discovery and creation now
+reject that target before preparing an insertion. A fresh two-format release session reported verification, then
+preparation at 0/2 for Markdown and 1/2 for Rust before showing files. An unavailable Create command returned buffered q
+to the outline. Shutdown detaches discovery and waits for a confirmed write already in progress. Inline Vim property
+errors show the mode while the reader corrects the value.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run it with
-ardent action. Discovery, creation and sync share the verified format instance. The host rechecks the installed package,
-current source and tag grants before writing. The status bar shows create errors and startup progress. The browser
-accepts input during initial sync and format preparation. Release pseudo-terminal checks on macOS covered queued opens,
-format selection, quitting with the project lock held, terminal disconnect and live-terminal signal cleanup. All 208
-fast tests passed. Windows and the maintainer’s full just check are pending.
+Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run the same
+action with ardent action. The host rechecks package, format ownership, source revision and tag grants before writing.
+The terminal remains responsive during format preparation and shows work in progress during the first scan. The release
+build passed macOS pseudo-terminal checks for cold and warm startup, buffered quit, terminal disconnect and signal
+cleanup. All 212 fast tests passed, including regressions for unavailable format ownership, discovery shutdown and Vim
+mode during error correction. Windows and the maintainer’s full just check are pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

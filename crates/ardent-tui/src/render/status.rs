@@ -44,7 +44,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();
-    let width = usize::from(screen.width);
+    let mode = editor
+        .and_then(|draft| draft.mode_label())
+        .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
+    let mode_width = mode.map_or(0, |mode| mode.len() as u16 + 1);
+    let width = usize::from(screen.width - mode_width);
     let limit = usize::from((screen.height / 3).max(1));
     let height = wrapped(text, width).take(limit).count().max(1) as u16;
     let [panes, bar] =
@@ -57,12 +61,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             Color::White
         });
     frame.render_widget(Block::default().style(style), bar);
+    let mut message = bar;
+    message.width -= mode_width;
+    if let Some(mode) = mode {
+        let label = Rect::new(message.right() + 1, bar.y, mode_width - 1, 1);
+        frame.render_widget(Line::styled(mode, Color::White), label);
+    }
     let (scroll, pages_here) = problem
         .as_ref()
         .map_or((0, false), |(_, scroll, pages)| (*scroll, *pages));
     let paging = page(
         frame,
-        bar,
+        message,
         wrapped(text, width).skip(scroll).map(Line::from),
     );
     (panes, pages_here.then_some(paging))
@@ -110,4 +120,35 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
         .closed_draft_message
         .as_deref()
         .map(|text| (text.into(), 0, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::snapshot;
+    use crate::tests::{editing_document, files};
+    use crossterm::event::KeyCode::{Char, Down, Enter, PageDown};
+    use std::io;
+
+    #[test]
+    fn rejected_inline_value_shows_the_vim_mode_while_paging_its_error() {
+        let load = |_: &str| editing_document("invalid");
+        let mut browser = Browser::new(files(None));
+        browser.property_editor = crate::PropertyEditor::Vim;
+        browser.enter(&load);
+        for key in [Down, Char('e'), Down, Char('e')] {
+            browser.key(key, 1, false, &load);
+        }
+        browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
+            Err(io::Error::other("Invalid deadline\nUse YYYY-MM-DD"))
+        });
+        let (rows, paging) = snapshot(&browser, 24, 2);
+        assert_eq!(rows[1], "Invalid deadline  NORMAL");
+        assert!(paging.more);
+        browser.key(PageDown, paging.page_height, paging.more, &load);
+        browser.key(Char('i'), 1, false, &load);
+        let (rows, paging) = snapshot(&browser, 24, 2);
+        assert_eq!(rows[1], "Use YYYY-MM-DD    INSERT");
+        assert!(!paging.more);
+    }
 }
