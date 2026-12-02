@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 20:53'
+updated_date: '2026-12-02 22:22'
 labels: []
 milestone: m-4
 dependencies: []
@@ -65,6 +65,10 @@ write. The session must work even when local command execution is unavailable.
 
 5. Fix the reviewed approval, read, clarification, property and cancellation paths. Cover the reported cases, rebuild
    the Rust package and rerun the full gate.
+
+Address the second review. Recheck ignore rules and source snapshots during hosted reads, cancel discovery promptly,
+bind approved actions to their source and format, expose CLI revisions, support set grants in project tags, and preserve
+compact Rust signatures. Rebuild the guest and verify the full gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -93,17 +97,19 @@ Verified the review fixes with the packaged Rust plugin, including compact signa
 local const function. A temporary format plugin confirmed that a derived node can discover and edit an inherited source
 property. An 8 MiB request blocked on a local provider cancelled in 421 ms and its process and session directory were
 cleaned up. The project reader snapshots each file once per planning turn and uses base64 to preserve non-UTF-8 bytes.
+
+The second review fixed hosted ignore-rule loading and cancellation, source snapshots during concurrent writes,
+format-bound action revisions, project set grants, and compact Rust property edits. Scripts can discover a token with
+action list --with-revision and supply it to action run --revision.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The outline and a signed-in ChatGPT session created reset, set its return type to u32 and left its body empty. The
-hosted session read a Python caller without an outline. Declining preserved source. An external edit between approved
-steps stopped the remaining work. After review, a live sample asked which impl to use and preserved the original request
-through the answer. Typing y in the outline left source unchanged. Reopening the plan and accepting it added reset only
-to the selected impl. The maintainer authorized the final full gate. After the fixes, just check passed formatting,
-Clippy, 524 Rust tests, the workspace build and 11 recipe tests. All 32 browser tests, 221 fast tests, 95 native guest
-tests and 2 package tests passed. All 14 OpenSpec items passed strict validation. The six spec changes are archived in
-PR 51.
+The signed-in agent used the selected impl and a Python caller to propose creating reset with return type u32. Source
+stayed unchanged in the review modal. Acceptance created the function and set its return child, leaving its body empty.
+Earlier live checks covered declining, clarification and a stale source between approved steps. After the second review,
+the maintainer-authorized full just check passed formatting, Clippy, all 529 Rust tests, the workspace build and 11
+recipe tests on macOS. All 32 browser tests, 222 fast tests, 96 native guest tests, 2 packaging tests and 14 strict
+OpenSpec validations passed. The bundled Rust component matched the freshly staged package.
 <!-- SECTION:FINAL_SUMMARY:END -->
