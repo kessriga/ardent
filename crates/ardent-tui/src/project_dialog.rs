@@ -9,7 +9,9 @@ use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-pub use agent::{AgentFeedback, AgentPlan, AgentRequest, CommittedAgentEdit, HostedAgent};
+pub use agent::{
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+};
 use ardent_core::actions::{Created, PropertyAction, SourceActions};
 use ardent_core::structure;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -27,6 +29,10 @@ struct Worker {
 
 enum Stage {
     Prompt,
+    Clarify {
+        question: String,
+        observed_revisions: std::collections::BTreeMap<String, String>,
+    },
     Waiting,
     Review(AgentPlan),
     Properties(Vec<PropertyAction>, usize),
@@ -50,6 +56,10 @@ pub(super) struct Dialog {
 }
 
 impl Dialog {
+    pub(super) fn ready_in_background(&self) -> bool {
+        self.minimized && self.worker.is_none()
+    }
+
     fn new(title: &'static str, request: AgentRequest) -> Self {
         Self {
             title,
@@ -127,14 +137,31 @@ impl Dialog {
     }
 
     fn plan(&mut self, agent: Arc<dyn HostedAgent>) {
-        let request = AgentRequest {
-            file: self.request.file.clone(),
-            node_path: self.request.node_path.clone(),
-            revision: self.request.revision.clone(),
-            prompt: self.input.values[0].clone(),
-        };
+        let answer = std::mem::take(&mut self.input.values[0]);
+        match &mut self.stage {
+            Stage::Prompt => self.request.prompt = answer,
+            Stage::Clarify {
+                question,
+                observed_revisions,
+            } => {
+                self.request.observed_revisions = std::mem::take(observed_revisions);
+                self.request.clarifications.push((question.clone(), answer))
+            }
+            _ => return,
+        }
+        self.input.caret = 0;
+        let request = self.request.clone();
         self.work(false, "Preparing plan…", move |feedback| {
-            agent.plan(request, feedback).map(Stage::Review)
+            match agent.plan(request, feedback)? {
+                AgentReply::Plan(plan) => Ok(Stage::Review(plan)),
+                AgentReply::Clarify {
+                    question,
+                    observed_revisions,
+                } => Ok(Stage::Clarify {
+                    question,
+                    observed_revisions,
+                }),
+            }
         });
     }
 
@@ -190,7 +217,6 @@ impl Dialog {
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Project worker stopped")));
         self.log.extend(worker.status.try_iter());
-        self.minimized = false;
         self.scroll = 0;
         self.stage = match result {
             Ok(Stage::Saved(created)) => {
@@ -220,12 +246,22 @@ impl Dialog {
     }
 }
 
+// Esc releases the dialog immediately. The browser owns cancelled jobs until their cleanup finishes.
+#[derive(Default)]
+pub(super) struct CancelledWorkers(Vec<JoinHandle<io::Result<Stage>>>);
+
+impl Drop for CancelledWorkers {
+    fn drop(&mut self) {
+        for worker in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
 impl Drop for Dialog {
     fn drop(&mut self) {
         self.lifetime.take();
-        if let Some(worker) = self.worker.take()
-            && worker.writing
-        {
+        if let Some(worker) = self.worker.take() {
             let _ = worker.result.join();
         }
     }
@@ -245,6 +281,8 @@ impl Browser {
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
             revision: structure::content_hash(&page.document.bytes),
             prompt: String::new(),
+            clarifications: Vec::new(),
+            observed_revisions: Default::default(),
         };
         self.dialog = match command {
             Action::AskAgent if self.agent.is_some() => Some(Dialog::new("Ask agent", request)),
@@ -258,6 +296,7 @@ impl Browser {
     }
 
     pub(super) fn poll_dialog(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
+        self.cancelled_dialogs.0.retain(|job| !job.is_finished());
         let Some(dialog) = &mut self.dialog else {
             return false;
         };
@@ -281,12 +320,25 @@ impl Browser {
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
-        if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
+        let modifiers = key.modifiers - KeyModifiers::SHIFT;
+        if !modifiers.is_empty() {
+            if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && matches!(
+                    dialog.stage,
+                    Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_)
+                )
+                && matches!(key.code, KeyCode::Char(c) if !c.is_control())
+            {
+                dialog.input.edit(key.code);
+            }
             return true;
         }
         match key.code {
             KeyCode::Esc => {
                 if dialog.worker.as_ref().is_none_or(|worker| !worker.writing) {
+                    if let Some(worker) = dialog.worker.take() {
+                        self.cancelled_dialogs.0.push(worker.result);
+                    }
                     self.dialog = None;
                 }
                 return true;
@@ -302,7 +354,7 @@ impl Browser {
             _ => {}
         }
         match (&mut dialog.stage, key.code) {
-            (Stage::Prompt, KeyCode::Enter) => {
+            (Stage::Prompt | Stage::Clarify { .. }, KeyCode::Enter) => {
                 if !dialog.input.values[0].trim().is_empty()
                     && let Some(agent) = &self.agent
                 {
@@ -330,7 +382,7 @@ impl Browser {
                     dialog.refresh(actions.clone(), path);
                 }
             }
-            (Stage::Prompt | Stage::Value(_), key) => {
+            (Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_), key) => {
                 dialog.input.edit(key);
             }
             (Stage::Review(_), KeyCode::Char('y' | 'Y')) => {

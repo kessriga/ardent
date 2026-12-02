@@ -110,3 +110,19 @@ pub(super) fn resolve(
     }
     definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
 }
+
+pub(crate) fn extend_document(
+    definitions: &mut TagDefinitions,
+    mut formats: BTreeMap<String, FormatTag>,
+    outline: &Outline,
+) {
+    for node in &outline.nodes {
+        formats
+            .entry(node.type_tag.clone())
+            .or_insert_with(|| FormatTag {
+                base: vec!["root".into()],
+                ..FormatTag::default()
+            });
+    }
+    definitions.extend_format_metadata(formats);
+}

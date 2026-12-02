@@ -15,7 +15,7 @@ pub(super) trait Tools {
 }
 
 pub(super) fn plan(project: &Path, prompt: &str, tools: &mut impl Tools) -> io::Result<String> {
-    let mut server = Server::start(project)?;
+    let mut server = Server::start(project, tools)?;
     let init = server.request(
         "initialize",
         json!({
@@ -30,7 +30,7 @@ pub(super) fn plan(project: &Path, prompt: &str, tools: &mut impl Tools) -> io::
             "Ardent agent sessions require Codex CLI 0.173.0",
         ));
     }
-    server.send(&json!({"method":"initialized"}))?;
+    server.send(json!({"method":"initialized"}), tools)?;
     check_layers(&mut server, tools)?;
     sign_in(&mut server, tools, project)?;
     check_layers(&mut server, tools)?;
@@ -257,14 +257,15 @@ fn read_turn(
         let msg = server.receive(tools)?;
         let params = &msg["params"];
         if let Some(id) = msg.get("id") {
-            if msg["method"] == "item/tool/requestUserInput" {
+            if msg["method"] == "item/tool/requestUserInput"
+                && params["threadId"] == thread_id
+                && params["turnId"] == turn_id
+            {
                 let question = params
                     .pointer("/questions/0/question")
                     .and_then(Value::as_str)
                     .unwrap_or("Clarify the intended edit.");
-                return Err(io::Error::other(format!(
-                    "Codex needs clarification: {question}"
-                )));
+                return Ok(json!({"reply":{"question":question}}).to_string());
             }
             if msg["method"] != "item/tool/call"
                 || params["threadId"] != thread_id
@@ -284,10 +285,10 @@ fn read_turn(
             let text = result
                 .map(|value| value.to_string())
                 .unwrap_or_else(|error| error.to_string());
-            server.send(&json!({
+            server.send(json!({
                 "id": id,
                 "result": {"success": success, "contentItems": [{"type":"inputText","text":text}]}
-            }))?;
+            }), tools)?;
         } else if params["threadId"] == thread_id {
             match msg["method"].as_str() {
                 Some("item/completed")

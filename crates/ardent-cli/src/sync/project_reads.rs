@@ -1,5 +1,8 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Serialize;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use ardent_core::config::ConfigScope;
@@ -43,89 +46,192 @@ impl Project {
         let size = file.metadata()?.len();
         source::read(file, size, MAX_SOURCE_BYTES)
     }
+}
 
-    pub(crate) fn read_source_page(&self, path: &str, offset: u64) -> io::Result<SourcePage> {
-        read_page(self.open_readable(path)?, offset)
+struct Snapshot {
+    start: u64,
+    length: u64,
+    revision: String,
+}
+
+/// Disk-backed immutable pages share one anonymous file for the lifetime of a planning turn.
+pub(crate) struct SourceSnapshots {
+    store: File,
+    files: BTreeMap<String, Snapshot>,
+}
+
+impl SourceSnapshots {
+    pub(crate) fn new() -> io::Result<Self> {
+        Ok(Self {
+            store: tempfile::tempfile()?,
+            files: BTreeMap::new(),
+        })
+    }
+
+    pub(crate) fn page(
+        &mut self,
+        project: &Project,
+        path: &str,
+        offset: u64,
+        active: impl Fn() -> bool,
+    ) -> io::Result<SourcePage> {
+        // Recheck the project boundaries even for a previously captured file.
+        let source = project.open_readable(path)?;
+        let snapshot = match self.files.entry(path.to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                if offset > source.metadata()?.len() {
+                    return Err(io::Error::other(
+                        "offset is beyond the end of the source file",
+                    ));
+                }
+                let snapshot = Snapshot::capture(&mut self.store, &source, active)?;
+                entry.insert(snapshot)
+            }
+        };
+        snapshot.page(&mut self.store, offset)
     }
 }
 
+#[derive(Serialize)]
 pub(crate) struct SourcePage {
-    pub text: String,
     pub revision: String,
-    pub next: Option<u64>,
+    encoding: &'static str,
+    source: String,
+    next_offset: Option<u64>,
 }
 
-// Hash the same bytes from which we return the page so pages can be joined across requests.
-fn read_page(mut file: impl Read, offset: u64) -> io::Result<SourcePage> {
-    const PAGE: u64 = 32 * 1024;
-    let mut buffer = [0; 8192];
-    let mut start = 0u64;
-    let mut hash = blake3::Hasher::new();
-    let mut bytes = Vec::new();
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
+impl Snapshot {
+    fn capture(store: &mut File, file: &File, active: impl Fn() -> bool) -> io::Result<Self> {
+        let start = store.seek(SeekFrom::End(0))?;
+        let length = file.metadata()?.len();
+        match Self::copy(store, file, length, active) {
+            Ok(revision) => Ok(Self {
+                start,
+                length,
+                revision,
+            }),
+            Err(error) => {
+                store.set_len(start)?;
+                Err(error)
+            }
         }
-        hash.update(&buffer[..n]);
-        let first = offset.saturating_sub(start).min(n as u64) as usize;
-        let last = offset
-            .saturating_add(PAGE)
-            .saturating_sub(start)
-            .min(n as u64) as usize;
-        bytes.extend_from_slice(&buffer[first..last]);
-        start += n as u64;
     }
-    if offset > start {
-        return Err(io::Error::other(
-            "offset is beyond the end of the source file",
-        ));
-    }
-    if let Err(error) = std::str::from_utf8(&bytes) {
-        if error.error_len().is_some() || offset + bytes.len() as u64 == start {
-            return Err(io::Error::other(
-                "expected UTF-8 project source at a character boundary",
-            ));
+
+    fn copy(
+        store: &mut File,
+        file: &File,
+        length: u64,
+        active: impl Fn() -> bool,
+    ) -> io::Result<String> {
+        let mut reader = file.take(length);
+        let mut hash = blake3::Hasher::new();
+        let mut buffer = [0; 32 * 1024];
+        while reader.limit() > 0 {
+            if !active() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Planning cancelled",
+                ));
+            }
+            let n = reader.read(&mut buffer)?;
+            if n == 0 {
+                return Err(io::Error::other("Source changed during planning"));
+            }
+            hash.update(&buffer[..n]);
+            store.write_all(&buffer[..n])?;
         }
-        bytes.truncate(error.valid_up_to());
+        Ok(hash.finalize().to_hex().to_string())
     }
-    let end = offset + bytes.len() as u64;
-    Ok(SourcePage {
-        text: String::from_utf8(bytes).map_err(io::Error::other)?,
-        revision: hash.finalize().to_hex().to_string(),
-        next: (end < start).then_some(end),
-    })
+
+    fn page(&self, store: &mut File, offset: u64) -> io::Result<SourcePage> {
+        let remaining = self
+            .length
+            .checked_sub(offset)
+            .ok_or_else(|| io::Error::other("offset is beyond the end of the source file"))?;
+        let size = remaining.min(32 * 1024) as usize;
+        store.seek(SeekFrom::Start(self.start + offset))?;
+        let mut bytes = vec![0; size];
+        store.read_exact(&mut bytes)?;
+        if let Err(error) = std::str::from_utf8(&bytes)
+            && error.error_len().is_none()
+            && error.valid_up_to() > 0
+            && (size as u64) < remaining
+        {
+            bytes.truncate(error.valid_up_to());
+        }
+        let end = offset + bytes.len() as u64;
+        let (encoding, source) = match String::from_utf8(bytes) {
+            Ok(text) => ("utf-8", text),
+            Err(error) => ("base64", STANDARD.encode(error.as_bytes())),
+        };
+        Ok(SourcePage {
+            source,
+            encoding,
+            revision: self.revision.clone(),
+            next_offset: (end < self.length).then_some(end),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    fn reads_empty_pages_and_rejects_non_character_offsets_and_malformed_source() -> io::Result<()>
-    {
-        let text = "é".as_bytes();
-        let page = read_page(text, 2)?;
-        assert!(page.text.is_empty() && page.next.is_none());
-        assert_eq!(page.revision, ardent_core::structure::content_hash(text));
-        assert!(read_page(text, 1).is_err());
-        assert!(read_page(text, u64::MAX).is_err());
-        assert!(read_page(&[0xe2, 0x82][..], 0).is_err());
-        Ok(())
-    }
-    #[test]
-    fn reconstructs_utf8_across_page_boundaries() -> io::Result<()> {
+    fn reads_immutable_pages_and_preserves_every_source_byte() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("caller.py");
         let text = "a".repeat(32 * 1024 - 1) + "田z";
-        let first = read_page(text.as_bytes(), 0)?;
-        let second = read_page(
-            text.as_bytes(),
+        fs::write(&path, &text)?;
+        let mut store = tempfile::tempfile()?;
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            Snapshot::capture(&mut store, &File::open(&path)?, || {
+                let count = calls.get();
+                calls.set(count + 1);
+                count == 0
+            })
+            .is_err()
+        );
+        assert_eq!(store.metadata()?.len(), 0);
+        let snap = Snapshot::capture(&mut store, &File::open(&path)?, || true)?;
+        fs::write(&path, [0xe9])?;
+        let first = snap.page(&mut store, 0)?;
+        let second = snap.page(
+            &mut store,
             first
-                .next
+                .next_offset
                 .ok_or_else(|| io::Error::other("expected second page"))?,
         )?;
-        assert_eq!(first.revision, second.revision);
-        assert_eq!(first.text + &second.text, text);
-        assert!(second.next.is_none());
+        assert_eq!(first.source + &second.source, text);
+        assert_eq!(
+            second.revision,
+            ardent_core::structure::content_hash(text.as_bytes())
+        );
+        assert!(second.next_offset.is_none());
+        let next = Snapshot::capture(&mut store, &File::open(&path)?, || true)?;
+        let page = next.page(&mut store, 0)?;
+        assert_eq!(page.encoding, "base64");
+        assert_eq!(
+            STANDARD.decode(page.source).map_err(io::Error::other)?,
+            [0xe9]
+        );
+        assert!(next.page(&mut store, 2).is_err());
+        assert_eq!(next.page(&mut store, 1)?.source, "");
+        Ok(())
+    }
+
+    #[test]
+    fn agent_reads_require_a_single_link() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let name = Path::new("source.py");
+        let path = dir.path().join(name);
+        fs::write(&path, "sample")?;
+        assert!(source_insertion::open_project_file(dir.path(), name).is_ok());
+        fs::hard_link(path, dir.path().join("copy.py"))?;
+        assert!(source_insertion::open_project_file(dir.path(), name).is_err());
         Ok(())
     }
 }

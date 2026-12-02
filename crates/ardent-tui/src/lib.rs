@@ -30,7 +30,9 @@ mod tree;
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
-pub use project_dialog::{AgentFeedback, AgentPlan, AgentRequest, CommittedAgentEdit, HostedAgent};
+pub use project_dialog::{
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
@@ -301,6 +303,7 @@ struct Browser {
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
+    cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
     refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
@@ -326,6 +329,7 @@ impl Browser {
             actions: None,
             agent: None,
             dialog: None,
+            cancelled_dialogs: Default::default(),
             pending_action: None,
             refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,

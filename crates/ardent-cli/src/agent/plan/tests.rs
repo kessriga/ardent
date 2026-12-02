@@ -134,3 +134,33 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     assert_eq!(fs::read(&file)?, changed);
     Ok(())
 }
+
+#[test]
+fn navigates_a_tag_child_without_offering_it_a_source_edit() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let package = dir.path().join(".ardent/plugins/rust");
+    fs::create_dir_all(&package)?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in ["plugin.yaml", "format.wasm"] {
+        fs::copy(repo.join("plugins/rust").join(name), package.join(name))?;
+    }
+    let file = "rust/gauge.rs";
+    let view = ".ardent/views/rust/gauge.rs/@tags.yaml";
+    for path in [file, view] {
+        let dest = dir.path().join(path);
+        fs::create_dir_all(dest.parent().expect("fixture parent"))?;
+        fs::copy(repo.join("examples").join(path), dest)?;
+    }
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {base: [tag], color: '#0000ff', children: [review], properties: {reviewer: {value-type: string}}}\n",
+    )?;
+    let project = Project::new(dir.path());
+    let bytes = fs::read(dir.path().join(file))?;
+    let outline = project.agent_outline(file, &bytes)?;
+    let node = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe/review";
+    assert!(outline.nodes.iter().any(|n| n.path == node));
+    assert!(project.discover_properties(node, None)?.is_empty());
+    assert!(project.discover(node, None)?.is_empty());
+    Ok(())
+}

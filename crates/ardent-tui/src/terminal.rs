@@ -153,6 +153,14 @@ fn event_loop(
         if let Some(keys) = browser.poll_actions(&load) {
             frame = paint(&browser)?;
             for key in keys {
+                // These events belonged to the outline before the create menu finished loading.
+                if browser
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|dialog| !dialog.minimized)
+                {
+                    break;
+                }
                 if dispatch(&mut browser, key, &frame) {
                     return Ok(None);
                 }

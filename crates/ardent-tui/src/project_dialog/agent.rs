@@ -1,13 +1,17 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::{Weak, mpsc};
 
 /// A prompt and the outline selection the reader was looking at when composing it.
+#[derive(Clone)]
 pub struct AgentRequest {
     pub file: String,
     pub node_path: String,
     pub revision: String,
     pub prompt: String,
+    pub observed_revisions: BTreeMap<String, String>,
+    pub clarifications: Vec<(String, String)>,
 }
 
 /// A worker can report progress and check whether the reader still wants this operation.
@@ -69,7 +73,15 @@ impl AgentPlan {
     }
 }
 
+pub enum AgentReply {
+    Plan(AgentPlan),
+    Clarify {
+        question: String,
+        observed_revisions: BTreeMap<String, String>,
+    },
+}
+
 /// The project host supplies read-only discovery while a plan is being prepared.
 pub trait HostedAgent: Send + Sync {
-    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentPlan>;
+    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply>;
 }

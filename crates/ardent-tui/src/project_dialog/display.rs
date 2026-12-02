@@ -24,6 +24,7 @@ impl Dialog {
 
         let footer = match &self.stage {
             Stage::Prompt => "Enter plan | Esc cancel",
+            Stage::Clarify { .. } => "Enter send answer | Esc cancel",
             Stage::Review(_) => "Accept this plan? [Y]es / [N]o",
             Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
             Stage::Value(_) => "Enter set | Esc cancel",
@@ -70,8 +71,12 @@ impl Dialog {
             | Stage::Updated(_)
             | Stage::Done => lines.extend(self.log.iter().cloned()),
             Stage::Prompt => {}
+            Stage::Clarify { question, .. } => lines.push(question.clone()),
         }
-        let editing = matches!(self.stage, Stage::Prompt | Stage::Value(_));
+        let editing = matches!(
+            self.stage,
+            Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_)
+        );
         let [history, input] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(u16::from(editing))])
                 .areas(content);

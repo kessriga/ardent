@@ -44,12 +44,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             .and_then(|draft| draft.argument_help()),
         _ => None,
     };
+    let ready = browser
+        .dialog
+        .as_ref()
+        .filter(|dialog| dialog.ready_in_background())
+        .map(|_| {
+            let keys = browser.keymap.keys(Context::Outline, Action::AskAgent);
+            format!("Request ready. Press {keys} in the outline to review.")
+        });
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
         .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
+        .or(ready.as_deref())
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();

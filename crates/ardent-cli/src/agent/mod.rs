@@ -6,14 +6,27 @@ use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::structure;
-use ardent_tui::{AgentFeedback, AgentPlan, AgentRequest, HostedAgent};
+use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
 
-use crate::sync::{Project, actions};
+use crate::sync::{Project, SourceSnapshots, actions};
 use plan::Plan;
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Response {
+    reply: Proposal,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Proposal {
+    Plan(Plan),
+    Clarify { question: String },
+}
+
 impl HostedAgent for Project {
-    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentPlan> {
+    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply> {
         let root = self.root.canonicalize()?;
         let state = crate::xdg::home("XDG_DATA_HOME", ".local/share")
             .ok_or_else(|| io::Error::other("Cannot locate Codex user data"))?
@@ -46,6 +59,7 @@ impl HostedAgent for Project {
         }
         let prompt = json!({
             "request": request.prompt,
+            "clarifications": request.clarifications,
             "selected_file": request.file,
             "selected_node": request.node_path,
             "source_revision": request.revision,
@@ -53,22 +67,38 @@ impl HostedAgent for Project {
         });
         let mut tools = ProjectTools {
             project: self,
+            snapshots: SourceSnapshots::new()?,
             feedback,
-            revisions: BTreeMap::from([(request.file, request.revision)]),
+            revisions: request.observed_revisions,
         };
+        tools.observe(&request.file, request.revision)?;
         let response = codex::plan(&root, &prompt.to_string(), &mut tools)?;
-        let plan: Plan = serde_json::from_str(&response).map_err(io::Error::other)?;
+        let response: Response = serde_json::from_str(&response).map_err(io::Error::other)?;
+        let plan = match response.reply {
+            Proposal::Plan(plan) => plan,
+            Proposal::Clarify { question } if !question.trim().is_empty() => {
+                return Ok(AgentReply::Clarify {
+                    question,
+                    observed_revisions: tools.revisions,
+                });
+            }
+            Proposal::Clarify { .. } => {
+                return Err(io::Error::other("Codex returned an empty question"));
+            }
+        };
         let descriptions = plan.review(self, &tools.revisions)?;
         let revisions = tools.revisions;
         let project = self.clone();
         AgentPlan::new(descriptions, move |feedback| {
             plan.execute(&project, revisions, feedback)
         })
+        .map(AgentReply::Plan)
     }
 }
 
 struct ProjectTools<'a> {
     project: &'a Project,
+    snapshots: SourceSnapshots,
     feedback: &'a AgentFeedback,
     revisions: BTreeMap<String, String>,
 }
@@ -130,11 +160,13 @@ impl codex::Tools for ProjectTools<'_> {
                     })
                     .transpose()?
                     .unwrap_or(0);
-                let page = self.project.read_source_page(file, offset)?;
-                let revision = self.observe(file, page.revision)?;
-                Ok(
-                    json!({"path":file,"revision":revision,"source":page.text,"next_offset":page.next}),
-                )
+                let page = self
+                    .snapshots
+                    .page(self.project, file, offset, || self.feedback.active())?;
+                self.observe(file, page.revision.clone())?;
+                let mut reply = json!(page);
+                reply["path"] = json!(file);
+                Ok(reply)
             }
             "outline" => {
                 let file = argument("path")?;

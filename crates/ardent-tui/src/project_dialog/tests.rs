@@ -32,7 +32,7 @@ fn finish(browser: &mut Browser) {
 struct Agent(Arc<AtomicUsize>);
 
 impl HostedAgent for Agent {
-    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentPlan> {
+    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply> {
         assert_eq!(request.file, "notes.md");
         assert_eq!(request.node_path, "notes.md");
         assert_eq!(request.prompt, "reset");
@@ -50,6 +50,7 @@ impl HostedAgent for Agent {
                 Ok(())
             },
         )
+        .map(AgentReply::Plan)
     }
 }
 
@@ -91,7 +92,7 @@ struct Properties(Arc<AtomicUsize>);
 struct FailsAfterCommit(Arc<AtomicUsize>);
 
 impl HostedAgent for FailsAfterCommit {
-    fn plan(&self, _: AgentRequest, _: &AgentFeedback) -> io::Result<AgentPlan> {
+    fn plan(&self, _: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
         let writes = self.0.clone();
         AgentPlan::new(
             vec!["create reset".into(), "set its return type".into()],
@@ -105,6 +106,7 @@ impl HostedAgent for FailsAfterCommit {
                 }))
             },
         )
+        .map(AgentReply::Plan)
     }
 }
 
@@ -135,13 +137,14 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
 struct WaitingAgent(Mutex<mpsc::Receiver<()>>);
 
 impl HostedAgent for WaitingAgent {
-    fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentPlan> {
+    fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
         self.0
             .lock()
             .expect("wait for selection change")
             .recv()
             .expect("continue");
         AgentPlan::new(vec![format!("create on {}", request.node_path)], |_| Ok(()))
+            .map(AgentReply::Plan)
     }
 }
 
@@ -163,6 +166,14 @@ fn browsing_during_planning_preserves_the_request_selection() {
     );
     release.send(()).expect("continue planning");
     finish(&mut browser);
+    let rows = snapshot(&browser, 68, 20).0.join("\n");
+    assert!(!rows.contains("Accept this plan?"));
+    press(&mut browser, Char('y'));
+    assert!(matches!(
+        browser.dialog.as_ref().map(|d| &d.stage),
+        Some(Stage::Review(_))
+    ));
+    press(&mut browser, Char('A'));
     let rows = snapshot(&browser, 68, 20).0.join("\n");
     assert!(rows.contains("Target: notes.md"));
     assert!(rows.contains("1. create on notes.md"));
@@ -230,4 +241,83 @@ fn the_property_action_uses_its_discovered_target_and_can_retry_only_sync() {
     press(&mut browser, Enter);
     finish(&mut browser);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+struct ClarifyingAgent;
+
+impl HostedAgent for ClarifyingAgent {
+    fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
+        assert_eq!(request.prompt, "[reset]");
+        let question = "Which function?";
+        if request.clarifications.is_empty() {
+            return Ok(AgentReply::Clarify {
+                question: question.into(),
+                observed_revisions: [("other.rs".into(), "observed".into())].into(),
+            });
+        }
+        assert_eq!(request.clarifications, [(question.into(), "[one]".into())]);
+        assert_eq!(request.observed_revisions["other.rs"], "observed");
+        AgentPlan::new(vec!["set visibility pub on one".into()], |_| Ok(())).map(AgentReply::Plan)
+    }
+}
+
+#[test]
+fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ClarifyingAgent));
+    browser.enter(&load);
+    press(&mut browser, Char('A'));
+    for word in ["reset", "one"] {
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        browser.dialog_key(KeyEvent::new(Char('['), altgr), &Paging::default());
+        for c in word.chars() {
+            press(&mut browser, Char(c));
+        }
+        browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default());
+        press(&mut browser, Enter);
+        finish(&mut browser);
+        let rows = snapshot(&browser, 68, 20).0.join("\n");
+        if word == "reset" {
+            assert!(rows.contains("Which function?"));
+            assert!(!rows.contains("Accept this plan?"));
+        } else {
+            assert!(rows.contains("Accept this plan?"));
+        }
+    }
+}
+
+struct CancellableAgent(mpsc::Sender<()>, mpsc::Sender<()>);
+
+impl HostedAgent for CancellableAgent {
+    fn plan(&self, _: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply> {
+        self.0.send(()).map_err(io::Error::other)?;
+        while feedback.active() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        self.1.send(()).map_err(io::Error::other)?;
+        Err(io::Error::other("Cancelled"))
+    }
+}
+
+#[test]
+fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()> {
+    for cancel_first in [false, true] {
+        let (started, waiting) = mpsc::channel();
+        let (stopped, done) = mpsc::channel();
+        let mut browser = Browser::new(files(None));
+        browser.agent = Some(Arc::new(CancellableAgent(started, stopped)));
+        browser.enter(&load);
+        for key in [Char('A'), Char('a'), Enter] {
+            press(&mut browser, key);
+        }
+        waiting
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(io::Error::other)?;
+        if cancel_first {
+            press(&mut browser, Esc);
+        }
+        drop(browser);
+        done.try_recv().map_err(io::Error::other)?;
+    }
+    Ok(())
 }

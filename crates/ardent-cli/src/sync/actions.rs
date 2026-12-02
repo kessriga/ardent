@@ -131,8 +131,21 @@ fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<(
 
 impl Project {
     pub(crate) fn agent_outline(&self, file: &str, bytes: &[u8]) -> io::Result<Outline> {
-        let (mut plugin, _) = discovery::format(self, file)?;
-        plugin.outline(file, bytes).map_err(io::Error::other)
+        let (mut plugin, mut definitions) = discovery::format(self, file)?;
+        let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
+        let formats = plugin.tag_definitions().map_err(io::Error::other)?;
+        super::tag_definitions::extend_document(&mut definitions, formats, &outline);
+        views::children::document(
+            &self.root.join(ARDENT_DIR),
+            file,
+            &mut outline,
+            &definitions,
+            &self
+                .browse_conflicts
+                .read()
+                .unwrap_or_else(|e| e.into_inner()),
+        )?;
+        Ok(outline)
     }
 
     fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {

@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
@@ -25,11 +25,12 @@ pub(crate) mod actions;
 mod cache_names;
 mod definition_edit;
 mod project_reads;
+pub(crate) use project_reads::SourceSnapshots;
 mod settings;
 pub(crate) mod source;
 mod source_insertion;
 mod startup;
-mod tag_definitions;
+pub(crate) mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
 
@@ -113,6 +114,7 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
 pub(crate) struct Project {
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
+    pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
 }
 
 impl Project {
@@ -120,6 +122,7 @@ impl Project {
         Self {
             root: root.into(),
             formats: Arc::default(),
+            browse_conflicts: Arc::default(),
         }
     }
 }

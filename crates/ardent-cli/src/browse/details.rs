@@ -94,16 +94,7 @@ impl DocumentPlugins {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(plugin.tag_definitions()?),
         };
-        let mut formats = formats.clone();
-        for node in &outline.nodes {
-            formats
-                .entry(node.type_tag.clone())
-                .or_insert_with(|| FormatTag {
-                    base: vec!["root".into()],
-                    ..FormatTag::default()
-                });
-        }
-        definitions.extend_format_metadata(formats);
+        crate::sync::tag_definitions::extend_document(&mut definitions, formats.clone(), outline);
         Ok(definitions)
     }
 

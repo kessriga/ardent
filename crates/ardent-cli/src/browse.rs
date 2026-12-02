@@ -41,6 +41,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(DocumentPlugins::default());
     let observed = Cell::new(None);
     let save_project = project.clone();
+    let browse_conflicts = project.browse_conflicts.clone();
     ardent_tui::run_with_agent(
         None,
         palette,
@@ -72,6 +73,10 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 let mut plugins = plugins.borrow_mut();
                 plugins.formats = update.formats;
                 plugins.views = update.views;
+                browse_conflicts
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone_from(&update.conflicting_tag_nodes);
                 plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
                 plugins.authored_view_nodes = update.authored_view_nodes;
                 plugins.tag_definitions = update.tag_definitions;

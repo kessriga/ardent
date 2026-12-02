@@ -1,12 +1,12 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -31,16 +31,21 @@ pub(super) const DISABLED: &[&str] = &[
     "goals",
 ];
 
+struct Outgoing {
+    message: Value,
+    written: mpsc::Sender<io::Result<()>>,
+}
+
 pub(super) struct Server {
     process: Child,
-    input: ChildStdin,
+    input: mpsc::Sender<Outgoing>,
     output: Receiver<io::Result<Value>>,
     scratch: TempDir,
     next_id: u64,
 }
 
 impl Server {
-    pub(super) fn start(project: &Path) -> io::Result<Self> {
+    pub(super) fn start(project: &Path, tools: &impl Tools) -> io::Result<Self> {
         let data = xdg::home("XDG_DATA_HOME", ".local/share")
             .ok_or_else(|| io::Error::other("Cannot locate the Ardent user data directory"))?;
         let state = data.join("ardent").join("codex");
@@ -59,13 +64,7 @@ impl Server {
         let search = external_path(project)?;
         let binary = external_program("codex", &search, project)?;
         let command = || server_command(&binary, &search, scratch.path(), &state);
-        let startup = command()?.arg("--print-startup-config").output()?;
-        if !startup.status.success() {
-            return Err(io::Error::other(
-                "Codex could not verify its startup configuration",
-            ));
-        }
-        let startup: Value = serde_json::from_slice(&startup.stdout).map_err(io::Error::other)?;
+        let startup = startup_config(command()?, || tools.cancelled())?;
         if startup["appServerVersion"] != "0.173.0" {
             return Err(io::Error::other(
                 "Ardent agent sessions require Codex CLI 0.173.0",
@@ -91,7 +90,7 @@ impl Server {
                     format!("Cannot start Codex App Server: {error}"),
                 )
             })?;
-        let input = process
+        let mut stdin = process
             .stdin
             .take()
             .ok_or_else(|| io::Error::other("Codex stdin unavailable"))?;
@@ -111,7 +110,23 @@ impl Server {
                     }
                 }
             });
-        if let Err(error) = reader {
+        let (input, outgoing) = mpsc::channel::<Outgoing>();
+        let workers = reader.and_then(|_| {
+            thread::Builder::new()
+                .name("ardent-codex-input".into())
+                .spawn(move || {
+                    for request in outgoing {
+                        let sent = serde_json::to_writer(&mut stdin, &request.message)
+                            .map_err(io::Error::from)
+                            .and_then(|()| stdin.write_all(b"\n"))
+                            .and_then(|()| stdin.flush());
+                        if request.written.send(sent).is_err() {
+                            break;
+                        }
+                    }
+                })
+        });
+        if let Err(error) = workers {
             let _ = process.kill();
             let _ = process.wait();
             return Err(error);
@@ -129,10 +144,16 @@ impl Server {
         self.scratch.path()
     }
 
-    pub(super) fn send(&mut self, message: &Value) -> io::Result<()> {
-        serde_json::to_writer(&mut self.input, message)?;
-        self.input.write_all(b"\n")?;
-        self.input.flush()
+    pub(super) fn send(&self, message: Value, tools: &impl Tools) -> io::Result<()> {
+        let (written, result) = mpsc::channel();
+        self.input
+            .send(Outgoing { message, written })
+            .map_err(|_| io::Error::other("Codex input closed"))?;
+        loop {
+            if let Some(()) = poll(&result, tools)? {
+                return Ok(());
+            }
+        }
     }
 
     pub(super) fn receive(&self, tools: &impl Tools) -> io::Result<Value> {
@@ -144,19 +165,7 @@ impl Server {
     }
 
     pub(super) fn poll(&self, tools: &impl Tools) -> io::Result<Option<Value>> {
-        if tools.cancelled() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Agent request cancelled",
-            ));
-        }
-        match self.output.recv_timeout(Duration::from_millis(100)) {
-            Ok(message) => message.map(Some),
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(io::Error::other("Codex App Server closed the session"))
-            }
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-        }
+        poll(&self.output, tools)
     }
 
     pub(super) fn request(
@@ -167,7 +176,7 @@ impl Server {
     ) -> io::Result<Value> {
         self.next_id += 1;
         let id = self.next_id;
-        self.send(&json!({"id":id,"method":method,"params":params}))?;
+        self.send(json!({"id":id,"method":method,"params":params}), tools)?;
         loop {
             let response = self.receive(tools)?;
             if response.get("method").is_some() && response.get("id").is_some() {
@@ -188,6 +197,58 @@ impl Server {
             }
         }
     }
+}
+
+fn poll<T>(receiver: &Receiver<io::Result<T>>, tools: &impl Tools) -> io::Result<Option<T>> {
+    if tools.cancelled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Agent request cancelled",
+        ));
+    }
+    match receiver.recv_timeout(Duration::from_millis(100)) {
+        Ok(message) => message.map(Some),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(io::Error::other("Codex App Server closed the session"))
+        }
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+    }
+}
+
+fn startup_config(mut command: Command, cancelled: impl Fn() -> bool) -> io::Result<Value> {
+    let mut output = tempfile::tempfile()?;
+    let mut child = command
+        .arg("--print-startup-config")
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => {
+                return Err(io::Error::other(
+                    "Codex could not verify its startup configuration",
+                ));
+            }
+            Ok(None) if !cancelled() && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result?;
+                return Err(if cancelled() {
+                    io::Error::new(io::ErrorKind::Interrupted, "Planning cancelled")
+                } else {
+                    io::Error::new(io::ErrorKind::TimedOut, "Codex startup check timed out")
+                });
+            }
+        }
+    }
+    output.rewind()?;
+    serde_json::from_reader(output).map_err(io::Error::other)
 }
 
 impl Drop for Server {
@@ -290,4 +351,16 @@ fn server_command(
     }
 
     Ok(command)
+}
+
+#[cfg(all(test, unix))]
+mod startup_tests {
+    use super::*;
+    #[test]
+    fn cancels_an_unresponsive_startup_probe() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "exec sleep 30"]);
+        let error = startup_config(command, || true).expect_err("probe should be cancelled");
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
 }

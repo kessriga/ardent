@@ -230,8 +230,15 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
         }
         file
     };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("expected a regular source file"));
+    let metadata = file.metadata()?;
+    #[cfg(unix)]
+    let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
+    #[cfg(windows)]
+    let links = winapi_util::file::information(&file)?.number_of_links();
+    if !metadata.is_file() || links != 1 {
+        return Err(io::Error::other(
+            "expected a regular source file with one link",
+        ));
     }
     Ok(file)
 }

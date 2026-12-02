@@ -407,9 +407,13 @@ Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust i
 called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
 login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
 
-The agent can list project files and read their complete text, including callers or tests without an outline. Git ignore
-rules, project exclusions and nested-project boundaries apply. Source read for the request can be sent to the signed-in
-model. Local shell commands are disabled.
+The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
+and tests without an outline. Git ignore rules, project exclusions and nested-project boundaries apply. Ardent rejects
+reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
+commands are disabled.
+
+If the agent needs more information, type your answer in the modal and press Enter. To browse while it works, press Tab.
+Press `A` in the outline to return to the request and review its plan.
 
 Review the two steps in the modal: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on the
 new function's `return` child. Press `y` to accept, or `n` or Esc to dismiss. Ardent writes and syncs each step. The
