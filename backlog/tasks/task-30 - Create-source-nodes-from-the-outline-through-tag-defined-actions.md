@@ -5,13 +5,14 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-02 13:47'
+updated_date: '2026-12-02 14:45'
 labels: []
 dependencies:
   - TASK-28
 references:
   - openspec/changes/archive/2026-12-02-task-30-create-source-nodes
   - openspec/changes/archive/2026-12-02-task-30-browser-startup
+  - openspec/changes/archive/2026-12-02-task-30-module-functions-and-feedback
 type: feature
 ordinal: 30000
 ---
@@ -73,6 +74,10 @@ behavior of `move` and `delete` are future work.
 9. Share the cached format ownership check with action discovery, report startup format preparation during initial sync,
    replay buffered keys when creation is unavailable, detach read-only discovery at shutdown, and keep the Vim mode
    visible during validation. Verify against regressions and the fast gate.
+
+10. Extend the Rust create grant to inline modules, exercise a tracked nested module from both entry points, and keep
+    successful creation visible for a configurable default of one second. Verify the packaged guest, message expiry, and
+    the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -100,15 +105,17 @@ reject that target before preparing an insertion. A fresh two-format release ses
 preparation at 0/2 for Markdown and 1/2 for Rust before showing files. An unavailable Create command returned buffered q
 to the outline. Shutdown detaches discovery and waits for a confirmed write already in progress. Inline Vim property
 errors show the mode while the reader corrects the value.
+
+The Rust release now supports private free functions in inline modules, including the nested morning and evening modules
+in the examples project. External declarations do not offer the action. Successful creation shows the new node path for
+browser.message_hold_ms milliseconds (default 1000). The fast gate exercised the packaged guest and the browser timer.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run the same
-action with ardent action. The host rechecks package, format ownership, source revision and tag grants before writing.
-The terminal remains responsive during format preparation and shows work in progress during the first scan. The release
-build passed macOS pseudo-terminal checks for cold and warm startup, buffered quit, terminal disconnect and signal
-cleanup. All 212 fast tests passed, including regressions for unavailable format ownership, discovery shutdown and Vim
-mode during error correction. Windows and the maintainer’s full just check are pending.
+Readers and agents can create a named function in a Rust inherent impl or inline module. The host rechecks package
+ownership, source revision and tag grants before writing. The browser shows the created node path for one second by
+default. All 213 fast tests passed, including module insertion, conflict rejection, message expiry and prior startup and
+shutdown regressions. The release build passed on macOS. Windows and the maintainer’s full just check are pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

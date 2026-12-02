@@ -4,8 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers and agents can create a named function in a Rust inherent impl. The markdown-task view
-> plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
+> Rust supply outlines. Readers and agents can create a named function in a Rust inline module or inherent impl. The
+> markdown-task view plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone
+> progress.
 
 ## Idea
 
@@ -376,20 +377,23 @@ if it still exists.
 
 ### Create a Rust function
 
-Select an inherent implementation such as `impl Engine` and press `a`. The inline draft selects `rust.fn` and focuses
-the name. Type `reset` and press Enter to insert `fn reset() {}`. Sync selects the new child. Escape discards a draft.
-The message bar at the bottom shows progress and errors. If the name already exists in this block, the bar shows the
-reason, Source stays visible, and the name stays selected for correction. If the function was written but sync failed,
-fix the reported problem and press the Create child key again to retry sync. When a plugin offers several child types,
-select one first and press Enter to edit its arguments. The Rust plugin offers this action on `rust.inherent-impl`.
-Trait implementations have type `rust.trait-impl`. Both types inherit from `rust.impl` and keep the structural kind
-`impl`. Update exact type comparisons to use the refined type.
+Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `a`, type
+`reset` and press Enter. The draft creates `fn reset() {}` inside `morning`. The outline selects the new function and
+the bottom bar confirms creation for one second by default. To try an associated function, select `impl Entry` under
+`mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress and errors. If the name
+already exists in this block, the bar shows the reason, Source stays visible, and the name stays selected for
+correction. If the function was written but sync failed, fix the reported problem and press the Create child key again
+to retry sync. When a plugin offers several child types, select one first and press Enter to edit its arguments. The
+Rust plugin offers this action on inline modules and inherent implementations. An external declaration such as
+`mod morning;` has no body to edit. The two implementation types, `rust.inherent-impl` and `rust.trait-impl`, inherit
+from `rust.impl` and keep the structural kind `impl`. Trait implementations do not offer this action.
 
-Scripts and agents can discover and run the same action from any directory in the project:
+Scripts and agents can discover and run the same action in the example project:
 
 ```sh
-ardent action list 'src/engine.rs#impl Engine'
-ardent action run 'src/engine.rs#impl Engine' create rust.fn reset
+cd examples
+ardent action list 'rust/shift_log.rs#mod log/mod morning'
+ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
 ```
 
 The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
@@ -461,6 +465,7 @@ Add a `browser` section to your personal `$XDG_CONFIG_HOME/ardent/config.yaml` (
 schema: 1
 browser:
   property_editor: vim
+  message_hold_ms: 1000
   keymap:
     focus:
       explorer: Ctrl+Left
@@ -470,8 +475,11 @@ browser:
       next: n
 ```
 
-This maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one wrapped row
-with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
+`message_hold_ms` sets how long the bottom bar shows a creation confirmation, in milliseconds. It defaults to 1000. Set
+it to 0 to hide confirmations. Validation errors stay visible while you correct them.
+
+This keymap maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one
+wrapped row with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
 `.ardent/config.yaml` contains a `browser` section. Each entry replaces all default keys for that action. Omitted
 actions retain their defaults. Keys can be printable characters, named keys such as Space or PageDown, or chords such as
 Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for
