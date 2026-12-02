@@ -40,8 +40,11 @@ pub(in crate::sync) fn discovered_tags(
     }
     let index = AnchorIndex::new([(file, outline)]);
     for entry in &local.view.entries {
+        if entry.anchor.link.path == node.path {
+            continue;
+        }
         let mut link = entry.anchor.link.clone();
-        if link.path != node.path && index.resolve(&mut link).is_some() && link.path == node.path {
+        if index.resolve(&mut link).is_some() && link.path == node.path {
             return Err(io::Error::other(duplicate(&node.path)));
         }
     }
