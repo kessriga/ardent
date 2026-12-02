@@ -269,6 +269,28 @@ fn refreshing_a_draft_keeps_its_original_revision() {
 }
 
 #[test]
+fn unsupported_creation_returns_queued_quit_to_the_outline() {
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: Vec::new(),
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    for key in [Char('a'), Char('q')] {
+        browser.key(key, 12, false, &load);
+    }
+    let keys = browser.finish_action(&load);
+    assert_eq!(keys, [KeyEvent::from(Char('q'))]);
+    assert!(browser.handle_key(
+        keys[0],
+        &render::Paging::default(),
+        &load,
+        |_, _, _| unreachable!()
+    ));
+}
+
+#[test]
 fn typing_before_discovery_returns_enters_the_inline_field() {
     let submissions = Arc::new(Mutex::new(Vec::new()));
     let mut browser = Browser::new(files(None));

@@ -124,6 +124,20 @@ fn event_loop(
         terminal.draw(|frame| paging = render::draw(frame, browser))?;
         Ok(paging)
     };
+    let dispatch = |browser: &mut Browser, key, frame: &Paging| {
+        browser.handle_key(key, frame, &load, |target, draft, lifetime| {
+            let (tx, rx) = mpsc::channel();
+            let save = Arc::clone(&save);
+            let target = target.clone();
+            let draft = draft.to_owned();
+            thread::Builder::new()
+                .name("property-save".into())
+                .spawn(move || {
+                    let _ = tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
+                })?;
+            Ok(rx)
+        })
+    };
     let mut frame = paint(&browser)?;
     loop {
         if let Some(signal) = interrupted() {
@@ -134,7 +148,15 @@ fn event_loop(
             frame = paint(&browser)?;
         }
         let saved = browser.poll_save(&load);
-        if browser.poll_actions(&load) || saved {
+        if let Some(keys) = browser.poll_actions(&load) {
+            frame = paint(&browser)?;
+            for key in keys {
+                if dispatch(&mut browser, key, &frame) {
+                    return Ok(None);
+                }
+                frame = paint(&browser)?;
+            }
+        } else if saved {
             frame = paint(&browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.
@@ -154,19 +176,7 @@ fn event_loop(
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 #[cfg(windows)]
                 let key = crate::keymap::windows_text_event(key);
-                if browser.handle_key(key, &frame, &load, |target, draft, lifetime| {
-                    let (tx, rx) = mpsc::channel();
-                    let save = Arc::clone(&save);
-                    let target = target.clone();
-                    let draft = draft.to_owned();
-                    thread::Builder::new()
-                        .name("property-save".into())
-                        .spawn(move || {
-                            let _ =
-                                tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
-                        })?;
-                    Ok(rx)
-                }) {
+                if dispatch(&mut browser, key, &frame) {
                     return Ok(None);
                 }
                 frame = paint(&browser)?;

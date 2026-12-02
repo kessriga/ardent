@@ -254,27 +254,30 @@ impl Browser {
         }
     }
 
-    pub(super) fn poll_actions(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
+    pub(super) fn poll_actions(
+        &mut self,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> Option<Vec<KeyEvent>> {
         if self
             .pending_action
             .as_ref()
             .is_none_or(|pending| !pending.finished())
         {
-            return false;
+            return None;
         }
-        self.finish_action(load);
-        true
+        Some(self.finish_action(load))
     }
 
-    fn finish_action(&mut self, load: &impl Fn(&str) -> io::Result<Document>) {
+    fn finish_action(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> Vec<KeyEvent> {
         let Some(mut pending) = self.pending_action.take() else {
-            return;
+            return Vec::new();
         };
         let outcome = pending.join();
         if pending.cancelled() {
-            return;
+            return Vec::new();
         }
         let same_file = self.open_path() == Some(pending.file.as_str());
+        let showing_outline = matches!(self.screen(), Some(Screen::Outline(_)));
         let page =
             self.opened
                 .as_mut()
@@ -283,16 +286,20 @@ impl Browser {
                     Screen::Outline(page) => Some(page),
                     Screen::Unavailable { previous, .. } => previous.as_mut(),
                 });
+        let same_target = showing_outline
+            && pending.listing()
+            && self.focus == crate::Focus::Outline
+            && page.as_ref().is_some_and(|page| {
+                page.document.outline.nodes[page.tree.selected].path == pending.parent
+                    && structure::content_hash(&page.document.bytes) == pending.revision
+            });
         match outcome {
             Ok(Response::Types(types)) => {
-                let Some(page) = page else { return };
-                let node = &page.document.outline.nodes[page.tree.selected];
-                if types.is_empty()
-                    || self.focus != crate::Focus::Outline
-                    || node.path != pending.parent
-                    || structure::content_hash(&page.document.bytes) != pending.revision
-                {
-                    return;
+                let Some(page) = page.filter(|_| same_target) else {
+                    return Vec::new();
+                };
+                if types.is_empty() {
+                    return std::mem::take(&mut pending.input);
                 }
                 page.create = Some(Box::new(Draft::new(
                     pending.parent.clone(),
@@ -356,9 +363,13 @@ impl Browser {
                     }
                 } else {
                     self.closed_draft_message = Some(error.to_string());
+                    if same_target {
+                        return std::mem::take(&mut pending.input);
+                    }
                 }
             }
         }
+        Vec::new()
     }
 
     fn show_created(&mut self, path: String, load: &impl Fn(&str) -> io::Result<Document>) {
