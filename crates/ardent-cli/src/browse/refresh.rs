@@ -128,11 +128,11 @@ pub(super) struct Refresh {
 }
 
 impl Refresh {
-    pub(super) fn start(root: PathBuf) -> io::Result<Self> {
+    pub(super) fn start(project: sync::Project) -> io::Result<Self> {
         let (sender, updates) = mpsc::sync_channel(1);
         let (previews, opened) = mpsc::channel();
         thread::Builder::new().spawn(move || {
-            if let Err(error) = watch(&root, &sender, opened) {
+            if let Err(error) = watch(&project, &sender, opened) {
                 let _ = sender.send(Err(error));
             }
         })?;
@@ -172,10 +172,11 @@ impl Refresh {
 }
 
 fn watch(
-    root: &Path,
+    project: &sync::Project,
     updates: &SyncSender<io::Result<Update>>,
     opened: Receiver<Option<Preview>>,
 ) -> io::Result<()> {
+    let root = project.root.as_path();
     // Register before the first sync to catch edits that happen during the scan.
     let mut changes = Changes::new(root)?;
     let mut denied: Vec<String> = Vec::new();
@@ -213,7 +214,7 @@ fn watch(
         if batch.is_none() && verify.is_none() && !repaired {
             continue;
         }
-        let report = sync::run_at(root, Run::Browse { verify })
+        let report = sync::run_at(project, Run::Browse { verify })
             .map_err(|error| io::Error::other(error.to_string()))?;
         if let Some(open) = &preview
             && report

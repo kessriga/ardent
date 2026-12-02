@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ardent_core::actions::{CreateSignature, Created, SourceActions};
 use ardent_core::layout::ARDENT_DIR;
@@ -13,9 +13,7 @@ use ardent_format::FormatPlugin;
 
 mod discovery;
 
-use super::{Report, Run, source, source_insertion, views};
-
-pub(crate) struct Project(pub(crate) PathBuf);
+use super::{Project, Report, Run, source, source_insertion, views};
 
 struct Selection {
     lock: File,
@@ -40,8 +38,8 @@ fn source_file(node_path: &str) -> String {
     file
 }
 
-fn refresh(root: &Path, file: &str, lock: File) -> io::Result<Report> {
-    super::run_with_lock(root, Run::Browse { verify: Some(file) }, Some(lock))
+fn refresh(project: &Project, file: &str, lock: File) -> io::Result<Report> {
+    super::run_with_lock(project, Run::Browse { verify: Some(file) }, Some(lock))
         .map_err(|error| io::Error::other(error.to_string()))
 }
 
@@ -109,8 +107,8 @@ fn permitted_signatures(
     Ok(signatures)
 }
 
-fn refresh_after_create(root: &Path, file: &str, lock: File) -> io::Result<()> {
-    let mut report = refresh(root, file, lock)?;
+fn refresh_after_create(project: &Project, file: &str, lock: File) -> io::Result<()> {
+    let mut report = refresh(project, file, lock)?;
     tracked(&report, file)?;
     for (path, error) in report.files {
         if let Some(error) = error {
@@ -126,11 +124,11 @@ fn refresh_after_create(root: &Path, file: &str, lock: File) -> io::Result<()> {
 
 impl Project {
     fn select(&self, parent: &str, revision: Option<&str>) -> io::Result<Selection> {
-        let dir = self.0.join(ARDENT_DIR);
+        let dir = self.root.join(ARDENT_DIR);
         let lock = project_lock(&dir, revision)?;
         let file = source_file(parent);
-        let (mut plugin, mut definitions) = discovery::format(&self.0, &file)?;
-        let bytes = source::read_relative(&self.0, Path::new(&file))?;
+        let (mut plugin, mut definitions) = discovery::format(self, &file)?;
+        let bytes = source::read_relative(&self.root, Path::new(&file))?;
         if revision.is_some_and(|expected| expected != structure::content_hash(&bytes)) {
             return Err(io::Error::other(
                 "Source changed. Reopen Create child on the current revision.",
@@ -197,7 +195,7 @@ impl Project {
             .prepare_create(&selection.bytes, index, child_type, args)
             .map_err(io::Error::other)?;
         let node_path = source_insertion::commit(
-            &self.0,
+            &self.root,
             &selection.file,
             &selection.bytes,
             &selection.outline.nodes[index],
@@ -205,7 +203,7 @@ impl Project {
             insertion,
             &mut selection.plugin,
         )?;
-        let refresh_error = refresh_after_create(&self.0, &selection.file, selection.lock)
+        let refresh_error = refresh_after_create(self, &selection.file, selection.lock)
             .err()
             .map(|error| error.to_string());
         Ok(Created {
@@ -218,8 +216,8 @@ impl Project {
 impl SourceActions for Project {
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
-        let lock = try_project_lock(&self.0.join(ARDENT_DIR))?;
-        refresh_after_create(&self.0, &file, lock)
+        let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
+        refresh_after_create(self, &file, lock)
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {

@@ -135,6 +135,10 @@ one project's compiled code. The project ID is the BLAKE3 digest of its canonica
 or inside the current project, Ardent compiles in memory. Ardent recompiles on demand. Installed packages, settings and
 structure files live outside these caches.
 
+While a project is open, previews, source actions, and sync reuse each format plugin’s in-memory instance and its
+prepared outline query. Ardent rechecks the installed package before each action. Changing the manifest or component
+loads a new instance. Quitting releases these instances.
+
 ### Sync a project
 
 For each tracked file, Ardent keeps:

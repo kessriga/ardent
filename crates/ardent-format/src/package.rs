@@ -4,7 +4,10 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::str;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+mod session;
+pub use session::FormatSession;
 
 use crate::SourceRows;
 use ardent_core::actions::CreateSignature;
@@ -282,7 +285,7 @@ impl<'a> InstalledPackages<'a> {
             return Err(invalid(&path, "expected kind view, found format"));
         };
         let component_path = package_file(&dir, Path::new(&component))?;
-        let (component_hash, runtime) = verified_package(
+        let verified = verified_package(
             self.ardent_dir,
             name,
             view::INTERFACES,
@@ -308,9 +311,9 @@ impl<'a> InstalledPackages<'a> {
         Ok(Some(ViewPlugin {
             name: name.to_owned(),
             writable_fields,
-            component_hash,
+            component_hash: verified.component_hash,
             host: Arc::default(),
-            runtime,
+            runtime: verified.loaded,
         }))
     }
 
@@ -356,6 +359,8 @@ enum Loaded<R> {
     Active(Box<R>),
 }
 
+type SharedScanner = Arc<Mutex<Loaded<Runtime>>>;
+
 /// A verified format package. The stamp and the running scanner use the same component bytes.
 pub struct FormatPlugin {
     pub name: String,
@@ -363,7 +368,8 @@ pub struct FormatPlugin {
     pub format_hash: String,
     pub default_files: Vec<String>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
-    scanner: Loaded<Runtime>,
+    verification_record: String,
+    scanner: SharedScanner,
 }
 
 impl FormatPlugin {
@@ -384,7 +390,7 @@ impl FormatPlugin {
             return Err(invalid(&path, "expected kind format, found view"));
         };
         let component_path = package_file(dir, Path::new(&manifest.component))?;
-        let (format_hash, scanner) = verified_package(
+        let verified = verified_package(
             ardent_dir,
             name,
             INTERFACE,
@@ -398,8 +404,9 @@ impl FormatPlugin {
             version: manifest.version,
             default_files: manifest.files,
             default_prefixes: manifest.prefixes,
-            format_hash,
-            scanner,
+            format_hash: verified.component_hash,
+            verification_record: verified.record,
+            scanner: Arc::new(Mutex::new(verified.loaded)),
         })
     }
 
@@ -410,10 +417,7 @@ impl FormatPlugin {
 
     /// Build the outline with the format's immutable type for every node, including the file root.
     pub fn outline(&mut self, path: &str, source: &[u8]) -> Result<Outline, RuntimeError> {
-        self.scanner
-            .with_runtime(Runtime::compile_using, |runtime| {
-                runtime.outline(&self.name, path, source)
-            })
+        self.with_runtime(|runtime| runtime.outline(&self.name, path, source))
     }
 
     /// Ask the verified format which child types it can insert into this source parent.
@@ -422,10 +426,7 @@ impl FormatPlugin {
         source: &[u8],
         parent: usize,
     ) -> Result<Vec<CreateSignature>, RuntimeError> {
-        self.scanner
-            .with_runtime(Runtime::compile_using, |runtime| {
-                runtime.create_signatures(&self.name, source, parent)
-            })
+        self.with_runtime(|runtime| runtime.create_signatures(&self.name, source, parent))
     }
 
     /// Prepare a single insertion for the same source revision and source-only outline index.
@@ -441,10 +442,7 @@ impl FormatPlugin {
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.
     pub fn tag_definitions(&mut self) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
-        self.scanner
-            .with_runtime(Runtime::compile_using, |runtime| {
-                runtime.tag_definitions(&self.name)
-            })
+        self.with_runtime(|runtime| runtime.tag_definitions(&self.name))
     }
 
     /// Return display values and full declaration keys for a matching outline revision.
@@ -453,10 +451,9 @@ impl FormatPlugin {
         source: &[u8],
         outline: &Outline,
     ) -> Result<SourceRows, RuntimeError> {
-        self.scanner
-            .with_runtime(Runtime::compile_using, |runtime| {
-                runtime.source_rows(&self.name, source, outline.nodes.len(), Some(outline))
-            })
+        self.with_runtime(|runtime| {
+            runtime.source_rows(&self.name, source, outline.nodes.len(), Some(outline))
+        })
     }
 
     /// Returns validated syntax spans, or an empty list for a scanner-only plugin.
@@ -470,19 +467,21 @@ impl FormatPlugin {
         source: &[u8],
         outline_len: usize,
     ) -> Result<NodeProperties, RuntimeError> {
-        self.scanner
-            .with_runtime(Runtime::compile_using, |runtime| {
-                runtime
-                    .source_rows(&self.name, source, outline_len, None)
-                    .map(|rows| rows.properties)
-            })
+        self.with_runtime(|runtime| {
+            runtime
+                .source_rows(&self.name, source, outline_len, None)
+                .map(|rows| rows.properties)
+        })
     }
 
     fn with_runtime<T>(
-        &mut self,
+        &self,
         call: impl FnOnce(&mut Runtime) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {
-        self.scanner.with_runtime(Runtime::compile_using, call)
+        self.scanner
+            .lock()
+            .map_err(|_| RuntimeError::Invalid("format runtime lock poisoned"))?
+            .with_runtime(Runtime::compile_using, call)
     }
 }
 
@@ -590,6 +589,12 @@ impl<R> Loaded<R> {
     }
 }
 
+struct VerifiedPackage<R> {
+    component_hash: String,
+    record: String,
+    loaded: Loaded<R>,
+}
+
 fn verified_package<R>(
     ardent_dir: &Path,
     name: &str,
@@ -598,7 +603,7 @@ fn verified_package<R>(
     component: &Path,
     cache: Option<CacheConfig>,
     verify: impl FnOnce(&[u8], Option<CacheConfig>) -> Result<R, PluginError>,
-) -> Result<(String, Loaded<R>), PluginError> {
+) -> Result<VerifiedPackage<R>, PluginError> {
     let bytes = read_file(component, MAX_COMPONENT_BYTES)?;
     let component_hash = structure::content_hash(&bytes);
     let manifest_hash = structure::content_hash(manifest);
@@ -621,7 +626,11 @@ fn verified_package<R>(
         .map_err(|source| io_error(record_path, source))?;
         Loaded::Active(Box::new(runtime))
     };
-    Ok((component_hash, loaded))
+    Ok(VerifiedPackage {
+        component_hash,
+        record,
+        loaded,
+    })
 }
 
 fn verify_component(
@@ -1027,7 +1036,7 @@ mod tests {
             fs::rename(dir.join(actual), dir.join(expected))?;
         }
         assert!(matches!(
-            load_rust(ardent.path())?.scanner,
+            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
             Loaded::Verified(..)
         ));
         Ok(())
@@ -1138,13 +1147,59 @@ mod tests {
     }
 
     #[test]
+    fn a_session_reuses_only_current_package_revisions_and_cache_scope() -> TestResult {
+        let ardent = tempfile::tempdir()?;
+        let dir = install_rust(ardent.path())?;
+        let session = FormatSession::default();
+        let load = |cache_dir: Option<&Path>| -> Result<FormatPlugin, Box<dyn Error>> {
+            let mut plugin = load_rust(ardent.path())?;
+            session.retain_verified(std::slice::from_mut(&mut plugin), cache_dir);
+            Ok(plugin)
+        };
+        let mut first = load(None)?;
+        first.scan("test.rs", b"impl Engine {}")?;
+        assert!(Arc::ptr_eq(&first.scanner, &load(None)?.scanner));
+
+        let manifest = dir.join("plugin.yaml");
+        let text = fs::read_to_string(&manifest)?;
+        fs::write(&manifest, format!("{text}\n"))?;
+        let changed_manifest = load(None)?;
+        assert!(!Arc::ptr_eq(&first.scanner, &changed_manifest.scanner));
+
+        let component = dir.join("format.wasm");
+        let mut bytes = fs::read(&component)?;
+        bytes.extend_from_slice(&[0, 1, 0]);
+        fs::write(component, bytes)?;
+        let changed_guest = load(None)?;
+        assert!(!Arc::ptr_eq(
+            &changed_manifest.scanner,
+            &changed_guest.scanner
+        ));
+        let changed_scope = load(Some(ardent.path()))?;
+        assert!(!Arc::ptr_eq(&changed_guest.scanner, &changed_scope.scanner));
+
+        session.retain_verified(&mut [], Some(ardent.path()));
+        assert!(!Arc::ptr_eq(
+            &changed_scope.scanner,
+            &load(Some(ardent.path()))?.scanner
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn only_verified_identical_bytes_skip_runtime_startup() -> TestResult {
         let ardent = tempfile::tempdir()?;
         let dir = install_rust(ardent.path())?;
         let first = load_rust(ardent.path())?;
-        assert!(matches!(first.scanner, Loaded::Active(_)));
+        assert!(matches!(
+            *first.scanner.lock().expect("scanner"),
+            Loaded::Active(_)
+        ));
         let mut cached = load_rust(ardent.path())?;
-        assert!(matches!(cached.scanner, Loaded::Verified(..)));
+        assert!(matches!(
+            *cached.scanner.lock().expect("scanner"),
+            Loaded::Verified(..)
+        ));
 
         let component = dir.join("format.wasm");
         let original = fs::read(&component)?;
@@ -1158,7 +1213,10 @@ mod tests {
         rebuilt.extend_from_slice(&[0, 1, 0]);
         fs::write(&component, &rebuilt)?;
         let updated = load_rust(ardent.path())?;
-        assert!(matches!(updated.scanner, Loaded::Active(_)));
+        assert!(matches!(
+            *updated.scanner.lock().expect("scanner"),
+            Loaded::Active(_)
+        ));
         assert_eq!(updated.version, first.version);
         assert_eq!(updated.format_hash, structure::content_hash(&rebuilt));
 
@@ -1168,11 +1226,11 @@ mod tests {
             .open(&manifest)?
             .write_all(b"\n# repackaged\n")?;
         assert!(matches!(
-            load_rust(ardent.path())?.scanner,
+            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
             Loaded::Active(_)
         ));
         assert!(matches!(
-            load_rust(ardent.path())?.scanner,
+            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
             Loaded::Verified(..)
         ));
 
@@ -1182,12 +1240,12 @@ mod tests {
             fs::read_to_string(&record)?.replace(INTERFACE, "ardent:format/scanner@9.9.9"),
         )?;
         assert!(matches!(
-            load_rust(ardent.path())?.scanner,
+            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
             Loaded::Active(_)
         ));
         fs::remove_file(record)?;
         assert!(matches!(
-            load_rust(ardent.path())?.scanner,
+            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
             Loaded::Active(_)
         ));
         Ok(())

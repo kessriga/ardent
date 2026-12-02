@@ -34,7 +34,8 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     ardent_tui::require_terminal()?;
     let root = sync::find_root(working_dir).map_err(|err| io::Error::other(err.to_string()))?;
     let (themes, palette) = ThemeWatcher::start(&root)?;
-    let mut refresh = Refresh::start(root.clone())?;
+    let project = sync::Project::new(root.clone());
+    let mut refresh = Refresh::start(project.clone())?;
     let initial = refresh.initial()?;
     let mut invalid_selector = false;
     let mut failed = initial.failed;
@@ -46,7 +47,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     plugins.compilation_dir = initial.compilation_dir;
     let plugins = RefCell::new(plugins);
     let observed = Cell::new(None);
-    let save_root = root.clone();
+    let save_project = project.clone();
     ardent_tui::run_with_actions(
         initial.files,
         palette,
@@ -77,8 +78,8 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 BrowserUpdate::Files(update.files)
             }))
         },
-        move |target, value, active| sync::views::save_edit(&save_root, target, value, active),
-        sync::actions::Project(root.clone()),
+        move |target, value, active| sync::views::save_edit(&save_project, target, value, active),
+        project,
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE

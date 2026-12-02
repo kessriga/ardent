@@ -7,6 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
@@ -15,7 +16,9 @@ use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::patterns::{self, PatternError};
-use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin};
+use ardent_format::{
+    FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin,
+};
 use ignore::gitignore::Gitignore;
 
 pub(crate) mod actions;
@@ -102,9 +105,25 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+/// The project and the format instances shared by its sync, preview and action workers.
+#[derive(Clone)]
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
+    formats: Arc<FormatSession>,
+}
+
+impl Project {
+    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            formats: Arc::default(),
+        }
+    }
+}
+
 /// Runs a sync in the project of `working_dir`.
 pub fn run(working_dir: &Path) -> Result<Report, SyncError> {
-    run_at(&find_root(working_dir)?, Run::Once)
+    run_at(&Project::new(find_root(working_dir)?), Run::Once)
 }
 
 pub(crate) enum Run<'a> {
@@ -121,17 +140,22 @@ pub(crate) enum Run<'a> {
 
 /// Sync this project even if an enclosing directory is also a project. A browser can request a
 /// content check for one source when its open preview has evidence that the stamp is stale.
-pub(crate) fn run_at(root: &Path, mode: Run) -> Result<Report, SyncError> {
-    let ardent_dir = root.join(ARDENT_DIR);
+pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> {
+    let ardent_dir = project.root.join(ARDENT_DIR);
     // Saving rechecks ownership and enablement after any competing project write.
     let edit_lock = match mode {
         Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
         _ => None,
     };
-    run_with_lock(root, mode, edit_lock)
+    run_with_lock(project, mode, edit_lock)
 }
 
-fn run_with_lock(root: &Path, mode: Run, held_lock: Option<File>) -> Result<Report, SyncError> {
+fn run_with_lock(
+    project: &Project,
+    mode: Run,
+    held_lock: Option<File>,
+) -> Result<Report, SyncError> {
+    let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
@@ -205,7 +229,8 @@ fn run_with_lock(root: &Path, mode: Run, held_lock: Option<File>) -> Result<Repo
         }
     }
     let (mut plugins, unavailable) = load_plugins(
-        root,
+        project,
+        cache_dir.as_deref(),
         overrides,
         &mut patterns,
         &mut report,
@@ -476,7 +501,8 @@ fn read_package<T>(
 }
 
 fn load_plugins<'a>(
-    root: &Path,
+    project: &Project,
+    cache_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
     patterns: &mut Patterns<'a>,
     report: &mut Report,
@@ -502,7 +528,11 @@ fn load_plugins<'a>(
                 continue;
             }
         };
-        match patterns::compile_defaults(root, &plugin.default_files, &plugin.default_prefixes) {
+        match patterns::compile_defaults(
+            &project.root,
+            &plugin.default_files,
+            &plugin.default_prefixes,
+        ) {
             Ok(defaults) => {
                 patterns.add(name, files.unwrap_or(defaults));
                 plugins.push(plugin);
@@ -513,6 +543,7 @@ fn load_plugins<'a>(
             }
         }
     }
+    project.formats.retain_verified(&mut plugins, cache_dir);
     (plugins, unavailable)
 }
 

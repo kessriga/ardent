@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-02 09:01'
+updated_date: '2026-12-02 09:51'
 labels: []
 dependencies:
   - TASK-28
@@ -61,6 +61,9 @@ behavior of `move` and `delete` are future work.
 
 6. Reserve a bottom message bar for status and create errors, verify that Source stays visible, and measure startup and
    creation with the same fixture in debug and release builds.
+
+7. Share each verified format runtime within the project session across the browser, source actions, and sync. Check
+   package replacement, current-source validation, and release timings with the same one-file terminal fixture.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -70,16 +73,21 @@ Measured a one-file Rust project in a release build on macOS. With compiled WebA
 post-write sync each prepared the same tree-sitter query in a fresh plugin instance (about one second per preparation
 here). Preparing and publishing the insertion took about 7 ms after selection. Opening the draft also prepared the
 query. Reopening the already synced project took about 0.4 s. The manual fixture originally used a debug binary.
+
+After runtime reuse, three alternating release runs per version on the same one-file Rust fixture and warmed compilation
+cache measured median draft opening at 124 ms (previously 2.58 s). Enter to file write took 64 ms (2.27 s). Enter to
+selection took 117 ms (7.46 s). First launch of a fresh project was similar at 3.15 s (3.04 s). The same live browser
+rejected an externally changed source, revoked a create grant after replacing a same-version component, and recovered
+from a guest trap.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run the same
-request with ardent action. Discovery leaves structures and views untouched. Valid project tags still grant creation
-when an unrelated file has a syntax error. Creation checks source metadata before replacement. The bottom message bar
-shows progress, rejection reasons and refresh failures while the source stays visible. Readers can retry refresh after
-insertion. The fast gate passed all 207 tests on macOS. An 80-column terminal check verified the bar, the source preview
-and recovery with a single insertion. Windows-specific tests await a Windows runner. The maintainer’s manual run of just
-check is pending.
+Readers can create a named function in a Rust inherent impl from an inline draft. Agents can discover and run it with
+ardent action. The bottom message bar keeps progress and errors visible while Source stays open. Discovery, creation,
+and sync share the verified format instance within the project session. Before writing, the host rechecks the installed
+package, current source, and tag grants. An 80-column terminal check exercised same-version plugin replacement, a stale
+draft, trap recovery and refresh after a committed edit. The fast gate passed all 207 tests on macOS. Windows-specific
+tests and the maintainer’s full just check are pending.
 <!-- SECTION:FINAL_SUMMARY:END -->

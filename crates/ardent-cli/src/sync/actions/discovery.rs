@@ -1,17 +1,17 @@
 //! Inspect the current tracked source without publishing structures or reconciling stored views.
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
 
 use ardent_core::config::ConfigScope;
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, InstalledPackages};
 
-use crate::sync::{self, Report, settings, tag_definitions};
+use crate::sync::{self, Project, Report, settings, tag_definitions};
 use crate::{tracked, update, xdg};
 
-pub(super) fn format(root: &Path, file: &str) -> io::Result<(FormatPlugin, TagDefinitions)> {
+pub(super) fn format(project: &Project, file: &str) -> io::Result<(FormatPlugin, TagDefinitions)> {
+    let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
     let config = settings::load(root, user.as_deref(), ConfigScope::browse_settings)
@@ -24,7 +24,8 @@ pub(super) fn format(root: &Path, file: &str) -> io::Result<(FormatPlugin, TagDe
     let mut report = Report::default();
     let mut invalid = HashSet::new();
     let (mut formats, _) = sync::load_plugins(
-        root,
+        project,
+        cache.as_deref(),
         overrides,
         &mut patterns,
         &mut report,

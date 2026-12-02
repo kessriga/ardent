@@ -3,7 +3,7 @@ use std::path::Path;
 
 use clap::Subcommand;
 
-use crate::sync::{self, actions::Project};
+use crate::sync::{self, Project};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -28,7 +28,7 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
-    let project = Project(sync::find_root(dir).map_err(|error| error.to_string())?);
+    let project = Project::new(sync::find_root(dir).map_err(|error| error.to_string())?);
     let mut output = io::stdout().lock();
     match command {
         Command::List { node_path } => {
