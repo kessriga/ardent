@@ -8,11 +8,11 @@ use rustix::io::{self as fd, FdFlags};
 use rustix::pty::{self, OpenptFlags};
 use rustix::termios::{self, Winsize};
 
-/// Give the child its test terminal as /dev/tty so interactive test runs use the fixture's size and keyboard.
+/// Detach the parent's /dev/tty so the child uses the fixture's file descriptors for size and input.
 pub fn ardent_command(binary: impl AsRef<Path>) -> Command {
-    let launch = "import fcntl, os, sys, termios
+    // macOS can block exit on unread output if the child owns the fixture as its controlling terminal.
+    let launch = "import os, sys
 os.setsid()
-fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 os.execv(sys.argv[1], sys.argv[1:])";
     let mut command = crate::common::ardent_command("python3");
     command.args(["-I", "-c", launch]).arg(binary.as_ref());

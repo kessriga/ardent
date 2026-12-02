@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 19:05'
+updated_date: '2026-12-02 19:13'
 labels: []
 milestone: m-4
 dependencies: []
@@ -79,6 +79,10 @@ byte-identical.
 The maintainer’s first full run found two Clippy errors. The next exposed a shared pseudo-terminal fixture that used the
 launching terminal’s width. Reproduced a 50-column browser rendering at 155 columns. Giving each fixture its own
 controlling terminal restored the 50-column output, keyboard input, disconnect and signal handling.
+
+The first terminal-fixture fix exposed a macOS exit stall with unread output. Detaching from the launching terminal
+while retaining only the fixture descriptors preserved its width and let the child exit without a final read. Verified
+both behaviors with the same nested-terminal reproduction.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
