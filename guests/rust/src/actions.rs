@@ -8,10 +8,13 @@ const FUNCTION: &str = "rust.fn";
 
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
-        vec![Grant {
-            owner: "inherent-impl".into(),
-            child_type: FUNCTION.into(),
-        }]
+        ["inherent-impl", "mod"]
+            .into_iter()
+            .map(|owner| Grant {
+                owner: owner.into(),
+                child_type: FUNCTION.into(),
+            })
+            .collect()
     }
 
     fn signatures(source: Vec<u8>, parent: Option<u32>) -> Result<Vec<Signature>, String> {
@@ -48,7 +51,7 @@ impl Guest for Component {
             return Err("name must be one Rust function identifier".into());
         }
         with_body(&source, parent, |body| insert(body, &source, name))?
-            .ok_or("creating a function requires an inherent impl with a body")?
+            .ok_or("creating a function requires an inherent impl or an inline module")?
     }
 }
 
@@ -64,7 +67,10 @@ fn with_body<T>(
         let engine = engine.as_ref().map_err(ToString::to_string)?;
         let mut matches = engine
             .collect(source, |index, kind, syntax, _| {
-                if index != parent || kind != "impl" || tags::impl_type(syntax) != "inherent-impl" {
+                if index != parent
+                    || !(kind == "mod"
+                        || (kind == "impl" && tags::impl_type(syntax) == "inherent-impl"))
+                {
                     return None;
                 }
                 syntax.child_by_field_name("body").map(&read)
@@ -83,10 +89,15 @@ fn insert(body: Node<'_>, source: &[u8], name: &str) -> Result<Insertion, String
         if member_indent.is_none() && !prefix.is_empty() && prefix.iter().all(is_indent) {
             member_indent = Some(prefix);
         }
-        if matches!(
-            member.kind(),
-            "function_item" | "const_item" | "function_signature_item"
-        ) && let Some(existing) = member.child_by_field_name("name")
+        let has_value_name = match member.kind() {
+            "function_item" | "const_item" | "function_signature_item" | "static_item" => true,
+            "struct_item" => member
+                .child_by_field_name("body")
+                .is_none_or(|body| body.kind() == "ordered_field_declaration_list"),
+            _ => false,
+        };
+        if has_value_name
+            && let Some(existing) = member.child_by_field_name("name")
             && let Ok(existing) = existing.utf8_text(source)
             && existing
                 .strip_prefix("r#")
@@ -94,7 +105,7 @@ fn insert(body: Node<'_>, source: &[u8], name: &str) -> Result<Insertion, String
                 .nfc()
                 .eq(spelling.nfc())
         {
-            return Err(format!("name {name} is already in use in this impl"));
+            return Err(format!("name {name} is already in use in this block"));
         }
     }
 
@@ -110,7 +121,7 @@ fn insert(body: Node<'_>, source: &[u8], name: &str) -> Result<Insertion, String
     let base_indent = if closing_on_own_line {
         closing_prefix
     } else {
-        let start = body.parent().ok_or("missing impl")?.start_byte();
+        let start = body.parent().ok_or("missing enclosing item")?.start_byte();
         line_prefix(source, start)
             .split(|b| !is_indent(b))
             .next()
@@ -198,6 +209,20 @@ mod tests {
                 .is_err()
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_module_checks_value_names_in_its_own_body() {
+        let source = b"mod outer { mod nested { fn local() {} } struct Pair(u8); struct Unit; struct Record { x: u8 } }";
+        let create = |name: &str| {
+            Component::prepare(source.to_vec(), Some(0), FUNCTION.into(), vec![name.into()])
+        };
+        for name in ["Pair", "Unit"] {
+            assert!(create(name).is_err(), "{name}");
+        }
+        for name in ["local", "Record"] {
+            assert!(create(name).is_ok(), "{name}");
+        }
     }
 
     #[test]

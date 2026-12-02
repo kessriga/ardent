@@ -35,6 +35,65 @@ fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
 }
 
 #[test]
+fn create_a_free_function_in_an_example_module() -> TestResult {
+    let project = Project::new()?;
+    let source = include_str!("../../../../examples/rust/gauge.rs");
+    let file = "gauge.rs";
+    let parent = "gauge.rs#mod gauge";
+    project.write(file, source)?;
+    let action = |args: &[&str]| {
+        super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let listed = action(&["list", parent])?;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(listed.stdout)?.trim(),
+        "create rust.fn <name>"
+    );
+    let clash = action(&["run", parent, "create", "rust.fn", "EAST_LADDER"])?;
+    assert!(!clash.status.success());
+    assert_eq!(std::fs::read_to_string(project.path(file))?, source);
+    let created = action(&["run", parent, "create", "rust.fn", "calibrate"])?;
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(created.stdout)?.trim(),
+        "gauge.rs#mod gauge/fn calibrate"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.path(file))?,
+        source.replacen("\n}\n", "\n    fn calibrate() {}\n}\n", 1)
+    );
+
+    project.write(file, "mod gauge;\n")?;
+    let listed = action(&["list", parent])?;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert!(listed.stdout.is_empty());
+    assert!(
+        !action(&["run", parent, "create", "rust.fn", "calibrate"])?
+            .status
+            .success()
+    );
+    assert_eq!(std::fs::read_to_string(project.path(file))?, "mod gauge;\n");
+    Ok(())
+}
+
+#[test]
 fn create_a_named_function_without_a_terminal() -> TestResult {
     let project = Project::new()?;
     let file = "src/engine#1.rs";

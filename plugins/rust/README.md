@@ -19,10 +19,11 @@ additional tag.
 
 ## Create a function
 
-Select an inherent implementation such as `impl Engine` to create a named associated function. For example,
-`create rust.fn reset` inserts `fn reset() {}` before the closing brace. The name must be a Rust identifier and can use
-a raw spelling such as `r#type`. The plugin checks for an existing function or associated constant with that name in the
-selected block.
+Select an inline module such as `mod engine { ... }` or an inherent implementation such as `impl Engine`.
+`create rust.fn reset` inserts `fn reset() {}` before its closing brace. The name must be a Rust identifier and can use
+a raw spelling such as `r#type`. The plugin checks for an existing function or constant with that name in the block. In
+a module it also checks local statics and tuple or unit struct constructors. A declaration such as `mod engine;` has no
+body in the current file.
 
 An inherent implementation has type `rust.inherent-impl`. A trait implementation such as `impl Default for Engine` has
 type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
