@@ -1,0 +1,101 @@
+# hosted-agent Specification
+
+## Purpose
+
+Let a reader direct a project-bound agent from the outline and approve the exact actions it may execute.
+
+## Requirements
+
+### Requirement: Start a session in the open project
+
+Ardent SHALL allow a reader to start a Codex session from the outline using an eligible ChatGPT account without an API
+key. Each request SHALL include the selected outline context, node path and observed source revision at submission. The
+agent SHALL be able to navigate the outline by node path and discover applicable actions before proposing a plan.
+
+#### Scenario: Create here after moving the cursor
+
+- **WHEN** the reader submits “create reset here” on `rust/shift_log.rs#mod log/impl Entry` and then moves to another
+  node
+- **THEN** the plan identifies the original implementation block as the target and the reader can inspect its node path
+  before accepting
+
+#### Scenario: Sign in from the outline
+
+- **WHEN** the reader starts the agent without a signed-in Codex session
+- **THEN** Ardent offers Sign in with ChatGPT and allows the reader to continue the request after successful sign-in
+- **AND** cancellation returns the reader to the project without editing source
+
+### Requirement: Read complete source files across the open project
+
+During planning the agent SHALL be able to discover and read complete project source files by project-relative path.
+Reads SHALL work across directories, independently of the selection, format plugin coverage and scan status. Reading
+source SHALL require neither a shell nor approval of an edit plan. Each write still requires a granted action on an
+outline target and the reader's approval.
+
+#### Scenario: Follow a caller outside the outline
+
+- **WHEN** a reader selects a Rust function and its caller is in a Python script with no installed Python format plugin
+- **THEN** the agent can find the script and read its complete current source before proposing an edit to the function
+- **AND** reading the script grants no permission to edit it
+
+### Requirement: Approve each plan before execution
+
+For each request the agent SHALL first show an ordered plan in a modal. Planning permits read-only discovery. Each step
+SHALL name its action, arguments and target, including references to earlier results. The bottom of the modal SHALL ask
+whether to accept the plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize the exact steps, in
+order, at most once. Any change to the plan SHALL require fresh approval.
+
+#### Scenario: Review two steps
+
+- **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
+- **THEN** the modal shows `create rust.fn reset` on that impl followed by `set declared-type u32` on the return child
+  of the function from step one
+- **AND** the source remains identical while the question is open and after No or Esc
+
+#### Scenario: Refuse an unapproved write
+
+- **WHEN** an agent requests a write before approval, substitutes `u64` after approval of `u32`, or repeats an already
+  executed step
+- **THEN** Ardent refuses that request and preserves the current source
+- **AND** a revised plan can run only after the reader sees and accepts it
+
+### Requirement: Report the outcome of each action
+
+Ardent SHALL commit and sync each approved action separately. Dependent steps SHALL use the actual node path and
+revision from the preceding successful step. A failure SHALL stop execution, identify completed steps and report whether
+the current edit reached disk.
+
+#### Scenario: Complete the agreed example
+
+- **WHEN** the reader accepts the two-step plan on an eligible inherent impl
+- **THEN** the first step returns the new function path and the second returns its return child path
+- **AND** source contains `fn reset() -> u32 {}` and the outline shows the written return type
+
+#### Scenario: Source changes between steps
+
+- **WHEN** creation succeeds and an external edit changes the file before the return action
+- **THEN** Ardent preserves the external edit, reports that creation succeeded and that the second step failed its
+  revision check
+
+#### Scenario: Sync fails after a write
+
+- **WHEN** Ardent commits an approved edit and the following sync fails
+- **THEN** the reader sees that the source changed, further steps stop and retrying sync does not repeat the write
+
+### Requirement: Confine agent access to the project tools
+
+Ardent SHALL mediate project reads and every agent write. Agent sessions SHALL work with command execution disabled. The
+hosted agent SHALL have no independent tool to change source, tags, configuration, plugins or Git metadata. This
+restriction SHALL cover alternate paths, inherited handles and subprocesses. Ardent SHALL fail closed if the runtime
+cannot enforce the tool restrictions.
+
+#### Scenario: Complete a plan with local commands disabled
+
+- **WHEN** a signed-in reader approves a granted create action in a session with no local command tool
+- **THEN** the agent can read the target and Ardent executes the approved action through the project host
+
+#### Scenario: Runtime exposes another write channel
+
+- **WHEN** an installed runtime or inherited configuration would give the agent access to an independent writer or
+  unrestricted command execution
+- **THEN** Ardent disables that capability or declines to start the agent and keeps ordinary outline use available

@@ -120,9 +120,10 @@ an empty node.
 
 ### Requirement: Resolve source action permissions
 
-A node's type, additional tags and their bases SHALL contribute permitted verb and child-type pairs. Ardent SHALL offer
-a pair once if any tag declares it and the active format plugin supports it for this source parent. A tag declaration
-alone SHALL grant no action on a derived child with no source insertion target.
+A node's type, additional tags and their bases SHALL contribute action grants. A create grant names one child type. A
+set grant names one property on its declaring type. Ardent SHALL offer a granted action once when the active format
+plugin supports it for the target. An empty child SHALL support an action only when the plugin can identify its source
+edit location.
 
 #### Scenario: Two tags grant the same action
 
@@ -133,3 +134,10 @@ alone SHALL grant no action on a derived child with no source insertion target.
 
 - **WHEN** a caller assigns a project tag granting `create rust.fn` to a trait impl or a source-free derived child
 - **THEN** the node offers no such action and submitting it directly preserves the source
+
+#### Scenario: Return child with no written type
+
+- **WHEN** the Rust plugin grants setting the declared type on a function's empty return child and can locate the
+  insertion point
+- **THEN** the child offers that action, including when its outline row is hidden
+- **AND** a same-named property from an unrelated tag gains no permission

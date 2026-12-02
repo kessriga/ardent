@@ -1,11 +1,11 @@
 ---
 id: TASK-36
 title: Host an agent in Ardent with project reads and permitted source actions
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 19:13'
+updated_date: '2026-12-02 19:33'
 labels: []
 milestone: m-4
 dependencies: []
@@ -14,7 +14,7 @@ references:
   - TASK-31
   - TASK-30
   - TASK-33
-  - openspec/changes/task-36-host-agent
+  - openspec/changes/archive/2026-12-02-task-36-host-agent
 type: feature
 ordinal: 36000
 ---
@@ -47,12 +47,11 @@ write. The session must work even when local command execution is unavailable.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
-      when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
-      passed.
+- [x] #1 Record the passing full just check run authorized by the maintainer after the last fix when the AGENTS.md
+      verification gate requires Cargo. For prose or planning changes only, the documentation checks passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -83,12 +82,18 @@ controlling terminal restored the 50-column output, keyboard input, disconnect a
 The first terminal-fixture fix exposed a macOS exit stall with unread output. Detaching from the launching terminal
 while retaining only the fixture descriptors preserved its width and let the child exit without a final read. Verified
 both behaviors with the same nested-terminal reproduction.
+
+The remaining browser timeout came from compiling the embedded computed-property interpreter during the first file open.
+The fixture now warms it before timing interaction. Its screen assertions and deadlines are intact.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The outline and a signed-in Codex session both created reset and set its return type to u32. Declining a plan preserved
-the sample file. Accepting it wrote and synced each action separately, leaving the body empty. A stale plan preserved an
-external edit. Project reads reached a Python caller without an outline. The maintainer’s full just check is pending.
+The outline and a real ChatGPT session created `reset`, set its return type to `u32` and left its body empty. The hosted
+session read a Python caller without an outline. Declining preserved the source byte for byte. Approving published and
+synced each action. An external edit between steps stopped the remaining work and preserved both changes. The maintainer
+authorized the agent to run the final full gate for TASK-36. After the last fix, `just check` passed formatting, Clippy,
+520 Rust tests, the workspace build and 11 recipe tests. All 32 browser integration tests passed. The six spec changes
+were synced and archived in PR 51.
 <!-- SECTION:FINAL_SUMMARY:END -->
