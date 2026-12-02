@@ -19,7 +19,7 @@ mod metadata;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
-pub use metadata::{DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
 
 #[cfg(test)]
 mod tests;
@@ -62,7 +62,7 @@ pub struct FormatTag {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ProjectAction {
+pub enum ActionVerb {
     Create,
     Set,
 }
@@ -71,7 +71,7 @@ enum ProjectAction {
 #[serde(deny_unknown_fields)]
 struct CustomTag {
     #[serde(default)]
-    actions: Vec<(ProjectAction, String)>,
+    actions: Vec<(ActionVerb, String)>,
     #[serde(
         default,
         rename = "show-when-empty",
@@ -360,10 +360,10 @@ impl TagDefinitions {
             extensions::validate_children(id, &tag.children)?;
             for (verb, target) in &tag.actions {
                 match verb {
-                    ProjectAction::Create if !is_format_reference(target, &formats) => {
+                    ActionVerb::Create if !is_format_reference(target, &formats) => {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
-                    ProjectAction::Set
+                    ActionVerb::Set
                         if !target.rsplit_once('.').is_some_and(|(owner, property)| {
                             is_format_reference(owner, &formats) && format_segment(property)
                         }) =>
@@ -436,6 +436,21 @@ impl TagDefinitions {
         Ok(())
     }
 
+    fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
+        if let Some(tag) = self.custom.get(owner) {
+            for (verb, target) in &tag.actions {
+                visit(*verb, target);
+            }
+        } else if let Some(tag) = self.formats.get(owner) {
+            for grant in &tag.actions {
+                visit(ActionVerb::Create, grant.child_type());
+            }
+            for property in &tag.set_properties {
+                visit(ActionVerb::Set, property);
+            }
+        }
+    }
+
     /// Child types granted by the node's type and assigned tags, including their bases.
     pub fn create_grants(
         &self,
@@ -447,16 +462,11 @@ impl TagDefinitions {
         self.visit_bases(
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
             |id| {
-                if let Some(tag) = self.custom.get(id) {
-                    allowed.extend(
-                        tag.actions
-                            .iter()
-                            .filter(|(verb, _)| *verb == ProjectAction::Create)
-                            .map(|(_, target)| target.as_str()),
-                    );
-                } else if let Some(tag) = self.formats.get(id) {
-                    allowed.extend(tag.actions.iter().map(CreateGrant::child_type));
-                }
+                self.declared_actions(id, |verb, target| {
+                    if verb == ActionVerb::Create {
+                        allowed.insert(target);
+                    }
+                });
             },
         )?;
         Ok(allowed)
@@ -476,15 +486,9 @@ impl TagDefinitions {
         self.visit_bases(
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
             |id| {
-                allowed |= self
-                    .formats
-                    .get(id)
-                    .is_some_and(|tag| tag.set_properties.iter().any(|name| name == key))
-                    || self.custom.get(id).is_some_and(|tag| {
-                        tag.actions
-                            .iter()
-                            .any(|(verb, target)| *verb == ProjectAction::Set && target == key)
-                    });
+                self.declared_actions(id, |verb, target| {
+                    allowed |= verb == ActionVerb::Set && target == key;
+                });
             },
         )?;
         Ok(allowed)

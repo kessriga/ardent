@@ -45,7 +45,7 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
 formats: {example: {}}
 tag-definitions:
   edit: {base: [tag], color: '#110000', actions: [[set, example.item.name], [create, example.item]]}
-  review: {base: [edit], color: '#001100'}
+  review: {base: [edit], color: '#001100', actions: [[set, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
     let item = FormatTag {
@@ -64,6 +64,22 @@ tag-definitions:
         ("example.other".into(), item),
         ("example.section".into(), section),
     ]));
+    let inspected = defs.inspect_tag("review").expect("project tag");
+    assert_eq!(
+        inspected.actions,
+        [
+            ActionDeclaration {
+                verb: ActionVerb::Set,
+                target: "example.item.name".into(),
+                granted_by: vec!["edit".into(), "review".into()]
+            },
+            ActionDeclaration {
+                verb: ActionVerb::Create,
+                target: "example.item".into(),
+                granted_by: vec!["edit".into()]
+            }
+        ]
+    );
     let assigned = ["review".into()];
     assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
     assert!(!defs.grants_property("example.section", &[], "example.item.name")?);

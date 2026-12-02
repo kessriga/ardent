@@ -29,9 +29,12 @@ impl Dialog {
             Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
             Stage::Value(_) => "Enter set | Esc cancel",
             Stage::Refresh(_) => "Enter retry sync | Esc close",
+            Stage::LoadingActions => "Esc cancel",
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => "Executing…",
             Stage::Waiting => "Tab return to outline | Esc cancel",
-            Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
+            Stage::Saved(_) | Stage::Updated(_) | Stage::Done | Stage::Available(_) => {
+                "Enter or Esc to close"
+            }
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
@@ -51,6 +54,7 @@ impl Dialog {
                         .map(|(i, step)| format!("{}. {}", i + 1, step)),
                 );
             }
+            Stage::Available(actions) => lines.extend(actions.iter().cloned()),
             Stage::Properties(list, selected) => {
                 for (i, action) in list.iter().enumerate() {
                     let marker = if i == *selected { ">" } else { " " };
@@ -66,6 +70,7 @@ impl Dialog {
                 lines.push(action.constraint.clone());
             }
             Stage::Waiting
+            | Stage::LoadingActions
             | Stage::Saved(_)
             | Stage::Refresh(_)
             | Stage::Updated(_)

@@ -4,7 +4,7 @@ use std::ops::Range;
 use ardent_core::outline::{Node, Outline};
 use ardent_format::SourceRows;
 
-use ardent_core::actions::{Created, PropertyAction, PropertyEdit};
+use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEdit};
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
@@ -97,15 +97,16 @@ impl Project {
     pub(crate) fn available_actions(
         &self,
         path: &str,
+        revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
-    ) -> io::Result<super::AvailableActions> {
-        let mut selection = self.select(path, None, active)?;
+    ) -> io::Result<AvailableActions> {
+        let mut selection = self.select(path, revision, active)?;
         let revision = super::action_revision(
             &selection.plugin,
             &structure::content_hash(&selection.bytes),
         );
         let set = selection.property_actions(self)?;
-        Ok(super::AvailableActions {
+        Ok(AvailableActions {
             revision,
             set,
             create: selection.signatures,

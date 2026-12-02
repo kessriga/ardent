@@ -164,7 +164,25 @@ fn browsing_during_planning_preserves_the_request_selection() {
         page.document.outline.nodes[page.tree.selected].path,
         "notes.md"
     );
+    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
+        AtomicUsize::new(0),
+    )))));
+    press(&mut browser, Char('p'));
+    press(&mut browser, Char('a'));
     release.send(()).expect("continue planning");
+    finish(&mut browser);
+    assert!(matches!(
+        browser.dialog.as_ref().map(|d| &d.stage),
+        Some(Stage::Available(_))
+    ));
+    press(&mut browser, Esc);
+    assert!(
+        browser
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.minimized)
+    );
+    press(&mut browser, Char('q'));
     finish(&mut browser);
     let rows = snapshot(&browser, 68, 20).0.join("\n");
     assert!(!rows.contains("Accept this plan?"));

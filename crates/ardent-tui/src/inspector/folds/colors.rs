@@ -60,6 +60,7 @@ impl Row<'_> {
             | Contents::Node(_)
             | Contents::List(Items::Children, _)
             | Contents::Definition(..)
+            | Contents::Fields(_)
             | Contents::Scalar => None,
         };
         single

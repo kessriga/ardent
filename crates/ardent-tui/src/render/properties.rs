@@ -24,6 +24,7 @@ pub(super) fn draw(
     screen: Rect,
     open: &Page,
     cursor: &PropertyCursor,
+    action_key: &str,
 ) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
@@ -39,7 +40,11 @@ pub(super) fn draw(
     let (title, root, value, folds) = match inspection {
         Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
         None => (
-            "Properties".to_string(),
+            if action_key.is_empty() {
+                "Properties".into()
+            } else {
+                format!("Properties · {action_key} actions")
+            },
             cursor.row,
             &cursor.value,
             &cursor.folds,

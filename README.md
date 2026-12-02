@@ -353,6 +353,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `p` | Open all properties in a modal. |
 | Outline node | `a` | Start an inline draft for a permitted child type. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
+| Node property list | `a` / Esc | Inspect the selected node’s available source actions / return to its properties. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
@@ -423,6 +424,14 @@ Press `A` in the outline to return to the request and review its plan.
 Review the two steps in the modal: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on the
 new function's `return` child. Press `y` to accept, or `n` or Esc to dismiss. Ardent writes and syncs each step. The
 result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
+
+To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
+`set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the granting tag.
+Inherited actions also name their granting tags. The return child’s `rust.return` tag grants `set declared-type`.
+
+Press Esc to return to the function’s property list. Press `a` there to see which actions the active format supports on
+this function, including each target node path, ordered arguments and constraints. The return action targets the
+function’s `/return` child. You can rebind this shortcut with `properties.show_actions`.
 
 To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
 or set the return child's `declared-type`, even when the child is hidden. You can rebind these keys with
@@ -522,8 +531,8 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `show_actions`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and

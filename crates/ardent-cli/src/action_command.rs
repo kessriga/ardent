@@ -46,7 +46,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
             with_revision,
         } => {
             let actions = project
-                .available_actions(&node_path, None)
+                .available_actions(&node_path, None, None)
                 .map_err(|e| e.to_string())?;
             if with_revision {
                 writeln!(output, "revision {}", actions.revision).map_err(|e| e.to_string())?;

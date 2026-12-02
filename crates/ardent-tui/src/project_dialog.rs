@@ -36,6 +36,8 @@ enum Stage {
     Waiting,
     Review(AgentPlan),
     Properties(Vec<PropertyAction>, usize),
+    LoadingActions,
+    Available(Vec<String>),
     Value(PropertyAction),
     Saved(Created),
     Refresh(String),
@@ -118,6 +120,42 @@ impl Dialog {
                 self.log.push(error.to_string());
                 self.stage = Stage::Done;
             }
+        }
+    }
+
+    fn explain(&mut self, actions: Actions) {
+        let target = self.request.node_path.clone();
+        let revision = self.request.revision.clone();
+        self.work(false, "Loading available actions…", move |_| {
+            let mut host = actions
+                .lock()
+                .map_err(|_| io::Error::other("Source actions unavailable"))?;
+            let mut lines = Vec::new();
+            let available = host.available(&target, &revision)?;
+            for action in available.create {
+                lines.push(format!("create {} on {target}", action.child_type));
+                lines.push(format!(
+                    "  child_type (required text): {}",
+                    action.child_type
+                ));
+                for arg in action.arguments {
+                    let required = if arg.required { "required" } else { "optional" };
+                    let constraint = arg.constraint.map(|c| format!(": {c}")).unwrap_or_default();
+                    lines.push(format!("  {} ({required} text){constraint}", arg.name));
+                }
+            }
+            for action in available.set {
+                lines.push(format!("set {} on {}", action.property, action.node_path));
+                lines.push(format!("  property (required text): {}", action.property));
+                lines.push(format!("  value (required text): {}", action.constraint));
+            }
+            if lines.is_empty() {
+                lines.push("No source actions available on this node.".into());
+            }
+            Ok(Stage::Available(lines))
+        });
+        if self.worker.is_some() {
+            self.stage = Stage::LoadingActions;
         }
     }
 
@@ -269,7 +307,12 @@ impl Drop for Dialog {
 
 impl Browser {
     pub(super) fn open_dialog(&mut self, command: Action) {
-        if let Some(dialog) = &mut self.dialog {
+        if command == Action::ShowActions && self.actions.is_none() {
+            return;
+        }
+        if command != Action::ShowActions
+            && let Some(dialog) = &mut self.dialog
+        {
             dialog.minimized = false;
             return;
         }
@@ -284,8 +327,16 @@ impl Browser {
             clarifications: Vec::new(),
             observed_revisions: Default::default(),
         };
+        if command == Action::ShowActions {
+            self.background_dialog = self.dialog.take();
+        }
         self.dialog = match command {
             Action::AskAgent if self.agent.is_some() => Some(Dialog::new("Ask agent", request)),
+            Action::ShowActions => self.actions.clone().map(|actions| {
+                let mut dialog = Dialog::new("Available source actions", request);
+                dialog.explain(actions);
+                dialog
+            }),
             Action::SetProperty => self.actions.clone().map(|actions| {
                 let mut dialog = Dialog::new("Set source property", request);
                 dialog.discover(actions);
@@ -339,7 +390,7 @@ impl Browser {
                     if let Some(worker) = dialog.worker.take() {
                         self.cancelled_dialogs.0.push(worker.result);
                     }
-                    self.dialog = None;
+                    self.dialog = self.background_dialog.take();
                 }
                 return true;
             }
@@ -395,7 +446,9 @@ impl Browser {
                 }
             }
             (Stage::Review(_), KeyCode::Char('n' | 'N'))
-            | (Stage::Done | Stage::Updated(_), KeyCode::Enter) => self.dialog = None,
+            | (Stage::Done | Stage::Updated(_) | Stage::Available(_), KeyCode::Enter) => {
+                self.dialog = self.background_dialog.take()
+            }
             (Stage::Waiting, KeyCode::Tab)
                 if dialog.worker.as_ref().is_some_and(|worker| !worker.writing) =>
             {

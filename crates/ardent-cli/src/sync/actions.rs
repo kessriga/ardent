@@ -4,7 +4,9 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use ardent_core::actions::{CreateSignature, Created, PropertyAction, SourceActions};
+use ardent_core::actions::{
+    AvailableActions, CreateSignature, Created, PropertyAction, SourceActions,
+};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
 use ardent_core::structure;
@@ -25,12 +27,6 @@ struct Selection {
     plugin: FormatPlugin,
     signatures: Vec<CreateSignature>,
     definitions: TagDefinitions,
-}
-
-pub(crate) struct AvailableActions {
-    pub revision: String,
-    pub create: Vec<CreateSignature>,
-    pub set: Vec<PropertyAction>,
 }
 
 fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
@@ -285,6 +281,10 @@ impl Project {
 }
 
 impl SourceActions for Project {
+    fn available(&mut self, node: &str, revision: &str) -> io::Result<AvailableActions> {
+        self.available_actions(node, Some(revision), None)
+    }
+
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {
         self.discover_properties(node, Some(revision))
     }

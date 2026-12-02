@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 
-use super::{FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
 use crate::theme::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,14 @@ pub struct ShowWhenEmpty<'a> {
     pub source: DeclarationSource,
 }
 
+/// A source action granted by the inspected tag or its bases.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionDeclaration {
+    pub verb: ActionVerb,
+    pub target: String,
+    pub granted_by: Vec<String>,
+}
+
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
@@ -33,6 +41,7 @@ pub struct TagMetadata {
     pub allow_custom_properties: bool,
     pub show_when_empty: bool,
     pub children: Vec<String>,
+    pub actions: Vec<ActionDeclaration>,
     /// Qualified property declarations in base-first order.
     pub properties: Vec<String>,
 }
@@ -141,6 +150,7 @@ impl TagDefinitions {
         let bases = self.tag_bases(id)?.into_iter().map(String::from).collect();
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
+        let mut actions = IndexMap::new();
         self.visit_bases(std::iter::once(id), |owner| {
             let builtins: &[&str] = match owner {
                 ROOT => &[
@@ -159,6 +169,12 @@ impl TagDefinitions {
             };
             properties.extend(builtins.iter().copied().map(String::from));
             children.extend(self.declared_children(owner).cloned());
+            self.declared_actions(owner, |verb, target| {
+                actions
+                    .entry((verb, target.to_owned()))
+                    .or_insert_with(IndexSet::new)
+                    .insert(owner.to_owned());
+            });
             if let Some((_, members)) = self.declaration(owner) {
                 properties.extend(members.keys().map(|name| format!("{owner}.{name}")));
             }
@@ -190,6 +206,14 @@ impl TagDefinitions {
             allow_custom_properties,
             show_when_empty: self.show_when_empty(id),
             children: children.into_iter().collect(),
+            actions: actions
+                .into_iter()
+                .map(|((verb, target), owners)| ActionDeclaration {
+                    verb,
+                    target,
+                    granted_by: owners.into_iter().collect(),
+                })
+                .collect(),
             properties: properties.into_iter().collect(),
         })
     }

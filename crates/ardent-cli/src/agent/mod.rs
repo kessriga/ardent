@@ -5,6 +5,7 @@ mod plan;
 use std::collections::BTreeMap;
 use std::io;
 
+use ardent_core::actions::AvailableActions;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
 
@@ -127,7 +128,7 @@ fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str)
     ))
 }
 
-fn action_signatures(node: &str, available: actions::AvailableActions) -> Vec<Value> {
+fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
     let mut actions = Vec::new();
     for signature in available.create {
         let mut parameters = vec![
@@ -189,7 +190,7 @@ impl codex::Tools for ProjectTools<'_> {
                 let node = argument("node_path")?;
                 let file = actions::source_file(node);
                 let active = || self.feedback.active();
-                let actions = self.project.available_actions(node, Some(&active))?;
+                let actions = self.project.available_actions(node, None, Some(&active))?;
                 let revision = actions.revision.clone();
                 observe(&mut self.revisions, &file, &revision)?;
                 let signatures = action_signatures(node, actions);

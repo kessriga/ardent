@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{TagDefinitions, TagMetadata};
+use ardent_core::tags::{ActionDeclaration, ActionVerb, TagDefinitions, TagMetadata};
 
 mod colors;
 mod values;
@@ -31,6 +31,7 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
+    Fields(Vec<Field>),
     Definition(String, DeclarationField),
     TagLeaf(String, Option<usize>),
     Children(Vec<usize>),
@@ -485,7 +486,8 @@ impl<'a> Projection<'a, '_> {
             _ => {}
         }
         let mut new_ancestor = false;
-        let fields = match &row.contents {
+        let fields = match &mut row.contents {
+            Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Tag(id, None)
                 if !ancestors.contains(id) && doc.tag_definitions.tag_bases(id).is_some() =>
             {
@@ -659,7 +661,67 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Properties, meta.properties),
     );
+    let actions: Vec<_> = meta.actions.into_iter().map(action_field).collect();
+    let summary = actions
+        .iter()
+        .map(|(_, p, _, _)| p.value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let contents = if actions.is_empty() {
+        Contents::Scalar
+    } else {
+        Contents::Fields(actions)
+    };
+    add("actions", summary, None, contents);
     fields
+}
+
+fn action_field(action: ActionDeclaration) -> Field {
+    let (label, target_name, target_contents) = match action.verb {
+        ActionVerb::Set => {
+            let name = action.target.rsplit('.').next().unwrap_or(&action.target);
+            (
+                format!("set {name}"),
+                "property",
+                Contents::Declaration(action.target.clone()),
+            )
+        }
+        ActionVerb::Create => (
+            format!("create {}", action.target),
+            "child type",
+            Contents::Tag(action.target.clone(), None),
+        ),
+    };
+    let mut fields = vec![
+        (
+            target_name.into(),
+            property(target_name, action.target.clone()),
+            (action.verb == ActionVerb::Set).then(|| action.target.clone()),
+            target_contents,
+        ),
+        (
+            "granted by".into(),
+            property("granted by", action.granted_by.join(", ")),
+            None,
+            Contents::List(Items::Tags(None), action.granted_by),
+        ),
+    ];
+    let arguments = match action.verb {
+        ActionVerb::Set => "value (required text)",
+        ActionVerb::Create => "child type, then arguments supplied for the selected node",
+    };
+    fields.push((
+        "arguments".into(),
+        property("arguments", arguments.into()),
+        None,
+        Contents::Scalar,
+    ));
+    (
+        format!("{target_name}/{}", action.target),
+        property("action", label),
+        None,
+        Contents::Fields(fields),
+    )
 }
 
 #[cfg(test)]

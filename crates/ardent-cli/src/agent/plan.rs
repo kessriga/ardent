@@ -137,7 +137,7 @@ impl Plan {
                 Target::Node { node_path } => {
                     expected(revisions, node_path)?;
                     let file = actions::source_file(node_path);
-                    let available = project.available_actions(node_path, Some(active))?;
+                    let available = project.available_actions(node_path, None, Some(active))?;
                     super::observe(revisions, &file, &available.revision)?;
                     let first = &action.arguments[0];
                     let permitted = match action.verb {

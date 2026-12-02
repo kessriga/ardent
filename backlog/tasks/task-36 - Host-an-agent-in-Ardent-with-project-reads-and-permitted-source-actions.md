@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 22:22'
+updated_date: '2026-12-02 23:12'
 labels: []
 milestone: m-4
 dependencies: []
@@ -15,6 +15,8 @@ references:
   - TASK-30
   - TASK-33
   - openspec/changes/archive/2026-12-02-task-36-host-agent
+  - openspec/changes/archive/2026-12-03-task-36-explain-source-actions
+  - TASK-39
 type: feature
 ordinal: 36000
 ---
@@ -43,6 +45,7 @@ write. The session must work even when local command execution is unavailable.
 - [x] #12 Both callers can set visibility and return type using the default Rust grants.
 - [x] #13 Create and set each sync independently, producing fn reset() -> u32 {} with its body empty.
 - [x] #14 Planning can find and read complete project source files, including files with no outline.
+- [x] #15 Inspecting tags explains inherited grants. A node’s property list shows its current action signatures.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,6 +72,9 @@ write. The session must work even when local command execution is unavailable.
 Address the second review. Recheck ignore rules and source snapshots during hosted reads, cancel discovery promptly,
 bind approved actions to their source and format, expose CLI revisions, support set grants in project tags, and preserve
 compact Rust signatures. Rebuild the guest and verify the full gate.
+
+Explain declared and inherited actions in the tag inspector, expose live signatures for the selected node, document both
+views, and verify them on rust.fn. Track prepared multi-file edits and dependent previews separately.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,6 +107,11 @@ cleaned up. The project reader snapshots each file once per planning turn and us
 The second review fixed hosted ignore-rule loading and cancellation, source snapshots during concurrent writes,
 format-bound action revisions, project set grants, and compact Rust property edits. Scripts can discover a token with
 action list --with-revision and supply it to action run --revision.
+
+The tag inspector shows direct and inherited action grants. The node property list uses the same revision-checked
+discovery as the hosted agent. A terminal test with the packaged Rust plugin followed rust.fn to its visibility grant,
+found the return child in live discovery, and confirmed the source stayed byte-identical. TASK-39 tracks prepared
+workspace edits and dependent previews.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -112,4 +123,10 @@ Earlier live checks covered declining, clarification and a stale source between 
 the maintainer-authorized full just check passed formatting, Clippy, all 529 Rust tests, the workspace build and 11
 recipe tests on macOS. All 32 browser tests, 222 fast tests, 96 native guest tests, 2 packaging tests and 14 strict
 OpenSpec validations passed. The bundled Rust component matched the freshly staged package.
+
+The property inspector now explains the set visibility grant on rust.fn. Live discovery from the selected function lists
+its return child and argument constraints. The packaged terminal test verified both views and preserved the source byte
+for byte. After this addition, the maintainer-authorized just check passed formatting, Clippy, 530 Rust tests (including
+33 browser tests), the workspace build and 11 recipe tests on macOS. The fast gate passed 222 tests, and all 14 active
+OpenSpec specs passed strict validation. TASK-39 covers prepared workspace edits and dependent previews.
 <!-- SECTION:FINAL_SUMMARY:END -->

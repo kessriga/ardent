@@ -71,6 +71,11 @@ impl Browser {
                 | Action::ShowProperties
                 | Action::ShowTag
                 | Action::Edit => !formula,
+                Action::ShowActions => {
+                    !inspecting
+                        && !formula
+                        && cursor.is_some_and(|c| c.draft.is_none() && c.error.is_none())
+                }
                 Action::Fold | Action::Unfold if context == Context::Properties => {
                     list_modal && !formula
                 }
@@ -163,7 +168,9 @@ impl Browser {
                 }
             }
             Some(Action::CreateChild) => self.start_create(),
-            Some(action @ (Action::AskAgent | Action::SetProperty)) => self.open_dialog(action),
+            Some(action @ (Action::AskAgent | Action::SetProperty | Action::ShowActions)) => {
+                self.open_dialog(action)
+            }
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }

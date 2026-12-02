@@ -239,6 +239,53 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
 }
 
 #[test]
+fn explains_rust_function_grants_and_available_actions_without_writing() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    let source = "fn reset() {}\n";
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jpt")?;
+    session.wait_screen(
+        &["Tag definition: rust.fn", "actions: set visibility"],
+        &["set declared-type"],
+    )?;
+    session.keys(b"jjjjjjjjjjjjljl")?;
+    session.wait_screen(
+        &[
+            "property: rust.fn.visibility",
+            "granted by: rust.fn",
+            "arguments: value",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_for("Properties")?;
+    session.keys(b"a")?;
+    session.wait_screen(
+        &[
+            "Available source actions",
+            "set visibility on engine.rs#fn reset",
+            "set declared-type on engine.rs#fn reset/return",
+            "value (required text)",
+        ],
+        &[],
+    )?;
+    session.keys(b"\r")?;
+    session.wait_for("Properties")?;
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    assert_eq!(fs::read_to_string(path)?, source);
+    Ok(())
+}
+
+#[test]
 fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     use vt100::Color::{Idx, Rgb};
 

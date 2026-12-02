@@ -44,7 +44,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, area, open, cursor);
+        let action_key = if browser.actions.is_some()
+            && cursor.inspections.is_empty()
+            && cursor.draft.is_none()
+            && cursor.error.is_none()
+        {
+            browser
+                .keymap
+                .keys(Context::Properties, Action::ShowActions)
+        } else {
+            String::new()
+        };
+        paging = properties::draw(frame, area, open, cursor, &action_key);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft

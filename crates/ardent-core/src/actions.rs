@@ -54,6 +54,13 @@ pub struct PropertyAction {
     pub constraint: String,
 }
 
+/// Actions offered for the same node and source revision.
+pub struct AvailableActions {
+    pub revision: String,
+    pub create: Vec<CreateSignature>,
+    pub set: Vec<PropertyAction>,
+}
+
 /// A write has committed even if the following sync failed.
 #[derive(Debug)]
 pub struct Created {
@@ -63,6 +70,14 @@ pub struct Created {
 
 /// Actions available for the source revision displayed by an interactive caller.
 pub trait SourceActions {
+    fn available(&mut self, node: &str, revision: &str) -> io::Result<AvailableActions> {
+        Ok(AvailableActions {
+            revision: revision.to_owned(),
+            create: self.list(node, revision)?,
+            set: self.properties(node, revision)?,
+        })
+    }
+
     fn properties(&mut self, _node: &str, _revision: &str) -> io::Result<Vec<PropertyAction>> {
         Ok(Vec::new())
     }
