@@ -1,11 +1,11 @@
 ---
 id: TASK-30
 title: Create source nodes from the outline through tag-defined actions
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 22:22'
-updated_date: '2026-12-02 14:45'
+updated_date: '2026-12-02 15:19'
 labels: []
 dependencies:
   - TASK-28
@@ -42,7 +42,7 @@ behavior of `move` and `delete` are future work.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
@@ -114,8 +114,9 @@ browser.message_hold_ms milliseconds (default 1000). The fast gate exercised the
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Readers and agents can create a named function in a Rust inherent impl or inline module. The host rechecks package
-ownership, source revision and tag grants before writing. The browser shows the created node path for one second by
-default. All 213 fast tests passed, including module insertion, conflict rejection, message expiry and prior startup and
-shutdown regressions. The release build passed on macOS. Windows and the maintainer’s full just check are pending.
+Readers and agents can create a named Rust function in an inherent implementation or inline module. Ardent rechecks
+format ownership, the source revision and tag permissions before writing. The outline selects the new function and
+confirms creation for one second by default. At the maintainer’s request, the full just check passed on macOS after the
+final fixes, including formatting, Clippy, 501 workspace tests, the workspace build and 11 recipe tests. All 93 guest
+tests, both packaging tests and all 13 OpenSpec specifications also passed validation.
 <!-- SECTION:FINAL_SUMMARY:END -->
