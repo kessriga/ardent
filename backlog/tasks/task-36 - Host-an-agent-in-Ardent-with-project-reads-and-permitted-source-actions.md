@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 19:33'
+updated_date: '2026-12-02 20:53'
 labels: []
 milestone: m-4
 dependencies: []
@@ -62,6 +62,9 @@ write. The session must work even when local command execution is unavailable.
 3. Display and enforce the approved plan, resolving dependent targets after each sync.
 4. Exercise the two-step example and failure cases from the outline and hosted session. See the linked OpenSpec tasks
    for verification.
+
+5. Fix the reviewed approval, read, clarification, property and cancellation paths. Cover the reported cases, rebuild
+   the Rust package and rerun the full gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -85,15 +88,22 @@ both behaviors with the same nested-terminal reproduction.
 
 The remaining browser timeout came from compiling the embedded computed-property interpreter during the first file open.
 The fixture now warms it before timing interaction. Its screen assertions and deadlines are intact.
+
+Verified the review fixes with the packaged Rust plugin, including compact signatures and a return type containing a
+local const function. A temporary format plugin confirmed that a derived node can discover and edit an inherited source
+property. An 8 MiB request blocked on a local provider cancelled in 421 ms and its process and session directory were
+cleaned up. The project reader snapshots each file once per planning turn and uses base64 to preserve non-UTF-8 bytes.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The outline and a real ChatGPT session created `reset`, set its return type to `u32` and left its body empty. The hosted
-session read a Python caller without an outline. Declining preserved the source byte for byte. Approving published and
-synced each action. An external edit between steps stopped the remaining work and preserved both changes. The maintainer
-authorized the agent to run the final full gate for TASK-36. After the last fix, `just check` passed formatting, Clippy,
-520 Rust tests, the workspace build and 11 recipe tests. All 32 browser integration tests passed. The six spec changes
-were synced and archived in PR 51.
+The outline and a signed-in ChatGPT session created reset, set its return type to u32 and left its body empty. The
+hosted session read a Python caller without an outline. Declining preserved source. An external edit between approved
+steps stopped the remaining work. After review, a live sample asked which impl to use and preserved the original request
+through the answer. Typing y in the outline left source unchanged. Reopening the plan and accepting it added reset only
+to the selected impl. The maintainer authorized the final full gate. After the fixes, just check passed formatting,
+Clippy, 524 Rust tests, the workspace build and 11 recipe tests. All 32 browser tests, 221 fast tests, 95 native guest
+tests and 2 package tests passed. All 14 OpenSpec items passed strict validation. The six spec changes are archived in
+PR 51.
 <!-- SECTION:FINAL_SUMMARY:END -->
