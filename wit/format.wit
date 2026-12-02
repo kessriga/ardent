@@ -173,6 +173,7 @@ world source-actions {
 interface source-property-edits {
     record grant { owner: string, property: string }
     record property-edit {
+        /// The node type that declares this property. Its derived types may inherit the grant.
         target-type: string,
         property: string,
         start: u32,

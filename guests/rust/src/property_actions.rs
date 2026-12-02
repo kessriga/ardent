@@ -40,31 +40,30 @@ impl Guest for Component {
             return Err(edit.constraint);
         }
         let insert = edit.start == edit.end;
-        let text = match property.as_str() {
+        let mut text = match property.as_str() {
             "visibility"
                 if syn::parse_str::<Visibility>(&value).is_ok_and(|v| {
                     matches!(v, Visibility::Public(_) | Visibility::Restricted(_))
                 }) =>
             {
-                if insert {
-                    format!("{value} ")
-                } else {
-                    value
-                }
+                value
             }
             "declared-type" if syn::parse_str::<Type>(&value).is_ok() => {
                 if insert {
-                    if source[edit.end as usize..].starts_with(b"where") {
-                        format!(" -> {value} ")
-                    } else {
-                        format!(" -> {value}")
-                    }
+                    format!(" -> {value}")
                 } else {
                     value
                 }
             }
             _ => return Err(edit.constraint),
         };
+        // A written closing delimiter may have separated the old value from the next keyword.
+        if source
+            .get(edit.end as usize)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
+            text.push(' ');
+        }
         Ok(Replacement {
             start: edit.start,
             end: edit.end,

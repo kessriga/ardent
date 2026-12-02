@@ -60,5 +60,29 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         );
         assert_eq!(fs::read(project.path(file))?, bytes);
     }
+    project.write(file, "pub(crate)fn reset<T>() -> (u8)where T: Copy { 0 }\n")?;
+    let node = "src/engine.rs#fn reset";
+    let returns = format!("{node}/return");
+    for (target, property, value) in [
+        (node, "visibility", "pub"),
+        (&returns, "declared-type", "u32"),
+        (
+            &returns,
+            "declared-type",
+            "[u8; { const fn count() -> usize { 4 } count() }]",
+        ),
+        (&returns, "declared-type", "u8"),
+    ] {
+        let result = action(&["run", target, "set", property, value])?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        "pub fn reset<T>() -> u8 where T: Copy { 0 }\n"
+    );
     Ok(())
 }

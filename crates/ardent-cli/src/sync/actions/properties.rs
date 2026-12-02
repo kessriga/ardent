@@ -33,8 +33,9 @@ impl Selection {
                 .property_edits(&self.bytes, owner)
                 .map_err(io::Error::other)?
             {
+                let key = format!("{}.{}", edit.target_type, edit.property);
                 let mut candidates = nodes.iter().enumerate().filter(|(index, n)| {
-                    n.type_tag == edit.target_type
+                    self.definitions.is_format_member(&n.type_tag, &key)
                         && (*index == owner
                             || outline::parent_path(&n.path) == Some(&nodes[owner].path))
                         && (*index == selected || owner == selected)
@@ -43,7 +44,6 @@ impl Selection {
                 });
                 if let Some((target, _)) = candidates.next() {
                     let node = &nodes[target];
-                    let key = format!("{}.{}", edit.target_type, edit.property);
                     if !self
                         .definitions
                         .grants_property(&node.type_tag, &[], &key)
@@ -161,7 +161,9 @@ impl Project {
         let index = outline
             .nodes
             .iter()
-            .position(|n| n.path == path && n.type_tag == grant.edit.target_type)
+            .position(|n| {
+                n.path == path && n.type_tag == selection.outline.nodes[grant.target].type_tag
+            })
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
         let rows = selection
             .plugin
@@ -193,7 +195,8 @@ fn matches_property_edit(
     value: &[u8],
 ) -> bool {
     if let Some(current) = current {
-        return original == current.as_bytes() && replacement == value;
+        return original == current.as_bytes()
+            && (replacement == value || replacement.strip_suffix(b" ") == Some(value));
     }
     // Missing values can introduce a separator or return arrow. Every other byte must come from the request.
     let payload = replacement.strip_prefix(b" -> ").unwrap_or(replacement);
@@ -229,18 +232,32 @@ fn check_structure(
         ancestor = outline::parent_path(node);
     }
     // Types may themselves contain outlined items, for example a const inside an array length.
-    let outside = |node: &Node, span: &Range<usize>| {
-        let inside = node
-            .path
-            .strip_prefix(path)
-            .is_some_and(|s| s.starts_with('/'))
-            && node.range.start >= span.start
-            && node.range.end <= span.end
-            && !node.range.is_empty();
-        !inside
-    };
-    let mut previous = before.nodes.iter().filter(|n| outside(n, &removed));
-    let mut current = after.nodes.iter().filter(|n| outside(n, &added));
+    fn outside<'a>(
+        outline: &'a Outline,
+        path: &str,
+        span: Range<usize>,
+    ) -> impl Iterator<Item = &'a Node> {
+        let mut contained = std::collections::BTreeSet::new();
+        for node in &outline.nodes {
+            if node
+                .path
+                .strip_prefix(path)
+                .is_some_and(|s| s.starts_with('/'))
+                && ((!node.range.is_empty()
+                    && span.start <= node.range.start
+                    && node.range.end <= span.end)
+                    || outline::parent_path(&node.path).is_some_and(|p| contained.contains(p)))
+            {
+                contained.insert(node.path.as_str());
+            }
+        }
+        outline
+            .nodes
+            .iter()
+            .filter(move |node| !contained.contains(node.path.as_str()))
+    }
+    let mut previous = outside(before, path, removed);
+    let mut current = outside(after, path, added);
     loop {
         match (previous.next(), current.next()) {
             (None, None) => return Ok(()),

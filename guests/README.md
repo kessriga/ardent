@@ -113,11 +113,11 @@ advertises `rust.fn` with one required argument named `name` on an inherent impl
 
 The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
 `grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner
-index, `edits` describes each supported property's target type, name, accepted value and source range. A zero-width
-range marks an insertion point. On submission `prepare` receives the same declaration, property and value and returns
-the bounded replacement. For a written property, return the requested value verbatim. For a missing property, the host
-also accepts a separating space after the value and the return annotation prefix ` -> ` before it. The host checks the
-resulting property and surrounding outline before publication.
+index, `edits` names the type that declares the property, its name, its accepted value and its source range. Derived
+node types can inherit the property and its grant. A zero-width range marks an insertion point. On submission `prepare`
+receives the same declaration, property and value and returns the bounded replacement. Return the requested value.
+Append one space when needed to separate the value from the next token. For a missing Rust return type, prefix the value
+with ` -> `. The host checks the resulting property and surrounding outline before publication.
 
 ### Tag declarations and values
 
