@@ -165,8 +165,9 @@ exits with status 1.
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
 `ardent browse`. Run `ardent --help` to list the commands. The browser shows the explorer while it syncs. The bottom
-status bar then shows how many of the project’s formats are ready. If you open a file while its format loads, the
-browser opens it when ready. You can move to another file or quit at any time.
+status bar names each format as Ardent verifies it. During preparation it shows the current format and how many of the
+project’s formats are ready. If you open a file while its format loads, the browser opens it when ready. You can move to
+another file or quit at any time.
 
 The explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then
 Enter on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow.

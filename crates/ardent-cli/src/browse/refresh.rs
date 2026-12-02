@@ -122,6 +122,7 @@ pub(super) struct Update {
 }
 
 pub(super) enum Event {
+    StartupStatus(String),
     Files(Box<Update>, Option<FormatWarmup>),
     Prepared {
         format: String,
@@ -219,8 +220,14 @@ fn watch(
         if batch.is_none() && verify.is_none() && !repaired {
             continue;
         }
-        let report = sync::run_at(project, Run::Browse { verify })
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let report = if startup {
+            sync::initial_browse(project, &|message| {
+                let _ = updates.send(Ok(Event::StartupStatus(message)));
+            })
+        } else {
+            sync::run_at(project, Run::Browse { verify })
+        }
+        .map_err(|error| io::Error::other(error.to_string()))?;
         if let Some(open) = &preview
             && report
                 .files

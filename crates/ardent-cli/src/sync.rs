@@ -27,6 +27,7 @@ mod definition_edit;
 mod settings;
 pub(crate) mod source;
 mod source_insertion;
+mod startup;
 mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
@@ -148,13 +149,22 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
         Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
         _ => None,
     };
-    run_with_lock(project, mode, edit_lock)
+    run_with_lock(project, mode, edit_lock, None)
+}
+
+/// Publish progress for verification and scanning before the initial file list is available.
+pub(crate) fn initial_browse(
+    project: &Project,
+    status: &dyn Fn(String),
+) -> Result<Report, SyncError> {
+    run_with_lock(project, Run::Browse { verify: None }, None, Some(status))
 }
 
 fn run_with_lock(
     project: &Project,
     mode: Run,
     held_lock: Option<File>,
+    startup_status: Option<&dyn Fn(String)>,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
@@ -238,7 +248,11 @@ fn run_with_lock(
         blocked,
         |name| {
             read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
-                packages.load_format(name)
+                packages.load_format_with_verification(name, || {
+                    if let Some(status) = startup_status {
+                        status(format!("Verifying format {name}"));
+                    }
+                })
             })
         },
     );
@@ -257,6 +271,8 @@ fn run_with_lock(
         StaleStructures::Keep
     };
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
+    let mut preparation =
+        startup_status.map(|status| startup::Preparation::new(&walk.files, &plugins, status));
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
         let verify = match mode {
@@ -270,7 +286,15 @@ fn run_with_lock(
             SourceCheck::Stamp
         };
         let outcome = match source::open_regular(&root.join(&file.path)) {
-            Ok(source) => sync_file(source, &ardent_dir, &file.path, plugin, &unavailable, check),
+            Ok(source) => sync_file(
+                source,
+                &ardent_dir,
+                &file.path,
+                plugin,
+                &unavailable,
+                check,
+                preparation.as_mut(),
+            ),
             Err(error) => {
                 if error.kind() == io::ErrorKind::PermissionDenied {
                     report.read_denied.push(file.path.clone());
@@ -606,6 +630,7 @@ fn sync_file(
     plugin: &mut FormatPlugin,
     unavailable: &HashSet<&str>,
     check: SourceCheck,
+    preparation: Option<&mut startup::Preparation>,
 ) -> Result<(Outcome, blake3::Hash), Box<dyn Error>> {
     let metadata = file.metadata()?;
     let (size, mtime) = (metadata.len(), metadata.modified()?);
@@ -650,7 +675,12 @@ fn sync_file(
             return Ok((Outcome::Unchanged, blake3::hash(text.as_bytes())));
         }
         Some((old, _, _)) if old.stamp.hash == stamp.hash => (old.outline, Outcome::Restamped),
-        _ => (plugin.outline(path, &source)?, Outcome::Scanned),
+        _ => {
+            if let Some(progress) = preparation {
+                progress.prepare(plugin)?;
+            }
+            (plugin.outline(path, &source)?, Outcome::Scanned)
+        }
     };
     let yaml = Structure::new(stamp, outline).to_yaml()?;
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;
@@ -811,6 +841,7 @@ mod tests {
                 &mut plugin,
                 &HashSet::new(),
                 check,
+                None,
             )
         };
         let (first, digest) = scan(SourceCheck::Stamp)?;

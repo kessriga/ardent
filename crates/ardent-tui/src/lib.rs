@@ -53,6 +53,8 @@ pub struct BrowserTheme {
 
 /// Project sync and theme reloads can finish independently.
 pub enum BrowserUpdate {
+    /// Activity reported by the initial sync before the explorer receives the file list.
+    StartupStatus(String),
     Files(FileList),
     /// The initial sync completed. Each format owns the listed project-relative files.
     Startup {
@@ -348,6 +350,11 @@ impl Browser {
 
     fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
         match update {
+            BrowserUpdate::StartupStatus(message) => {
+                if let Some(startup) = &mut self.startup {
+                    startup.sync_status = Some(message);
+                }
+            }
             BrowserUpdate::Startup { files, formats } => {
                 self.startup = formats.pending();
                 self.refresh(files, load);

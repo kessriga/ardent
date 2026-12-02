@@ -10,6 +10,7 @@ pub struct FormatWarmup {
     remaining: BTreeMap<String, BTreeSet<String>>,
     total: usize,
     requested: Option<String>,
+    pub(super) sync_status: Option<String>,
 }
 
 impl FormatWarmup {
@@ -20,6 +21,7 @@ impl FormatWarmup {
             remaining,
             total,
             requested: None,
+            sync_status: None,
         }
     }
 
@@ -34,7 +36,11 @@ impl FormatWarmup {
                 self.total - self.remaining.len(),
                 self.total
             ),
-            None => "Finding project files…".into(),
+            None => self
+                .sync_status
+                .as_deref()
+                .unwrap_or("Finding project files…")
+                .into(),
         }
     }
 

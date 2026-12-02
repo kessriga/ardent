@@ -39,8 +39,13 @@ fn source_file(node_path: &str) -> String {
 }
 
 fn refresh(project: &Project, file: &str, lock: File) -> io::Result<Report> {
-    super::run_with_lock(project, Run::Browse { verify: Some(file) }, Some(lock))
-        .map_err(|error| io::Error::other(error.to_string()))
+    super::run_with_lock(
+        project,
+        Run::Browse { verify: Some(file) },
+        Some(lock),
+        None,
+    )
+    .map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn tracked(report: &Report, file: &str) -> io::Result<()> {

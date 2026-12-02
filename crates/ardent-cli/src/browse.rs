@@ -60,6 +60,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }
             Ok(refresh.ready(open_path, observed.take())?.map(|event| {
                 let (update, startup) = match event {
+                    refresh::Event::StartupStatus(message) => {
+                        return BrowserUpdate::StartupStatus(message);
+                    }
                     refresh::Event::Files(update, startup) => (update, startup),
                     refresh::Event::Prepared { format, error } => {
                         return BrowserUpdate::Prepared { format, error };

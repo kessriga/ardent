@@ -252,9 +252,24 @@ impl<'a> InstalledPackages<'a> {
 
     /// Loads an enabled format under the project's sync lock. A missing directory gives `Ok(None)`.
     pub fn load_format(&self, name: &str) -> Result<Option<FormatPlugin>, PluginError> {
+        self.load_format_with_verification(name, || {})
+    }
+
+    /// Notify the caller before a verification cache miss starts component compilation.
+    pub fn load_format_with_verification(
+        &self,
+        name: &str,
+        verifying: impl FnOnce(),
+    ) -> Result<Option<FormatPlugin>, PluginError> {
         self.selected_directory(name)?
             .map(|dir| {
-                FormatPlugin::load_directory(self.ardent_dir, &dir, name, self.cache.clone())
+                FormatPlugin::load_directory(
+                    self.ardent_dir,
+                    &dir,
+                    name,
+                    self.cache.clone(),
+                    verifying,
+                )
             })
             .transpose()
     }
@@ -384,6 +399,7 @@ impl FormatPlugin {
         dir: &Path,
         name: &str,
         cache: Option<CacheConfig>,
+        verifying: impl FnOnce(),
     ) -> Result<Self, PluginError> {
         let path = package_file(dir, Path::new("plugin.yaml"))?;
         let (manifest, manifest_bytes) = Manifest::read(&path, name)?;
@@ -398,7 +414,10 @@ impl FormatPlugin {
             &manifest_bytes,
             &component_path,
             cache,
-            |bytes, cache| verify_component(bytes, &manifest, &component_path, &path, cache),
+            |bytes, cache| {
+                verifying();
+                verify_component(bytes, &manifest, &component_path, &path, cache)
+            },
         )?;
         Ok(Self {
             name: manifest.name,
