@@ -9,6 +9,11 @@ use ardent_core::outline::{self, Node, Outline};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+mod unix_metadata;
+#[cfg(windows)]
+mod windows_metadata;
+
 use super::source;
 use crate::{staging::Stage, update};
 
@@ -131,9 +136,16 @@ impl<'a> Target<'a> {
         let stage = Stage::new(&path)?;
         let staging_dir = Directory::open(stage.path(), Path::new(""))?;
         let staged_path = staging_dir.pinned_path()?.join("candidate");
-        let mut staged = staging_dir.create_candidate(&staged_path)?;
+        let reference = path.join(self.name);
+        #[cfg(windows)]
+        let pin = windows_metadata::pin_source(&reference, &self.revision.identity)?;
+        let mut staged = staging_dir.create_candidate(&staged_path, &reference)?;
         staged.write_all(candidate)?;
-        update::prepare_access(&staged_path, &path.join(self.name)).map_err(io::Error::other)?;
+        update::prepare_access(&staged_path, &reference).map_err(io::Error::other)?;
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+        unix_metadata::preserve(self.revision.identity.as_file(), &staged)?;
+        #[cfg(windows)]
+        self.revision.metadata.verify_copy(&staged_path, &staged)?;
         staged.sync_all()?;
         drop(staged);
 
@@ -143,6 +155,8 @@ impl<'a> Target<'a> {
         {
             return Err(stale());
         }
+        #[cfg(windows)]
+        drop(pin);
         self.directory.publish(&staging_dir, self.name)
     }
 }
@@ -159,6 +173,8 @@ struct Revision {
     changed: (i64, i64),
     #[cfg(windows)]
     modified: std::time::SystemTime,
+    #[cfg(windows)]
+    metadata: windows_metadata::MetadataStamp,
 }
 
 struct Directory {
@@ -206,12 +222,7 @@ impl Directory {
     // Path-based staging and ACL APIs must address the same directory as renameat.
     #[cfg(target_os = "macos")]
     fn pinned_path(&self) -> io::Result<PathBuf> {
-        use std::os::unix::fs::MetadataExt;
-        // macOS resolves volume/inode paths through volfs. Holding the directory open pins its inode.
-        let metadata = self.file.metadata()?;
-        Ok(Path::new("/.vol")
-            .join(metadata.dev().to_string())
-            .join(metadata.ino().to_string()))
+        Ok(unix_metadata::inode_path(&self.file.metadata()?))
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -226,19 +237,23 @@ impl Directory {
     }
 
     #[cfg(unix)]
-    fn create_candidate(&self, _path: &Path) -> io::Result<File> {
+    fn create_candidate(&self, _path: &Path, _reference: &Path) -> io::Result<File> {
         use rustix::fs::{self as posix, Mode, OFlags};
         Ok(File::from(posix::openat(
             &self.file,
             "candidate",
-            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )?))
     }
 
     #[cfg(windows)]
-    fn create_candidate(&self, path: &Path) -> io::Result<File> {
-        File::create_new(path)
+    fn create_candidate(&self, path: &Path, reference: &Path) -> io::Result<File> {
+        // CopyFileExW retains named streams, extended attributes and security resource properties.
+        std::fs::copy(reference, path)?;
+        let candidate = File::options().write(true).open(path)?;
+        candidate.set_len(0)?;
+        Ok(candidate)
     }
 
     fn identity(&self) -> io::Result<Handle> {
@@ -279,11 +294,18 @@ impl Directory {
         #[cfg(windows)]
         let (file, links) = {
             use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            let path = self.path.join(name);
+            // CopyFileEx requires a read-only source handle. Check write access while pinning this name.
+            let writable = File::options()
+                .write(true)
+                .share_mode(0x3)
+                .custom_flags(0x00200000)
+                .open(&path)?;
             let file = File::options()
                 .read(true)
-                .write(true)
                 .custom_flags(0x00200000)
-                .open(self.path.join(name))?;
+                .open(&path)?;
+            drop(writable);
             if file.metadata()?.file_attributes() & 0x400 != 0 {
                 return Err(io::Error::other("tracked file is a reparse point"));
             }
@@ -291,7 +313,10 @@ impl Directory {
             (file, links)
         };
         let metadata = file.metadata()?;
-        if !metadata.is_file() || links != 1 || metadata.permissions().readonly() {
+        let readonly = metadata.permissions().readonly();
+        #[cfg(target_os = "macos")]
+        let readonly = readonly && !unix_metadata::mode_overridden_by_acl(&metadata)?;
+        if !metadata.is_file() || links != 1 || readonly {
             return Err(io::Error::other(
                 "source must be a writable regular file with one link",
             ));
@@ -307,6 +332,8 @@ impl Directory {
             changed: (metadata.ctime(), metadata.ctime_nsec()),
             #[cfg(windows)]
             modified: metadata.modified()?,
+            #[cfg(windows)]
+            metadata: windows_metadata::MetadataStamp::read(&self.path.join(name), &metadata)?,
         })
     }
 
@@ -395,6 +422,71 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn rejects_a_changed_windows_dacl_before_publication() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let relative = Path::new("source.rs");
+        let path = root.path().join(relative);
+        fs::write(&path, b"source")?;
+        let target = Target::open(root.path(), relative, b"source")?;
+        let script = r#"
+            $ErrorActionPreference = 'Stop'
+            $file = [IO.FileInfo]::new($env:ARDENT_SOURCE_PATH)
+            $acl = $file.GetAccessControl()
+            $acl.SetAccessRuleProtection($true, $true)
+            $file.SetAccessControl($acl)
+        "#;
+        let change = crate::windows_access::powershell(script)?
+            .env("ARDENT_SOURCE_PATH", &path)
+            .output()?;
+        assert!(
+            change.status.success(),
+            "{}",
+            String::from_utf8_lossy(&change.stderr)
+        );
+        assert!(target.replace(b"source", b"edited").is_err());
+        assert_eq!(fs::read(path)?, b"source");
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn refuses_source_file_flags_missing_from_the_candidate() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let relative = Path::new("source.rs");
+        let path = root.path().join(relative);
+        fs::write(&path, b"source")?;
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("/usr/bin/chflags")
+                .arg("nodump")
+                .arg(&path)
+                .status()?;
+            assert!(status.success());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{self as posix, IFlags};
+            use rustix::io::Errno;
+            let file = File::open(&path)?;
+            let flags = match posix::ioctl_getflags(&file) {
+                Ok(flags) => flags,
+                Err(Errno::NOTTY | Errno::NOTSUP) => return Ok(()),
+                Err(err) => return Err(err.into()),
+            };
+            match posix::ioctl_setflags(&file, flags | IFlags::NODUMP) {
+                Ok(()) => {}
+                Err(Errno::NOTTY | Errno::NOTSUP) => return Ok(()),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        let target = Target::open(root.path(), relative, b"source")?;
+        assert!(target.replace(b"source", b"edited").is_err());
+        assert_eq!(fs::read(path)?, b"source");
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn staging_still_addresses_the_open_directory_after_a_rename() -> io::Result<()> {
@@ -410,7 +502,7 @@ mod tests {
         let candidate_dir = Directory::open(stage.path(), Path::new(""))?;
         let name = candidate_dir.pinned_path()?.join("candidate");
         candidate_dir
-            .create_candidate(&name)?
+            .create_candidate(&name, &name)?
             .write_all(b"staged")?;
         assert_eq!(fs::read(name)?, b"staged");
         assert_eq!(original.read_dir()?.count(), 0);
