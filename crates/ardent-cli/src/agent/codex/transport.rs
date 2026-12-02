@@ -71,9 +71,9 @@ impl Server {
                 "Ardent agent sessions require Codex CLI 0.173.0",
             ));
         }
-        if !startup
+        if startup
             .pointer("/configRequirements/requirements")
-            .is_some_and(|settings| !super::managed_tools_or_provider(settings))
+            .is_none_or(super::managed_tools_or_provider)
         {
             return Err(io::Error::other(
                 "Managed Codex tools or providers conflict with project-tool isolation",

@@ -464,7 +464,7 @@ mod tests {
         write(root, "unreadable/hidden.rs")?;
         let exclude = patterns::compile(root, &[])?;
         let private = root.join("unreadable");
-        fs::set_permissions(&private, fs::Permissions::from_mode(0))?;
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o000))?;
         let scoped = project_files(root, exclude.clone(), Some("visible.rs"));
         let listed = project_files(root, exclude, None);
         fs::set_permissions(&private, fs::Permissions::from_mode(0o700))?;
