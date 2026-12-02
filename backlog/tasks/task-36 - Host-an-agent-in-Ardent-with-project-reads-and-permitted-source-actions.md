@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 18:50'
+updated_date: '2026-12-02 19:05'
 labels: []
 milestone: m-4
 dependencies: []
@@ -75,6 +75,10 @@ function and the external edit. Missing and unsupported Codex binaries both prod
 The final fast gate passed all 219 tests. Strict OpenSpec validation passed. Replacing the default Rust component with
 its previous create-only release removed the visibility action and a direct request left the sample source
 byte-identical.
+
+The maintainer’s first full run found two Clippy errors. The next exposed a shared pseudo-terminal fixture that used the
+launching terminal’s width. Reproduced a 50-column browser rendering at 155 columns. Giving each fixture its own
+controlling terminal restored the 50-column output, keyboard input, disconnect and signal handling.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -1,10 +1,23 @@
 use std::fs::File;
 use std::io;
+use std::path::Path;
+use std::process::Command;
 
 use rustix::fs::{self as posix, Mode, OFlags};
 use rustix::io::{self as fd, FdFlags};
 use rustix::pty::{self, OpenptFlags};
 use rustix::termios::{self, Winsize};
+
+/// Give the child its test terminal as /dev/tty so interactive test runs use the fixture's size and keyboard.
+pub fn ardent_command(binary: impl AsRef<Path>) -> Command {
+    let launch = "import fcntl, os, sys, termios
+os.setsid()
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execv(sys.argv[1], sys.argv[1:])";
+    let mut command = crate::common::ardent_command("python3");
+    command.args(["-I", "-c", launch]).arg(binary.as_ref());
+    command
+}
 
 pub fn resize(terminal: &File, rows: u16) -> io::Result<()> {
     resize_to(terminal, rows, 80)

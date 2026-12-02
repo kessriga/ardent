@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use rustix::process::{self, Pid, Signal};
 use rustix::termios::{self, LocalModes};
 
 use crate::common::{create_project, snapshot, temp_dir};
-use crate::pty::{open_terminal, resize_to};
+use crate::pty::{self, open_terminal, resize_to};
 use crate::release::stage_release;
 use ardent_core::config::Config;
 
@@ -36,7 +36,7 @@ fn interact_with_home(
     let (mut master, slave) = open_terminal(rows)?;
     let input_modes = LocalModes::ICANON | LocalModes::ISIG | LocalModes::ECHO;
     let initial_modes = termios::tcgetattr(&slave)?.local_modes & input_modes;
-    let mut child = Command::new(binary)
+    let mut child = pty::ardent_command(binary)
         .arg("init")
         .env("XDG_CONFIG_HOME", home)
         .current_dir(project)

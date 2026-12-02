@@ -46,7 +46,7 @@ struct Session {
 impl Session {
     fn open(dir: &Path, slave: &File, master: File) -> io::Result<Self> {
         Self::open_command(
-            common::ardent_command(env!("CARGO_BIN_EXE_ardent")),
+            pty::ardent_command(env!("CARGO_BIN_EXE_ardent")),
             dir,
             slave,
             master,
@@ -273,7 +273,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
 
     let (master, slave) = pty::open_terminal(24)?;
     pty::resize_to(&slave, 24, 58)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
@@ -373,7 +373,7 @@ fn refreshes_when_user_format_patterns_change_outside_the_project() -> io::Resul
     fs::write(root.join("first.md"), "# First\n")?;
     fs::write(root.join("second.txt"), "# Second\n")?;
     let (master, slave) = pty::open_terminal(24)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(&["first.md"], &["second.txt"])?;
@@ -406,7 +406,7 @@ fn discovers_an_enabled_plugin_installed_while_browsing() -> io::Result<()> {
     fs::write(root.join("notes.md"), "# Notes\n")?;
     let packages = home.path().join("ardent/plugins");
     let (master, slave) = pty::open_terminal(24)?;
-    let mut command = common::ardent_command(release.executable());
+    let mut command = pty::ardent_command(release.executable());
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(&["no plugin"], &["notes.md"])?;
@@ -464,7 +464,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
             String::from_utf8_lossy(&synced.stderr)
         );
         let (master, slave) = pty::open_terminal(16)?;
-        let mut command = common::ardent_command(release.executable());
+        let mut command = pty::ardent_command(release.executable());
         command.args(args);
         let mut session = Session::open_command(command, root, &slave, master)?;
         session.wait_for("Plugin updates: markdown. Run ardent update")?;
@@ -503,7 +503,7 @@ fn shows_available_updates_alongside_a_bundle_error() -> io::Result<()> {
     fs::remove_file(release.path().join("plugins/rust/README.md"))?;
     let (master, slave) = pty::open_terminal(24)?;
     let mut session = Session::open_command(
-        common::ardent_command(release.executable()),
+        pty::ardent_command(release.executable()),
         root,
         &slave,
         master,
@@ -955,7 +955,7 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
     )?;
     let (master, slave) = pty::open_terminal(20)?;
     pty::resize_to(&slave, 20, 50)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(
@@ -1204,7 +1204,7 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
         "schema: 1\nbrowser:\n  property_editor: vim\n  keymap:\n    properties: {next: n}\n    focus: {explorer: Ctrl+Left}\n",
     )?;
     let (master, slave) = pty::open_terminal(30)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
@@ -1479,7 +1479,7 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     let user_packages = user.path().join("ardent/plugins");
     fs::create_dir_all(&user_packages)?;
     fs::rename(packages.join("rust"), user_packages.join("rust"))?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("c.probe")?;
@@ -1517,7 +1517,7 @@ fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> 
     fs::rename(release.path().join("plugins/rust"), packages.join("rust"))?;
 
     for confirm in [false, true] {
-        let mut command = common::ardent_command(release.executable());
+        let mut command = pty::ardent_command(release.executable());
         command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
         let (master, slave) = pty::open_terminal(24)?;
         let mut session = Session::open_command(command, project.path(), &slave, master)?;
@@ -1563,7 +1563,7 @@ fn failed_picker_install_preserves_a_third_party_package_marked_for_removal() ->
     fs::write(comments.join("view.wasm"), b"custom package")?;
     let before = common::snapshot(&comments)?;
 
-    let mut command = common::ardent_command(release.executable());
+    let mut command = pty::ardent_command(release.executable());
     command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
     let (master, slave) = pty::open_terminal(24)?;
     let mut session = Session::open_command(command, project.path(), &slave, master)?;
@@ -1588,7 +1588,7 @@ fn signal_during_second_package_menu_restores_the_terminal() -> io::Result<()> {
     let raw_input_flags =
         LocalModes::ICANON | LocalModes::ISIG | LocalModes::ECHO | LocalModes::IEXTEN;
     let original = termios::tcgetattr(&slave)?.local_modes & raw_input_flags;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, project.path(), &slave, master)?;
     session.wait_for("For my user account")?;
