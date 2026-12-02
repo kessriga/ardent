@@ -208,6 +208,14 @@ impl Browser {
         let Some(file) = self.opened.as_mut() else {
             return;
         };
+        if paging
+            && self.focus == Focus::Outline
+            && !matches!(&file.screen, Screen::Outline(page) if page.cursor.is_some() || page.create.is_some())
+            && let Some(failure) = self.refresh_failures.get_mut(&file.path)
+        {
+            scroll(&mut failure.scroll, action, frame);
+            return;
+        }
         let page = match &mut file.screen {
             Screen::Outline(page) => page,
             Screen::Unavailable { scroll: offset, .. } => {

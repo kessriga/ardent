@@ -2,6 +2,16 @@
 
 ## ADDED Requirements
 
+### Requirement: Keep a message bar below the browser panes
+
+The browser SHALL reserve a full-width message bar whenever the terminal has at least two rows. The bar SHALL show
+creation progress, validation errors and refresh failures.
+
+#### Scenario: An operation finishes
+
+- **WHEN** the current operation finishes and no message remains
+- **THEN** the empty bar stays visible below the panes
+
 ### Requirement: Create a child through an inline draft
 
 Create child SHALL open a temporary draft row beneath the selected parent when at least one child type is permitted. The
@@ -24,7 +34,8 @@ until the reader submits a complete request with Enter.
 #### Scenario: Correct a duplicate name
 
 - **WHEN** the Rust plugin rejects the submitted name because the selected impl already contains it
-- **THEN** the draft remains open with the reason and the name selected for correction, and the source stays intact
+- **THEN** the message bar shows the reason, the name stays selected for correction, and the source pane keeps its
+  contents and minimized state
 
 #### Scenario: Cancel a draft
 

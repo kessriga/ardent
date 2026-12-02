@@ -293,7 +293,7 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
 }
 
 #[test]
-fn narrow_draft_shows_wrapped_rejection_below_a_long_name() {
+fn rejected_name_wraps_in_the_bottom_bar_and_keeps_source_visible() {
     let mut browser = Browser::new(files(None));
     browser.actions = Some(Arc::new(Mutex::new(Fixture {
         types: vec![signature("rust.fn", &[("name", true)])],
@@ -308,7 +308,38 @@ fn narrow_draft_shows_wrapped_rejection_below_a_long_name() {
     press(&mut browser, Enter, &load);
     let lines = snapshot(&browser, 24, 16).0;
     assert!(lines.iter().any(|row| row.contains("name already exists")));
-    assert!(lines.iter().any(|row| row.contains("implementation")));
+    assert!(
+        lines
+            .last()
+            .expect("message bar")
+            .contains("implementation")
+    );
+    assert!(lines.iter().any(|row| row.contains("before")));
+    let (short, first) = snapshot(&browser, 24, 5);
+    assert!(
+        short
+            .last()
+            .expect("message bar")
+            .contains("name already exists")
+    );
+    assert!(first.more);
+    browser.key(KeyCode::PageDown, first.page_height, first.more, &load);
+    let (next, last) = snapshot(&browser, 24, 5);
+    assert!(next.last().expect("message bar").contains("implementation"));
+    assert!(!last.more);
+    press(&mut browser, Char('z'), &load);
+    assert_eq!(snapshot(&browser, 24, 16).0.last().expect("idle bar"), "");
+    press(&mut browser, Esc, &load);
+    press(&mut browser, Char('m'), &load);
+    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Enter, &load);
+    let minimized = snapshot(&browser, 36, 12).0;
+    assert!(
+        minimized
+            .iter()
+            .any(|row| row.contains("Source (minimized)"))
+    );
+    assert!(minimized.last().expect("message bar").contains("name"));
 }
 
 #[test]

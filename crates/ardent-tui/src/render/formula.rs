@@ -13,11 +13,11 @@ use crate::editor::{Draft, PropertyCursor};
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
+    screen: Rect,
     draft: &Draft,
     name: &str,
     cursor: &PropertyCursor,
 ) -> Paging {
-    let screen = frame.area();
     let width = (screen.width - (screen.width / 8).min(16))
         .div_ceil(2)
         .max(20)

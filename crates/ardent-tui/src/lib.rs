@@ -431,6 +431,9 @@ impl Browser {
     fn resized(&mut self) {
         self.diagnostic_scroll = 0;
         if let Some(file) = &mut self.opened {
+            if let Some(failure) = self.refresh_failures.get_mut(&file.path) {
+                failure.scroll = 0;
+            }
             match &mut file.screen {
                 Screen::Outline(page) => {
                     if let Some(draft) = &mut page.create {
@@ -1320,24 +1323,24 @@ mod tests {
             "second warning".into(),
             "last warning".into(),
         ];
-        let (first_rows, first) = snapshot(&browser, 30, 6);
+        let (first_rows, first) = snapshot(&browser, 30, 7);
         assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
         assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
-        let (last_rows, last) = snapshot(&browser, 30, 6);
+        let (last_rows, last) = snapshot(&browser, 30, 7);
         assert!(!last.more);
         assert!(last_rows.iter().any(|row| row.contains("second warning")));
         assert!(last_rows.iter().any(|row| row.contains("last warning")));
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
-        assert_eq!(snapshot(&browser, 30, 6).0, first_rows);
+        assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
 
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let mut changed = files(None);
         changed.messages.push("new warning".into());
         browser.refresh(changed, &document);
         assert!(
-            snapshot(&browser, 30, 6)
+            snapshot(&browser, 30, 7)
                 .0
                 .iter()
                 .any(|row| row.contains("new warning"))
@@ -1387,13 +1390,11 @@ mod tests {
     }
 
     #[test]
-    fn narrow_outline_uses_the_bottom_row_for_the_source_border() {
+    fn narrow_outline_keeps_an_idle_bar_below_the_source_border() {
         let browser = reading_passage();
         let rows = snapshot(&browser, 24, 12).0;
-        assert_eq!(
-            rows.last().expect("bottom border"),
-            &format!("└{}┘", "─".repeat(22))
-        );
+        assert_eq!(rows[rows.len() - 2], format!("└{}┘", "─".repeat(22)));
+        assert_eq!(rows.last().expect("message bar"), "");
         assert!(rows.iter().any(|row| row.contains("passage")));
         assert!(
             rows.iter()

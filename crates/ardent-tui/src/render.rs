@@ -3,6 +3,7 @@
 mod formula;
 mod properties;
 mod property_style;
+mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
 pub(super) mod source;
@@ -32,22 +33,22 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let mut paging = draw_panes(frame, browser);
+    let (area, status_paging) = status::draw(frame, browser);
+    let mut paging = draw_panes(frame, area, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, open, cursor);
+        paging = properties::draw(frame, area, open, cursor);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
         if let Some(name) = draft.formula_name() {
-            paging = formula::draw(frame, draft, name, cursor);
+            paging = formula::draw(frame, area, draft, name, cursor);
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
-            let area = frame.area();
             let buffer = frame.buffer_mut();
             if let Some(pos) = area
                 .positions()
@@ -58,49 +59,24 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
             }
         }
     }
-    paging
+    status_paging.unwrap_or(paging)
 }
 
-fn draw_panes(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let area = frame.area();
-    let (status, diagnostic) = match browser.list.update_notice.as_deref() {
-        Some(text) if text.len() <= usize::from(area.width) && area.height >= 8 => {
-            (Some(text), None)
-        }
-        notice => (None, notice),
-    };
-    let editor_status = browser.property_cursor().and_then(|cursor| {
-        let draft = cursor.draft.as_ref()?;
-        Some(if draft.saving() {
-            "Saving…"
-        } else {
-            draft.mode_label().unwrap_or("Editing")
-        })
-    });
-    let mut content = area;
-    let action_status = browser
-        .pending_action
-        .as_ref()
-        .and_then(|pending| pending.status());
-    for message in [editor_status, action_status, status].into_iter().flatten() {
-        if content.height <= 1 {
-            break;
-        }
-        let [panes, line] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(content);
-        frame.render_widget(message, line);
-        content = panes;
-    }
-
+fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    let diagnostic = browser
+        .list
+        .update_notice
+        .as_deref()
+        .filter(|notice| notice.len() > usize::from(area.width) || area.height < 7);
     if area.width < 60 {
         return match browser.focus {
-            Focus::Explorer => explorer(frame, content, browser, diagnostic),
-            Focus::Outline | Focus::Source => document(frame, content, browser),
+            Focus::Explorer => explorer(frame, area, browser, diagnostic),
+            Focus::Outline | Focus::Source => document(frame, area, browser),
         };
     }
     let sidebar_width = (area.width / 3).min(36);
     let [sidebar, reader] =
-        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(content);
+        Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(area);
     let messages = explorer(frame, sidebar, browser, diagnostic);
     let reading = document(frame, reader, browser);
     match browser.focus {
@@ -215,27 +191,6 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    let area = if let Some(failure) = browser
-        .open_path()
-        .and_then(|path| browser.refresh_failures.get(path))
-    {
-        let keys = browser.keymap.keys(Context::Outline, Action::CreateChild);
-        let prompt = format!("Child created. Press {keys} in Outline to retry refresh.");
-        let rows: Vec<_> = wrapped(&prompt, area.width.into())
-            .map(Line::from)
-            .chain(
-                wrapped(&failure.error, area.width.into()).map(|row| Line::styled(row, Color::Red)),
-            )
-            .take(usize::from(area.height.saturating_sub(1)))
-            .collect();
-        let [banner, panes] =
-            Layout::vertical([Constraint::Length(rows.len() as u16), Constraint::Min(0)])
-                .areas(area);
-        frame.render_widget(Paragraph::new(rows), banner);
-        panes
-    } else {
-        area
-    };
     let title = browser.open_path().map_or_else(
         || "Outline".to_owned(),
         |path| format!("Outline  {}", printable(path)),
@@ -266,28 +221,13 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         return Paging::default();
     };
     if area.height == 1 {
-        if browser.focus == Focus::Source
-            || open
-                .create
-                .as_ref()
-                .is_some_and(|draft| draft.error.is_some())
-        {
+        if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
         outline_rows(frame, area, open, &browser.theme.colors);
         return Paging::default();
     }
-    // A rejected draft shows its reason in Source even if the reader had minimized it.
-    let minimized = browser.minimized.filter(|pane| {
-        *pane != Focus::Source
-            || (open
-                .create
-                .as_ref()
-                .is_none_or(|draft| draft.error.is_none())
-                && open.cursor.as_ref().is_none_or(|cursor| {
-                    cursor.list != PropertyList::Inline || cursor.row_error().is_none()
-                }))
-    });
+    let minimized = browser.minimized;
     let sizes = match minimized {
         Some(Focus::Outline) => [Constraint::Length(1), Constraint::Min(0)],
         Some(Focus::Source) => [Constraint::Min(0), Constraint::Length(1)],
@@ -312,16 +252,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         minimized_pane(frame, source_area, "Source (minimized)");
         return Paging::default();
     }
-    let label = if open
-        .create
-        .as_ref()
-        .is_some_and(|draft| draft.error.is_some())
-    {
-        "Create child error"
-    } else {
-        "Source"
-    };
-    let body = pane(frame, source_area, label, browser.focus == Focus::Source);
+    let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
     source_content(frame, body, open, browser)
 }
 
@@ -350,29 +281,6 @@ fn modal_errors(
 }
 
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
-    if let Some(draft) = &open.create
-        && let Some(error) = &draft.error
-    {
-        return page(
-            frame,
-            body,
-            wrapped(error, body.width.into())
-                .skip(draft.error_scroll)
-                .map(|row| Line::styled(row, Color::Red)),
-        );
-    }
-    if let Some(cursor) = &open.cursor
-        && cursor.list == PropertyList::Inline
-        && let Some(error) = cursor.row_error()
-    {
-        return page(
-            frame,
-            body,
-            wrapped(error, body.width.into())
-                .skip(cursor.error_scroll)
-                .map(Line::from),
-        );
-    }
     source::draw(
         frame,
         body,
@@ -931,13 +839,13 @@ mod tests {
                 let (rows, _) = snapshot(&browser, width, 20);
                 let left = if width < 60 { 0 } else { width / 3 };
                 let pane_width = usize::from(width - left);
-                let row = if minimized == Focus::Outline { 0 } else { 19 };
+                let row = if minimized == Focus::Outline { 0 } else { 18 };
                 let rule: String = rows[row].chars().skip(usize::from(left)).collect();
                 assert_eq!(
                     rule,
                     format!("──{label}{}", "─".repeat(pane_width - label.len() - 2))
                 );
-                let adjacent = if row == 0 { &rows[1] } else { &rows[18] };
+                let adjacent = if row == 0 { &rows[1] } else { &rows[17] };
                 assert_eq!(
                     adjacent.chars().nth(usize::from(left)),
                     Some(if row == 0 { '┌' } else { '└' })
@@ -1031,7 +939,7 @@ mod tests {
     }
 
     #[test]
-    fn a_four_row_terminal_uses_the_last_row_for_pageable_source() {
+    fn a_four_row_terminal_keeps_one_pageable_source_row_above_the_bar() {
         use crate::{Document, FileList};
         use ardent_core::outline::Outline;
         use crossterm::event::KeyCode;
@@ -1065,12 +973,12 @@ mod tests {
             rows[1].contains("> ") && rows[1].contains("a.md"),
             "{rows:?}"
         );
-        assert_eq!(rows[2], "─Source");
-        assert_eq!(rows[3], "first");
+        assert_eq!(rows[2], "first");
+        assert_eq!(rows[3], "");
         assert_eq!(paging.page_height, 1);
         assert!(paging.more);
         browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
-        assert_eq!(snapshot(&browser, 24, 4).0[3], "second");
+        assert_eq!(snapshot(&browser, 24, 4).0[2], "second");
     }
 
     #[test]

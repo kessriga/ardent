@@ -16,6 +16,7 @@ use worker::{Operation, Response};
 use crate::{Action, Browser, Document, Screen, render};
 
 pub(super) struct RefreshFailure {
+    pub(super) scroll: usize,
     node_path: String,
     pub(super) error: String,
 }
@@ -311,6 +312,7 @@ impl Browser {
                     self.refresh_failures.insert(
                         pending.file.clone(),
                         RefreshFailure {
+                            scroll: 0,
                             node_path: created.node_path,
                             error,
                         },
@@ -340,6 +342,7 @@ impl Browser {
             Err(error) if pending.refreshing() => {
                 if let Some(failure) = self.refresh_failures.get_mut(&pending.file) {
                     failure.error = error.to_string();
+                    failure.scroll = 0;
                 }
             }
             Err(error) => {

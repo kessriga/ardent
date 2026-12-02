@@ -370,11 +370,12 @@ if it still exists.
 
 Select an inherent implementation such as `impl Engine` and press `a`. The inline draft selects `rust.fn` and focuses
 the name. Type `reset` and press Enter to insert `fn reset() {}`. Sync selects the new child. Escape discards a draft.
-If the name already exists in this block, the reason appears below the outline and the name stays selected for
-correction. If the function was written but sync failed, fix the reported problem and press the Create child key again
-to retry sync. When a plugin offers several child types, select one first and press Enter to edit its arguments. The
-Rust plugin offers this action on `rust.inherent-impl`. Trait implementations have type `rust.trait-impl`. Both types
-inherit from `rust.impl` and keep the structural kind `impl`. Update exact type comparisons to use the refined type.
+The message bar at the bottom shows progress and errors. If the name already exists in this block, the bar shows the
+reason, Source stays visible, and the name stays selected for correction. If the function was written but sync failed,
+fix the reported problem and press the Create child key again to retry sync. When a plugin offers several child types,
+select one first and press Enter to edit its arguments. The Rust plugin offers this action on `rust.inherent-impl`.
+Trait implementations have type `rust.trait-impl`. Both types inherit from `rust.impl` and keep the structural kind
+`impl`. Update exact type comparisons to use the refined type.
 
 Scripts and agents can discover and run the same action from any directory in the project:
 
