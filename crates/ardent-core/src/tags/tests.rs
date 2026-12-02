@@ -25,12 +25,54 @@ tag-definitions:
         "[create, rust.fn, reset]",
         "[delete, rust.fn]",
         "[create, fn]",
+        "[set, visibility]",
+        "[set, rust.visibility]",
+        "[set, unknown.fn.visibility]",
+        "[set, rust.fn.]",
+        "[set, rust.fn.visibility, pub]",
     ] {
         let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
             .expect_err("invalid declaration")
             .to_string();
         assert!(error.contains("make"), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Error>> {
+    let config = "schema: 1
+formats: {example: {}}
+tag-definitions:
+  edit: {base: [tag], color: '#110000', actions: [[set, example.item.name], [create, example.item]]}
+  review: {base: [edit], color: '#001100'}
+";
+    let mut defs = Config::from_yaml(config)?.tag_definitions;
+    let item = FormatTag {
+        base: vec!["root".into()],
+        properties: [("name".into(), MemberDefinition::Type(ValueType::String))]
+            .into_iter()
+            .collect(),
+        ..FormatTag::default()
+    };
+    let section = FormatTag {
+        base: vec!["example.item".into()],
+        ..FormatTag::default()
+    };
+    defs.extend_format_metadata(BTreeMap::from([
+        ("example.item".into(), item.clone()),
+        ("example.other".into(), item),
+        ("example.section".into(), section),
+    ]));
+    let assigned = ["review".into()];
+    assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
+    assert!(!defs.grants_property("example.section", &[], "example.item.name")?);
+    assert!(!defs.grants_property("example.other", &assigned, "example.item.name")?);
+    assert!(!defs.grants_property("example.other", &assigned, "example.other.name")?);
+    assert_eq!(
+        defs.create_grants("example.section", &assigned)?,
+        BTreeSet::from(["example.item"])
+    );
     Ok(())
 }
 

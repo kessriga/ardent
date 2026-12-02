@@ -60,11 +60,18 @@ pub struct FormatTag {
     pub description: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ProjectAction {
+    Create,
+    Set,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
     #[serde(default)]
-    actions: Vec<CreateGrant>,
+    actions: Vec<(ProjectAction, String)>,
     #[serde(
         default,
         rename = "show-when-empty",
@@ -86,13 +93,15 @@ struct CustomTag {
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
-    id.split_once('.').is_some_and(|(ns, local)| {
-        formats.contains(ns)
-            && !local.is_empty()
-            && local
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-    })
+    id.split_once('.')
+        .is_some_and(|(ns, local)| formats.contains(ns) && format_segment(local))
+}
+
+fn format_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
 fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -349,12 +358,19 @@ impl TagDefinitions {
                 return Err(format!("{id}: invalid property name {name:?}"));
             }
             extensions::validate_children(id, &tag.children)?;
-            for grant in &tag.actions {
-                if !is_format_reference(grant.child_type(), &formats) {
-                    return Err(format!(
-                        "{id}: invalid create child type {:?}",
-                        grant.child_type()
-                    ));
+            for (verb, target) in &tag.actions {
+                match verb {
+                    ProjectAction::Create if !is_format_reference(target, &formats) => {
+                        return Err(format!("{id}: invalid create child type {target:?}"));
+                    }
+                    ProjectAction::Set
+                        if !target.rsplit_once('.').is_some_and(|(owner, property)| {
+                            is_format_reference(owner, &formats) && format_segment(property)
+                        }) =>
+                    {
+                        return Err(format!("{id}: invalid set property {target:?}"));
+                    }
+                    _ => {}
                 }
             }
             if tag.base.is_empty() {
@@ -431,13 +447,15 @@ impl TagDefinitions {
         self.visit_bases(
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
             |id| {
-                if let Some(grants) = self
-                    .custom
-                    .get(id)
-                    .map(|t| &t.actions)
-                    .or_else(|| self.formats.get(id).map(|t| &t.actions))
-                {
-                    allowed.extend(grants.iter().map(CreateGrant::child_type));
+                if let Some(tag) = self.custom.get(id) {
+                    allowed.extend(
+                        tag.actions
+                            .iter()
+                            .filter(|(verb, _)| *verb == ProjectAction::Create)
+                            .map(|(_, target)| target.as_str()),
+                    );
+                } else if let Some(tag) = self.formats.get(id) {
+                    allowed.extend(tag.actions.iter().map(CreateGrant::child_type));
                 }
             },
         )?;
@@ -451,6 +469,9 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Result<bool, AssignmentError> {
+        if !self.is_format_member(type_tag, key) {
+            return Ok(false);
+        }
         let mut allowed = false;
         self.visit_bases(
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
@@ -458,7 +479,12 @@ impl TagDefinitions {
                 allowed |= self
                     .formats
                     .get(id)
-                    .is_some_and(|tag| tag.set_properties.iter().any(|name| name == key));
+                    .is_some_and(|tag| tag.set_properties.iter().any(|name| name == key))
+                    || self.custom.get(id).is_some_and(|tag| {
+                        tag.actions
+                            .iter()
+                            .any(|(verb, target)| *verb == ProjectAction::Set && target == key)
+                    });
             },
         )?;
         Ok(allowed)
