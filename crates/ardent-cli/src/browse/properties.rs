@@ -55,7 +55,6 @@ pub(super) fn finish(
 ) -> BTreeMap<String, PropertyDefinition> {
     let mut definitions = BTreeMap::new();
     let mut type_members = BTreeMap::new();
-    let default_show_empty = schema.show_when_empty("property");
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
         let mut order = BTreeMap::new();
@@ -138,14 +137,12 @@ pub(super) fn finish(
             else {
                 continue;
             };
-            if definition.show_when_empty.unwrap_or(default_show_empty) {
-                declarations.insert((node, rows.len()), key.clone());
-                rows.push(Property {
-                    name: key.clone(),
-                    value: String::new(),
-                    inline: definition.inline,
-                });
-            }
+            declarations.insert((node, rows.len()), key.clone());
+            rows.push(Property {
+                name: key.clone(),
+                value: String::new(),
+                inline: definition.inline,
+            });
         }
 
         let mut entries = Vec::with_capacity(rows.len());
@@ -186,14 +183,6 @@ pub(super) fn finish(
                 {
                     slot.insert(definition);
                 }
-                if row.value.is_empty()
-                    && !definitions
-                        .get(&key)
-                        .and_then(|definition| definition.show_when_empty)
-                        .unwrap_or(default_show_empty)
-                {
-                    continue;
-                }
                 row.name = labels[key.as_str()].to_owned();
                 declarations.insert(position, key);
             }
@@ -215,8 +204,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hides_empty_values_and_keeps_false_zero_and_declared_placeholders()
-    -> Result<(), Box<dyn Error>> {
+    fn keeps_missing_and_supplied_values_in_the_property_viewer() -> Result<(), Box<dyn Error>> {
         let config = Config::browse_settings(
             "
 schema: 1
@@ -290,13 +278,21 @@ tag-definitions:
             shown,
             [
                 ("type", "txt.file"),
+                ("tags", ""),
+                ("description", ""),
                 ("show-when-empty", "true"),
+                ("note", ""),
                 ("hint", ""),
+                ("missing", ""),
                 ("done", "false"),
                 ("count", "0")
             ]
         );
-        assert!(properties[&0][2].inline);
+        assert!(
+            properties[&0]
+                .iter()
+                .any(|row| row.name == "hint" && row.inline)
+        );
         Ok(())
     }
 }

@@ -38,7 +38,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         ),
         "root.show-when-empty" => (
             "Boolean",
-            "Whether an empty node or an unset property is shown.",
+            "Whether the outline shows an empty node or an empty inline property.",
         ),
         "root.description" => ("String", "A description of this entity."),
         "tag.allow-custom-children" => (

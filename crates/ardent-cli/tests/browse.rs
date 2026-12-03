@@ -324,6 +324,10 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["rust"])?;
+    File::options()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(b"tag-extensions:\n  rust.fn:\n    property-overrides:\n      return-type: {show-when-empty: false}\n")?;
     let path = root.join("engine.rs");
     fs::write(&path, "fn reset() {}\n")?;
     let (master, slave) = pty::open_terminal(30)?;
@@ -332,8 +336,8 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
     session.open_selected_file()?;
     session.keys(b"j\t")?;
     session.wait_screen(
-        &["⚬ visibility:", "⚬ return-type:"],
-        &["fn reset properties"],
+        &["⚬ visibility:"],
+        &["⚬ return-type:", "fn reset properties"],
     )?;
     session.keys(b"ee")?;
     session.wait_for("Editing")?;
@@ -394,21 +398,24 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"jjjj")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
     session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
+    session.keys(b"q\t")?;
     session.wait_screen(
-        &["fn first properties", "⚬ return-type:"],
-        &["⚬ visibility:", "Editing", "Saving…"],
+        &["⚬ return-type:"],
+        &["⚬ visibility:", "rust.fn.visibility properties"],
     )?;
-    session.keys(b"qjp")?;
+    session.keys(b"p")?;
     session.wait_screen(
-        &[
-            "fn second properties",
-            "⚬ visibility: pub",
-            "⚬ return-type:",
-        ],
+        &["fn first properties", "⚬ visibility:", "⚬ return-type:"],
         &[],
     )?;
-    session.keys(b"qkpt")?;
-    session.wait_for("rust.fn properties")?;
+    session.keys(b"qj\t")?;
+    session.wait_screen(
+        &["⚬ visibility: pub", "⚬ return-type:"],
+        &["fn second properties"],
+    )?;
+    session.keys(b"\tkpt")?;
+    session.wait_screen(&["rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
     session.keys(b"jjjjjjjjjjjjkl")?;
     let expanded = session.wait_screen(&["> ▾ properties:", "▸ rust.fn.visibility"], &[])?;
     let rows_below_header = expanded
@@ -422,13 +429,13 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.wait_for("> ⚬ show-when-empty: false")?;
     session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
-    session.keys(b"qp")?;
+    session.keys(b"q")?;
     session.wait_screen(
-        &["fn first properties", "⚬ visibility:", "⚬ return-type:"],
-        &[],
+        &["⚬ visibility:", "⚬ return-type:"],
+        &["rust.fn.visibility properties"],
     )?;
     assert_eq!(fs::read_to_string(path)?, source);
-    session.keys(b"qq")?;
+    session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())

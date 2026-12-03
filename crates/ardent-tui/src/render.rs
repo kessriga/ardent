@@ -432,7 +432,10 @@ fn outline_line(
         .properties(index)
         .iter()
         .enumerate()
-        .any(|(row, property)| property.inline && open.document.edits.contains_key(&(index, row)))
+        .any(|(row, property)| {
+            open.document.edits.contains_key(&(index, row))
+                && open.shows_inline(index, row, property)
+        })
     {
         let marker = if open.tree.properties_open(index) {
             " ▲"

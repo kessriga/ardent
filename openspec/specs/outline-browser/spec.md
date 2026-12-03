@@ -596,10 +596,10 @@ SHALL discard the draft.
 
 ### Requirement: Inspect all properties on the selected node
 
-On a node, `p` SHALL select its type and list its properties. Missing and empty values SHALL appear when
-`show-when-empty` is true. An inherited value SHALL appear once at the top level and once under its first contributing
-tag, in type-then-assignment order. Both rows SHALL share the value and edit target. Closing SHALL preserve selection,
-folds and source position.
+On a node, `p` SHALL select its type and list its properties. The full viewer SHALL show every declared property,
+including missing and empty values, regardless of `inline` or `show-when-empty`. An inherited value SHALL appear once at
+the top level and once under its first contributing tag, in type-then-assignment order. Both rows SHALL share the value
+and edit target. Closing SHALL preserve selection, folds and source position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
@@ -782,8 +782,8 @@ arrow for its fold state. A leaf SHALL display one circle.
 #### Scenario: Follow two applied tags
 
 - **WHEN** a reader unfolds the assigned tags and selects `review` on a node with `review.reviewer` set to `Ada`
-- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations with
-  `show-when-empty: true` supply an empty row
+- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations supply
+  an empty row in the viewer
 - **AND** folding the list returns to one tags row without changing the selected outline node
 
 ### Requirement: Inspect children contributed by a node’s tags
@@ -891,14 +891,15 @@ declaration fields.
 #### Scenario: Change the presentation of a plugin property
 
 - **WHEN** a reader opens `rust.fn.visibility properties` and sets `show-when-empty` to false
-- **THEN** functions without a written modifier omit the row and functions with a written modifier show it
-- **AND** the declaration remains accessible from the tag's properties list to restore the empty row
+- **THEN** the inline list omits the row on functions without a written modifier and shows it on functions with one
+- **AND** the full viewer keeps the visibility row, and a reader can fill it when the function grants that action
 
 #### Scenario: Hide an empty property
 
 - **WHEN** a project declaration has `show-when-empty: false`
-- **THEN** an unset value or an empty string or list has no row, while zero and false remain visible
-- **AND** changing the display setting does not write a property value
+- **THEN** the inline list omits unset values, empty strings and empty lists. Zero and false remain eligible for inline
+  display
+- **AND** the full viewer shows each declared property, and changing the display setting does not write a property value
 
 ### Requirement: Edit tag presentation in the declaration viewer
 

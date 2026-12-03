@@ -147,6 +147,20 @@ impl Page {
             .unwrap_or_default()
     }
 
+    fn shows_inline(&self, node: usize, row: usize, property: &Property) -> bool {
+        if !property.inline || !property.value.is_empty() {
+            return property.inline;
+        }
+        let Some(key) = self.document.declarations.get(&(node, row)) else {
+            return true;
+        };
+        self.document
+            .property_definitions
+            .get(key)
+            .and_then(|definition| definition.show_when_empty)
+            .unwrap_or_else(|| self.document.tag_definitions.show_when_empty("property"))
+    }
+
     fn property_rows(
         &self,
         node: usize,
@@ -157,9 +171,9 @@ impl Page {
         } else {
             &[]
         };
-        rows.iter()
-            .enumerate()
-            .filter(move |(_, property)| list == PropertyList::Modal || property.inline)
+        rows.iter().enumerate().filter(move |(row, property)| {
+            list == PropertyList::Modal || self.shows_inline(node, *row, property)
+        })
     }
 
     fn restore(&mut self, mut previous: Self) {

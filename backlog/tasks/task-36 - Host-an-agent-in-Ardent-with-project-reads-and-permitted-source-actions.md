@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 20:24'
+updated_date: '2026-12-03 21:18'
 labels: []
 milestone: m-4
 dependencies: []
@@ -26,6 +26,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-toggle-key-hints
   - openspec/changes/archive/2026-12-03-task-36-function-return-property
   - openspec/changes/archive/2026-12-03-task-36-unify-property-editing
+  - openspec/changes/archive/2026-12-04-task-36-inspect-empty-properties
 type: feature
 ordinal: 36000
 ---
@@ -130,6 +131,9 @@ Validate both editor entry points with the packaged Rust plugin.
 
 Allow a project to override show-when-empty on an individual plugin property from its declaration in the viewer. Keep
 plugin ownership, inline setting, source values and grants intact.
+
+Keep every declared property in the full viewer. Apply the empty-value setting to inline display and verify both views
+with a packaged Rust function.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -191,6 +195,9 @@ operations.
 The packaged browser set and replaced Rust visibility and return types through the common property editor. The project
 property override test hid only empty rust.fn.visibility rows, retained public values, and restored the empty row from
 the tag catalog without changing source.
+
+An empty property remains available in the full viewer after a project hides it inline. The outline indicator and
+keyboard editor use the same inline filter.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -202,12 +209,16 @@ return-type directly from either property list. The set action checks the exact 
 only sync after a committed edit. The function can remain incomplete while its body is empty.
 
 The property viewer names the selected node, declaration or tag in the title, omits breadcrumbs, and lists children,
-properties and actions by name. The inline and show-when-empty settings control different parts of display. Projects can
-override the empty-row rule for one format property without changing the plugin or the source. Existing visible settings
-are accepted as input.
+properties and actions by name. Every declared property appears in the full viewer. The inline and show-when-empty
+settings control which rows appear under the outline node. Projects can override the empty-row rule for one format
+property without changing the plugin or the source. Existing visible settings are accepted as input.
 
 The final just check-fast passed 233 tests. The authorized just check passed formatting, Clippy, 548 Rust tests
 including 35 terminal browser tests, the workspace build and 11 recipe tests. All 97 native guest tests including
 doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
 the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
+
+The full gate ran on a clean build copy using the committed example configuration. Packaged terminal tests also verified
+that a function with a hidden empty inline return type can be edited directly in the full viewer, and that its rust.fn
+tag definition lists children and actions.
 <!-- SECTION:FINAL_SUMMARY:END -->

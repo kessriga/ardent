@@ -294,7 +294,8 @@ impl Page {
                     .iter()
                     .enumerate()
                     .any(|(i, row)| {
-                        !row.inline && self.document.declarations.get(&(selected, i)) == Some(key)
+                        self.document.declarations.get(&(selected, i)) == Some(key)
+                            && !self.shows_inline(selected, i, row)
                     })
             {
                 cursor.list = PropertyList::Modal;
@@ -515,7 +516,13 @@ impl Browser {
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') || !page.properties(node).iter().any(|p| p.inline) {
+            if key != KeyCode::Char('e')
+                || !page
+                    .properties(node)
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| page.shows_inline(node, i, p))
+            {
                 return false;
             }
             if !page.tree.properties_open(node) {

@@ -212,8 +212,9 @@ shows its written `visibility` and `return-type`. An explicit `-> ()` supplies t
 has no value. Fields and parameters use `declared-type`. In a CEL formula that previously used `node.properties.type`
 for the written type, use `node.properties["declared-type"]`.
 
-Press `p` in Outline or Source to see the selected node’s properties. A declared property with no value appears when its
-`show-when-empty` setting is true. An empty row does not create a value in the source. The title shows the node’s label
+Press `p` in Outline or Source to see the selected node’s properties. The viewer lists every declared property,
+including empty ones. Press Tab on the outline node to see the inline list. There, `show-when-empty: false` hides the
+property until it has a value. An empty row does not create a value in the source. The title shows the node’s label
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
 your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
@@ -229,8 +230,9 @@ supplies it, starting with the node's type. Stored view and computed values stay
 node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
-`rust.fn`, this is where you can read the full list of declared properties and children and the two extension
-permissions. Esc takes you back to the row you selected.
+`rust.fn`, the window titled `rust.fn properties` lists declared children, properties and action grants. Expand
+`actions` to see `set visibility` and `set return-type`. Press `a` on a function in the outline to see which actions
+apply to that function. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
@@ -240,7 +242,7 @@ long scalar values.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
 in the property viewer, press `p`, then edit `inline` to `false` with `e` and Enter. This updates `review.reviewer`
-everywhere it is used. To hide this property only when it has no value, change `show-when-empty` to `false` on its
+everywhere it is used. To hide the inline row only when it has no value, change `show-when-empty` to `false` on its
 declaration. Editing `Ada` itself changes the reviewer on that function.
 
 To explain a property, press `p` on its row, select `description` and press `e`. You can add a missing description or
@@ -251,10 +253,10 @@ To show empty parameter lists, open a function's properties with `p`. Unfold `ty
 `params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
 `rust.params` in this project. Nodes with their own explicit setting keep it.
 
-To hide empty `visibility` rows on Rust functions in this project, open `rust.fn.visibility properties`, select
-`show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show the
-empty rows again, open a function’s `rust.fn` tag with `t` from its type row, expand `properties`, and inspect
-`rust.fn.visibility`. The project setting is stored in `.ardent/config.yaml`.
+To hide empty inline `visibility` rows on Rust functions in this project, open `rust.fn.visibility properties`, select
+`show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show empty
+rows inline again, open the function’s property viewer, select `visibility`, press `p` and set `show-when-empty` to
+`true`. The project setting is stored in `.ardent/config.yaml`.
 
 ```yaml
 tag-extensions:

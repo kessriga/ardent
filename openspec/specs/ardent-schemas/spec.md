@@ -745,7 +745,8 @@ custom properties.
 #### Scenario: Override a plugin property in one project
 
 - **WHEN** `tag-extensions.rust.fn.property-overrides.visibility.show-when-empty` is false
-- **THEN** empty `rust.fn.visibility` rows are hidden after reopening the project
+- **THEN** empty `rust.fn.visibility` rows are hidden inline after reopening the project and remain accessible in the
+  full viewer
 - **AND** the plugin still owns the property, and source values, other properties and action grants are preserved
 
 ### Requirement: Declare permitted source actions on project tags
