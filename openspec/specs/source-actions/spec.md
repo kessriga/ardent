@@ -110,8 +110,15 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Browse several actions
 
 - **WHEN** a reader opens the available actions on a node
-- **THEN** the browser shows the full target once, displays actions on descendants with a relative path, and leaves each
-  action folded
+- **THEN** the centered window uses half the usual project dialog width, identifies the selected node in its title and
+  starts the list on the first action
+- **AND** descendant targets use relative paths, and actions start folded
 - **AND** the reader can move with Up/Down or `k`/`j`, unfold with Right or `l`, fold with Left or `h`, and return to
-  the same outline node with Esc
-- **AND** the title and content have a one-cell horizontal inset
+  the same outline node with `q` or Esc
+- **AND** the title and content have a one-cell horizontal inset. When the path exceeds the title width, the visible
+  suffix identifies the selected node
+
+#### Scenario: Dismiss discovery
+
+- **WHEN** the action window is loading, has no available actions or shows a discovery error
+- **THEN** the title still identifies the selected node, and pressing `q` closes the window and returns to the outline

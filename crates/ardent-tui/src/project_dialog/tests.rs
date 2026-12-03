@@ -174,7 +174,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
         browser.dialog.as_ref().map(|d| &d.stage),
         Some(Stage::Available(_))
     ));
-    press(&mut browser, Esc);
+    press(&mut browser, Char('q'));
     assert!(
         browser
             .dialog
@@ -347,52 +347,90 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     for index in 0..256 {
         write!(long, "{index:03} ").expect("write to string");
     }
-    for empty in [true, false] {
-        let mut browser = Browser::new(files(None));
-        browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
-            AtomicUsize::new(0),
-        )))));
-        browser.enter(&load);
-        press(&mut browser, Char('a'));
-        finish(&mut browser);
-        let dialog = browser.dialog.as_mut().expect("action list");
-        let target = if empty { long.as_str() } else { "notes.md" };
-        dialog.request.node_path = target.into();
-        let set = if empty {
-            Vec::new()
-        } else {
-            vec![PropertyAction {
-                node_path: target.into(),
-                property: "property".into(),
-                constraint: long.clone(),
-            }]
-        };
-        dialog.stage = Stage::Available(ActionList::new(
-            target,
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
+        AtomicUsize::new(0),
+    )))));
+    browser.enter(&load);
+    press(&mut browser, Char('a'));
+    finish(&mut browser);
+    let dialog = browser.dialog.as_mut().expect("action list");
+    let target = "notes.md";
+    dialog.request.node_path = target.into();
+    let set = vec![PropertyAction {
+        node_path: target.into(),
+        property: "property".into(),
+        constraint: long.clone(),
+    }];
+    dialog.stage = Stage::Available(ActionList::new(
+        target,
+        AvailableActions {
+            revision: String::new(),
+            create: vec![],
+            set,
+        },
+    ));
+    for key in [KeyCode::Right, Down, Down] {
+        press(&mut browser, key);
+    }
+    let mut narrow = snapshot(&browser, 26, 10).1;
+    while narrow.more {
+        browser.dialog_key(KeyCode::PageDown.into(), &narrow);
+        narrow = snapshot(&browser, 26, 10).1;
+    }
+    let (last, widened) = snapshot(&browser, 84, 10);
+    assert!(last.iter().any(|row| row.contains("255")));
+    assert!(!widened.more);
+    browser.dialog_key(KeyCode::PageUp.into(), &widened);
+    let (prior, page) = snapshot(&browser, 84, 10);
+    assert_ne!(last, prior);
+    assert!(page.more);
+    browser.dialog_key(KeyCode::PageDown.into(), &page);
+    assert_eq!(last, snapshot(&browser, 84, 10).0);
+}
+
+#[test]
+fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
+    use ardent_core::actions::AvailableActions;
+
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
+        AtomicUsize::new(0),
+    )))));
+    browser.enter(&load);
+    let path = "src/nested/really_long_directory_name/engine.rs#fn reset";
+    for stage in [
+        Stage::LoadingActions,
+        Stage::Available(ActionList::new(
+            path,
             AvailableActions {
                 revision: String::new(),
                 create: vec![],
-                set,
+                set: vec![],
             },
-        ));
-        if !empty {
-            for key in [KeyCode::Right, Down, Down] {
-                press(&mut browser, key);
-            }
-        }
-        let mut narrow = snapshot(&browser, 26, 10).1;
-        while narrow.more {
-            browser.dialog_key(KeyCode::PageDown.into(), &narrow);
-            narrow = snapshot(&browser, 26, 10).1;
-        }
-        let (last, widened) = snapshot(&browser, 84, 10);
-        assert!(last.iter().any(|row| row.contains("255")));
-        assert!(!widened.more);
-        browser.dialog_key(KeyCode::PageUp.into(), &widened);
-        let (prior, page) = snapshot(&browser, 84, 10);
-        assert_ne!(last, prior);
-        assert!(page.more);
-        browser.dialog_key(KeyCode::PageDown.into(), &page);
-        assert_eq!(last, snapshot(&browser, 84, 10).0);
+        )),
+        Stage::Done,
+    ] {
+        press(&mut browser, Char('a'));
+        let dialog = browser.dialog.as_mut().expect("action list");
+        dialog.request.node_path = path.into();
+        dialog.stage = stage;
+        let (rows, _) = snapshot(&browser, 96, 24);
+        let title = rows
+            .iter()
+            .find(|row| row.contains("┌ Actions:"))
+            .expect("action title");
+        let (before, dialog) = title.split_once("┌ Actions:").expect("left border");
+        let end = dialog.find('┐').expect("right border");
+        assert_eq!(before.chars().count(), 28);
+        assert_eq!(
+            "┌ Actions:".chars().count() + dialog[..end].chars().count() + 1,
+            40
+        );
+        assert!(title.contains("…") && title.contains("engine.rs#fn reset"));
+        assert!(!rows.iter().any(|row| row.contains("Target:")));
+        press(&mut browser, Char('q'));
+        assert!(browser.dialog.is_none());
+        assert_eq!(browser.open_path(), Some("notes.md"));
     }
 }

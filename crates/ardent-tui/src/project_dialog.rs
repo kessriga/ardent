@@ -47,8 +47,15 @@ enum Stage {
     Done,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogKind {
+    Agent,
+    Actions,
+    Property,
+}
+
 pub(super) struct Dialog {
-    title: &'static str,
+    kind: DialogKind,
     request: AgentRequest,
     stage: Stage,
     input: Arguments,
@@ -64,9 +71,9 @@ impl Dialog {
         self.minimized && self.worker.is_none()
     }
 
-    fn new(title: &'static str, request: AgentRequest) -> Self {
+    fn new(kind: DialogKind, request: AgentRequest) -> Self {
         Self {
-            title,
+            kind,
             request,
             stage: Stage::Prompt,
             input: Arguments {
@@ -312,14 +319,16 @@ impl Browser {
             self.background_dialog = self.dialog.take();
         }
         self.dialog = match command {
-            Action::AskAgent if self.agent.is_some() => Some(Dialog::new("Ask agent", request)),
+            Action::AskAgent if self.agent.is_some() => {
+                Some(Dialog::new(DialogKind::Agent, request))
+            }
             Action::ShowActions => self.actions.clone().map(|actions| {
-                let mut dialog = Dialog::new("Available source actions", request);
+                let mut dialog = Dialog::new(DialogKind::Actions, request);
                 dialog.explain(actions);
                 dialog
             }),
             Action::SetProperty => self.actions.clone().map(|actions| {
-                let mut dialog = Dialog::new("Set source property", request);
+                let mut dialog = Dialog::new(DialogKind::Property, request);
                 dialog.discover(actions);
                 dialog
             }),
@@ -365,16 +374,18 @@ impl Browser {
             }
             return true;
         }
-        match key.code {
-            KeyCode::Esc => {
-                if dialog.worker.as_ref().is_none_or(|worker| !worker.writing) {
-                    if let Some(worker) = dialog.worker.take() {
-                        self.cancelled_dialogs.0.push(worker.result);
-                    }
-                    self.dialog = self.background_dialog.take();
+        if key.code == KeyCode::Esc
+            || (key.code == KeyCode::Char('q') && dialog.kind == DialogKind::Actions)
+        {
+            if dialog.worker.as_ref().is_none_or(|worker| !worker.writing) {
+                if let Some(worker) = dialog.worker.take() {
+                    self.cancelled_dialogs.0.push(worker.result);
                 }
-                return true;
+                self.dialog = self.background_dialog.take();
             }
+            return true;
+        }
+        match key.code {
             KeyCode::PageUp => {
                 dialog.scroll = paging
                     .first_row

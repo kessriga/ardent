@@ -355,7 +355,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
-| Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Esc returns to the outline. |
+| Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
@@ -432,9 +432,9 @@ To inspect what a tag grants, select a function, press `p`, select its `type` ro
 under `granted-by`. Inherited actions also name their granting tags. The return child’s `rust.return` tag grants
 `set declared-type`.
 
-Press `q` to return to the function in the outline, then `a` to browse its actions. The full node path appears once
-under Target. Select `set declared-type on /return` and press Right to see its arguments and constraints. Press Left to
-fold it or Esc to close. To change the shortcut, bind `outline.show_actions` in your keymap.
+Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
+node path. Select `set declared-type on /return` and press Right to see its arguments and constraints. Press Left to
+fold it or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
 or set the return child's `declared-type`, even when the child is hidden. You can rebind these keys with

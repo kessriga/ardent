@@ -4,21 +4,31 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
-use super::{Dialog, Stage};
+use super::{Dialog, DialogKind, Stage};
 use crate::render::{self, Paging};
+use ratatui::buffer::CellWidth;
+use unicode_segmentation::UnicodeSegmentation;
 
 impl Dialog {
     pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect) -> Paging {
+        let actions = self.kind == DialogKind::Actions;
+        let width = area.width - 2 * (area.width / 12);
+        let width = if actions { width.div_ceil(2) } else { width };
         let area = Rect::new(
-            area.x + area.width / 12,
+            area.x + (area.width - width) / 2,
             area.y + area.height / 10,
-            area.width - 2 * (area.width / 12),
+            width,
             area.height - 2 * (area.height / 10),
         );
         frame.render_widget(Clear, area);
+        let title = match self.kind {
+            DialogKind::Agent => "Ask agent".into(),
+            DialogKind::Property => "Set source property".into(),
+            DialogKind::Actions => action_title(&self.request.node_path, width.saturating_sub(4)),
+        };
         let block = Block::bordered()
             .border_style(Style::new().fg(Color::Cyan))
-            .title(format!(" {} ", self.title))
+            .title(format!(" {title} "))
             .padding(Padding::horizontal(1));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -30,16 +40,17 @@ impl Dialog {
             Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
             Stage::Value(_) => "Enter set | Esc cancel",
             Stage::Refresh(_) => "Enter retry sync | Esc close",
-            Stage::LoadingActions => "Esc cancel",
+            Stage::LoadingActions => "q/Esc close",
+            Stage::Done if actions => "q/Esc close",
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => "Executing…",
             Stage::Waiting => "Tab return to outline | Esc cancel",
-            Stage::Available(_) => "↑/↓ move | ←/→ fold/unfold | Esc close",
+            Stage::Available(_) => "↑↓ move · ←→ fold · q/Esc close",
             Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
             .collect();
-        let max_footer = if matches!(self.stage, Stage::Available(_)) {
+        let max_footer = if actions {
             inner.height.saturating_sub(1)
         } else {
             inner.height
@@ -49,7 +60,10 @@ impl Dialog {
             Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(inner);
         frame.render_widget(Paragraph::new(footer), choice);
 
-        let mut lines = vec![format!("Target: {}", self.request.node_path)];
+        let mut lines = Vec::new();
+        if !actions {
+            lines.push(format!("Target: {}", self.request.node_path));
+        }
         match &self.stage {
             Stage::Review(plan) => {
                 lines.extend(
@@ -58,9 +72,6 @@ impl Dialog {
                         .enumerate()
                         .map(|(i, step)| format!("{}. {}", i + 1, step)),
                 );
-            }
-            Stage::Available(actions) => {
-                return actions.draw(frame, content, &self.request.node_path, self.scroll);
             }
             Stage::Properties(list, selected) => {
                 for (i, action) in list.iter().enumerate() {
@@ -82,6 +93,7 @@ impl Dialog {
             | Stage::Refresh(_)
             | Stage::Updated(_)
             | Stage::Done => lines.extend(self.log.iter().cloned()),
+            Stage::Available(list) => return list.draw(frame, content, self.scroll),
             Stage::Prompt => {}
             Stage::Clarify { question, .. } => lines.push(question.clone()),
         }
@@ -117,6 +129,32 @@ impl Dialog {
             .map(Line::from);
         render::page(frame, history, rows)
     }
+}
+
+fn action_title(target: &str, width: u16) -> String {
+    let path = review_text(target);
+    let prefix = "Actions: ";
+    let title = format!("{prefix}{path}");
+    if Line::from(title.as_str()).width() <= usize::from(width) {
+        return title;
+    }
+    // Preserve the selected node at the end of long paths.
+    let prefix = if usize::from(width) > prefix.len() + 1 {
+        prefix
+    } else {
+        ""
+    };
+    let mut remaining = usize::from(width).saturating_sub(prefix.len() + 1);
+    let mut start = path.len();
+    for (index, glyph) in path.grapheme_indices(true).rev() {
+        let cells = usize::from(glyph.cell_width());
+        if cells > remaining {
+            break;
+        }
+        remaining -= cells;
+        start = index;
+    }
+    format!("{prefix}…{}", &path[start..])
 }
 
 // Keep untrusted paths, progress messages and plan arguments on their own logical line.

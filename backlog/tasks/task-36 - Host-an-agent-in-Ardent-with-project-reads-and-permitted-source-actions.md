@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 09:41'
+updated_date: '2026-12-03 10:14'
 labels: []
 milestone: m-4
 dependencies: []
@@ -18,6 +18,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-explain-source-actions
   - TASK-39
   - openspec/changes/archive/2026-12-03-task-36-outline-action-browser
+  - openspec/changes/archive/2026-12-03-task-36-action-window-title
 type: feature
 ordinal: 36000
 ---
@@ -79,6 +80,9 @@ views, and verify them on rust.fn. Track prepared multi-file edits and dependent
 
 Keep folded lists on one row, mark nodes with inline-editable properties and move source action discovery to a navigable
 outline dialog. Update key bindings, tests and documentation.
+
+Move the shared target to the action window title, halve its width and close only that window with q. Check normal,
+narrow, empty and loading states.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -120,6 +124,9 @@ workspace edits and dependent previews.
 Verified the action list with the packaged Rust plugin on a pseudo-terminal. The test opens and folds set declared-type
 on /return, closes with Esc and checks unchanged source. Keyboard regression tests also exercise both page keys after
 resizing a long action or an empty result.
+
+Verified the half-width title and q dismissal with the packaged Rust terminal test. TestBackend coverage checks
+centering, truncation of long paths, first-row navigation and dismissal with a pending agent request.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -143,4 +150,8 @@ and show their arguments on demand. A gray ⇩ marks nodes with writable inline 
 and the tag inspector shows granted-by. The final maintainer-authorized just check passed formatting, Clippy, all 535
 Rust tests (including 33 browser tests), the workspace build and 11 recipe tests. All 227 fast tests and 14 active
 OpenSpec specs passed.
+
+The action list now occupies half its former width. Its title identifies the selected node, focus starts on the first
+action and q returns to the same outline node. The final maintainer-authorized just check passed formatting, Clippy, 536
+Rust tests, the workspace build and 11 recipe tests. The 228 fast tests and 14 active OpenSpec specs also passed.
 <!-- SECTION:FINAL_SUMMARY:END -->

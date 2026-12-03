@@ -18,7 +18,6 @@ struct Entry {
 
 pub(super) struct ActionList {
     entries: Vec<Entry>,
-    // Row zero is the target. Each expanded action adds its arguments to the visible rows.
     selected: usize,
 }
 
@@ -59,7 +58,7 @@ impl ActionList {
             });
         }
         Self {
-            selected: usize::from(!entries.is_empty()),
+            selected: 0,
             entries,
         }
     }
@@ -76,16 +75,13 @@ impl ActionList {
     }
 
     pub(super) fn navigate(&mut self, key: KeyCode) {
-        let row = self
-            .selected
-            .checked_sub(1)
-            .and_then(|i| self.rows().nth(i));
+        let row = self.rows().nth(self.selected);
         match (key, row) {
             (KeyCode::Up | KeyCode::Char('k'), _) => {
                 self.selected = self.selected.saturating_sub(1)
             }
             (KeyCode::Down | KeyCode::Char('j'), _) => {
-                self.selected = (self.selected + 1).min(self.rows().count());
+                self.selected = (self.selected + 1).min(self.rows().count().saturating_sub(1));
             }
             (KeyCode::Right | KeyCode::Char('l'), Some((index, 0))) => {
                 if self.entries[index].expanded {
@@ -102,22 +98,15 @@ impl ActionList {
         }
     }
 
-    pub(super) fn draw(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        target: &str,
-        scroll: usize,
-    ) -> Paging {
-        let target = format!("Target: {}", review_text(target));
+    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, scroll: usize) -> Paging {
         let height = usize::from(area.height);
         if self.entries.is_empty() {
-            let text = format!("{target}\nNo source actions available on this node.");
-            let (lines, paging) = wrapped_page(&text, usize::from(area.width), height, scroll);
+            let text = "No source actions available on this node.";
+            let (lines, paging) = wrapped_page(text, usize::from(area.width), height, scroll);
             frame.render_widget(Paragraph::new(lines), area);
             return paging;
         }
-        let labels = std::iter::once(target).chain(self.rows().map(|(index, field)| {
+        let labels = self.rows().map(|(index, field)| {
             let entry = &self.entries[index];
             if field == 0 {
                 let bullet = if entry.expanded { '▾' } else { '▸' };
@@ -125,7 +114,7 @@ impl ActionList {
             } else {
                 format!("  ⚬ {}", review_text(&entry.arguments[field - 1]))
             }
-        }));
+        });
         let width = usize::from(area.width.saturating_sub(2));
         let start = (self.selected + 1).saturating_sub(height);
         let mut selected_page = Paging::default();
@@ -176,18 +165,12 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    fn view(
-        list: &ActionList,
-        target: &str,
-        width: u16,
-        height: u16,
-        scroll: usize,
-    ) -> (String, Paging) {
+    fn view(list: &ActionList, width: u16, height: u16, scroll: usize) -> (String, Paging) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("test terminal");
         let mut page = Paging::default();
         terminal
             .draw(|frame| {
-                page = list.draw(frame, frame.area(), target, scroll);
+                page = list.draw(frame, frame.area(), scroll);
             })
             .expect("draw actions");
         let buffer = terminal.backend().buffer();
@@ -228,7 +211,8 @@ mod tests {
             .into(),
         };
         let mut list = ActionList::new(target, actions);
-        let (rows, _) = view(&list, target, 74, 9, 0);
+        list.navigate(KeyCode::Up);
+        let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ create rust.fn"));
         assert!(rows.contains("▸ set visibility on /return"));
         assert!(rows.contains("▸ set visibility on engine.rs#fn resetting/return"));
@@ -236,13 +220,13 @@ mod tests {
         assert!(!rows.contains("required text"));
         list.navigate(KeyCode::Right);
         list.navigate(KeyCode::Char('l'));
-        let (rows, _) = view(&list, target, 74, 9, 0);
+        let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains(">   ⚬ child_type (required text): rust.fn"));
         assert!(rows.contains("⚬ name (required text): identifier"));
         list.navigate(KeyCode::Char('h'));
         list.navigate(KeyCode::Left);
         list.navigate(KeyCode::Down);
-        let (rows, _) = view(&list, target, 74, 9, 0);
+        let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ set visibility "));
         assert!(!rows.contains("required text"));
     }
@@ -265,16 +249,16 @@ mod tests {
         for _ in 1..20 {
             list.navigate(KeyCode::Char('j'));
         }
-        assert!(view(&list, target, 25, 3, 0).0.contains("> ▸ set field-19"));
+        assert!(view(&list, 25, 3, 0).0.contains("> ▸ set field-19"));
         list.navigate(KeyCode::Right);
         list.navigate(KeyCode::Down);
         list.navigate(KeyCode::Down);
-        let (first, page) = view(&list, target, 25, 3, 0);
+        let (first, page) = view(&list, 25, 3, 0);
         assert!(first.contains(">   ⚬ value"));
         assert!(page.more);
-        let (last, page) = view(&list, target, 25, 3, page.page_height);
+        let (last, page) = view(&list, 25, 3, page.page_height);
         assert!(last.contains(r"END\u{202e}"));
         assert!(!page.more);
-        assert!(view(&list, target, 70, 5, 30).0.contains(r"END\u{202e}"));
+        assert!(view(&list, 70, 5, 30).0.contains(r"END\u{202e}"));
     }
 }

@@ -248,6 +248,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     fs::write(&path, source)?;
     let (master, slave) = pty::open_terminal(42)?;
     let mut session = Session::open(root, &slave, master)?;
+    session.resize(&slave, 42, 110)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
     session.keys(b"jpt")?;
@@ -268,12 +269,15 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"a")?;
     session.wait_screen(
         &[
-            "Available source actions",
-            "Target: engine.rs#fn reset",
+            "┌ Actions: engine.rs#fn reset ",
             "▸ set visibility",
             "▸ set declared-type on /return",
         ],
-        &["engine.rs#fn reset/return", "value (required text)"],
+        &[
+            "Target:",
+            "engine.rs#fn reset/return",
+            "value (required text)",
+        ],
     )?;
     session.keys(b"jl")?;
     session.wait_screen(
@@ -285,8 +289,8 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &["▸ set declared-type on /return"],
         &["value (required text)"],
     )?;
-    session.keys(b"\x1b")?;
-    session.wait_screen(&["fn reset"], &["Available source actions"])?;
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions: engine.rs"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
