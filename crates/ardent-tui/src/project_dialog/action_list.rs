@@ -176,8 +176,8 @@ mod tests {
             }],
             set: [
                 target,
-                "engine.rs#fn reset/return",
-                "engine.rs#fn resetting/return",
+                "engine.rs#fn reset/body/fn nested",
+                "engine.rs#fn resetting/body/fn nested",
             ]
             .map(|path| PropertyAction {
                 node_path: path.into(),
@@ -190,8 +190,8 @@ mod tests {
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ create rust.fn"));
-        assert!(rows.contains("▸ set visibility on /return"));
-        assert!(rows.contains("▸ set visibility on engine.rs#fn resetting/return"));
+        assert!(rows.contains("▸ set visibility on /body/fn nested"));
+        assert!(rows.contains("▸ set visibility on engine.rs#fn resetting/body/fn nested"));
         assert!(!rows.contains(" on engine.rs#fn reset "));
         assert!(!rows.contains("required text"));
         list.navigate(Action::Unfold);

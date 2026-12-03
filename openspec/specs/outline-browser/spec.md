@@ -758,7 +758,7 @@ references, computed inputs and source ranges.
 #### Scenario: Navigate a function containing only a return type
 
 - **WHEN** a reader unfolds a function with a written return type, empty parameter list and empty body
-- **THEN** the first visible child is `return` and sibling navigation skips the hidden parts
+- **THEN** no part rows appear and the reader can inspect `return-type` on the function
 
 #### Scenario: Reach a project contribution on an empty part
 
@@ -1030,13 +1030,18 @@ and clear the confirmation at expiry even without further input. Errors and acti
 ### Requirement: Invoke source property actions from the outline
 
 The outline SHALL expose a supported, granted property action to a reader with the same target, arguments and checks as
-the agent. Selecting a function SHALL make its return-type action reachable even when its empty return row is hidden. A
+the agent. Selecting a function SHALL offer its `set return-type` action even when the signature omits the annotation. A
 reader SHALL be able to set visibility on the function when it has no written modifier.
 
 #### Scenario: Set a hidden return child
 
-- **WHEN** a reader selects `fn reset` with its empty return row hidden and invokes the return-type action with `u32`
-- **THEN** Ardent applies the action to the function's `return` child, syncs and shows the written return annotation
+- **WHEN** a reader inspects the available actions on a function with hidden empty parts
+- **THEN** the return-type action targets the function itself and lists no descendant target
+
+#### Scenario: Set an omitted return type
+
+- **WHEN** a reader selects `fn reset` with no written return annotation and invokes `set return-type u32`
+- **THEN** Ardent edits the function, syncs and shows its `return-type` property as `u32`
 - **AND** other empty rows retain the reader's display settings
 
 #### Scenario: Human and agent use the same permission

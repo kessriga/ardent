@@ -629,20 +629,23 @@ mod tests {
         let scanned = runtime.scan("lib.rs", source)?;
         assert_eq!(Outline::build("rust", "lib.rs", source, &scanned), outline);
         assert!(
-            outline
+            !outline
                 .nodes
                 .iter()
                 .any(|n| n.path == "lib.rs#fn private/return")
         );
         let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
-        assert_eq!(rows.members[&1], ["rust.fn.visibility"]);
+        assert_eq!(
+            rows.members[&1],
+            ["rust.fn.visibility", "rust.fn.return-type"]
+        );
         assert!(rows.properties.is_empty());
         let schema = runtime.tag_definitions("rust")?;
         assert_eq!(
             schema["rust.fn"].children,
-            ["generic-params", "params", "return", "where", "body"]
+            ["generic-params", "params", "where", "body"]
         );
-        for part in ["generic-params", "params", "return", "where", "body"] {
+        for part in ["generic-params", "params", "where", "body"] {
             assert_eq!(schema[&format!("rust.{part}")].show_when_empty, Some(false));
         }
         let predicate = &schema["rust.where-predicate"];
@@ -654,7 +657,7 @@ mod tests {
         );
         assert_eq!(schema["rust.params"].empty_spelling.as_deref(), Some("()"));
         assert_eq!(schema["rust.body"].empty_spelling.as_deref(), Some("{}"));
-        assert_eq!(schema["rust.return"].empty_spelling, None);
+        assert!(!schema.contains_key("rust.return"));
         assert!(!schema["rust.fn"].allow_custom_children);
         assert!(!schema["rust.fn"].allow_custom_properties);
         assert_eq!(

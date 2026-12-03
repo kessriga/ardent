@@ -192,6 +192,3 @@
     "_"
   ] @node))
   (#set! kind "parameter"))
-
-((_ "fn" name: (_) "->" @annotation return_type: (_) @node)
-  (#set! kind "return"))

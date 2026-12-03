@@ -423,10 +423,7 @@ fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> 
             .filter(|n| parent_path(&n.path) == Some(FUNCTION))
             .map(|n| n.label.as_str())
             .collect();
-        assert_eq!(
-            children,
-            ["generic-params", "params", "return", "where", "body"]
-        );
+        assert_eq!(children, ["generic-params", "params", "where", "body"]);
         assert_eq!(fs::read(project.path("rust/gauge.rs"))?, SOURCE.as_bytes());
     }
     Ok(())

@@ -3,7 +3,7 @@ use tree_sitter::Node;
 
 use super::Component;
 
-const CHILDREN: [&str; 5] = ["generic-params", "params", "return", "where", "body"];
+const CHILDREN: [&str; 4] = ["generic-params", "params", "where", "body"];
 
 impl Guest for Component {
     fn layouts() -> Vec<Layout> {
@@ -15,18 +15,14 @@ impl Guest for Component {
             show_when_empty: None,
             empty_spelling: None,
         }];
-        for (tag, empty_spelling) in
-            CHILDREN
-                .into_iter()
-                .zip([Some("<>"), Some("()"), None, Some("where"), Some("{}")])
-        {
+        for (tag, empty_spelling) in CHILDREN.into_iter().zip(["<>", "()", "where", "{}"]) {
             layouts.push(Layout {
                 tag: tag.into(),
                 children: Vec::new(),
                 allow_custom_children: false,
                 allow_custom_properties: false,
                 show_when_empty: Some(false),
-                empty_spelling: empty_spelling.map(String::from),
+                empty_spelling: Some(empty_spelling.into()),
             });
         }
         layouts
@@ -49,7 +45,6 @@ pub(super) fn child_positions(kind: &str, function: Node<'_>) -> Vec<(&'static s
     let offsets = [
         parameters.start_byte(),
         parameters.start_byte(),
-        parameters.end_byte(),
         end_of_return,
         before_semicolon,
     ];

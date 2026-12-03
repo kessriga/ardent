@@ -8,8 +8,14 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
         result.push(properties::inline("visibility", value));
     }
 
+    if kind == "fn"
+        && let Some(ty) = node.child_by_field_name("return_type")
+        && let Ok(value) = ty.utf8_text(source)
+    {
+        result.push(properties::inline("return-type", value));
+    }
+
     let declared_type = match kind {
-        "return" => Some(node),
         "field" if tuple_field => Some(node),
         "parameter"
             if !matches!(

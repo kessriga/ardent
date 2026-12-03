@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 15:24'
+updated_date: '2026-12-03 18:23'
 labels: []
 milestone: m-4
 dependencies: []
@@ -24,6 +24,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-dialog-shortcuts
   - openspec/changes/archive/2026-12-03-task-36-pane-property-controls
   - openspec/changes/archive/2026-12-03-task-36-toggle-key-hints
+  - openspec/changes/archive/2026-12-03-task-36-function-return-property
 type: feature
 ordinal: 36000
 ---
@@ -53,6 +54,8 @@ write. The session must work even when local command execution is unavailable.
 - [x] #13 Create and set each sync independently, producing fn reset() -> u32 {} with its body empty.
 - [x] #14 Planning can find and read complete project source files, including files with no outline.
 - [x] #15 Tags explain grants. The outline shows editable inline properties and offers a foldable action list on a.
+- [x] #16 The function owns the return-type property, including its default set action. An explicit unit type is visible
+      and the outline contains no return child.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -107,6 +110,13 @@ narrow layouts.
 
 Hide navigation hints at launch, toggle them during navigation with the question-mark binding, and inset every footer
 line by a cell. Exercise focus changes, action lists, editor text and the packaged terminal.
+
+Reserve plan review space and gate approval on the displayed review layout, refresh the selected revision on initial
+submission, and match minimized operations and their notices to the requested command. Add regressions covering all
+three.
+
+Move the written Rust return type onto rust.fn as return-type. Remove the return child and its grant, update agent
+result references and the packaged component, and verify the four remaining signature parts.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -159,63 +169,25 @@ create rust.fn under the installed Codex CLI 0.173.0.
 The action and property lists use the same configured navigation keys. In Ask agent, q is always text in request and
 clarification fields. Esc closes those fields. During review q dismisses the plan, and during an approved write q
 returns to the outline while work continues.
+
+Moved the Rust return annotation to rust.fn.return-type and removed the return child. The packaged CLI and agent tests
+verify both steps targeting the created function. The previous live ChatGPT samples exercised the earlier child-based
+representation. The review fixes also cover tiny terminals, changes during composition and independent minimized
+operations.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The signed-in agent used the selected impl and a Python caller to propose creating reset with return type u32. Source
-stayed unchanged in the review modal. Acceptance created the function and set its return child, leaving its body empty.
-Earlier live checks covered declining, clarification and a stale source between approved steps. After the second review,
-the maintainer-authorized full just check passed formatting, Clippy, all 529 Rust tests, the workspace build and 11
-recipe tests on macOS. All 32 browser tests, 222 fast tests, 96 native guest tests, 2 packaging tests and 14 strict
-OpenSpec validations passed. The bundled Rust component matched the freshly staged package.
+Ardent hosts a signed-in Codex agent with project source reads and outline action discovery. The reader reviews each
+plan before execution. Functions grant set return-type directly and grant set visibility where Rust permits it. Users
+and approved agent plans can create reset and then set its return type to u32, leaving the function body empty. Generic
+parameters and input parameters remain children. The action list and tag inspector explain the grants. TASK-39 covers
+prepared workspace edits and dependent previews.
 
-The property inspector now explains the set visibility grant on rust.fn. Live discovery from the selected function lists
-its return child and argument constraints. The packaged terminal test verified both views and preserved the source byte
-for byte. After this addition, the maintainer-authorized just check passed formatting, Clippy, 530 Rust tests (including
-33 browser tests), the workspace build and 11 recipe tests on macOS. The fast gate passed 222 tests, and all 14 active
-OpenSpec specs passed strict validation. TASK-39 covers prepared workspace edits and dependent previews.
-
-The outline now opens available actions with a and child creation with o. Foldable action rows use relative child paths
-and show their arguments on demand. A gray ⇩ marks nodes with writable inline properties. List summaries occupy one row
-and the tag inspector shows granted-by. The final maintainer-authorized just check passed formatting, Clippy, all 535
-Rust tests (including 33 browser tests), the workspace build and 11 recipe tests. All 227 fast tests and 14 active
-OpenSpec specs passed.
-
-The action list now occupies half its former width. Its title identifies the selected node, focus starts on the first
-action and q returns to the same outline node. The final maintainer-authorized just check passed formatting, Clippy, 536
-Rust tests, the workspace build and 11 recipe tests. The 228 fast tests and 14 active OpenSpec specs also passed.
-
-Editable inline properties now show ⇩ when closed and ⇧ when open. The render test follows both Tab transitions on a
-clipped node label and checks that read-only properties show neither arrow. Discovery with the packaged Rust plugin on
-the gauge example confirmed that the trait method observe offers the return type edit and a free function offers both
-visibility and return type. The final maintainer-authorized just check passed formatting, Clippy, 536 Rust tests, the
-workspace build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
-
-Editable inline properties now use ▼ when closed and ▲ when open. Property windows show the configured navigation keys
-above the breadcrumb, offer edit for writable rows and show the active editor’s controls during value entry. The final
-maintainer-authorized just check passed formatting, Clippy, 536 Rust tests (including 33 browser tests), the workspace
-build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
-
-The focused Outline and Source panes show shortcuts from the active keymap on their bottom borders. The action list is
-1.5 times its former width and shares compact movement and folding hints with the property editor. Ask agent opens with
-g, displays plan steps as bullets in execution order, and accepts q as text during request and clarification entry.
-Terminal and renderer tests exercised focus changes, custom bindings and dismissal. Final just check-fast passed 230
-tests. The authorized just check passed formatting, Clippy, 538 Rust tests including all 33 browser tests, the workspace
-build and 11 recipe tests. All 14 active OpenSpec specs passed strict validation.
-
-Source and Outline now show Tab properties, p property list and m resize using their configured keys. The focused pane
-lays out its hints inside the content area. The property list title names the node, nested inspections show their path
-beneath the title, and closing a list opened from Source restores Source. The terminal and renderer tests passed,
-including draft preservation and remapped controls. The final just check-fast passed 231 tests. The full just check
-passed formatting, Clippy, all 539 Rust tests, the workspace build and 11 recipe tests. All 14 active OpenSpec specs
-passed strict validation.
-
-Shortcut hints start hidden and share one setting across Outline, Source, the property viewer and the action list. The
-navigation toggle defaults to ? and accepts personal key bindings. Visible hints have a one-cell left inset. The
-packaged terminal test exercised showing and hiding hints across all four views. Renderer tests verified remapping,
-formula text entry and padding. The final just check-fast passed 231 tests. The full just check passed formatting,
-Clippy, 539 Rust tests including all 33 browser tests, the workspace build and 11 recipe tests. All 14 active OpenSpec
-specs passed strict validation.
+Terminal regressions exercise approval on small screens, the revision at submission and the correct shortcuts for
+minimized operations. The final just check-fast passed 234 tests. The authorized just check passed formatting, Clippy,
+542 Rust tests including all 33 browser tests, the workspace build and 11 recipe tests. All 96 native guest tests, both
+packaging tests and strict validation of all 14 active specs passed. The bundled Rust component matched the staged build
+byte for byte.
 <!-- SECTION:FINAL_SUMMARY:END -->

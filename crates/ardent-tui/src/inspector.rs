@@ -325,7 +325,7 @@ mod tests {
                     "rust.fn".into(),
                     FormatTag {
                         base: vec!["root".into()],
-                        children: ["generic-params", "params", "return", "where", "body"]
+                        children: ["generic-params", "params", "where", "body"]
                             .map(String::from)
                             .into(),
                         ..FormatTag::default()
@@ -383,7 +383,7 @@ mod tests {
             "Tag definition: rust.fn",
             "allow-custom-children: false",
             "allow-custom-properties: false",
-            "children: generic-params, params, return, where, body",
+            "children: generic-params, params, where, body",
             "properties:",
         ] {
             assert!(definition.contains(text), "{definition}");

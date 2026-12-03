@@ -273,7 +273,8 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "Tag definition: rust.fn",
-            "actions: set visibility",
+            "set visibility",
+            "set return-type",
             "│ jk move · hl fold · p property · t tag · q/Esc close",
         ],
         &["set declared-type"],
@@ -294,7 +295,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
             "┌ Actions: engine.rs#fn reset ",
             "│ jk move · hl fold · q/Esc close",
             "▸ set visibility",
-            "▸ set declared-type on /return",
+            "▸ set return-type",
         ],
         &[
             "Target:",
@@ -305,15 +306,9 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"?")?;
     session.wait_screen(&["▸ set visibility"], &["q/Esc close"])?;
     session.keys(b"jl")?;
-    session.wait_screen(
-        &["▾ set declared-type on /return", "value (required text)"],
-        &[],
-    )?;
+    session.wait_screen(&["▾ set return-type", "value (required text)"], &[])?;
     session.keys(b"h")?;
-    session.wait_screen(
-        &["▸ set declared-type on /return"],
-        &["value (required text)"],
-    )?;
+    session.wait_screen(&["▸ set return-type"], &["value (required text)"])?;
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["Actions: engine.rs"])?;
     session.keys(b"q")?;

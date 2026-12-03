@@ -42,7 +42,7 @@ impl HostedAgent for Agent {
         AgentPlan::new(
             vec![
                 "create rust.fn reset on notes.md".into(),
-                "set declared-type u32 on step 1/return".into(),
+                "set return-type u32 on step 1".into(),
             ],
             move |progress| {
                 applied.fetch_add(1, Ordering::SeqCst);
@@ -69,7 +69,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
         assert!(rows.contains("• create rust.fn reset"));
-        assert!(rows.contains("• set declared-type u32"));
+        assert!(rows.contains("• set return-type u32"));
         assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
         press(&mut browser, Enter);
         assert_eq!(writes.load(Ordering::SeqCst), 0);
@@ -122,7 +122,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
         browser.dialog_key(PageDown.into(), &paging);
         let (rows, next) = snapshot(&browser, 40, 4);
         paging = next;
-        if rows.join("\n").contains("• set declared-type u32") {
+        if rows.join("\n").contains("• set return-type u32") {
             second_step = true;
             break;
         }
@@ -190,7 +190,7 @@ impl HostedAgent for FailsAfterCommit {
                 feedback.status("Step 1 completed: notes.md#fn reset");
                 Err(io::Error::other(CommittedAgentEdit {
                     step: 2,
-                    node_path: "notes.md#fn reset/return".into(),
+                    node_path: "notes.md#fn reset".into(),
                     error: "busy".into(),
                 }))
             },
@@ -213,13 +213,13 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     press(&mut browser, Char('y'));
     finish(&mut browser);
     let before = snapshot(&browser, 85, 22).0.join("\n");
-    assert!(before.contains("Step 2 wrote notes.md#fn reset/return. Sync failed: busy"));
+    assert!(before.contains("Step 2 wrote notes.md#fn reset. Sync failed: busy"));
     assert!(before.contains("Enter retry sync"));
     press(&mut browser, Enter);
     finish(&mut browser);
     let after = snapshot(&browser, 85, 22).0.join("\n");
     assert!(after.contains("Step 1 completed: notes.md#fn reset"));
-    assert!(after.contains("Synced notes.md#fn reset/return"));
+    assert!(after.contains("Synced notes.md#fn reset"));
     assert_eq!(writes.load(Ordering::SeqCst), 2);
 }
 
@@ -344,15 +344,15 @@ impl SourceActions for Properties {
     }
     fn properties(&mut self, _: &str, _: &str) -> io::Result<Vec<PropertyAction>> {
         Ok(vec![PropertyAction {
-            node_path: "notes.md#fn reset/return".into(),
-            property: "declared-type".into(),
+            node_path: "notes.md#fn reset".into(),
+            property: "return-type".into(),
             constraint: "Rust type".into(),
         }])
     }
     fn set(&mut self, node: &str, rev: &str, property: &str, value: &str) -> io::Result<Created> {
         assert_eq!(
             (node, property, value),
-            ("notes.md#fn reset/return", "declared-type", "u32")
+            ("notes.md#fn reset", "return-type", "u32")
         );
         assert_eq!(rev, load("notes.md")?.action_revision);
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -362,7 +362,7 @@ impl SourceActions for Properties {
         })
     }
     fn refresh(&mut self, path: &str) -> io::Result<()> {
-        assert_eq!(path, "notes.md#fn reset/return");
+        assert_eq!(path, "notes.md#fn reset");
         Ok(())
     }
 }
@@ -380,7 +380,7 @@ fn the_property_action_uses_its_discovered_target_and_can_retry_only_sync() {
         snapshot(&browser, 70, 18)
             .0
             .join("\n")
-            .contains("set declared-type on notes.md#fn reset/return")
+            .contains("set return-type on notes.md#fn reset")
     );
     for key in [Tab, Enter, Char('u'), Char('3'), Char('2'), Enter] {
         press(&mut browser, key);

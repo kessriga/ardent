@@ -80,7 +80,8 @@ another tag SHALL remain available independently.
 #### Scenario: Apply a project tag to a function
 
 - **WHEN** a user applies `review` to a `rust.fn` node and supplies `review.reviewer` with the value `Ada`
-- **THEN** the function retains its five Rust children and also shows the declared `review` child and reviewer value
+- **THEN** the function retains its four named Rust children and also shows the declared `review` child and reviewer
+  value
 - **AND** adding that same child or property directly to the locked `rust.fn` definition produces a diagnostic
 
 ### Requirement: Resolve required direct children by name
@@ -137,7 +138,11 @@ edit location.
 
 #### Scenario: Return child with no written type
 
-- **WHEN** the Rust plugin grants setting the declared type on a function's empty return child and can locate the
-  insertion point
-- **THEN** the child offers that action, including when its outline row is hidden
+- **WHEN** a reader looks for a return child on a function with no annotation
+- **THEN** the function has no such child or child-level grant
+
+#### Scenario: Function with no written return type
+
+- **WHEN** a function has no return annotation and the Rust plugin can locate its insertion point
+- **THEN** the function offers `set return-type` through the grant on `rust.fn`
 - **AND** a same-named property from an unrelated tag gains no permission

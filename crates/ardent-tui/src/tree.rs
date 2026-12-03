@@ -235,7 +235,7 @@ mod tests {
             "a.rs#fn a",
             "a.rs#fn a/generic-params",
             "a.rs#fn a/params",
-            "a.rs#fn a/return",
+            "a.rs#fn a/review",
             "a.rs#fn a/where",
             "a.rs#fn a/body",
             "a.rs#fn a/body/review",

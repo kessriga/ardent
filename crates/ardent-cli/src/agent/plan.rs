@@ -31,42 +31,24 @@ enum Verb {
 #[serde(untagged, deny_unknown_fields)]
 enum Target {
     Node { node_path: String },
-    Result { step: usize, child: CreatedTarget },
-}
-
-#[derive(Deserialize)]
-enum CreatedTarget {
-    #[serde(rename = "")]
-    Function,
-    #[serde(rename = "return")]
-    Return,
+    Result { step: usize },
 }
 
 impl Target {
     fn resolve(self, completed: &[String]) -> io::Result<String> {
         match self {
             Self::Node { node_path } => Ok(node_path),
-            Self::Result { step, child } => {
-                let function = step
-                    .checked_sub(1)
-                    .and_then(|index| completed.get(index))
-                    .ok_or_else(|| io::Error::other("prior action did not finish"))?;
-                Ok(match child {
-                    CreatedTarget::Function => function.clone(),
-                    CreatedTarget::Return => format!("{function}/return"),
-                })
-            }
+            Self::Result { step } => step
+                .checked_sub(1)
+                .and_then(|index| completed.get(index))
+                .cloned()
+                .ok_or_else(|| io::Error::other("prior action did not finish")),
         }
     }
 }
 
 impl Step {
-    fn validate_result(
-        &self,
-        previous: &[Step],
-        step: usize,
-        child: &CreatedTarget,
-    ) -> io::Result<()> {
+    fn validate_result(&self, previous: &[Step], step: usize) -> io::Result<()> {
         let created_function = step
             .checked_sub(1)
             .and_then(|index| previous.get(index))
@@ -77,18 +59,14 @@ impl Step {
                         .first()
                         .is_some_and(|kind| kind == "rust.fn")
             });
-        let property = match child {
-            CreatedTarget::Function => "visibility",
-            CreatedTarget::Return => "declared-type",
-        };
         if created_function
             && matches!(self.verb, Verb::Set)
-            && matches!(self.arguments.as_slice(), [name, _] if name == property)
+            && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "visibility" | "return-type"))
         {
             return Ok(());
         }
         Err(io::Error::other(format!(
-            "Invalid reference to step {step}: expected set {property} on a previously created Rust function or its return child"
+            "Invalid reference to step {step}: expected set visibility or return-type on a previously created Rust function"
         )))
     }
 
@@ -102,10 +80,7 @@ impl Step {
     fn describe(&self) -> String {
         let target = match &self.target {
             Target::Node { node_path } => format!("{node_path:?}"),
-            Target::Result { step, child } => match child {
-                CreatedTarget::Function => format!("the result of step {step}"),
-                CreatedTarget::Return => format!("the return child of the result of step {step}"),
-            },
+            Target::Result { step } => format!("the result of step {step}"),
         };
         let arguments = self
             .arguments
@@ -162,8 +137,8 @@ impl Plan {
                         )));
                     }
                 }
-                Target::Result { step, child } => {
-                    action.validate_result(&self.steps[..index], *step, child)?;
+                Target::Result { step } => {
+                    action.validate_result(&self.steps[..index], *step)?;
                 }
             }
         }

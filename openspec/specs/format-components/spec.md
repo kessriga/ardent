@@ -136,7 +136,7 @@ extensions to their own definitions.
 
 #### Scenario: Validate the Rust function layout
 
-- **WHEN** the Rust component omits one of the five direct children it declares for a function
+- **WHEN** the Rust component omits one of the four named direct children it declares for a function
 - **THEN** the host reports the invalid scan and sync retains the last valid structure for the file
 
 #### Scenario: Open a component with no child declarations
@@ -158,7 +158,7 @@ declarations SHALL retain the ordinary visibility default.
 #### Scenario: Identical source text in two different types
 
 - **WHEN** the Rust component reports `()` for an empty parameter list and a written unit return
-- **THEN** the empty spelling on the parameter type matches the list and the return type still has content
+- **THEN** the empty spelling hides the parameter list and the function shows the written `return-type: ()`
 
 ### Requirement: Optional support for source creation
 

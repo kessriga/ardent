@@ -460,7 +460,7 @@ computed:
     assert!(
         document.properties[&unit]
             .iter()
-            .any(|row| row.name == "parts" && row.value == "5")
+            .any(|row| row.name == "parts" && row.value == "4")
     );
     let hidden = &document.hidden_empty_nodes;
     for part in ["generic-params", "params", "where", "body"] {
@@ -469,7 +469,7 @@ computed:
             "{part}"
         );
     }
-    for written in ["fn unit/return", "fn annotated/params", "fn annotated/body"] {
+    for written in ["fn annotated/params", "fn annotated/body"] {
         assert!(!hidden.contains(&index(written)), "{written}");
     }
 

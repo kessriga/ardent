@@ -48,8 +48,8 @@ the exact steps, in order, at most once. Any change to the plan SHALL require fr
 #### Scenario: Review two steps
 
 - **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
-- **THEN** the modal shows `create rust.fn reset` on that impl followed by `set declared-type u32` on the return child
-  of the function from step one
+- **THEN** the modal shows `create rust.fn reset` on that impl followed by `set return-type u32` on the function created
+  in step one
 - **AND** the source remains identical while the question is open and after No, `q` or Esc
 
 #### Scenario: Refuse an unapproved write
@@ -81,7 +81,7 @@ the current edit reached disk.
 #### Scenario: Complete the agreed example
 
 - **WHEN** the reader accepts the two-step plan on an eligible inherent impl
-- **THEN** the first step returns the new function path and the second returns its return child path
+- **THEN** both steps return the new function path
 - **AND** source contains `fn reset() -> u32 {}` and the outline shows the written return type
 
 #### Scenario: Source changes between steps

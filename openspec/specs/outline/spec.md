@@ -175,8 +175,8 @@ siblings with the same original label in document order and start again under ea
 
 #### Scenario: An empty part of a function has a stable name
 
-- **WHEN** a function gains an explicit return clause
-- **THEN** the node path for its return part ends in `/return` both before and after the edit
+- **WHEN** a function gains a written where clause
+- **THEN** the node path for its where clause ends in `/where` before and after the edit
 
 ### Requirement: Syntax errors
 

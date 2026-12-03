@@ -182,8 +182,8 @@ inline list is open. Press Tab to show the selected node’s inline properties b
 hide them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
 visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
-method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
-adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params` and `body`. Its `review` tag adds an
+empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
 
 The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
 comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
@@ -192,13 +192,13 @@ brackets or parentheses, a closing delimiter on its own line sets the base inden
 original layout.
 
 In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
-The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
-`-> fmt::Result` annotation.
+The writer's `Write + ?Sized` bounds share a single predicate. The function’s inline properties show
+`return-type: fmt::Result`.
 
 Each node inherits the Boolean `show-when-empty` property from `root`. It defaults to true. The Rust plugin sets it to
-false for the five function parts. For `fn ping() {}`, the browser hides all five. A written `-> ()`, a body that
-contains a comment, or a visible child makes that part appear. The five node paths remain available to links and
-computed properties. To show empty parameter lists throughout a project, add this entry to `.ardent/config.yaml`:
+false for the four function parts. For `fn ping() {}`, the browser hides all four. A body containing a comment is
+visible. The four node paths remain available to links and computed properties. To show empty parameter lists throughout
+a project, add this entry to `.ardent/config.yaml`:
 
 ```yaml
 tag-extensions:
@@ -208,8 +208,9 @@ tag-extensions:
 
 Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
 integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
-shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
-previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
+shows its written `visibility` and `return-type`. An explicit `-> ()` supplies the value `()`. An omitted return type
+has no value. Fields and parameters use `declared-type`. In a CEL formula that previously used `node.properties.type`
+for the written type, use `node.properties["declared-type"]`.
 
 Press `p` in Outline or Source to see every supplied value for the selected node. The title shows the node’s label
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
@@ -436,25 +437,23 @@ Press Tab to browse while the agent plans. From the outline, `g` returns to the 
 source property operation. Esc closes a text field, where `q` is ordinary text. During planning, `q` cancels the
 request.
 
-Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on
-the new function's `return` child. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show
-both a step and the approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss.
-Ardent writes and syncs each approved step. Pressing `q` during execution returns to the outline while the edit
-finishes. Press `g` to see its outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal
-identifies the completed edits.
+Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32` on the
+new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step and the
+approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and
+syncs each approved step. Pressing `q` during execution returns to the outline while the edit finishes. Press `g` to see
+its outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
 `set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed
-under `granted-by`. Inherited actions also name their granting tags. The return child’s `rust.return` tag grants
-`set declared-type`.
+under `granted-by`. Inherited actions also name their granting tags. The same function tag grants `set return-type`.
 
 Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
-node path. Select `set declared-type on /return` and press Right to see its arguments and constraints. Press Left to
-fold it or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
+node path. Select `set return-type` and press Right to see its arguments and constraints. Press Left to fold it or `q`
+to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
-or set the return child's `declared-type`, even when the child is hidden. You can rebind these keys with
-`outline.ask_agent` and `outline.set_property`.
+or choose `return-type` to insert or replace the return annotation. You can rebind these keys with `outline.ask_agent`
+and `outline.set_property`.
 
 ### Show progress beside a heading
 

@@ -179,7 +179,7 @@ mod tests {
             })
             .collect();
         assert_eq!(ENGINE.len(), 188);
-        assert_eq!(rows.len(), 18, "{rows:#?}");
+        assert_eq!(rows.len(), 16, "{rows:#?}");
         for row in [
             "src/engine.rs | file | 0..188 | 174add0298423e83",
             "src/engine.rs#impl Engine | impl | 47..187 | e756306dadb3fb00",
@@ -207,6 +207,7 @@ mod tests {
         let outline = outline("a.rs", text)?;
         let groups = Component::properties(text.as_bytes().to_vec());
         let mut rows = Vec::new();
+        let mut functions = Vec::new();
         for (index, node) in outline.nodes.iter().skip(1).enumerate() {
             let values = groups
                 .iter()
@@ -215,10 +216,21 @@ mod tests {
                 .flat_map(|g| &g.properties)
                 .map(|p| (p.name.as_str(), p.value.as_str(), p.inline))
                 .collect::<Vec<_>>();
-            if matches!(node.kind.as_str(), "generic" | "parameter" | "return") {
+            assert_ne!(node.kind, "return");
+            if node.kind == "fn" {
+                functions.push((node.label.as_str(), values));
+            } else if matches!(node.kind.as_str(), "generic" | "parameter") {
                 rows.push((node.label.as_str(), &text[node.range.clone()], values));
             }
         }
+        assert_eq!(
+            functions,
+            [
+                ("fn find", vec![("return-type", "Option<T>", true)]),
+                ("fn reset", vec![]),
+                ("fn unit", vec![("return-type", "()", true)]),
+            ]
+        );
         assert_eq!(
             rows,
             [
@@ -241,14 +253,7 @@ mod tests {
                     "cb: fn(i32) -> i32",
                     vec![("declared-type", "fn(i32) -> i32", true)]
                 ),
-                (
-                    "return",
-                    "-> Option<T>",
-                    vec![("declared-type", "Option<T>", true)]
-                ),
                 ("self", "&mut self", vec![]),
-                ("return", "", vec![]),
-                ("return", "-> ()", vec![("declared-type", "()", true)]),
             ]
         );
         Ok(())
@@ -346,8 +351,11 @@ mod tests {
     }
 
     #[test]
-    fn an_item_in_a_parameter_type_belongs_to_the_parameter() -> TestResult {
-        let text = "fn f(input: [u8; { const N: usize = 1; N }]) {}";
+    fn items_in_signature_types_belong_to_the_nearest_outline_node() -> TestResult {
+        let text =
+            "fn f(input: [u8; { const N: usize = 1; N }]) -> [u8; { const M: usize = 2; M }] {}";
+        let item = range("a.rs", text, "a.rs#fn f/const M")?;
+        assert_eq!(&text[item], "const M: usize = 2;");
         let range = range("a.rs", text, "a.rs#fn f/params/input/const N")?;
         assert_eq!(&text[range], "const N: usize = 1;");
         Ok(())
@@ -370,7 +378,6 @@ mod tests {
             ("a.rs#fn f/body", "{}"),
             ("a.rs#trait X/fn ping/generic-params", ""),
             ("a.rs#trait X/fn ping/params", "()"),
-            ("a.rs#trait X/fn ping/return", ""),
             ("a.rs#trait X/fn ping/where", ""),
             ("a.rs#trait X/fn ping/body", ""),
         ] {
@@ -483,7 +490,6 @@ fn action<T>() where T: Clone, {}";
                 "fn",
                 "generic-params",
                 "params",
-                "return",
                 "where",
                 "body",
                 "struct",
@@ -548,13 +554,11 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn run",
                 "src/lib.rs#fn run/generic-params",
                 "src/lib.rs#fn run/params",
-                "src/lib.rs#fn run/return",
                 "src/lib.rs#fn run/where",
                 "src/lib.rs#fn run/body",
                 "src/lib.rs#fn run/body/fn step",
                 "src/lib.rs#fn run/body/fn step/generic-params",
                 "src/lib.rs#fn run/body/fn step/params",
-                "src/lib.rs#fn run/body/fn step/return",
                 "src/lib.rs#fn run/body/fn step/where",
                 "src/lib.rs#fn run/body/fn step/body",
             ]
@@ -576,7 +580,6 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn fetch/generic-params/T",
                 "src/lib.rs#fn fetch/params",
                 "src/lib.rs#fn fetch/params/url",
-                "src/lib.rs#fn fetch/return",
                 "src/lib.rs#fn fetch/where",
                 "src/lib.rs#fn fetch/body",
             ]
@@ -594,13 +597,11 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn home.1",
                 "src/lib.rs#fn home.1/generic-params",
                 "src/lib.rs#fn home.1/params",
-                "src/lib.rs#fn home.1/return",
                 "src/lib.rs#fn home.1/where",
                 "src/lib.rs#fn home.1/body",
                 "src/lib.rs#fn home.2",
                 "src/lib.rs#fn home.2/generic-params",
                 "src/lib.rs#fn home.2/params",
-                "src/lib.rs#fn home.2/return",
                 "src/lib.rs#fn home.2/where",
                 "src/lib.rs#fn home.2/body",
             ]
@@ -621,7 +622,6 @@ fn action<T>() where T: Clone, {}";
                 "src/engine.rs#impl From<T> for Engine/fn from/generic-params",
                 "src/engine.rs#impl From<T> for Engine/fn from/params",
                 "src/engine.rs#impl From<T> for Engine/fn from/params/t",
-                "src/engine.rs#impl From<T> for Engine/fn from/return",
                 "src/engine.rs#impl From<T> for Engine/fn from/where",
                 "src/engine.rs#impl From<T> for Engine/fn from/body",
             ]
@@ -641,14 +641,12 @@ fn action<T>() where T: Clone, {}";
                 "src/engine.rs#impl Engine/fn new",
                 "src/engine.rs#impl Engine/fn new/generic-params",
                 "src/engine.rs#impl Engine/fn new/params",
-                "src/engine.rs#impl Engine/fn new/return",
                 "src/engine.rs#impl Engine/fn new/where",
                 "src/engine.rs#impl Engine/fn new/body",
                 "src/engine.rs#impl Default for Engine",
                 "src/engine.rs#impl Default for Engine/fn new",
                 "src/engine.rs#impl Default for Engine/fn new/generic-params",
                 "src/engine.rs#impl Default for Engine/fn new/params",
-                "src/engine.rs#impl Default for Engine/fn new/return",
                 "src/engine.rs#impl Default for Engine/fn new/where",
                 "src/engine.rs#impl Default for Engine/fn new/body",
             ]
@@ -682,7 +680,6 @@ fn action<T>() where T: Clone, {}";
                 "src/ffi.rs#extern \"C\"/fn abs/generic-params",
                 "src/ffi.rs#extern \"C\"/fn abs/params",
                 "src/ffi.rs#extern \"C\"/fn abs/params/x",
-                "src/ffi.rs#extern \"C\"/fn abs/return",
                 "src/ffi.rs#extern \"C\"/fn abs/where",
                 "src/ffi.rs#extern \"C\"/fn abs/body",
                 "src/ffi.rs#extern",
@@ -701,7 +698,6 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#mod tests/fn helper",
                 "src/lib.rs#mod tests/fn helper/generic-params",
                 "src/lib.rs#mod tests/fn helper/params",
-                "src/lib.rs#mod tests/fn helper/return",
                 "src/lib.rs#mod tests/fn helper/where",
                 "src/lib.rs#mod tests/fn helper/body",
             ]
@@ -724,7 +720,6 @@ fn action<T>() where T: Clone, {}";
                 "src/scan.rs#trait Scan/fn scan/generic-params",
                 "src/scan.rs#trait Scan/fn scan/params",
                 "src/scan.rs#trait Scan/fn scan/params/self",
-                "src/scan.rs#trait Scan/fn scan/return",
                 "src/scan.rs#trait Scan/fn scan/where",
                 "src/scan.rs#trait Scan/fn scan/body",
             ]
@@ -753,7 +748,6 @@ fn action<T>() where T: Clone, {}";
                 "generic-params",
                 "params",
                 "parameter",
-                "return",
                 "where",
                 "body"
             ]
@@ -909,7 +903,6 @@ fn action<T>() where T: Clone, {}";
                 "src/main.rs#fn main",
                 "src/main.rs#fn main/generic-params",
                 "src/main.rs#fn main/params",
-                "src/main.rs#fn main/return",
                 "src/main.rs#fn main/where",
                 "src/main.rs#fn main/body",
             ]

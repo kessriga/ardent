@@ -13,36 +13,28 @@ fn create() -> Value {
     json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
 }
 
-fn set(step: usize, child: &str, property: &str) -> Value {
-    json!({"verb":"set","target":{"step":step,"child":child},"arguments":[property,"value"]})
+fn set(step: usize, property: &str) -> Value {
+    json!({"verb":"set","target":{"step":step},"arguments":[property,"value"]})
 }
 
 fn review_result(previous: &[Step], value: Value) -> io::Result<String> {
     let action: Step = serde_json::from_value(value)?;
-    let Target::Result { step, child } = &action.target else {
+    let Target::Result { step } = &action.target else {
         return Err(io::Error::other("expected a result target"));
     };
-    action.validate_result(previous, *step, child)?;
+    action.validate_result(previous, *step)?;
     Ok(action.describe())
 }
 
 #[test]
-fn targets_the_actual_created_function_and_its_return() -> io::Result<()> {
+fn both_properties_target_the_actual_created_function() -> io::Result<()> {
     let previous = [serde_json::from_value(create())?];
     let actual = "a.rs#impl Engine/fn reset.2";
-    for (child, property, description, expected) in [
-        ("", "visibility", "the result of step 1", actual.to_owned()),
-        (
-            "return",
-            "declared-type",
-            "the return child of the result of step 1",
-            format!("{actual}/return"),
-        ),
-    ] {
-        let value = set(1, child, property);
-        assert!(review_result(&previous, value.clone())?.ends_with(description));
+    for property in ["return-type", "visibility"] {
+        let value = set(1, property);
+        assert!(review_result(&previous, value.clone())?.ends_with("on the result of step 1"));
         let action: Step = serde_json::from_value(value)?;
-        assert_eq!(action.target.resolve(&[actual.to_owned()])?, expected);
+        assert_eq!(action.target.resolve(&[actual.to_owned()])?, actual);
     }
     Ok(())
 }
@@ -50,16 +42,14 @@ fn targets_the_actual_created_function_and_its_return() -> io::Result<()> {
 #[test]
 fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
     let prior = [serde_json::from_value(create())?];
-    let mut extra = set(1, "", "visibility");
+    let mut extra = set(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
-    let mut wrong_verb = set(1, "", "visibility");
+    let mut wrong_verb = set(1, "visibility");
     wrong_verb["verb"] = json!("create");
     for action in [
-        set(0, "", "visibility"),
-        set(2, "return", "declared-type"),
-        set(1, "", "declared-type"),
-        set(1, "return", "visibility"),
-        set(1, "body", "visibility"),
+        set(0, "visibility"),
+        set(2, "return-type"),
+        set(1, "declared-type"),
         extra,
         wrong_verb,
     ] {
@@ -67,10 +57,8 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
     }
     let mut other_kind = create();
     other_kind["arguments"] = json!(["rust.mod", "reset"]);
-    for source in [other_kind, set(1, "", "visibility")] {
-        assert!(
-            review_result(&[serde_json::from_value(source)?], set(1, "", "visibility")).is_err()
-        );
+    for source in [other_kind, set(1, "visibility")] {
+        assert!(review_result(&[serde_json::from_value(source)?], set(1, "visibility")).is_err());
     }
     Ok(())
 }
@@ -81,9 +69,12 @@ fn rejects_mixed_target_forms_and_unknown_fields() {
     extra_step["command"] = json!("unexpected");
     let mut extra_node = create();
     extra_node["target"]["child"] = json!("return");
-    let mut extra_result = set(1, "", "visibility");
+    let mut extra_result = set(1, "visibility");
     extra_result["target"]["node_path"] = json!("a.rs#fn reset");
+    let mut child_target = set(1, "return-type");
+    child_target["target"]["child"] = json!("return");
     for value in [
+        json!({"steps":[create(), child_target]}),
         json!({"steps":[create()],"extra":true}),
         json!({"steps":[extra_step]}),
         json!({"steps":[extra_node]}),
@@ -111,17 +102,19 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     fs::write(&file, initial)?;
     let project = Project::new(dir.path());
     let mut revisions = BTreeMap::from([("a.rs".to_owned(), structure::content_hash(initial))]);
-    let proposal = |property| {
+    let proposal = |property, value| {
         serde_json::from_value::<Plan>(json!({"steps":[
-            {"verb":"set","target":{"node_path":"a.rs#fn reset"},"arguments":[property, "pub"]}
+            {"verb":"set","target":{"node_path":"a.rs#fn reset"},"arguments":[property, value]}
         ]}))
     };
-    let visibility = proposal("visibility")?;
+    let return_type = proposal("return-type", "u32")?;
     assert_eq!(
-        visibility.review(&project, &mut revisions, &|| true)?.len(),
+        return_type
+            .review(&project, &mut revisions, &|| true)?
+            .len(),
         1
     );
-    let unavailable = proposal("declared-type")?
+    let unavailable = proposal("declared-type", "u32")?
         .review(&project, &mut revisions, &|| true)
         .expect_err("function has no declared-type action");
     assert!(
@@ -130,7 +123,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     );
     let changed = b"fn reset() { let x = 1; }\n";
     fs::write(&file, changed)?;
-    let stale = visibility
+    let stale = return_type
         .review(&project, &mut revisions, &|| true)
         .expect_err("revision changed after discovery");
     assert!(stale.to_string().contains("Source changed"), "{stale}");
@@ -142,14 +135,14 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     fs::write(&component, rebuilt)?;
     let saved = revisions.get("a.rs").expect("reviewed revision");
     let rejected = project
-        .set_at("a.rs#fn reset", Some(saved), "visibility", "pub")
+        .set_at("a.rs#fn reset", Some(saved), "return-type", "u32")
         .expect_err("changed format");
     assert!(
         rejected.to_string().contains("Source changed"),
         "{rejected}"
     );
     assert!(
-        visibility
+        return_type
             .review(&project, &mut revisions, &|| true)
             .is_err()
     );

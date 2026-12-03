@@ -17,7 +17,11 @@ impl Guest for Component {
         let ty = ("declared-type", ValueType::Text, true);
         let bound = ("bound", ValueType::Text, true);
         let mut declarations = Vec::new();
-        for kind in ["fn", "mod", "struct", "union", "enum", "trait"] {
+        declarations.push(tags::declaration(
+            "fn",
+            &[visibility, ("return-type", ValueType::Text, true)],
+        ));
+        for kind in ["mod", "struct", "union", "enum", "trait"] {
             declarations.push(tags::declaration(kind, &[visibility]));
         }
         for kind in ["field", "static", "const", "type"] {
@@ -45,7 +49,6 @@ impl Guest for Component {
         }
         declarations.extend([
             tags::declaration("parameter", &[ty]),
-            tags::declaration("return", &[ty]),
             tags::declaration("generic", &[ty, bound]),
         ]);
         declarations
@@ -102,7 +105,6 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ("extern", "An external block."),
             ("variant", "An enumeration variant."),
             ("parameter", "An input to a function."),
-            ("return", "The return type of a function."),
             (
                 "generic-params",
                 "The generic parameter list of a function.",
@@ -123,6 +125,7 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             for member in tag.members {
                 let text = match member.name.as_str() {
                     "visibility" => "The visibility modifier written on the declaration.",
+                    "return-type" => "The return type written on the function.",
                     "declared-type" => "The type written in the source.",
                     "bound" => "The bounds written on the generic parameter.",
                     _ => continue,

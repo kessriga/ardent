@@ -79,7 +79,7 @@ Source actions SHALL support incremental edits without requiring a build or type
 
 #### Scenario: Set an absent return type
 
-- **WHEN** a caller submits the permitted return type on an empty return child
+- **WHEN** a caller sets `return-type` on a function that has no written return annotation
 - **THEN** sync reports the written value at the same node path and preserves the function body and surrounding source
 
 ### Requirement: Explain action grants and browse available actions from the outline
@@ -92,8 +92,8 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Inspect a Rust function tag
 
 - **WHEN** a reader inspects the `rust.fn` tag
-- **THEN** the actions field describes the set grant for `rust.fn.visibility` and its value argument
-- **AND** the `rust.return.declared-type` grant appears on the return tag
+- **THEN** the actions field describes the set grants for `rust.fn.visibility` and `rust.fn.return-type`, each with its
+  value argument and `rust.fn` under `granted-by`
 
 #### Scenario: Trace an inherited grant
 
@@ -104,7 +104,7 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 
 - **WHEN** a reader requests available actions with the default outline key `a` on a Rust function
 - **THEN** the result includes the available visibility and return type actions as distinct, foldable entries with their
-  respective targets, arguments and constraints
+  shared function target and each action's arguments and constraints
 - **AND** an empty result or discovery failure is visible to the reader
 
 #### Scenario: Browse several actions

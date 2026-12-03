@@ -8,7 +8,7 @@ use super::{Component, ENGINE, properties};
 
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
-        [("fn", "visibility"), ("return", "declared-type")]
+        [("fn", "visibility"), ("fn", "return-type")]
             .into_iter()
             .map(|(owner, property)| Grant {
                 owner: owner.into(),
@@ -48,7 +48,7 @@ impl Guest for Component {
             {
                 value
             }
-            "declared-type" if syn::parse_str::<Type>(&value).is_ok() => {
+            "return-type" if syn::parse_str::<Type>(&value).is_ok() => {
                 if insert {
                     format!(" -> {value}")
                 } else {
@@ -96,7 +96,6 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
             .find(|node| node.kind() == "visibility_modifier")
             .map_or(start..start, |modifier| modifier.byte_range());
         edits.push(property_edit(
-            "rust.fn",
             "visibility",
             range,
             "One written Rust visibility modifier, such as pub or pub(crate)",
@@ -108,8 +107,7 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
             .child_by_field_name("return_type")
             .map_or(end..end, |ty| ty.byte_range());
         edits.push(property_edit(
-            "rust.return",
-            "declared-type",
+            "return-type",
             range,
             "One Rust type, such as u32 or Result<u32, E>",
         )?);
@@ -118,13 +116,12 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
 }
 
 fn property_edit(
-    target_type: &str,
     property: &str,
     range: Range<usize>,
     constraint: &str,
 ) -> Result<PropertyEdit, String> {
     Ok(PropertyEdit {
-        target_type: target_type.into(),
+        target_type: "rust.fn".into(),
         property: property.into(),
         start: u32::try_from(range.start).map_err(|_| "source exceeds offset limit")?,
         end: u32::try_from(range.end).map_err(|_| "source exceeds offset limit")?,
@@ -147,13 +144,13 @@ mod tests {
     fn preserves_compact_signatures_when_the_value_ends_in_a_delimiter() -> Result<(), String> {
         let source = "pub(crate)fn f<T>()->(u8)where T: Copy {0}";
         assert_eq!(set(source, "visibility", "pub(crate)")?, source);
-        assert_eq!(set(source, "declared-type", "(u8)")?, source);
+        assert_eq!(set(source, "return-type", "(u8)")?, source);
         assert_eq!(
             set(source, "visibility", "pub(super)")?,
             "pub(super)fn f<T>()->(u8)where T: Copy {0}"
         );
         assert_eq!(
-            set(source, "declared-type", "Vec<T>")?,
+            set(source, "return-type", "Vec<T>")?,
             "pub(crate)fn f<T>()->Vec<T>where T: Copy {0}"
         );
         Ok(())
@@ -164,16 +161,16 @@ mod tests {
         let source = "#[inline]\nasync fn reset<T>() /* keep */ where T: Copy {}";
         let visible = set(source, "visibility", "pub")?;
         let visible = set(&visible, "visibility", "pub(crate)")?;
-        let typed = set(&visible, "declared-type", "u32")?;
+        let typed = set(&visible, "return-type", "u32")?;
         assert_eq!(
-            set("fn f<T>()where T: Copy {}", "declared-type", "u32")?,
+            set("fn f<T>()where T: Copy {}", "return-type", "u32")?,
             "fn f<T>() -> u32 where T: Copy {}"
         );
         assert_eq!(
-            set(&typed, "declared-type", "Result<T, E>")?,
+            set(&typed, "return-type", "Result<T, E>")?,
             "#[inline]\npub(crate) async fn reset<T>() -> Result<T, E> /* keep */ where T: Copy {}"
         );
-        assert!(set(source, "declared-type", "u32 {} fn other() -> u32").is_err());
+        assert!(set(source, "return-type", "u32 {} fn other() -> u32").is_err());
         assert!(set(source, "visibility", "pub unsafe").is_err());
         Ok(())
     }

@@ -269,7 +269,7 @@ stamp:
   hash: bc0644bb4c4483bf81dfa058498edb35826be58d2bd29f040f0607b59aee46a0
   format: rust
   format_version: 0.1.0
-  format_hash: feae036ed23248b999bdb87cfa9a64920ae906a49a47dd686e03e102913493e4
+  format_hash: 5d3c76b695b32bb4e2d3da8c145ea515bcc3f0897bfc93f893d9d412b6f4f448
 nodes:
   - path: src/engine.rs
     label: src/engine.rs
@@ -292,7 +292,7 @@ nodes:
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
-    type: rust.impl
+    type: rust.inherent-impl
     range: 47..187
     fingerprint: e756306dadb3fb00
   - path: src/engine.rs#impl Engine/fn run
@@ -319,12 +319,6 @@ nodes:
     type: rust.parameter
     range: 76..81
     fingerprint: bbc6cff39d3a4de6
-  - path: src/engine.rs#impl Engine/fn run/return
-    label: return
-    kind: return
-    type: rust.return
-    range: 83..91
-    fingerprint: c97e6f25010f9074
   - path: src/engine.rs#impl Engine/fn run/where
     label: where
     kind: where
@@ -361,12 +355,6 @@ nodes:
     type: rust.parameter
     range: 139..148
     fingerprint: 15df0aa17af27a7f
-  - path: src/engine.rs#impl Engine/fn reset/return
-    label: return
-    kind: return
-    type: rust.return
-    range: 149..149
-    fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn reset/where
     label: where
     kind: where
@@ -381,10 +369,9 @@ nodes:
     fingerprint: cb3dc2716547454b
 ```
 
-- **AND** the direct named children of each function, in order, are `generic-params`, `params`, `return`, `where`, and
-  `body`
-- **AND** `src/engine.rs#impl Engine/fn run/params/self` previews `&self`, and `src/engine.rs#impl Engine/fn run/return`
-  previews `-> usize`
+- **AND** the direct named children of each function, in order, are `generic-params`, `params`, `where`, and `body`
+- **AND** `src/engine.rs#impl Engine/fn run/params/self` previews `&self`, and the Rust plugin reports
+  `return-type: usize` on `src/engine.rs#impl Engine/fn run`
 
 ### Requirement: View file
 

@@ -55,19 +55,18 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
     let mut source = b"impl A { fn reset() {} }".to_vec();
     let tags = rust.tag_definitions()?;
-    assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.visibility"]);
     assert_eq!(
-        tags["rust.return"].set_properties,
-        ["rust.return.declared-type"]
+        tags["rust.fn"].set_properties,
+        ["rust.fn.visibility", "rust.fn.return-type"]
     );
     assert!(tags["rust.parameter"].set_properties.is_empty());
     let edits = rust.property_edits(&source, 2)?;
     let edit = edits
         .iter()
-        .find(|edit| edit.target_type == "rust.return")
+        .find(|edit| edit.property == "return-type")
         .ok_or("missing return grant")?;
-    assert_eq!(edit.property, "declared-type");
-    let (range, bytes) = rust.prepare_property(&source, 2, "declared-type", "u32")?;
+    assert_eq!(edit.target_type, "rust.fn");
+    let (range, bytes) = rust.prepare_property(&source, 2, "return-type", "u32")?;
     assert_eq!(range, edit.range);
     source.splice(range, bytes);
     assert_eq!(source, b"impl A { fn reset() -> u32 {} }");
