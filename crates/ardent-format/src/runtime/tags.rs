@@ -191,6 +191,12 @@ impl Runtime {
             let tag = types
                 .get_mut(&format!("{format}.{name}"))
                 .ok_or(RuntimeError::Invalid("layout for an unknown format tag"))?;
+            tag.child_types = layout
+                .child_types
+                .into_iter()
+                .map(|(child, ty)| (child, format!("{format}.{ty}")))
+                .collect();
+            let layout = layout.declaration;
             tag.children = layout.children;
             tag.show_when_empty = layout.show_when_empty;
             tag.empty_spelling = layout.empty_spelling;
@@ -354,44 +360,45 @@ impl<'a> Registry<'a> {
         tag: &str,
         budget: &mut usize,
     ) -> Result<Vec<String>, RuntimeError> {
-        enum Visit<'a> {
-            Bases(&'a str),
-            Members(&'a str),
-        }
         let mut keys = Vec::new();
+        self.visit_bases(tag, budget, |owner, budget| {
+            for member in self
+                .ordered_members
+                .get(owner)
+                .into_iter()
+                .flat_map(|members| members.iter())
+            {
+                spend(
+                    budget,
+                    format.len() + owner.len() + member.name.len() + 2 + size_of::<String>(),
+                )?;
+                keys.push(format!("{format}.{owner}.{}", member.name));
+            }
+            Ok(())
+        })?;
+        Ok(keys)
+    }
+
+    fn visit_bases(
+        &self,
+        tag: &str,
+        budget: &mut usize,
+        mut visit: impl FnMut(&str, &mut usize) -> Result<(), RuntimeError>,
+    ) -> Result<(), RuntimeError> {
         let mut seen = BTreeSet::new();
-        let mut pending = vec![Visit::Bases(tag)];
-        while let Some(visit) = pending.pop() {
+        let mut pending = vec![(tag, false)];
+        while let Some((owner, bases_visited)) = pending.pop() {
             spend(budget, 1)?;
-            match visit {
-                Visit::Bases(owner) if seen.insert(owner) => {
-                    pending.push(Visit::Members(owner));
-                    if let Some(bases) = self.bases.get(owner) {
-                        pending.extend(bases.iter().rev().map(|base| Visit::Bases(base)));
-                    }
+            if bases_visited {
+                visit(owner, budget)?;
+            } else if seen.insert(owner) {
+                pending.push((owner, true));
+                if let Some(bases) = self.bases.get(owner) {
+                    pending.extend(bases.iter().rev().map(|base| (*base, false)));
                 }
-                Visit::Members(owner) => {
-                    for member in self
-                        .ordered_members
-                        .get(owner)
-                        .into_iter()
-                        .flat_map(|members| members.iter())
-                    {
-                        spend(
-                            budget,
-                            format.len()
-                                + owner.len()
-                                + member.name.len()
-                                + 2
-                                + size_of::<String>(),
-                        )?;
-                        keys.push(format!("{format}.{owner}.{}", member.name));
-                    }
-                }
-                _ => {}
             }
         }
-        Ok(keys)
+        Ok(())
     }
 
     fn includes(&self, tag: &str, owner: &str, work: &mut usize) -> Result<bool, RuntimeError> {
@@ -646,6 +653,7 @@ mod tests {
             ["generic-params", "params", "where", "body"]
         );
         for part in ["generic-params", "params", "where", "body"] {
+            assert_eq!(schema["rust.fn"].child_types[part], format!("rust.{part}"));
             assert_eq!(schema[&format!("rust.{part}")].show_when_empty, Some(false));
         }
         let predicate = &schema["rust.where-predicate"];

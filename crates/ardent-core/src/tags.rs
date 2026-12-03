@@ -56,6 +56,9 @@ pub struct FormatTag {
     pub show_when_empty: Option<bool>,
     pub empty_spelling: Option<String>,
     pub children: Vec<String>,
+    /// Named children whose source layout declares a particular node type.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub child_types: BTreeMap<String, String>,
     pub allow_custom_children: bool,
     pub allow_custom_properties: bool,
     pub base: Vec<String>,

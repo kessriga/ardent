@@ -230,13 +230,13 @@ supplies it, starting with the node's type. Stored view and computed values stay
 node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
-`rust.fn`, the window titled `rust.fn properties` lists declared children, properties and action grants. Expand
+`rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
 `actions` to see `set visibility` and `set return-type`. Press `a` on a function in the outline to see which actions
 apply to that function. Esc takes you back to the row you selected.
 
-From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority properties`
+From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
-`root.type properties`, or `t` to see the tag’s properties, such as `rust.fn properties`. Esc returns to the row you
+`⁘root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. Esc returns to the row you
 selected. Expand `children`, `properties` or `actions` to read the individual entries. Use Page Down and Page Up to read
 long scalar values.
 
@@ -250,9 +250,11 @@ clear an existing one. To describe or recolor a project tag, select the tag, pre
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
 To show empty parameter lists on every Rust function in this project, open a function’s properties with `p` and press
-`t` on `type: rust.fn`. In `rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
-`rust.fn → params properties`. Select `show-when-empty`, press `e`, enter `true` and save with Enter. An explicit
-setting on an individual parameter list takes precedence. Clear the field to remove the project’s local default.
+`t` on `type: rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
+`#rust.fn → params properties`. The row shows `show-when-empty: false`, inherited from `rust.params`. Press `e` on that
+row, replace `false` with `true` and save with Enter. An explicit setting on an individual parameter list takes
+precedence. Clear the field to restore the inherited value. The same steps on `generic-params` control empty generic
+parameter lists.
 
 ```yaml
 tag-extensions:
@@ -266,7 +268,7 @@ A child can also inherit a description or a typed project property. For example,
 to matching children that carry that property. Node property windows use a cyan border. Tag definitions and their child
 defaults use magenta. Property declarations use yellow. The window title identifies the subject in each case.
 
-To hide empty inline `visibility` rows on Rust functions in this project, open `rust.fn.visibility properties`, select
+To hide empty inline `visibility` rows on Rust functions in this project, open `⁘rust.fn.visibility properties`, select
 `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show empty
 rows inline again, open the function’s property viewer, select `visibility`, press `p` and set `show-when-empty` to
 `true`. The project setting is stored in `.ardent/config.yaml`.

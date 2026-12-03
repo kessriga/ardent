@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::{AssignmentError, TagDefinitions, ValueType};
+use super::{AssignmentError, ROOT, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DefaultValue>>;
@@ -50,7 +50,7 @@ impl DefaultValue {
 pub struct ChildDefaultField {
     pub key: String,
     pub kind: ValueType,
-    /// Value supplied by this parent tag, including inherited defaults.
+    /// Effective default, including inherited parent settings and the child type's empty-node visibility.
     pub value: Option<String>,
     /// Value in the selected project's destination, for stale draft detection.
     pub local: Option<String>,
@@ -168,17 +168,25 @@ impl TagDefinitions {
             .map(|m| m.settings()))
     }
 
+    fn declared_child_type<'a>(&'a self, owner: &'a str, child: &str) -> Option<&'a str> {
+        let mut type_tag = None;
+        self.visit_bases(std::iter::once(owner), |id| {
+            if self.declared_children(id).any(|name| name == child) {
+                let declared = self
+                    .formats
+                    .get(id)
+                    .and_then(|tag| tag.child_types.get(child));
+                type_tag = declared.map(String::as_str).or(type_tag).or(Some(ROOT));
+            }
+        })
+        .ok()?;
+        type_tag
+    }
+
     /// Properties the reader can supply on the named child of a tag. Qualified project members take effect on
     /// matching children that declare them through their type or assigned tags.
     pub fn child_default_fields(&self, owner: &str, child: &str) -> Option<Vec<ChildDefaultField>> {
-        if !self
-            .inspect_tag(owner)?
-            .children
-            .iter()
-            .any(|name| name == child)
-        {
-            return None;
-        }
+        let child_type = self.declared_child_type(owner, child)?;
         let custom = self.custom.get(owner);
         let extension = self.extensions.get(owner);
         let values = self
@@ -223,7 +231,10 @@ impl TagDefinitions {
                         )
                     };
                     ChildDefaultField {
-                        value: values.get(&key).and_then(|v| kind.display(v)),
+                        value: values.get(&key).and_then(|v| kind.display(v)).or_else(|| {
+                            (key == "root.show-when-empty")
+                                .then(|| self.show_when_empty(child_type).to_string())
+                        }),
                         local: local.and_then(|v| kind.display(&v.value())),
                         key,
                         kind,

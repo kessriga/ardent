@@ -154,6 +154,21 @@ world source-tag-layouts {
     export tag-layouts;
 }
 
+interface tag-child-types {
+    record child-type {
+        parent: string,
+        child: string,
+        tag: string,
+    }
+
+    /// The local tag supplying defaults for a named child in the parent's layout.
+    child-types: func() -> list<child-type>;
+}
+
+world source-tag-child-types {
+    export tag-child-types;
+}
+
 interface source-creation {
     record grant { owner: string, child-type: string }
     record argument { name: string, required: bool }

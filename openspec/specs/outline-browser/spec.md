@@ -739,13 +739,13 @@ restore the preceding selection. Repeated inspection SHALL terminate when it wou
 ### Requirement: Identify the subject of property inspection
 
 The property viewer SHALL title each level with the selected subject followed by `properties`. It SHALL display the node
-label, qualified property name or tag name as appropriate. Esc SHALL restore the preceding selection without a
-breadcrumb on screen.
+label for a concrete node, `⁘` before a qualified property name and `#` before a tag name. Esc SHALL restore the
+preceding selection without a breadcrumb on screen.
 
 #### Scenario: Follow a property through two levels
 
 - **WHEN** a reader inspects the type of a Rust function and then its tag definition
-- **THEN** the respective titles are `root.type properties` and `rust.fn properties`
+- **THEN** the respective titles are `⁘root.type properties` and `#rust.fn properties`
 - **AND** returning restores the previous selection and folds
 
 ### Requirement: Omit empty rows from outline navigation
@@ -890,7 +890,7 @@ declaration fields.
 
 #### Scenario: Change the presentation of a plugin property
 
-- **WHEN** a reader opens `rust.fn.visibility properties` and sets `show-when-empty` to false
+- **WHEN** a reader opens `⁘rust.fn.visibility properties` and sets `show-when-empty` to false
 - **THEN** the inline list omits the row on functions without a written modifier and shows it on functions with one
 - **AND** the full viewer keeps the visibility row, and a reader can fill it when the function grants that action
 
@@ -1073,16 +1073,25 @@ visibility on a Rust function. An inapplicable source property SHALL remain read
 ### Requirement: Edit defaults on a child in the tag catalog
 
 In a tag definition’s `children` list, `p` on a named child SHALL open its property defaults. The title SHALL identify
-both the parent tag and the child. Saving a field SHALL persist the value on that tag and named child. Clearing a field
-SHALL remove its local default. Editing a stale field SHALL preserve the newer value and report the conflict.
+the parent tag with `#`, followed by the child name. The editor SHALL show the effective Boolean for `show-when-empty`,
+including the default inherited from the declared child type. Saving a field SHALL persist the value on that tag and
+named child. Clearing a field SHALL remove its local default. Editing a stale field SHALL preserve the newer value and
+report the conflict.
 
 #### Scenario: Show empty function parameters from the tag definition
 
-- **WHEN** the reader opens `rust.fn properties`, expands `children`, selects `params`, presses `p` and saves
+- **WHEN** the reader opens `#rust.fn properties`, expands `children`, selects `params`, presses `p` and saves
   `show-when-empty` as true
 - **THEN** the empty parameter lists appear under matching functions with no explicit override, including after
   reopening the project
 - **AND** Esc returns to the selected child
+
+#### Scenario: Inspect and restore the inherited Boolean
+
+- **WHEN** a reader opens `#rust.fn → generic-params properties` on a project with the bundled Rust defaults
+- **THEN** the editor shows `show-when-empty: false`
+- **AND** setting it to true shows empty generic parameter lists under matching functions that inherit this setting
+- **AND** clearing the override shows false again and hides those empty lists
 
 ### Requirement: Distinguish declaration editors by their borders
 

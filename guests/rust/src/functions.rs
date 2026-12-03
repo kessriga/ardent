@@ -1,9 +1,23 @@
+use ardent_format_guest::tag_child_types::{self, ChildType};
 use ardent_format_guest::tag_layouts::{Guest, Layout};
 use tree_sitter::Node;
 
 use super::Component;
 
 const CHILDREN: [&str; 4] = ["generic-params", "params", "where", "body"];
+
+impl tag_child_types::Guest for Component {
+    fn child_types() -> Vec<ChildType> {
+        CHILDREN
+            .into_iter()
+            .map(|child| ChildType {
+                parent: "fn".into(),
+                child: child.into(),
+                tag: child.into(),
+            })
+            .collect()
+    }
+}
 
 impl Guest for Component {
     fn layouts() -> Vec<Layout> {

@@ -178,10 +178,15 @@ tag-definitions:
         );
         let clear = target(&updated, "reminder", "root.show-when-empty")?;
         let cleared = definition_edit::edit(&updated, &clear, "", &definitions)?;
+        let inherited = target(&cleared, "reminder", "root.show-when-empty")?;
+        assert_eq!(inherited.original, "true");
+        let changed_root =
+            format!("{cleared}\ntag-extensions: {{root: {{show-when-empty: false}}}}");
         assert_eq!(
-            target(&cleared, "reminder", "root.show-when-empty")?.original,
-            ""
+            target(&changed_root, "reminder", "root.show-when-empty")?.original,
+            "false"
         );
+        assert!(definition_edit::edit(&changed_root, &inherited, "true", &definitions).is_err());
         assert_eq!(
             target(&cleared, "note", "root.show-when-empty")?.original,
             "false"

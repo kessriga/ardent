@@ -74,12 +74,20 @@ pub(super) fn draw(
                 None => Color::Cyan,
             },
         };
-        pane_with_border(
-            frame,
-            area,
-            tag_label(&format!("{title} properties"), tag),
-            border.into(),
-        )
+        let mut title = tag_label(&format!("{title} properties"), tag);
+        if let Some(entry) = inspection {
+            let marker = match &entry.subject {
+                InspectionSubject::Property(_) => "⁘",
+                InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
+            };
+            let style = title
+                .spans
+                .first()
+                .map(|span| span.style)
+                .unwrap_or_default();
+            title.spans.insert(0, Span::styled(marker, style));
+        }
+        pane_with_border(frame, area, title, border.into())
     };
     let writable = |index: usize| {
         let row = &rows[index];

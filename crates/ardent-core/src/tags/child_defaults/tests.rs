@@ -44,6 +44,63 @@ fn schema() -> Result<TagDefinitions, Box<dyn Error>> {
 }
 
 #[test]
+fn child_visibility_uses_its_declared_type_until_the_parent_overrides_it()
+-> Result<(), Box<dyn Error>> {
+    let project = r##"
+schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review:
+    base: [tag, demo.fn]
+    color: "#4477aa"
+    children: [note]
+"##;
+    let mut defs = Config::from_yaml(project)?.tag_definitions;
+    let mut formats = formats();
+    formats
+        .get_mut("demo.fn")
+        .ok_or("missing fn")?
+        .child_types
+        .insert("params".into(), "demo.args".into());
+    formats.insert(
+        "demo.args".into(),
+        FormatTag {
+            base: vec!["root".into()],
+            show_when_empty: Some(false),
+            ..Default::default()
+        },
+    );
+    defs.resolve_formats(formats.clone(), BTreeSet::new())?;
+    let visibility = |defs: &TagDefinitions, owner: &str, child: &str| {
+        defs.child_default_fields(owner, child)
+            .and_then(|fields| fields.into_iter().find(|f| f.key == "root.show-when-empty"))
+            .map(|field| (field.value, field.local))
+    };
+    let hidden = Some((Some("false".into()), None));
+    let shown = Some((Some("true".into()), None));
+    assert_eq!(visibility(&defs, "demo.fn", "params"), hidden);
+    assert_eq!(visibility(&defs, "review", "params"), hidden);
+    assert_eq!(visibility(&defs, "review", "note"), shown);
+    assert_eq!(visibility(&defs, "review", "unknown"), None);
+    defs.set_child_default("demo.fn", "params", "root.show-when-empty", "true")?;
+    assert_eq!(visibility(&defs, "review", "params"), shown);
+    defs.set_child_default("review", "params", "root.show-when-empty", "false")?;
+    assert_eq!(
+        visibility(&defs, "review", "params"),
+        Some((Some("false".into()), Some("false".into())))
+    );
+    defs.set_child_default("review", "params", "root.show-when-empty", "")?;
+    assert_eq!(visibility(&defs, "review", "params"), shown);
+    defs.set_child_default("demo.fn", "params", "root.show-when-empty", "")?;
+    assert_eq!(visibility(&defs, "review", "params"), hidden);
+    let project = format!("{project}\ntag-extensions:\n  demo.args: {{show-when-empty: true}}");
+    let mut defs = Config::from_yaml(&project)?.tag_definitions;
+    defs.resolve_formats(formats, BTreeSet::new())?;
+    assert_eq!(visibility(&defs, "demo.fn", "params"), shown);
+    Ok(())
+}
+
+#[test]
 fn inherits_by_child_and_property_and_clears_a_local_override() -> Result<(), Box<dyn Error>> {
     let mut defs = schema()?;
     let fields = defs.effective_child_defaults("demo.fn", &["urgent".into()])?;

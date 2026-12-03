@@ -129,15 +129,20 @@ and values.
 
 ### Requirement: Format-owned child declarations and permissions
 
-A format plugin SHALL be able to publish named direct children and independent extension permissions for its type tags.
-The host SHALL validate the plugin’s declared layout against the scan that supplied the type, before applying project
-contributions. Components that omit this information SHALL retain their current scan behavior and accept no project
-extensions to their own definitions.
+A format plugin MAY publish required child names, their types and separate permissions for project extensions. The host
+SHALL check each declared slot against the scan before applying project contributions. A typed slot SHALL name a known
+type and accept that type or a refinement. A plugin without layout declarations SHALL keep its scan behavior and grant
+no extensions to its own definitions.
 
 #### Scenario: Validate the Rust function layout
 
 - **WHEN** the Rust component omits one of the four named direct children it declares for a function
 - **THEN** the host reports the invalid scan and sync retains the last valid structure for the file
+
+#### Scenario: Resolve a function child before scanning source
+
+- **WHEN** the Rust component describes the `generic-params` child of `rust.fn`
+- **THEN** the host can resolve its type as `rust.generic-params` from the plugin declarations alone
 
 #### Scenario: Open a component with no child declarations
 

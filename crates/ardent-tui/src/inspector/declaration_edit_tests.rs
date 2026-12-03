@@ -455,7 +455,7 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
         snapshot(&browser, 90, 32)
             .0
             .join("\n")
-            .contains("review → params properties")
+            .contains("┌─#review → params properties─")
     );
     assert_border(&browser, Color::Magenta);
     select(&mut browser, "> ⚬ priority:", &load);

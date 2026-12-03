@@ -18,7 +18,7 @@ const GREEN: Color = Color::Rgb(0, 255, 0);
 fn document(review: Rgb) -> Document {
     let mut doc = scanned_document("markdown", "notes.md", String::new(), &[]);
     doc.tag_definitions = Config::from_yaml(&format!(
-        "schema: 1\ntag-definitions:\n  urgent: {{base: [tag], color: '#ff0000'}}\n  review: {{base: [urgent], color: '{review}', children: [review]}}"
+        "schema: 1\ntag-definitions:\n  urgent: {{base: [tag], color: '#ff0000'}}\n  review: {{base: [urgent], color: '{review}', children: [review]}}\n  issue: {{base: [tag], color: '#00ff00', properties: {{priority: integer}}}}"
     ))
     .expect("valid tag definitions")
     .tag_definitions;
@@ -34,19 +34,24 @@ fn document(review: Rgb) -> Document {
         .expect("direct child");
     doc.tags.insert(
         0,
-        vec![("urgent".into(), Rgb(255, 0, 0)), ("review".into(), review)],
+        vec![
+            ("urgent".into(), Rgb(255, 0, 0)),
+            ("review".into(), review),
+            ("issue".into(), Rgb(0, 255, 0)),
+        ],
     );
     for (node, key, value) in [
         (0, "root.type", "root"),
-        (0, "root.tags", "#urgent #review"),
+        (0, "root.tags", "#urgent #review #issue"),
         (0, "root.description", "#review"),
+        (0, "issue.priority", "7"),
         (1, "root.type", "root"),
     ] {
         let properties = Arc::make_mut(&mut doc.properties).entry(node).or_default();
         doc.declarations
             .insert((node, properties.len()), key.into());
         properties.push(Property {
-            name: key.strip_prefix("root.").expect("root property").into(),
+            name: key.rsplit_once('.').expect("qualified property").1.into(),
             value: value.into(),
             inline: false,
         });
@@ -117,11 +122,28 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Up);
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
-    assert_eq!(value_colors(&definition, "┌─", "review"), vec![BLUE; 6]);
+    assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
     assert_eq!(value_colors(&definition, "base: ", "urgent"), vec![RED; 6]);
     assert_eq!(
         value_colors(&definition, "children: ", "review"),
         vec![Color::DarkGray; 6]
+    );
+    Ok(())
+}
+
+#[test]
+fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
+    let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char('p'), Down, Down, Down, Char('p')] {
+        browser.key(key, 5, false, &load);
+    }
+    let title = modal(&browser, 100)?;
+    assert_eq!(value_colors(&title, "┌─", "⁘issue"), vec![GREEN; 6]);
+    assert_eq!(
+        value_colors(&title, "┌─⁘issue", ".priority properties"),
+        vec![Color::Reset; ".priority properties".len()]
     );
     Ok(())
 }

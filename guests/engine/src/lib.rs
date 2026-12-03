@@ -31,6 +31,11 @@ pub mod highlighting {
     pub use exports::ardent::format::highlighter::{Category, Guest, Span};
 }
 
+pub mod tag_child_types {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-tag-child-types", pub_export_macro: true });
+    pub use exports::ardent::format::tag_child_types::{ChildType, Guest};
+}
+
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;

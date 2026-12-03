@@ -101,6 +101,8 @@ guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions
 #[cfg(target_arch = "wasm32")]
 guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 #[cfg(target_arch = "wasm32")]
+guest::tag_child_types::export!(Component with_types_in guest::tag_child_types);
+#[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);

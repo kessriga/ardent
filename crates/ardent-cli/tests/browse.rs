@@ -272,7 +272,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"\x0bjpt")?; // Ctrl+k returns to Outline before inspecting the tag.
     session.wait_screen(
         &[
-            "rust.fn properties",
+            "#rust.fn properties",
             "set visibility",
             "set return-type",
             "│ jk move · hl fold · p property · t tag · q/Esc close",
@@ -394,7 +394,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
     session.keys(b"jpjjjjp")?;
-    session.wait_for("rust.fn.visibility properties")?;
+    session.wait_for("⁘rust.fn.visibility properties")?;
     session.keys(b"jjjj")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
     session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
@@ -402,7 +402,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"q\t")?;
     session.wait_screen(
         &["⚬ return-type:"],
-        &["⚬ visibility:", "rust.fn.visibility properties"],
+        &["⚬ visibility:", "⁘rust.fn.visibility properties"],
     )?;
     session.keys(b"p")?;
     session.wait_screen(
@@ -415,7 +415,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
         &["fn second properties"],
     )?;
     session.keys(b"\tkpt")?;
-    session.wait_screen(&["rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
+    session.wait_screen(&["#rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
     session.keys(b"jjjjjjjjjjjjkl")?;
     let expanded = session.wait_screen(&["> ▾ properties:", "▸ rust.fn.visibility"], &[])?;
     let rows_below_header = expanded
@@ -432,7 +432,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"q")?;
     session.wait_screen(
         &["⚬ visibility:", "⚬ return-type:"],
-        &["rust.fn.visibility properties"],
+        &["⁘rust.fn.visibility properties"],
     )?;
     assert_eq!(fs::read_to_string(path)?, source);
     session.keys(b"q")?;
@@ -453,28 +453,19 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
-    session.keys(b"jpt")?;
-    let tag = session.wait_screen(&["rust.fn properties", "> ▸ type:", "▸ children:"], &[])?;
-    let children = tag
-        .lines()
-        .skip_while(|line| !line.contains("> ▸ type:"))
-        .position(|line| line.contains("▸ children:"))
-        .expect("child catalog below the type");
-    session.keys(&vec![b'j'; children])?;
-    session.keys(b"ljjp")?;
-    let child = session.wait_screen(&["rust.fn → params properties", "⚬ show-when-empty:"], &[])?;
-    let field = child
-        .lines()
-        .skip_while(|line| !line.contains("> ⚬"))
-        .position(|line| line.contains("⚬ show-when-empty:"))
-        .expect("editable empty-node default");
-    session.keys(&vec![b'j'; field])?;
-    session.keys(b"etrue\r")?;
+    session.keys(b"j")?;
+    open_generic_params_default(&mut session)?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"p")?;
+    session.wait_for("⁘root.show-when-empty properties")?;
+    session.keys(b"\x1b")?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
     session.keys(b"ql")?;
     session.wait_screen(
-        &["fn first", "params", "fn second"],
-        &["properties ─", "generic-params"],
+        &["fn first", "generic-params", "fn second"],
+        &["properties ─"],
     )?;
     session.keys(b"q")?;
     session.wait_restored()?;
@@ -485,15 +476,46 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     reopened.wait_for("engine.rs")?;
     reopened.open_selected_file()?;
     reopened.keys(b"jjl")?;
-    reopened.wait_screen(&["fn second", "params"], &["generic-params"])?;
+    reopened.wait_screen(&["fn second", "generic-params"], &["properties ─"])?;
+    let config = root.join(".ardent/config.yaml");
+    assert!(fs::read_to_string(&config)?.contains("root.show-when-empty: true"));
+    open_generic_params_default(&mut reopened)?;
+    reopened.wait_for("> ⚬ show-when-empty: true")?;
+    reopened.keys(b"e\x7f\x7f\x7f\x7f\r")?;
+    reopened.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
+    reopened.keys(b"q")?;
+    reopened.wait_screen(
+        &["fn first", "fn second"],
+        &["generic-params", "properties ─"],
+    )?;
     reopened.keys(b"q")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());
     assert_eq!(fs::read_to_string(path)?, source);
-    let config = fs::read_to_string(root.join(".ardent/config.yaml"))?;
-    assert!(config.contains("child-defaults:"));
-    assert!(config.contains("root.show-when-empty: true"));
+    assert!(!fs::read_to_string(config)?.contains("root.show-when-empty:"));
     Ok(())
+}
+
+fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
+    session.keys(b"pt")?;
+    let tag = session.wait_screen(&["#rust.fn properties", "> ▸ type:", "▸ children:"], &[])?;
+    let children = tag
+        .lines()
+        .skip_while(|line| !line.contains("> ▸ type:"))
+        .position(|line| line.contains("▸ children:"))
+        .expect("child catalog below the type");
+    session.keys(&vec![b'j'; children])?;
+    session.keys(b"ljp")?;
+    let child = session.wait_screen(
+        &["#rust.fn → generic-params properties", "⚬ show-when-empty:"],
+        &[],
+    )?;
+    let field = child
+        .lines()
+        .skip_while(|line| !line.contains("> ⚬"))
+        .position(|line| line.contains("⚬ show-when-empty:"))
+        .expect("editable empty-node default");
+    session.keys(&vec![b'j'; field])
 }
 
 #[test]

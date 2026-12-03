@@ -410,7 +410,7 @@ mod tests {
         press(&mut browser, Char('g'));
         let definition = screen(&browser);
         for text in [
-            "rust.fn properties",
+            "#rust.fn properties",
             "allow-custom-children: false",
             "allow-custom-properties: false",
             "children: generic-params, params, where, body",
@@ -421,18 +421,18 @@ mod tests {
         // The tag's type is itself a tag, and opening that same definition twice must terminate.
         press(&mut browser, Char('g'));
         let cycle = screen(&browser);
-        assert!(cycle.contains("tag properties"), "{cycle}");
+        assert!(cycle.contains("#tag properties"), "{cycle}");
         press(&mut browser, Char('g'));
         assert_eq!(screen(&browser), cycle);
         press(&mut browser, Esc);
         press(&mut browser, Char('p'));
-        assert!(screen(&browser).contains("┌─root.type"));
+        assert!(screen(&browser).contains("┌─⁘root.type properties─"));
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), definition);
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('p'));
-        assert!(screen(&browser).contains("┌─root.type"));
+        assert!(screen(&browser).contains("┌─⁘root.type properties─"));
         press(&mut browser, Esc);
         for key in [Left, Down, Right, Right, Down] {
             press(&mut browser, key);
@@ -444,7 +444,7 @@ mod tests {
         );
         press(&mut browser, Char('g'));
         let review = screen(&browser);
-        assert!(review.contains("review properties"), "{review}");
+        assert!(review.contains("#review properties"), "{review}");
         assert!(review.contains("description: Read this"), "{review}");
         assert!(review.contains("color: #123456"), "{review}");
         let page = browser
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(screen(&browser), tags);
         press(&mut browser, Char('g'));
         browser.refresh(files(None), &load);
-        assert!(screen(&browser).contains("review properties"));
+        assert!(screen(&browser).contains("#review properties"));
         removed.set(true);
         browser.refresh(files(None), &load);
         let refreshed = screen(&browser);
@@ -528,12 +528,12 @@ mod tests {
         let leaf = screen(&browser);
         assert!(leaf.contains("> ⚬ type: rust.fn"), "{leaf}");
         browser.key(Char('t'), 5, false, &load);
-        assert!(screen(&browser).contains("rust.fn properties"));
+        assert!(screen(&browser).contains("#rust.fn properties"));
         available.set(false);
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
         assert!(
-            missing.contains("> ⚬ type: rust.fn") && !missing.contains("rust.fn properties"),
+            missing.contains("> ⚬ type: rust.fn") && !missing.contains("#rust.fn properties"),
             "{missing}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -541,7 +541,7 @@ mod tests {
         available.set(true);
         browser.refresh(files(None), &load);
         browser.key(Char('t'), 5, false, &load);
-        assert!(screen(&browser).contains("rust.fn properties"));
+        assert!(screen(&browser).contains("#rust.fn properties"));
     }
 
     #[test]
@@ -685,7 +685,7 @@ mod tests {
             }
             press(&mut browser, Char('v'));
             let inspected = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(inspected.contains("┌─task.deadline properties─"));
+            assert!(inspected.contains("┌─⁘task.deadline properties─"));
             assert!(!inspected.contains('›'));
             let mut below = inspected.as_str();
             for text in [
@@ -704,7 +704,7 @@ mod tests {
             press(&mut browser, Down);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(nested.contains("┌─property.value-type properties─"));
+            assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
             press(&mut browser, Down);
             press(&mut browser, Down);
