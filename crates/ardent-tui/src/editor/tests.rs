@@ -197,3 +197,57 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
         assert_eq!(stored.borrow().as_str(), "oldq!");
     }
 }
+
+#[test]
+fn retry_after_a_committed_source_edit_only_syncs() {
+    use ardent_core::properties::{EditKind, SourceSyncFailure};
+    let load = |_: &str| {
+        let mut document = editing_document("old")?;
+        for edit in document.edits.values_mut() {
+            edit.kind = EditKind::Source {
+                revision: "r1".into(),
+            };
+        }
+        Ok(document)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Standard;
+    for key in [Enter, Down, Char('e'), Char('j'), Char('e')] {
+        browser.key(key, 5, false, &load);
+    }
+    let attempts = RefCell::new(Vec::new());
+    for key in [Enter, Char('!'), Enter] {
+        browser.handle_key(key.into(), &Paging::default(), &load, |target, _, _| {
+            let (send, receive) = mpsc::channel();
+            let result = if matches!(target.kind, EditKind::Source { .. }) {
+                Err(io::Error::other(SourceSyncFailure("busy".into())))
+            } else {
+                Ok(())
+            };
+            attempts.borrow_mut().push(target.kind.clone());
+            send.send(result).expect("live receiver");
+            Ok(receive)
+        });
+        let first = attempts.borrow().len() == 1 && key == Enter;
+        if first {
+            browser.refresh(files(None), &|_| {
+                Err(io::Error::other("Source changed before sync."))
+            });
+        }
+        browser.poll_save(&load);
+        if first {
+            let frame = crate::render::snapshot(&browser, 90, 20).0.join("\n");
+            assert!(frame.contains("Press Enter to retry sync"), "{frame}");
+        }
+    }
+    assert_eq!(
+        *attempts.borrow(),
+        [
+            EditKind::Source {
+                revision: "r1".into()
+            },
+            EditKind::RefreshSource
+        ]
+    );
+    assert!(!browser.typing());
+}

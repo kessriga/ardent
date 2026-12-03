@@ -104,6 +104,8 @@ guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);
+#[cfg(target_arch = "wasm32")]
+guest::editable_properties::export!(Component with_types_in guest::editable_properties);
 
 #[cfg(test)]
 mod tests {

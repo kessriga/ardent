@@ -24,7 +24,6 @@ impl Dialog {
         frame.render_widget(Clear, area);
         let title = match self.kind {
             DialogKind::Agent => "Ask agent".into(),
-            DialogKind::Property => "Set source property".into(),
             DialogKind::Actions => action_title(&self.request.node_path, width.saturating_sub(4)),
         };
         let block = Block::bordered()
@@ -51,24 +50,16 @@ impl Dialog {
                 compact_approval
             }
             Stage::Review(_) => full_approval,
-            Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
-            Stage::Value(_) => "Enter set | Esc cancel",
-            Stage::Refresh(_) if agent => "Enter retry sync · q/Esc close",
-            Stage::Done | Stage::Updated(_) if agent => "q/Esc close",
-            Stage::Refresh(_) => "Enter retry sync | Esc close",
-            Stage::LoadingActions => "q/Esc close",
-            Stage::Done if actions => "q/Esc close",
-            Stage::Waiting if agent && self.worker.as_ref().is_some_and(|w| w.writing) => {
+            Stage::Refresh(_) => "Enter retry sync · q/Esc close",
+            Stage::Done | Stage::Updated(_) | Stage::LoadingActions => "q/Esc close",
+            Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => {
                 "Executing… · q return to outline"
             }
-            Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => "Executing…",
-            Stage::Waiting if agent => "Tab return to outline · q/Esc cancel",
-            Stage::Waiting => "Tab return to outline | Esc cancel",
+            Stage::Waiting => "Tab return to outline · q/Esc cancel",
             Stage::Available(_) => {
                 list_footer = browser.keymap.list_hints(&[]).join(" · ");
                 &list_footer
             }
-            Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
@@ -107,23 +98,8 @@ impl Dialog {
                 frame.render_widget(Paragraph::new(rows), content);
                 return paging;
             }
-            Stage::Properties(list, selected) => {
-                for (i, action) in list.iter().enumerate() {
-                    let marker = if i == *selected { ">" } else { " " };
-                    lines.push(format!(
-                        "{marker} set {} on {}",
-                        action.property, action.node_path
-                    ));
-                }
-            }
-            Stage::Value(action) => {
-                lines.push(format!("set {} on {}", action.property, action.node_path));
-                lines.push("value (text, required)".into());
-                lines.push(action.constraint.clone());
-            }
             Stage::Waiting
             | Stage::LoadingActions
-            | Stage::Saved(_)
             | Stage::Refresh(_)
             | Stage::Updated(_)
             | Stage::Done => {
@@ -137,10 +113,7 @@ impl Dialog {
             Stage::Prompt => {}
             Stage::Clarify { question, .. } => lines.push(question.clone()),
         }
-        let editing = matches!(
-            self.stage,
-            Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_)
-        );
+        let editing = matches!(self.stage, Stage::Prompt | Stage::Clarify { .. });
         let [history, input] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(u16::from(editing))])
                 .areas(content);

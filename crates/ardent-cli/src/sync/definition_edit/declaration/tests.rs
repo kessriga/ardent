@@ -16,7 +16,7 @@ tag-definitions:
       message:
         type: string
         description: words # keep this
-        inline: false # older spelling
+        visible: false # older spelling
 tag-extensions:
   rust.struct:
     properties:
@@ -26,13 +26,13 @@ tag-extensions:
 fn visible(definitions: &TagDefinitions, key: &str) -> Option<bool> {
     definitions
         .project_property_source(key)
-        .map(|(_, m)| m.property_definition().visible)
+        .map(|(_, m)| m.property_definition().inline)
 }
 
 fn target(section: &str, key: &str) -> EditTarget {
     EditTarget {
         kind: EditKind::Declaration {
-            field: DeclarationField::PropertyVisibility,
+            field: DeclarationField::PropertyInline,
             local: Some("false".into()),
         },
         file: String::new(),
@@ -40,7 +40,7 @@ fn target(section: &str, key: &str) -> EditTarget {
         plugin: String::new(),
         entry: section.into(),
         field: key.into(),
-        row_name: "visible".into(),
+        row_name: "inline".into(),
         original: "false".into(),
     }
 }
@@ -80,7 +80,7 @@ fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() ->
     }
     let saved = fs::read_to_string(&path)?;
     assert!(saved.contains("# scale of 1 to 5"));
-    assert!(saved.contains("type: string\n        description: words # keep this\n        inline: true # older spelling"));
+    assert!(saved.contains("type: string\n        description: words # keep this\n        visible: true # older spelling"));
     assert!(saved.contains("color: '#888888'"));
     assert!(saved.contains("description: 'structure notes'"));
     Ok(())
@@ -233,5 +233,97 @@ fn creates_the_first_extension_for_a_format_type_using_its_actual_default() -> i
         open_target(&saved, &formats, "rust.params", field)?.original,
         "true"
     );
+    Ok(())
+}
+
+#[test]
+fn property_emptiness_can_override_an_inherited_default() -> io::Result<()> {
+    let source = CONFIG.replace(
+        "tag-extensions:",
+        "tag-extensions:\n  property: {show-when-empty: false}",
+    );
+    let formats = TagDefinitions::default();
+    let field = DeclarationField::PropertyShowWhenEmpty;
+    let target = open_target(&source, &formats, "review.score", field)?;
+    assert_eq!(target.original, "false");
+    let updated = definition_edit::edit(&source, &target, "true", &formats)?;
+    assert_eq!(
+        open_target(&updated, &formats, "review.score", field)?.original,
+        "true"
+    );
+    assert_eq!(
+        open_target(&updated, &formats, "review.message", field)?.original,
+        "false"
+    );
+    assert!(updated.contains("# scale of 1 to 5"));
+    assert!(definition_edit::edit(&updated, &target, "false", &formats).is_err());
+    Ok(())
+}
+
+#[test]
+fn format_property_overrides_only_change_the_selected_declaration() -> io::Result<()> {
+    use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+    use std::collections::BTreeMap;
+    let native = |names: &[&str]| FormatTag {
+        base: vec!["root".into()],
+        properties: names
+            .iter()
+            .map(|name| (name.to_string(), MemberDefinition::Type(ValueType::String)))
+            .collect(),
+        ..FormatTag::default()
+    };
+    let schema = BTreeMap::from([
+        ("rust.fn".into(), native(&["visibility", "return-type"])),
+        ("rust.struct".into(), native(&["visibility"])),
+    ]);
+    let mut formats = TagDefinitions::default();
+    formats.extend_format_metadata(schema.clone());
+    let field = DeclarationField::PropertyShowWhenEmpty;
+    let original = "schema: 1\nformats: {rust: {}} # enabled\n";
+    let key = "rust.fn.visibility";
+    let target = open_target(original, &formats, key, field)?;
+    assert_eq!(target.original, "true");
+    assert_eq!(target.entry, "property-overrides");
+    assert!(definition_edit::edit(original, &target, "false", &TagDefinitions::default()).is_err());
+    let edited = definition_edit::edit(original, &target, "false", &formats)?;
+    assert!(edited.contains("# enabled"));
+    assert!(edited.contains("property-overrides:"));
+    assert!(definition_edit::edit(&edited, &target, "true", &formats).is_err());
+    let mut defs = Config::browse_settings(&edited)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    defs.resolve_formats(schema.clone(), Default::default())
+        .map_err(io::Error::other)?;
+    assert_eq!(
+        defs.property_definition(key)
+            .expect("native declaration")
+            .show_when_empty,
+        Some(false)
+    );
+    assert!(
+        defs.declaration_edit(key, DeclarationField::PropertyInline)
+            .is_none()
+    );
+    assert!(defs.project_property_source(key).is_none());
+    assert!(
+        !defs
+            .grants_property("rust.fn", &[], key)
+            .expect("valid grant query")
+    );
+    for other in ["rust.struct.visibility", "rust.fn.return-type"] {
+        assert_eq!(
+            open_target(&edited, &formats, other, field)?.original,
+            "true"
+        );
+    }
+    let hidden = open_target(&edited, &formats, key, field)?;
+    let shown = definition_edit::edit(&edited, &hidden, "true", &formats)?;
+    assert_eq!(open_target(&shown, &formats, key, field)?.original, "true");
+    let missing = edited.replace("visibility:", "unknown:");
+    let mut missing = Config::browse_settings(&missing)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert!(missing.resolve_formats(schema, Default::default()).is_err());
+    assert!(Config::browse_settings(&edited.replace("show-when-empty:", "inline:")).is_err());
     Ok(())
 }

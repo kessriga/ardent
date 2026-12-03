@@ -269,7 +269,7 @@ stamp:
   hash: bc0644bb4c4483bf81dfa058498edb35826be58d2bd29f040f0607b59aee46a0
   format: rust
   format_version: 0.1.0
-  format_hash: 5d3c76b695b32bb4e2d3da8c145ea515bcc3f0897bfc93f893d9d412b6f4f448
+  format_hash: 5b8cbdb1127e248a909f9f1a1c9fe8a40821505a67d6ba8356f6f9a0d44260ef
 nodes:
   - path: src/engine.rs
     label: src/engine.rs
@@ -671,9 +671,10 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 ### Requirement: Custom tag declarations and stored values
 Each project tag SHALL declare its bases, a six-digit `#RRGGBB` color and each member's name and type. A member MAY give
-its type alone or a mapping with `value-type`, an optional `description` and an optional Boolean `visible` (default
-false). Entries SHALL store tag IDs in `fields.tags` and member values under declaration-qualified keys in `fields`.
-Ardent SHALL validate references and value types and preserve invalid user data for correction.
+its type alone or a mapping with `value-type`, an optional `description` and the optional Booleans `inline` (default
+false) and `show-when-empty` (default true). Entries SHALL store tag IDs in `fields.tags` and member values under
+declaration-qualified keys in `fields`. Ardent SHALL validate references and value types and preserve invalid user data
+for correction.
 
 #### Scenario: Distinguish two stored priorities
 
@@ -685,8 +686,8 @@ Ardent SHALL validate references and value types and preserve invalid user data 
 
 #### Scenario: Read existing declarations and write descriptions
 
-- **WHEN** a project uses the earlier `type` and `inline` member keys
-- **THEN** Ardent reads them as `value-type` and `visible`
+- **WHEN** a project uses the earlier `type` and `visible` member keys
+- **THEN** Ardent reads them as `value-type` and `inline`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
   per-source entry as `root.description`
 
@@ -731,13 +732,21 @@ tag-definitions:
 
 Project tag definitions and tag extensions MAY supply a Boolean `show-when-empty` default. A stored tag assignment MAY
 supply `root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a Boolean and
-preserve authored files when reporting an invalid value.
+preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an individual format
+property under the declaring tag's `property-overrides`. The override changes presentation even if the tag forbids
+custom properties.
 
 #### Scenario: Show empty parameter lists in one project
 
 - **WHEN** a project sets `tag-extensions.rust.params.show-when-empty` to true
 - **THEN** functions in that project show their empty parameter list while other Rust parts retain their visibility
   defaults
+
+#### Scenario: Override a plugin property in one project
+
+- **WHEN** `tag-extensions.rust.fn.property-overrides.visibility.show-when-empty` is false
+- **THEN** empty `rust.fn.visibility` rows are hidden after reopening the project
+- **AND** the plugin still owns the property, and source values, other properties and action grants are preserved
 
 ### Requirement: Declare permitted source actions on project tags
 

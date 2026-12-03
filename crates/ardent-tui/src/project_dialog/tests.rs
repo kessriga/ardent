@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::CreateSignature;
+use ardent_core::actions::{CreateSignature, Created, PropertyAction};
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 
 use super::*;
@@ -176,7 +176,7 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
     Ok(())
 }
 
-struct Properties(Arc<AtomicUsize>);
+struct Properties;
 
 struct FailsAfterCommit(Arc<AtomicUsize>);
 
@@ -204,7 +204,7 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     let writes = Arc::new(AtomicUsize::new(0));
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(FailsAfterCommit(writes.clone())));
-    browser.actions = Some(Arc::new(Mutex::new(Properties(writes.clone()))));
+    browser.actions = Some(Arc::new(Mutex::new(Properties)));
     browser.enter(&load);
     for key in [Char('g'), Char('a'), Enter] {
         press(&mut browser, key);
@@ -253,9 +253,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
         page.document.outline.nodes[page.tree.selected].path,
         "notes.md"
     );
-    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
-        AtomicUsize::new(0),
-    )))));
+    browser.actions = Some(Arc::new(Mutex::new(Properties)));
     press(&mut browser, Char('a'));
     release.send(()).expect("continue planning");
     finish(&mut browser);
@@ -286,55 +284,6 @@ fn browsing_during_planning_preserves_the_request_selection() {
     assert!(browser.dialog.is_none());
 }
 
-#[test]
-fn minimized_operations_finish_and_reopen_with_their_own_shortcuts() {
-    use ardent_core::config::BrowserPreferences;
-    let preferences = BrowserPreferences::from_yaml(
-        "schema: 1\nbrowser: {keymap: {outline: {ask_agent: G, set_property: S}}}",
-    )
-    .expect("custom shortcuts");
-    let mut browser = crate::configured(files(None), Default::default(), Ok(preferences));
-    let (release, wait) = mpsc::channel();
-    browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
-    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
-        AtomicUsize::new(0),
-    )))));
-    browser.enter(&load);
-    for key in [Char('S'), Tab, Char('G'), Char('x'), Enter, Tab, Char('a')] {
-        press(&mut browser, key);
-    }
-    release.send(()).expect("finish planning");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while browser
-        .background_dialogs
-        .iter()
-        .any(|d| d.worker.is_some())
-        || browser.dialog.as_ref().is_some_and(|d| d.worker.is_some())
-    {
-        browser.poll_dialog(&load);
-        assert!(Instant::now() < deadline);
-        thread::yield_now();
-    }
-    press(&mut browser, Char('q'));
-    let status = snapshot(&browser, 120, 20).0.join("\n");
-    assert!(status.contains("Agent request ready. Press G"), "{status}");
-    assert!(
-        status.contains("Source properties ready. Press S"),
-        "{status}"
-    );
-    press(&mut browser, Char('S'));
-    assert!(matches!(
-        browser.dialog.as_ref().expect("properties").stage,
-        Stage::Properties(..)
-    ));
-    press(&mut browser, Esc);
-    press(&mut browser, Char('G'));
-    assert!(matches!(
-        browser.dialog.as_ref().expect("plan").stage,
-        Stage::Review(_)
-    ));
-}
-
 impl SourceActions for Properties {
     fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
         Ok(vec![])
@@ -349,52 +298,10 @@ impl SourceActions for Properties {
             constraint: "Rust type".into(),
         }])
     }
-    fn set(&mut self, node: &str, rev: &str, property: &str, value: &str) -> io::Result<Created> {
-        assert_eq!(
-            (node, property, value),
-            ("notes.md#fn reset", "return-type", "u32")
-        );
-        assert_eq!(rev, load("notes.md")?.action_revision);
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(Created {
-            node_path: node.into(),
-            refresh_error: Some("busy".into()),
-        })
-    }
     fn refresh(&mut self, path: &str) -> io::Result<()> {
         assert_eq!(path, "notes.md#fn reset");
         Ok(())
     }
-}
-
-#[test]
-fn the_property_action_uses_its_discovered_target_and_can_retry_only_sync() {
-    let writes = Arc::new(AtomicUsize::new(0));
-    let mut browser = Browser::new(files(None));
-    browser.actions = Some(Arc::new(Mutex::new(Properties(writes.clone()))));
-    browser.enter(&load);
-    press(&mut browser, Down);
-    press(&mut browser, Char('s'));
-    finish(&mut browser);
-    assert!(
-        snapshot(&browser, 70, 18)
-            .0
-            .join("\n")
-            .contains("set return-type on notes.md#fn reset")
-    );
-    for key in [Tab, Enter, Char('u'), Char('3'), Char('2'), Enter] {
-        press(&mut browser, key);
-    }
-    finish(&mut browser);
-    assert!(
-        snapshot(&browser, 70, 18)
-            .0
-            .join("\n")
-            .contains("Enter retry sync")
-    );
-    press(&mut browser, Enter);
-    finish(&mut browser);
-    assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
 
 struct ClarifyingAgent;
@@ -527,9 +434,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         write!(long, "{index:03} ").expect("write to string");
     }
     let mut browser = Browser::new(files(None));
-    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
-        AtomicUsize::new(0),
-    )))));
+    browser.actions = Some(Arc::new(Mutex::new(Properties)));
     browser.enter(&load);
     press(&mut browser, Char('a'));
     finish(&mut browser);
@@ -598,9 +503,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
     use ardent_core::actions::AvailableActions;
 
     let mut browser = Browser::new(files(None));
-    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
-        AtomicUsize::new(0),
-    )))));
+    browser.actions = Some(Arc::new(Mutex::new(Properties)));
     browser.enter(&load);
     let path = "src/nested/really_long_directory_name/engine.rs#fn reset";
     for stage in [

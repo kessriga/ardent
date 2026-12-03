@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::{EditKind, EditTarget, Property};
+use ardent_core::properties::{EditKind, EditTarget, Property, SourceSyncFailure};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -403,6 +403,31 @@ impl Page {
     }
 }
 
+impl Screen {
+    fn editor_page_mut(&mut self) -> Option<&mut Page> {
+        match self {
+            Self::Outline(page) => Some(page),
+            Self::Unavailable {
+                previous: Some(page),
+                ..
+            } if page.recovering_source_edit() => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl Page {
+    fn recovering_source_edit(&self) -> bool {
+        self.cursor
+            .as_ref()
+            .and_then(|c| c.draft.as_ref())
+            .is_some_and(|draft| {
+                draft.target.kind == EditKind::RefreshSource
+                    || (matches!(draft.target.kind, EditKind::Source { .. }) && draft.saving())
+            })
+    }
+}
+
 impl Browser {
     pub(super) fn property_cursor(&self) -> Option<&PropertyCursor> {
         match self.screen()? {
@@ -410,6 +435,12 @@ impl Browser {
                 self.focus == Focus::Outline
                     || (self.focus == Focus::Source && c.list == PropertyList::Modal)
             }),
+            Screen::Unavailable {
+                previous: Some(page),
+                ..
+            } if self.focus == Focus::Outline && page.recovering_source_edit() => {
+                page.cursor.as_ref()
+            }
             _ => None,
         }
     }
@@ -432,7 +463,7 @@ impl Browser {
         let Some(file) = &mut self.opened else {
             return false;
         };
-        let Screen::Outline(page) = &mut file.screen else {
+        let Some(page) = file.screen.editor_page_mut() else {
             return false;
         };
         let Some(cursor) = &mut page.cursor else {
@@ -451,6 +482,9 @@ impl Browser {
         };
         draft.pending = None;
         if let Err(error) = result {
+            if error.get_ref().is_some_and(|e| e.is::<SourceSyncFailure>()) {
+                draft.target.kind = EditKind::RefreshSource;
+            }
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
@@ -476,7 +510,7 @@ impl Browser {
         let Some(file) = &mut self.opened else {
             return false;
         };
-        let Screen::Outline(page) = &mut file.screen else {
+        let Some(page) = file.screen.editor_page_mut() else {
             return false;
         };
         let node = page.tree.selected;
@@ -512,11 +546,15 @@ impl Browser {
                         }
                     }
                 }
-                KeyCode::Esc if draft.discard_on_escape() => {
+                KeyCode::Esc
+                    if draft.target.kind == EditKind::RefreshSource
+                        || draft.discard_on_escape() =>
+                {
                     cursor.draft = None;
                     cursor.error = None;
                 }
                 KeyCode::Esc => {}
+                _ if draft.target.kind == EditKind::RefreshSource => {}
                 key => draft.edit(key),
             }
         } else {

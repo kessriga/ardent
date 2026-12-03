@@ -328,7 +328,8 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
             value_type: "Integer".into(),
-            visible: true,
+            inline: true,
+            show_when_empty: None,
             description: Some("Priority of the issue.".into())
         })
     );
@@ -337,7 +338,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         ("root.tags", "List<Tag>"),
         ("root.description", "String"),
         ("property.value-type", "ValueType"),
-        ("property.visible", "Boolean"),
+        ("property.inline", "Boolean"),
         ("tag.color", "Color"),
     ] {
         let property = defs
@@ -364,7 +365,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     for key in [
         "tag.color",
         "root.type",
-        "property.visible",
+        "property.inline",
         "property.value-type",
     ] {
         fields.insert(key.into(), FieldValue::Text("forged".into()));
@@ -435,7 +436,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
     let config = CONFIG.replace("base: [tag]", "base: [tag, property]");
     let defs = Config::from_yaml(&config)?.tag_definitions;
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
-    fields.insert("property.visible".into(), FieldValue::Flag(true));
+    fields.insert("property.inline".into(), FieldValue::Flag(true));
     fields.insert(
         "property.value-type".into(),
         FieldValue::Text("Integer".into()),
@@ -447,14 +448,14 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
             "root.description",
             "root.show-when-empty",
             "property.value-type",
-            "property.visible",
+            "property.inline",
             "issue.priority",
             "review.reviewer",
             "review.priority"
         ]
     );
     assert_eq!(
-        defs.parse_edit(&fields, "property.visible", "false")?,
+        defs.parse_edit(&fields, "property.inline", "false")?,
         FieldValue::Flag(false)
     );
     assert_eq!(
@@ -465,7 +466,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         defs.parse_edit(&fields, "property.value-type", "unknown")
             .is_err()
     );
-    fields.insert("property.visible".into(), FieldValue::Integer(1));
+    fields.insert("property.inline".into(), FieldValue::Integer(1));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -572,7 +573,7 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
         Some(false)
     );
     assert!(defs.project_property_source("rust.fn.visibility").is_none());
-    assert!(!defs.set_project_property_visibility("rust.fn.visibility", true));
+    assert!(!defs.set_project_property_inline("rust.fn.visibility", true));
     let mut fields = Fields::from([("rust.fn.reviewer".into(), FieldValue::Text("Ada".into()))]);
     assert_eq!(
         defs.assignment_for_type(Some("rust.fn"), &fields)?
@@ -623,7 +624,7 @@ tag-definitions:
   issue: {base: [tag], color: "#aaaaaa", properties: {priority: integer, title: string}}
   review: {base: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, visible: true, description: "Review stage"}}}
+  review: {properties: {priority: {value-type: string, inline: true, description: "Review stage"}}}
 "##;
     let mut defs = Config::from_yaml(source)?.tag_definitions;
     assert_eq!(
@@ -647,20 +648,20 @@ tag-extensions:
         Some(true)
     );
     let before = defs.clone();
-    assert!(defs.set_project_property_visibility("issue.priority", false));
+    assert!(defs.set_project_property_inline("issue.priority", false));
     assert_eq!(defs, before);
-    for key in ["root.type", "property.visible", "review.title"] {
+    for key in ["root.type", "property.inline", "review.title"] {
         assert!(defs.project_property_source(key).is_none());
-        assert!(!defs.set_project_property_visibility(key, true));
+        assert!(!defs.set_project_property_inline(key, true));
     }
-    assert!(defs.set_project_property_visibility("issue.priority", true));
-    assert!(defs.set_project_property_visibility("review.priority", false));
+    assert!(defs.set_project_property_inline("issue.priority", true));
+    assert!(defs.set_project_property_inline("review.priority", false));
     let expected = source
         .replace(
             "priority: integer",
-            "priority: {value-type: integer, visible: true}",
+            "priority: {value-type: integer, inline: true}",
         )
-        .replace("string, visible: true", "string, visible: false");
+        .replace("string, inline: true", "string, inline: false");
     assert_eq!(defs, Config::from_yaml(&expected)?.tag_definitions);
     Ok(())
 }
@@ -837,7 +838,7 @@ tag-definitions:
   issue: {base: [tag], color: "#654321", properties: {priority: integer}}
   review: {base: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, visible: true}}}
+  review: {properties: {priority: {value-type: string, inline: true}}}
 "##;
     let mut defs = Config::from_yaml(yaml)?.tag_definitions;
     for (key, field, section) in [
@@ -869,13 +870,13 @@ tag-extensions:
     assert!(
         defs.property_definition("review.priority")
             .ok_or("review.priority")?
-            .visible
+            .inline
     );
     assert!(
         !defs
             .property_definition("issue.priority")
             .ok_or("issue.priority")?
-            .visible
+            .inline
     );
     assert!(defs.declaration_edit("root", TagDescription).is_none());
     assert!(

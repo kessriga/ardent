@@ -1,14 +1,17 @@
 //! Reuse the open document's plugin results across syncs that supply fresh plugin handles.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ardent_core::actions::PropertyEdit;
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
 use ardent_format::{FormatPlugin, RuntimeError, ViewPlugin};
+use ardent_tui::Document;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
@@ -23,7 +26,13 @@ pub(super) struct DocumentPlugins {
     cached: Option<Cached>,
 }
 
+pub(super) enum EditableProperties {
+    Batch(BTreeMap<usize, Vec<String>>),
+    PerOwner(BTreeMap<usize, Vec<PropertyEdit>>),
+}
+
 struct Cached {
+    editable: Option<EditableProperties>,
     source_hash: String,
     format_hash: String,
     outline_len: usize,
@@ -42,6 +51,7 @@ pub(super) struct Details {
     pub(super) members: Arc<BTreeMap<usize, Vec<String>>>,
     pub(super) definitions: Arc<BTreeMap<String, PropertyDefinition>>,
     pub(super) property_error: Option<String>,
+    pub(super) edit_error: Option<String>,
 }
 
 impl Details {
@@ -106,6 +116,31 @@ impl DocumentPlugins {
         }
     }
 
+    pub(super) fn source_edit_targets(
+        &mut self,
+        document: &mut Document,
+        stamp: &Stamp,
+    ) -> io::Result<()> {
+        let Some(index) = self
+            .cached
+            .as_mut()
+            .filter(|cached| {
+                cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
+            })
+            .and_then(|cached| cached.editable.as_mut())
+        else {
+            return Ok(());
+        };
+        let Some(plugin) = self
+            .formats
+            .iter_mut()
+            .find(|p| p.name == stamp.format && p.format_hash == stamp.format_hash)
+        else {
+            return Ok(());
+        };
+        super::source_edits::attach(document, plugin, index)
+    }
+
     pub(super) fn clear(&mut self) {
         self.cached = None;
     }
@@ -126,6 +161,7 @@ impl DocumentPlugins {
             cached.source_hash != stamp.hash || cached.format_hash != stamp.format_hash
         });
         let cached = self.cached.get_or_insert_with(|| Cached {
+            editable: None,
             source_hash: stamp.hash.clone(),
             format_hash: stamp.format_hash.clone(),
             outline_len,
@@ -141,6 +177,7 @@ impl DocumentPlugins {
             cached.members = Arc::default();
             cached.definitions = Arc::default();
             cached.outline_len = outline_len;
+            cached.editable = None;
         }
         if cached.highlights.is_none() {
             cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);
@@ -157,6 +194,16 @@ impl DocumentPlugins {
                 Err(error) => property_error = Some(error.to_string()),
             }
         }
+        let mut edit_error = None;
+        if cached.editable.is_none() && !cached.members.is_empty() {
+            match plugin.editable_properties(bytes, outline) {
+                Ok(Some(index)) => cached.editable = Some(EditableProperties::Batch(index)),
+                Ok(None) => cached.editable = Some(EditableProperties::PerOwner(BTreeMap::new())),
+                Err(error) => {
+                    edit_error = Some(format!("Source property edits unavailable: {error}"))
+                }
+            }
+        }
         Details {
             highlights: cached.highlights.clone().unwrap_or_default(),
             properties: cached.properties.clone().unwrap_or_default(),
@@ -164,6 +211,7 @@ impl DocumentPlugins {
             members: cached.members.clone(),
             definitions: cached.definitions.clone(),
             property_error,
+            edit_error,
         }
     }
 }

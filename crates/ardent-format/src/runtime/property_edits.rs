@@ -6,9 +6,14 @@ use super::{
     tags,
 };
 use ardent_core::actions::PropertyEdit;
+use ardent_core::outline::Outline;
 use ardent_core::tags::FormatTag;
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "property-actions" });
+
+mod batch {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "editable-properties" });
+}
 
 impl Instance {
     fn property_actions(&mut self) -> wasmtime::Result<Option<PropertyActions>> {
@@ -31,6 +36,59 @@ impl Instance {
 }
 
 impl Runtime {
+    pub(crate) fn editable_properties(
+        &mut self,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<Option<BTreeMap<usize, Vec<String>>>, RuntimeError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid("source exceeds action input limit"));
+        }
+        self.call(|i| {
+            if i.component
+                .get_export_index(
+                    &mut i.store,
+                    None,
+                    "ardent:format/editable-source-properties@0.1.0",
+                )
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let bindings = batch::EditableProperties::new(&mut i.store, &i.component)?;
+            i.prepare()?;
+            i.store.set_fuel(CALL_FUEL)?;
+            Ok(Some(
+                bindings
+                    .ardent_format_editable_source_properties()
+                    .call_discover(&mut i.store, source)?,
+            ))
+        })?
+        .map(|result| {
+            let mut rows = BTreeMap::new();
+            for entry in result.map_err(|error| RuntimeError::Action(diagnostic::summary(error)))? {
+                let index = usize::try_from(entry.node)
+                    .ok()
+                    .and_then(|n| n.checked_add(1))
+                    .filter(|&n| n < outline.nodes.len())
+                    .ok_or(RuntimeError::Invalid("invalid editable property node"))?;
+                let mut keys = BTreeSet::new();
+                if !entry.properties.iter().all(|key| {
+                    key.split('.').count() == 3
+                        && key.split('.').all(tags::segment)
+                        && keys.insert(key)
+                }) || rows.insert(index, entry.properties).is_some()
+                {
+                    return Err(RuntimeError::Invalid(
+                        "duplicate or invalid editable property declaration",
+                    ));
+                }
+            }
+            Ok(rows)
+        })
+        .transpose()
+    }
+
     pub(super) fn add_property_grants(
         &mut self,
         format: &str,

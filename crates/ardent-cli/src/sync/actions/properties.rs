@@ -2,6 +2,8 @@ use std::io;
 use std::ops::Range;
 
 use ardent_core::outline::{Node, Outline};
+use ardent_core::properties::EditTarget;
+use ardent_core::tags::TagDefinitions;
 use ardent_format::SourceRows;
 
 use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEdit};
@@ -10,10 +12,57 @@ use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Project, Selection, refresh_after_edit, source_insertion, views};
 
-struct Granted {
+pub(crate) struct Granted {
     owner: usize,
-    target: usize,
-    edit: PropertyEdit,
+    pub(crate) target: usize,
+    pub(crate) edit: PropertyEdit,
+    ambiguous_target: bool,
+}
+
+/// Resolve the component's edits against the owner's relevant direct children and their current grants.
+pub(crate) fn owner_grants<'a>(
+    owner: usize,
+    edits: impl IntoIterator<Item = PropertyEdit>,
+    candidates: impl Iterator<Item = (usize, &'a Node)> + Clone,
+    definitions: &TagDefinitions,
+    mut assigned: impl FnMut(usize, &Node) -> io::Result<Vec<String>>,
+) -> io::Result<Vec<Granted>> {
+    let mut grants = Vec::new();
+    for edit in edits {
+        let key = format!("{}.{}", edit.target_type, edit.property);
+        let mut matched = candidates.clone().filter(|(_, node)| {
+            definitions.is_format_member(&node.type_tag, &key)
+                && node.range.start <= edit.range.start
+                && edit.range.end <= node.range.end
+        });
+        let Some((target, node)) = matched.next() else {
+            continue;
+        };
+        if !definitions
+            .grants_property(&node.type_tag, &[], &key)
+            .map_err(io::Error::other)?
+            && !definitions
+                .grants_property(&node.type_tag, &assigned(target, node)?, &key)
+                .map_err(io::Error::other)?
+        {
+            continue;
+        }
+        let ambiguous_target = matched.next().is_some();
+        grants.push(Granted {
+            owner,
+            target,
+            edit,
+            ambiguous_target,
+        });
+    }
+    Ok(grants)
+}
+
+pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
+    let mut locals = std::collections::BTreeSet::new();
+    grants.iter().all(|grant| {
+        !grant.ambiguous_target && locals.insert((grant.target, grant.edit.property.as_str()))
+    })
 }
 
 impl Selection {
@@ -28,57 +77,33 @@ impl Selection {
             .and_then(|path| nodes.iter().position(|node| node.path == path));
         let mut grants = Vec::new();
         for owner in [Some(selected), parent].into_iter().flatten() {
-            for edit in self
+            let edits = self
                 .plugin
                 .property_edits(&self.bytes, owner)
-                .map_err(io::Error::other)?
-            {
-                let key = format!("{}.{}", edit.target_type, edit.property);
-                let mut candidates = nodes.iter().enumerate().filter(|(index, n)| {
-                    self.definitions.is_format_member(&n.type_tag, &key)
-                        && (*index == owner
-                            || outline::parent_path(&n.path) == Some(&nodes[owner].path))
-                        && (*index == selected || owner == selected)
-                        && n.range.start <= edit.range.start
-                        && edit.range.end <= n.range.end
-                });
-                if let Some((target, _)) = candidates.next() {
-                    let node = &nodes[target];
-                    if !self
-                        .definitions
-                        .grants_property(&node.type_tag, &[], &key)
-                        .map_err(io::Error::other)?
-                    {
-                        let tags = views::discovered_tags(
-                            &project.root.join(ardent_core::layout::ARDENT_DIR),
-                            &self.file,
-                            &self.outline,
-                            node,
-                            &self.bytes,
-                            &self.definitions,
-                        )?;
-                        if !self
-                            .definitions
-                            .grants_property(&node.type_tag, &tags, &key)
-                            .map_err(io::Error::other)?
-                        {
-                            continue;
-                        }
-                    }
-                    if candidates.next().is_some()
-                        || grants.iter().any(|g: &Granted| {
-                            g.target == target && g.edit.property == edit.property
-                        })
-                    {
-                        return Err(io::Error::other("ambiguous property edit"));
-                    }
-                    grants.push(Granted {
-                        owner,
-                        target,
-                        edit,
-                    });
-                }
-            }
+                .map_err(io::Error::other)?;
+            let candidates = nodes.iter().enumerate().filter(|(index, n)| {
+                (*index == owner || outline::parent_path(&n.path) == Some(&nodes[owner].path))
+                    && (*index == selected || owner == selected)
+            });
+            grants.extend(owner_grants(
+                owner,
+                edits,
+                candidates,
+                &self.definitions,
+                |_, node| {
+                    views::discovered_tags(
+                        &project.root.join(ardent_core::layout::ARDENT_DIR),
+                        &self.file,
+                        &self.outline,
+                        node,
+                        &self.bytes,
+                        &self.definitions,
+                    )
+                },
+            )?);
+        }
+        if !unambiguous(&grants) {
+            return Err(io::Error::other("ambiguous property edit"));
         }
         Ok(grants)
     }
@@ -136,7 +161,38 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        let mut selection = self.select(path, revision, None)?;
+        let selection = self.select(path, revision, None)?;
+        self.apply_set(selection, path, property, value, None)
+    }
+
+    pub(crate) fn set_source_field(
+        &self,
+        target: &EditTarget,
+        revision: &str,
+        value: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Created> {
+        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        self.apply_set(
+            selection,
+            &target.node,
+            &target.field,
+            value,
+            Some((&target.row_name, active)),
+        )
+        .map(|(created, _)| created)
+    }
+
+    fn apply_set(
+        &self,
+        mut selection: Selection,
+        path: &str,
+        property: &str,
+        value: &str,
+        draft: Option<(&str, &dyn Fn() -> bool)>,
+    ) -> io::Result<(Created, String)> {
         let grant = selection
             .property_grants(self)?
             .into_iter()
@@ -144,6 +200,12 @@ impl Project {
             .ok_or_else(|| {
                 io::Error::other(format!("set {property} is not permitted on {path}"))
             })?;
+        let key = format!("{}.{property}", grant.edit.target_type);
+        if draft.is_some_and(|(saved, _)| saved != key) {
+            return Err(io::Error::other(
+                "The property declaration changed. Reopen it before editing.",
+            ));
+        }
         let (range, replacement) = selection
             .plugin
             .prepare_property(&selection.bytes, grant.owner, property, value)
@@ -157,7 +219,6 @@ impl Project {
                 "property edit exceeds its permitted source range",
             ));
         }
-        let key = format!("{}.{property}", grant.edit.target_type);
         let before = selection
             .plugin
             .source_properties(&selection.bytes, &selection.outline)
@@ -200,6 +261,9 @@ impl Project {
             return Err(io::Error::other(
                 "edit did not produce the requested source property",
             ));
+        }
+        if draft.is_some_and(|(_, active)| !active()) {
+            return Err(io::Error::other("Source edit cancelled"));
         }
         source_insertion::publish(&self.root, &selection.file, &selection.bytes, &candidate)?;
         let refresh_error = refresh_after_edit(self, &selection.file, selection.lock)

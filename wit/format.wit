@@ -190,6 +190,18 @@ interface source-property-edits {
     prepare: func(source: list<u8>, owner: u32, property: string, value: string) -> result<replacement, string>;
 }
 
+/// Optional batched discovery for an outline's property editors. An index identifies a
+/// target in the scanner result, before Ardent adds the file root or project tag children.
+interface editable-source-properties {
+    record group { node: u32, properties: list<string> }
+    /// Qualified source property declarations whose current syntax permits an edit.
+    discover: func(source: list<u8>) -> result<list<group>, string>;
+}
+
+world editable-properties {
+    export editable-source-properties;
+}
+
 world property-actions {
     export source-property-edits;
 }

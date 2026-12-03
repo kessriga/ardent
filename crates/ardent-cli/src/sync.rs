@@ -323,6 +323,19 @@ fn run_with_lock(
     // A first visibility override can target a format tag the project has never referenced.
     let edited_format_tag = match &mode {
         Run::Edit { target, .. }
+            if target.entry == "property-overrides"
+                && matches!(
+                    target.kind,
+                    EditKind::Declaration {
+                        field: DeclarationField::PropertyShowWhenEmpty,
+                        ..
+                    }
+                ) =>
+        {
+            target.field.rsplit_once('.').map(|(owner, _)| owner)
+        }
+
+        Run::Edit { target, .. }
             if matches!(
                 target.kind,
                 EditKind::Declaration {
@@ -357,6 +370,9 @@ fn run_with_lock(
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
+            EditKind::Source { .. } | EditKind::RefreshSource => Err(io::Error::other(
+                "Source properties require a source action",
+            )),
             EditKind::Stored | EditKind::Tag { .. } => views::commit(
                 &ardent_dir,
                 &report,

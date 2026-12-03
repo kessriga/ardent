@@ -22,6 +22,7 @@ mod computed_tests;
 mod details;
 mod properties;
 mod refresh;
+mod source_edits;
 mod theme;
 mod watch;
 
@@ -234,6 +235,7 @@ fn load(
     );
     presentation.diagnostics.extend(diagnostics);
     presentation.diagnostics.extend(metadata_error);
+    presentation.diagnostics.extend(details.edit_error.take());
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
@@ -251,7 +253,7 @@ fn load(
         &mut declarations,
         &mut edits,
     );
-    Ok(Document {
+    let mut document = Document {
         action_revision: structure::action_revision(
             &structure.stamp.hash,
             &structure.stamp.format,
@@ -269,7 +271,13 @@ fn load(
         edits,
         outline: structure.outline,
         bytes,
-    })
+    };
+    if let Err(error) = plugins.source_edit_targets(&mut document, &structure.stamp) {
+        document
+            .diagnostics
+            .push(format!("Source property edits unavailable: {error}"));
+    }
+    Ok(document)
 }
 
 #[cfg(test)]
@@ -341,10 +349,12 @@ mod tests {
                 document.outline.nodes[index - 1].range
             );
             assert_eq!(properties[0].name, "type");
-            assert_eq!(properties[1].name, "show-when-empty");
-            assert_eq!(properties[1].value, "true");
-            assert_eq!(properties[2].name, "checked");
-            properties[2].value.clone()
+            assert_eq!(properties[1].name, "tags");
+            assert_eq!(properties[2].name, "description");
+            assert_eq!(properties[3].name, "show-when-empty");
+            assert_eq!(properties[3].value, "true");
+            assert_eq!(properties[4].name, "checked");
+            properties[4].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
         let checkbox_tag = first
@@ -369,9 +379,12 @@ mod tests {
         let absent = preview(&structure, &mut plugins)?;
         let only_root_properties = |document: &Document| {
             document.properties.values().all(|rows| {
-                rows.iter()
-                    .map(|row| row.name.as_str())
-                    .eq(["type", "show-when-empty"])
+                rows.iter().map(|row| row.name.as_str()).eq([
+                    "type",
+                    "tags",
+                    "description",
+                    "show-when-empty",
+                ])
             })
         };
         assert!(absent.highlights.is_empty());

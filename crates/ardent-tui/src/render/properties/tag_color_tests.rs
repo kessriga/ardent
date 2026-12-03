@@ -106,7 +106,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
         ("tag: ", "urgent", RED),
         ("tag: ", "review", BLUE),
         ("children: ", "review", Color::DarkGray),
-        ("child: ", "review", Color::DarkGray),
+        ("▸ ", "review", Color::DarkGray),
     ] {
         assert_eq!(
             value_colors(&expanded, prefix, value),
@@ -117,10 +117,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Up);
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
-    assert_eq!(
-        value_colors(&definition, "Tag definition: ", "review"),
-        vec![BLUE; 6]
-    );
+    assert_eq!(value_colors(&definition, "┌─", "review"), vec![BLUE; 6]);
     assert_eq!(value_colors(&definition, "base: ", "urgent"), vec![RED; 6]);
     assert_eq!(
         value_colors(&definition, "children: ", "review"),

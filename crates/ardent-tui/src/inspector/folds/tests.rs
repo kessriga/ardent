@@ -135,7 +135,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
     assert!(!page.tree.visible().any(|i| i == 2));
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
-    select(&mut page, "child", "where");
+    select(&mut page, "", "where");
     page.navigate_property(Action::Unfold);
     select(&mut page, "type", "rust.where");
     page.navigate_property(Action::Unfold);
@@ -187,7 +187,7 @@ fn repeated_children_keep_their_own_rows_without_tag_definition_metadata() -> io
         (3, "helper.1", "first helper"),
         (4, "helper.2", "second helper"),
     ] {
-        select(&mut page, "child", helper);
+        select(&mut page, "", helper);
         page.navigate_property(Action::Unfold);
         select(&mut page, "type", "rust.fn");
         page.navigate_property(Action::Unfold);
@@ -208,7 +208,7 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
         ("tags", "#layout"),
         ("tag", "layout"),
         ("children", "note"),
-        ("child", "note"),
+        ("", "note"),
         ("tags", "#review"),
         ("tag", "review"),
     ] {
@@ -404,7 +404,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
     for (name, value) in [
         ("type", "rust.fn"),
         ("children", "where, helper.1, helper.2"),
-        ("child", "where"),
+        ("", "where"),
         ("tags", "#urgent #later"),
         ("tag", "urgent"),
     ] {
@@ -524,8 +524,8 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
     assert!(colored(&page, "children", "where, helper.1, helper.2").is_empty());
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
-    assert!(colored(&page, "child", "helper.2").is_empty());
-    select(&mut page, "child", "helper.2");
+    assert!(colored(&page, "", "helper.2").is_empty());
+    select(&mut page, "", "helper.2");
     page.navigate_property(Action::Unfold);
     assert!(colored(&page, "description", "second helper").is_empty());
 

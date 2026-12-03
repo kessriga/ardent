@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 18:23'
+updated_date: '2026-12-03 20:24'
 labels: []
 milestone: m-4
 dependencies: []
@@ -25,6 +25,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-pane-property-controls
   - openspec/changes/archive/2026-12-03-task-36-toggle-key-hints
   - openspec/changes/archive/2026-12-03-task-36-function-return-property
+  - openspec/changes/archive/2026-12-03-task-36-unify-property-editing
 type: feature
 ordinal: 36000
 ---
@@ -56,6 +57,11 @@ write. The session must work even when local command execution is unavailable.
 - [x] #15 Tags explain grants. The outline shows editable inline properties and offers a foldable action list on a.
 - [x] #16 The function owns the return-type property, including its default set action. An explicit unit type is visible
       and the outline contains no return child.
+
+- [x] #17 Use the common inline or full property editor for granted source actions, including filling an empty Rust
+      function property and retrying a failed sync without replaying the write.
+- [x] #18 The inline and show-when-empty settings control property rows independently, including a project override for
+      an individual plugin property. Inspections title the subject, omit breadcrumbs and show list entries directly.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -117,6 +123,13 @@ three.
 
 Move the written Rust return type onto rust.fn as return-type. Remove the return child and its grant, update agent
 result references and the packaged component, and verify the four remaining signature parts.
+
+Use inline as the property metadata name. Honor show-when-empty on property rows, simplify inspector titles and lists,
+and replace the separate source property dialog with revision-checked set actions in the shared property editor.
+Validate both editor entry points with the packaged Rust plugin.
+
+Allow a project to override show-when-empty on an individual plugin property from its declaration in the viewer. Keep
+plugin ownership, inline setting, source values and grants intact.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -174,20 +187,27 @@ Moved the Rust return annotation to rust.fn.return-type and removed the return c
 verify both steps targeting the created function. The previous live ChatGPT samples exercised the earlier child-based
 representation. The review fixes also cover tiny terminals, changes during composition and independent minimized
 operations.
+
+The packaged browser set and replaced Rust visibility and return types through the common property editor. The project
+property override test hid only empty rust.fn.visibility rows, retained public values, and restored the empty row from
+the tag catalog without changing source.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Ardent hosts a signed-in Codex agent with project source reads and outline action discovery. The reader reviews each
-plan before execution. Functions grant set return-type directly and grant set visibility where Rust permits it. Users
-and approved agent plans can create reset and then set its return type to u32, leaving the function body empty. Generic
-parameters and input parameters remain children. The action list and tag inspector explain the grants. TASK-39 covers
-prepared workspace edits and dependent previews.
+Ardent hosts a signed-in Codex agent with project reads, outline action discovery and a plan that requires the reader's
+approval. Readers and agents share the granted Rust source actions. A reader can add or replace visibility and
+return-type directly from either property list. The set action checks the exact grant and source revision and retries
+only sync after a committed edit. The function can remain incomplete while its body is empty.
 
-Terminal regressions exercise approval on small screens, the revision at submission and the correct shortcuts for
-minimized operations. The final just check-fast passed 234 tests. The authorized just check passed formatting, Clippy,
-542 Rust tests including all 33 browser tests, the workspace build and 11 recipe tests. All 96 native guest tests, both
-packaging tests and strict validation of all 14 active specs passed. The bundled Rust component matched the staged build
-byte for byte.
+The property viewer names the selected node, declaration or tag in the title, omits breadcrumbs, and lists children,
+properties and actions by name. The inline and show-when-empty settings control different parts of display. Projects can
+override the empty-row rule for one format property without changing the plugin or the source. Existing visible settings
+are accepted as input.
+
+The final just check-fast passed 233 tests. The authorized just check passed formatting, Clippy, 548 Rust tests
+including 35 terminal browser tests, the workspace build and 11 recipe tests. All 97 native guest tests including
+doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
+the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
 <!-- SECTION:FINAL_SUMMARY:END -->

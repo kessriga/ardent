@@ -42,6 +42,11 @@ pub mod actions {
     };
 }
 
+pub mod editable_properties {
+    wit_bindgen::generate!({ path: "../../wit", world: "editable-properties", pub_export_macro: true });
+    pub use exports::ardent::format::editable_source_properties::{Group, Guest};
+}
+
 pub mod property_actions {
     wit_bindgen::generate!({ path: "../../wit", world: "property-actions", pub_export_macro: true });
     pub use exports::ardent::format::source_property_edits::{

@@ -165,9 +165,7 @@ impl Browser {
                 }
             }
             Some(Action::CreateChild) => self.start_create(),
-            Some(action @ (Action::AskAgent | Action::SetProperty | Action::ShowActions)) => {
-                self.open_dialog(action)
-            }
+            Some(action @ (Action::AskAgent | Action::ShowActions)) => self.open_dialog(action),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }

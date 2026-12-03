@@ -3,7 +3,8 @@
 use std::io;
 use std::path::Path;
 
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::actions::SourceActions;
+use ardent_core::properties::{EditKind, EditTarget, SourceSyncFailure};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -18,6 +19,22 @@ pub(crate) fn save_edit(
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    match &target.kind {
+        EditKind::Source { revision } => {
+            let changed = project.set_source_field(target, revision, value, active)?;
+            return match changed.refresh_error {
+                Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
+                None => Ok(()),
+            };
+        }
+        EditKind::RefreshSource => {
+            return project
+                .clone()
+                .refresh(&target.node)
+                .map_err(|error| io::Error::other(SourceSyncFailure(error.to_string())));
+        }
+        _ => {}
+    }
     sync::run_at(
         project,
         Run::Edit {

@@ -599,12 +599,12 @@ mod tests {
         assert_eq!(rows[&6][0].value, "2");
         assert_eq!(members[&3], ["markdown.checkbox.checked"]);
         assert_eq!(definitions["markdown.heading.level"].value_type, "Integer");
-        assert!(!definitions["markdown.heading.level"].visible);
+        assert!(!definitions["markdown.heading.level"].inline);
         assert_eq!(
             definitions["markdown.checkbox.checked"].value_type,
             "Boolean"
         );
-        assert!(definitions["markdown.checkbox.checked"].visible);
+        assert!(definitions["markdown.checkbox.checked"].inline);
         assert_eq!(
             definitions["markdown.checkbox.checked"]
                 .description
@@ -665,6 +665,7 @@ mod tests {
             MemberDefinition::Detailed {
                 kind: CoreType::String,
                 inline: true,
+                show_when_empty: None,
                 description: Some("The visibility modifier written on the declaration.".into()),
             }
         );

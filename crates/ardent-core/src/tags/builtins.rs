@@ -9,7 +9,7 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
                 MemberDefinition::Type(ValueType::TypeReference),
             ),
             (
-                "property.visible",
+                "property.inline",
                 MemberDefinition::Type(ValueType::Boolean),
             ),
         ],
@@ -38,7 +38,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         ),
         "root.show-when-empty" => (
             "Boolean",
-            "Whether this node appears in the outline when empty.",
+            "Whether an empty node or an unset property is shown.",
         ),
         "root.description" => ("String", "A description of this entity."),
         "tag.allow-custom-children" => (
@@ -51,7 +51,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         ),
         "tag.color" => ("Color", "The color of the custom tag's label."),
         "property.value-type" => ("ValueType", "The type of values this property accepts."),
-        "property.visible" => (
+        "property.inline" => (
             "Boolean",
             "Whether this property appears inline in the outline.",
         ),

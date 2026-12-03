@@ -164,7 +164,7 @@ impl TagDefinitions {
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
-                PROPERTY => &["property.value-type", "property.visible"],
+                PROPERTY => &["property.value-type", "property.inline"],
                 _ => &[],
             };
             properties.extend(builtins.iter().copied().map(String::from));

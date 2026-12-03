@@ -36,6 +36,7 @@ impl Descriptions {
         MemberDefinition::Detailed {
             kind,
             inline: member.inline,
+            show_when_empty: None,
             description,
         }
     }

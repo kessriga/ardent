@@ -27,7 +27,11 @@ impl PropertyStyle {
         }
         style.add(prefix.len(), &property.name, name_tag);
         if !value_tags.is_empty() {
-            let start = prefix.len() + printable_len(&property.name) + ": ".len();
+            let start = if property.name.is_empty() {
+                prefix.len()
+            } else {
+                prefix.len() + printable_len(&property.name) + ": ".len()
+            };
             style.add(start, &property.value, value_tags);
         }
         style
@@ -83,7 +87,7 @@ impl PropertyStyle {
     }
 }
 
-/// Headers and breadcrumb components use the same semantic ranges as property rows.
+/// Headers use the same semantic ranges as property rows.
 pub(super) fn tag_label(text: &str, tag: Option<(Range<usize>, Rgb)>) -> Line<'static> {
     let mut style = PropertyStyle::default();
     style.add(0, text, tag);

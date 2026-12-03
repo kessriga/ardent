@@ -596,10 +596,10 @@ SHALL discard the draft.
 
 ### Requirement: Inspect all properties on the selected node
 
-On a node, `p` SHALL open the full list of supplied values with the immutable type selected. Unfolding a type or tag
-SHALL also show the values it contributes. A shared inherited value SHALL have one top-level row and one grouped row
-under its first contributing tag in type-then-assignment order. Both rows SHALL show and edit the same value. Closing
-the viewer SHALL preserve the outline selection, folds and source reading position.
+On a node, `p` SHALL select its type and list its properties. Missing and empty values SHALL appear when
+`show-when-empty` is true. An inherited value SHALL appear once at the top level and once under its first contributing
+tag, in type-then-assignment order. Both rows SHALL share the value and edit target. Closing SHALL preserve selection,
+folds and source position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
@@ -736,17 +736,17 @@ restore the preceding selection. Repeated inspection SHALL terminate when it wou
 - **THEN** they see its Integer declaration metadata and return to the same review.priority row
 - **AND** inspection preserves the value on the node
 
-### Requirement: Show the inspection path
+### Requirement: Identify the subject of property inspection
 
-The property list title SHALL show the selected outline label followed by `properties`. Nested inspections SHALL show
-the path from the node to the selected property directly below their title. When the path exceeds the available width,
-the viewer SHALL indicate its depth and prioritize the most recent part of the path.
+The property viewer SHALL title each level with the selected subject followed by `properties`. It SHALL display the node
+label, qualified property name or tag name as appropriate. Esc SHALL restore the preceding selection without a
+breadcrumb on screen.
 
 #### Scenario: Follow a property through two levels
 
-- **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
-- **THEN** the path beneath the inspection title reads `item.2 › review.priority › value-type`
-- **AND** pressing Esc removes the last segment and returns to the preceding list
+- **WHEN** a reader inspects the type of a Rust function and then its tag definition
+- **THEN** the respective titles are `root.type properties` and `rust.fn properties`
+- **AND** returning restores the previous selection and folds
 
 ### Requirement: Omit empty rows from outline navigation
 
@@ -782,8 +782,8 @@ arrow for its fold state. A leaf SHALL display one circle.
 #### Scenario: Follow two applied tags
 
 - **WHEN** a reader unfolds the assigned tags and selects `review` on a node with `review.reviewer` set to `Ada`
-- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations supply
-  no value row
+- **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations with
+  `show-when-empty: true` supply an empty row
 - **AND** folding the list returns to one tags row without changing the selected outline node
 
 ### Requirement: Inspect children contributed by a node’s tags
@@ -813,7 +813,8 @@ children under `children`. A matching child SHALL give access to its own type, p
 
 The `properties.show_tag` action (default `t`) SHALL open the definition of the selected type or individual tag,
 including tags with no values on the node. The definition SHALL show its description when present, extension
-permissions, and declared properties and children. Esc SHALL restore the selection and folds.
+permissions, and declared properties and children. The children, properties and actions lists SHALL name their entries
+directly. Esc SHALL restore the selection and folds.
 
 #### Scenario: Switch between a value and its tag definition
 
@@ -856,13 +857,14 @@ the displayed text and its original bytes.
 
 ### Requirement: Edit inline visibility on a project-declared property
 
-The browser SHALL allow the reader to edit the Boolean `visible` field when inspecting a property declared in the
-project's tag definitions or tag extensions. It SHALL resolve inherited properties by their declaring tag. Built-in and
-plugin declarations SHALL remain read-only.
+The browser SHALL allow the reader to edit the Boolean `inline` and `show-when-empty` fields when inspecting a property
+declared in the project's tag definitions or tag extensions. It SHALL resolve inherited properties by their declaring
+tag. The viewer SHALL allow a project override for a format property’s `show-when-empty`. The plugin owns the remaining
+declaration fields.
 
 #### Scenario: Show a project property inline
 
-- **WHEN** the reader presses `p` on a project-declared property, selects `visible`, edits it to true and saves
+- **WHEN** the reader presses `p` on a project-declared property, selects `inline`, edits it to true and saves
 - **THEN** the browser shows that property's existing values inline wherever the declaration applies, including after
   reopening the project
 - **AND** the declaration retains its value type and other metadata and the stored node values are preserved
@@ -875,7 +877,7 @@ plugin declarations SHALL remain read-only.
 
 #### Scenario: Hide a property while inspecting it
 
-- **WHEN** the reader changes `visible` to false
+- **WHEN** the reader changes `inline` to false
 - **THEN** the browser removes the affected inline rows, keeps the property accessible in the full viewer and retains a
   valid selection
 
@@ -885,6 +887,18 @@ plugin declarations SHALL remain read-only.
   visibility
 - **THEN** the browser leaves the project configuration untouched by that draft and reports any validation or save
   conflict
+
+#### Scenario: Change the presentation of a plugin property
+
+- **WHEN** a reader opens `rust.fn.visibility properties` and sets `show-when-empty` to false
+- **THEN** functions without a written modifier omit the row and functions with a written modifier show it
+- **AND** the declaration remains accessible from the tag's properties list to restore the empty row
+
+#### Scenario: Hide an empty property
+
+- **WHEN** a project declaration has `show-when-empty: false`
+- **THEN** an unset value or an empty string or list has no row, while zero and false remain visible
+- **AND** changing the display setting does not write a property value
 
 ### Requirement: Edit tag presentation in the declaration viewer
 
@@ -1029,9 +1043,9 @@ and clear the confirmation at expiry even without further input. Errors and acti
 
 ### Requirement: Invoke source property actions from the outline
 
-The outline SHALL expose a supported, granted property action to a reader with the same target, arguments and checks as
-the agent. Selecting a function SHALL offer its `set return-type` action even when the signature omits the annotation. A
-reader SHALL be able to set visibility on the function when it has no written modifier.
+The inline and modal property editors SHALL issue the same revision-checked `set` action as the agent when the selected
+source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return type or
+visibility on a Rust function. An inapplicable source property SHALL remain read-only.
 
 #### Scenario: Set a hidden return child
 
@@ -1043,6 +1057,12 @@ reader SHALL be able to set visibility on the function when it has no written mo
 - **WHEN** a reader selects `fn reset` with no written return annotation and invokes `set return-type u32`
 - **THEN** Ardent edits the function, syncs and shows its `return-type` property as `u32`
 - **AND** other empty rows retain the reader's display settings
+
+#### Scenario: Edit from either property list
+
+- **WHEN** a reader selects an empty writable `return-type` row in the inline list or property viewer and submits `u32`
+- **THEN** the set action produces `fn reset() -> u32 {}` and both lists reflect the written value
+- **AND** if the observed revision changed, the host rejects the write and the editor reports the conflict
 
 #### Scenario: Human and agent use the same permission
 

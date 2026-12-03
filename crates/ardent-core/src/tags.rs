@@ -249,6 +249,15 @@ impl TagDefinitions {
         }
         for (id, tag) in &formats {
             if let Some(extension) = self.extensions.get(id) {
+                if let Some(name) = extension
+                    .property_overrides
+                    .keys()
+                    .find(|n| !tag.properties.contains_key(*n))
+                {
+                    return Err(format!(
+                        "{id}: property override {name:?} must name a property declared by the format tag"
+                    ));
+                }
                 extension.validate(
                     id,
                     &tag.children,
@@ -324,11 +333,17 @@ impl TagDefinitions {
             return Some(property);
         }
         let (owner, name) = key.rsplit_once('.')?;
-        self.declaration(owner)?
+        let extension = self.extensions.get(owner);
+        let mut definition = self
+            .declaration(owner)?
             .1
             .get(name)
-            .or_else(|| self.extensions.get(owner)?.properties.get(name))
-            .map(MemberDefinition::property_definition)
+            .or_else(|| extension?.properties.get(name))?
+            .property_definition();
+        if let Some(setting) = extension.and_then(|e| e.property_overrides.get(name)) {
+            definition.show_when_empty = Some(setting.show_when_empty);
+        }
+        Some(definition)
     }
 
     pub(crate) fn validate<'a>(

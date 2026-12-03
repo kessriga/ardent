@@ -482,6 +482,15 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.property_edits(&self.name, source, owner_index))
     }
 
+    /// Read all contextually editable declarations in one pass when the component supports it.
+    pub fn editable_properties(
+        &mut self,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<Option<BTreeMap<usize, Vec<String>>>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.editable_properties(source, outline))
+    }
+
     /// Prepare a replacement on the same declaration and source revision used for discovery.
     pub fn prepare_property(
         &mut self,

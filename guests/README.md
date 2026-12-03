@@ -119,6 +119,11 @@ receives the same declaration, property and value and returns the bounded replac
 Append one space when needed to separate the value from the next token. For a missing Rust return type, prefix the value
 with ` -> `. The host checks the resulting property and surrounding outline before publication.
 
+For files with many editable declarations, export the optional `editable-properties` world. Its `discover(source)`
+function returns each editable node’s zero-based scanner index and the qualified property keys supported on that node.
+The browser checks those keys against effective grants before marking a row editable. Saving performs the usual
+per-target discovery and revision checks.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format

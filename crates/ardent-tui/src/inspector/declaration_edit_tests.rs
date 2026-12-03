@@ -16,7 +16,7 @@ use crate::{Browser, Document};
 fn document(visible: bool) -> io::Result<Document> {
     let mut doc = editing_document("tomorrow")?;
     doc.tag_definitions = Config::from_yaml(&format!(
-        "schema: 1\ntag-definitions:\n  review: {{base: [tag], color: '#123456', properties: {{priority: {{type: integer, visible: {visible}}}}}}}"
+        "schema: 1\ntag-definitions:\n  review: {{base: [tag], color: '#123456', properties: {{priority: {{type: integer, inline: {visible}}}}}}}"
     )).map_err(io::Error::other)?.tag_definitions;
     doc.tags.insert(1, vec![("review".into(), Rgb(1, 2, 3))]);
     let rows = Arc::make_mut(&mut doc.properties)
@@ -63,7 +63,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
             assert!(matches!(
                 target.kind,
                 EditKind::Declaration {
-                    field: DeclarationField::PropertyVisibility,
+                    field: DeclarationField::PropertyInline,
                     ..
                 }
             ));
@@ -80,7 +80,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     assert!(browser.typing());
     press(&mut browser, Esc);
     assert!(!browser.typing());
-    assert!(screen(&browser).contains("> ⚬ visible: true"));
+    assert!(screen(&browser).contains("> ⚬ inline: true"));
     for key in [Char('e'), Backspace, Backspace, Backspace, Backspace] {
         press(&mut browser, key);
     }
@@ -103,7 +103,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     assert!(browser.poll_save(&load));
     let after = screen(&browser);
     assert!(
-        after.contains("review.priority") && after.contains("> ⚬ visible: false"),
+        after.contains("review.priority") && after.contains("> ⚬ inline: false"),
         "{after}"
     );
     press(&mut browser, Esc);
@@ -146,9 +146,9 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     }
     select(&mut browser, "> ▸ properties:", &load);
     press(&mut browser, Right);
-    select(&mut browser, ">   ▸ property: review.priority", &load);
+    select(&mut browser, ">   ▸ review.priority", &load);
     press(&mut browser, Right);
-    select(&mut browser, ">     ⚬ visible: false", &load);
+    select(&mut browser, ">     ⚬ inline: false", &load);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
     press(&mut browser, Esc);
@@ -156,10 +156,10 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
         snapshot(&browser, 90, 32)
             .0
             .iter()
-            .any(|line| line.contains(">     ⚬ visible: false"))
+            .any(|line| line.contains(">     ⚬ inline: false"))
     );
     press(&mut browser, Char('p'));
-    select(&mut browser, "> ⚬ visible: false", &load);
+    select(&mut browser, "> ⚬ inline: false", &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
 }
@@ -270,7 +270,7 @@ fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> 
 
     select(&mut browser, "> ▸ properties:", &load);
     press(&mut browser, Right);
-    select(&mut browser, ">   ▸ property: issue.priority", &load);
+    select(&mut browser, ">   ▸ issue.priority", &load);
     press(&mut browser, Char('p'));
     select(&mut browser, "> ⚬ description:", &load);
     let screen = snapshot(&browser, 90, 32).0.join("\n");

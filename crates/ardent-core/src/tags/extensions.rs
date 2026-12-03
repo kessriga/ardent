@@ -1,11 +1,20 @@
 //! Project additions are checked against the declaration they extend.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use super::{Members, TagDefinitions, builtins, is_format_reference, visibility_default};
+use super::{
+    Members, TagDefinitions, builtins, format_segment, is_format_reference, visibility_default,
+};
 use crate::config::valid_property_name;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PropertyOverride {
+    #[serde(rename = "show-when-empty")]
+    pub(super) show_when_empty: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +29,8 @@ pub(crate) struct TagExtension {
     pub(super) children: Vec<String>,
     #[serde(default)]
     pub(super) properties: Members,
+    #[serde(default, rename = "property-overrides")]
+    pub(super) property_overrides: BTreeMap<String, PropertyOverride>,
 }
 
 pub(super) fn validate_children(owner: &str, names: &[String]) -> Result<(), String> {
@@ -72,6 +83,18 @@ impl TagExtension {
 impl TagDefinitions {
     pub(super) fn validate_extensions(&self, formats: &BTreeSet<&str>) -> Result<(), String> {
         for (id, extension) in &self.extensions {
+            if !extension.property_overrides.is_empty() {
+                if !is_format_reference(id, formats) {
+                    return Err(format!("{id}: property-overrides requires a format tag"));
+                }
+                if let Some(name) = extension
+                    .property_overrides
+                    .keys()
+                    .find(|k| !format_segment(k))
+                {
+                    return Err(format!("{id}: invalid property override name {name:?}"));
+                }
+            }
             if let Some(tag) = self.custom.get(id) {
                 extension.validate(
                     id,

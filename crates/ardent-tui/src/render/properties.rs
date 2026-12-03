@@ -5,8 +5,7 @@ use std::cell::RefCell;
 use ardent_core::properties::{DeclarationField, Property};
 use ardent_core::theme::Rgb;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Color;
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
@@ -45,13 +44,8 @@ pub(super) fn draw(
         .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
-        None => (
-            format!("{} properties", printable(label)),
-            cursor.row,
-            &cursor.value,
-            &cursor.folds,
-        ),
+        Some(entry) => (&entry.key, entry.row, &entry.value, &entry.folds),
+        None => (label, cursor.row, &cursor.value, &cursor.folds),
     };
     let rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
     let selected = folds.position(&rows, root);
@@ -61,15 +55,12 @@ pub(super) fn draw(
     } else {
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
-        let body = pane(frame, area, tag_label(&title, tag), true);
-        if inspection.is_some() && body.height >= 3 {
-            let [path, list] =
-                Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(body);
-            breadcrumb(frame, path, open, cursor, label);
-            list
-        } else {
-            body
-        }
+        pane(
+            frame,
+            area,
+            tag_label(&format!("{title} properties"), tag),
+            true,
+        )
     };
     let writable = |index: usize| {
         let row = &rows[index];
@@ -145,37 +136,6 @@ pub(super) fn draw(
         selected_list(frame, list, items, selected.saturating_sub(start));
     }
     paging
-}
-
-fn breadcrumb(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    open: &Page,
-    cursor: &PropertyCursor,
-    label: &str,
-) {
-    let mut line = Line::styled(printable(label), Color::Reset);
-    for depth in 0..cursor.inspections.len() {
-        let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
-        let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
-        let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.source()), folds);
-        if let Some(row) = rows.get(folds.position(&rows, root)) {
-            line.spans.push(Span::raw(" › "));
-            let tag = row.name_tag_color(&open.document.tag_definitions);
-            line.spans.extend(tag_label(&row.property.name, tag).spans);
-        }
-    }
-
-    if line.width() <= usize::from(area.width) {
-        frame.render_widget(line, area);
-    } else {
-        let depth = Line::styled(format!("{} …", cursor.inspections.len() + 1), Color::Reset);
-        let [prefix, tail] =
-            Layout::horizontal([Constraint::Length(depth.width() as u16), Constraint::Min(0)])
-                .areas(area);
-        frame.render_widget(depth, prefix);
-        frame.render_widget(line.right_aligned(), tail);
-    }
 }
 
 #[derive(Default)]

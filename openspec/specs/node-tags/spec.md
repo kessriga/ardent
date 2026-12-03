@@ -55,7 +55,8 @@ types match. Adding another route to a declaration SHALL preserve the existing v
 
 The sole root `#root` SHALL declare an optional String property named `description`. Each entity owns its description. A
 property declaration SHALL have immutable type `property`. The predefined `#property` SHALL extend `#root` and declare
-`value-type` and Boolean `visible`. Visibility controls inline display.
+`value-type` and Boolean `inline`. The latter opts a property into inline display. The inherited `show-when-empty` flag
+determines whether an empty property appears in either property list.
 
 #### Scenario: Describe a property inherited along two paths
 

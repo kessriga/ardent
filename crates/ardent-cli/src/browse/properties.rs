@@ -54,6 +54,8 @@ pub(super) fn finish(
     edits: &mut EditTargets,
 ) -> BTreeMap<String, PropertyDefinition> {
     let mut definitions = BTreeMap::new();
+    let mut type_members = BTreeMap::new();
+    let default_show_empty = schema.show_when_empty("property");
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
         let mut order = BTreeMap::new();
@@ -93,6 +95,15 @@ pub(super) fn finish(
             include(&key);
             declarations.insert((node, row), key);
         }
+        let type_members = type_members.entry(&item.type_tag).or_insert_with(|| {
+            schema
+                .inspect_tag(&item.type_tag)
+                .map(|tag| tag.properties)
+                .unwrap_or_default()
+        });
+        for key in type_members.iter() {
+            include(key);
+        }
         for key in custom_members.get(&node).into_iter().flatten() {
             include(key);
         }
@@ -113,6 +124,28 @@ pub(super) fn finish(
                 value: schema.show_when_empty(&item.type_tag).to_string(),
                 inline: false,
             });
+        }
+
+        // Placeholders exist only in the display document. Views and formulas consume the supplied values.
+        let present: BTreeSet<_> = declarations
+            .range((node, 0)..=(node, usize::MAX))
+            .map(|(_, key)| key.clone())
+            .collect();
+        for key in order.keys().filter(|key| !present.contains(*key)) {
+            let Some(definition) = schema
+                .property_definition(key)
+                .or_else(|| details.definitions.get(key).cloned())
+            else {
+                continue;
+            };
+            if definition.show_when_empty.unwrap_or(default_show_empty) {
+                declarations.insert((node, rows.len()), key.clone());
+                rows.push(Property {
+                    name: key.clone(),
+                    value: String::new(),
+                    inline: definition.inline,
+                });
+            }
         }
 
         let mut entries = Vec::with_capacity(rows.len());
@@ -153,6 +186,14 @@ pub(super) fn finish(
                 {
                     slot.insert(definition);
                 }
+                if row.value.is_empty()
+                    && !definitions
+                        .get(&key)
+                        .and_then(|definition| definition.show_when_empty)
+                        .unwrap_or(default_show_empty)
+                {
+                    continue;
+                }
                 row.name = labels[key.as_str()].to_owned();
                 declarations.insert(position, key);
             }
@@ -163,4 +204,99 @@ pub(super) fn finish(
         }
     }
     definitions
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{error::Error, time::SystemTime};
+
+    use ardent_core::{config::Config, structure::Stamp};
+
+    use super::*;
+
+    #[test]
+    fn hides_empty_values_and_keeps_false_zero_and_declared_placeholders()
+    -> Result<(), Box<dyn Error>> {
+        let config = Config::browse_settings(
+            "
+schema: 1
+tag-extensions:
+  property: {show-when-empty: false}
+tag-definitions:
+  review:
+    base: [tag]
+    color: '#888888'
+    properties:
+      note: string
+      hint: {value-type: string, inline: true, show-when-empty: true}
+      missing: string
+      done: boolean
+      count: integer",
+        )?;
+        let structure = Structure::new(
+            Stamp {
+                size: 0,
+                mtime: SystemTime::UNIX_EPOCH,
+                hash: String::new(),
+                format: "txt".into(),
+                format_version: String::new(),
+                format_hash: String::new(),
+            },
+            Outline::build("txt", "test.txt", b"", &[]),
+        );
+        let members = [
+            "review.note",
+            "review.hint",
+            "review.missing",
+            "review.done",
+            "review.count",
+        ];
+        let supplied = [
+            ("root.tags", ""),
+            ("review.note", ""),
+            ("review.done", "false"),
+            ("review.count", "0"),
+        ];
+        let mut declarations = supplied
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| ((0, i), (*k).to_owned()))
+            .collect();
+        let mut properties = NodeProperties::from([(
+            0,
+            supplied
+                .into_iter()
+                .map(|(key, value)| Property {
+                    name: key.into(),
+                    value: value.into(),
+                    inline: false,
+                })
+                .collect(),
+        )]);
+        finish(
+            &structure,
+            &Details::default(),
+            &[(0, members.map(str::to_owned).into())].into(),
+            &config.tag_definitions,
+            &mut properties,
+            &mut declarations,
+            &mut EditTargets::new(),
+        );
+        let shown: Vec<_> = properties[&0]
+            .iter()
+            .map(|row| (row.name.as_str(), row.value.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("type", "txt.file"),
+                ("show-when-empty", "true"),
+                ("hint", ""),
+                ("done", "false"),
+                ("count", "0")
+            ]
+        );
+        assert!(properties[&0][2].inline);
+        Ok(())
+    }
 }

@@ -14,7 +14,7 @@ use action_list::ActionList;
 pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
 };
-use ardent_core::actions::{Created, PropertyAction, SourceActions};
+use ardent_core::actions::SourceActions;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -38,11 +38,8 @@ enum Stage {
     },
     Waiting,
     Review(AgentPlan),
-    Properties(Vec<PropertyAction>, usize),
     LoadingActions,
     Available(ActionList),
-    Value(PropertyAction),
-    Saved(Created),
     Refresh(String),
     Updated(String),
     Done,
@@ -52,7 +49,6 @@ enum Stage {
 enum DialogKind {
     Agent,
     Actions,
-    Property,
 }
 
 pub(super) struct Dialog {
@@ -71,7 +67,6 @@ impl Dialog {
     fn command(&self) -> Action {
         match self.kind {
             DialogKind::Agent => Action::AskAgent,
-            DialogKind::Property => Action::SetProperty,
             DialogKind::Actions => Action::ShowActions,
         }
     }
@@ -156,21 +151,6 @@ impl Dialog {
         }
     }
 
-    fn discover(&mut self, actions: Actions) {
-        let target = self.request.node_path.clone();
-        let revision = self.request.revision.clone();
-        self.work(false, "Loading source properties…", move |_| {
-            let available = actions
-                .lock()
-                .map_err(|_| io::Error::other("Source actions unavailable"))?
-                .properties(&target, &revision)?;
-            if available.is_empty() {
-                return Err(io::Error::other("No source property actions on this node."));
-            }
-            Ok(Stage::Properties(available, 0))
-        });
-    }
-
     fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
         let file = opened.filter(|file| file.path == self.request.file)?;
         let Screen::Outline(page) = &file.screen else {
@@ -221,22 +201,6 @@ impl Dialog {
         });
     }
 
-    fn save(&mut self, actions: Actions, action: PropertyAction) {
-        let revision = self.request.revision.clone();
-        let value = self.input.values[0].clone();
-        self.work(true, "Setting source property…", move |feedback| {
-            let mut service = actions
-                .lock()
-                .map_err(|_| io::Error::other("Source actions unavailable"))?;
-            if !feedback.active() {
-                return Err(io::Error::other("Cancelled"));
-            }
-            service
-                .set(&action.node_path, &revision, &action.property, &value)
-                .map(Stage::Saved)
-        });
-    }
-
     fn refresh(&mut self, actions: Actions, path: String) {
         self.work(true, "Retrying sync…", move |feedback| {
             let result = actions
@@ -275,17 +239,6 @@ impl Dialog {
         self.log.extend(worker.status.try_iter());
         self.scroll = 0;
         self.stage = match result {
-            Ok(Stage::Saved(created)) => {
-                self.log
-                    .push(format!("Source updated at {}", created.node_path));
-                match created.refresh_error {
-                    Some(error) => {
-                        self.log.push(format!("Sync failed: {error}"));
-                        Stage::Refresh(created.node_path)
-                    }
-                    None => Stage::Updated(created.node_path),
-                }
-            }
             Ok(next) => next,
             Err(error) => {
                 self.log.push(error.to_string());
@@ -331,20 +284,8 @@ impl Browser {
             dialog.minimized = false;
             return;
         }
-        let mut next = if let Some(index) = self
-            .background_dialogs
-            .iter()
-            .position(|d| d.command() == command)
-        {
-            self.background_dialogs.remove(index)
-        } else if let Some(dialog) = self.new_dialog(command) {
-            dialog
-        } else {
-            return;
-        };
-        next.minimized = false;
-        if let Some(previous) = self.dialog.replace(next) {
-            self.background_dialogs.push(previous);
+        if let Some(next) = self.new_dialog(command) {
+            self.background_dialog = self.dialog.replace(next);
         }
     }
 
@@ -369,11 +310,6 @@ impl Browser {
                 dialog.explain(actions);
                 dialog
             }),
-            Action::SetProperty => self.actions.clone().map(|actions| {
-                let mut dialog = Dialog::new(DialogKind::Property, request);
-                dialog.discover(actions);
-                dialog
-            }),
             _ => None,
         }
     }
@@ -383,7 +319,7 @@ impl Browser {
         let mut changed = false;
         let mut wrote = false;
         let mut selected = None;
-        for dialog in self.background_dialogs.iter_mut().chain(&mut self.dialog) {
+        for dialog in self.background_dialog.iter_mut().chain(&mut self.dialog) {
             let (updated, written) = dialog.poll();
             changed |= updated;
             wrote |= written;
@@ -438,10 +374,7 @@ impl Browser {
         let modifiers = key.modifiers - KeyModifiers::SHIFT;
         if !modifiers.is_empty() {
             if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
-                && matches!(
-                    dialog.stage,
-                    Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_)
-                )
+                && matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. })
                 && matches!(key.code, KeyCode::Char(c) if !c.is_control())
             {
                 dialog.input.edit(key.code);
@@ -461,7 +394,7 @@ impl Browser {
                 if let Some(worker) = dialog.worker.take() {
                     self.cancelled_dialogs.0.push(worker.result);
                 }
-                self.dialog = self.background_dialogs.pop();
+                self.dialog = self.background_dialog.take();
             }
             return true;
         }
@@ -490,28 +423,13 @@ impl Browser {
                     dialog.plan(agent.clone(), self.opened.as_ref());
                 }
             }
-            (Stage::Properties(list, i), KeyCode::Down | KeyCode::Tab) => {
-                *i = (*i + 1).min(list.len() - 1);
-            }
-            (Stage::Properties(_, i), KeyCode::Up | KeyCode::BackTab) => *i = i.saturating_sub(1),
-            (Stage::Properties(list, i), KeyCode::Enter) => {
-                dialog.stage = Stage::Value(list.remove(*i));
-                dialog.scroll = 0;
-            }
-            (Stage::Value(_), KeyCode::Enter) => {
-                if let Some(actions) = &self.actions
-                    && let Stage::Value(action) = std::mem::replace(&mut dialog.stage, Stage::Done)
-                {
-                    dialog.save(actions.clone(), action);
-                }
-            }
             (Stage::Refresh(path), KeyCode::Enter) => {
                 let path = path.clone();
                 if let Some(actions) = &self.actions {
                     dialog.refresh(actions.clone(), path);
                 }
             }
-            (Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_), key) => {
+            (Stage::Prompt | Stage::Clarify { .. }, key) => {
                 dialog.input.edit(key);
             }
             (Stage::Review(_), KeyCode::Char('y' | 'Y'))
@@ -527,7 +445,7 @@ impl Browser {
             }
             (Stage::Review(_), KeyCode::Char('n' | 'N'))
             | (Stage::Done | Stage::Updated(_) | Stage::Available(_), KeyCode::Enter) => {
-                self.dialog = self.background_dialogs.pop()
+                self.dialog = self.background_dialog.take()
             }
             (Stage::Waiting, KeyCode::Tab)
                 if dialog.worker.as_ref().is_some_and(|worker| !worker.writing) =>

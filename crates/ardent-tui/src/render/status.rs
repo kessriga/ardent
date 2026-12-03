@@ -47,26 +47,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     let ready = browser
         .dialog
         .iter()
-        .chain(&browser.background_dialogs)
-        .filter_map(|dialog| dialog.ready_command())
+        .chain(&browser.background_dialog)
+        .find_map(|dialog| dialog.ready_command())
         .map(|command| {
             let keys = browser.keymap.keys(Context::Outline, command);
-            let name = if command == Action::AskAgent {
-                "Agent request"
-            } else {
-                "Source properties"
-            };
-            format!("{name} ready. Press {keys} in the outline to review.")
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+            format!("Agent request ready. Press {keys} in the outline to review.")
+        });
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
         .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
-        .or_else(|| (!ready.is_empty()).then_some(ready.as_str()))
+        .or(ready.as_deref())
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();
@@ -105,6 +98,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
 }
 
 fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
+    if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
+        && let Some(cursor) = browser.property_cursor()
+        && let Some(error) = cursor.row_error()
+    {
+        return Some((error.into(), cursor.error_scroll, true));
+    }
     if let Some(Screen::Outline(open)) = browser.screen() {
         if let Some(draft) = &open.create
             && let Some(error) = &draft.error

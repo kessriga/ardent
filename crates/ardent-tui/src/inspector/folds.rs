@@ -52,12 +52,8 @@ impl Items {
     fn field(self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
             Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), owner)),
-            Self::Properties => (
-                "property",
-                Some(id.into()),
-                Contents::Declaration(id.into()),
-            ),
-            Self::Children => ("child", None, Contents::Scalar),
+            Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
+            Self::Children => ("", None, Contents::Scalar),
         };
         (id.into(), property(name, id.into()), declaration, contents)
     }
@@ -520,7 +516,7 @@ impl<'a> Projection<'a, '_> {
                     let child = &doc.outline.nodes[node];
                     (
                         child.path.clone(),
-                        property("child", child.label.clone()),
+                        property("", child.label.clone()),
                         None,
                         Contents::Node(node),
                     )
@@ -584,8 +580,11 @@ fn property(name: &str, value: String) -> Property {
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
         Some("root.type") => Contents::Tag(field.value.clone(), None),
-        Some("property.visible") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyVisibility)
+        Some("root.show-when-empty") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
+        }
+        Some("property.inline") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyInline)
         }
         Some("root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)
@@ -725,7 +724,7 @@ fn action_field(action: ActionDeclaration) -> Field {
     ));
     (
         format!("{target_name}/{}", action.target),
-        property("action", label),
+        property("", label),
         None,
         Contents::Fields(fields),
     )

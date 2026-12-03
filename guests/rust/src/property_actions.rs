@@ -6,6 +6,32 @@ use tree_sitter::Node;
 
 use super::{Component, ENGINE, properties};
 
+impl ardent_format_guest::editable_properties::Guest for Component {
+    fn discover(
+        source: Vec<u8>,
+    ) -> Result<Vec<ardent_format_guest::editable_properties::Group>, String> {
+        use ardent_format_guest::editable_properties::Group;
+        ENGINE.with(|engine| {
+            engine
+                .as_ref()
+                .map_err(ToString::to_string)?
+                .collect(&source, |node, kind, syntax, _| {
+                    (kind == "fn").then(|| {
+                        let edits = function_edits(syntax)?;
+                        let properties = edits
+                            .into_iter()
+                            .map(|edit| format!("{}.{}", edit.target_type, edit.property))
+                            .collect();
+                        Ok(Group { node, properties })
+                    })
+                })
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .collect()
+        })
+    }
+}
+
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
         [("fn", "visibility"), ("fn", "return-type")]

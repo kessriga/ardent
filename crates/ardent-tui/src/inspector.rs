@@ -52,8 +52,6 @@ pub(super) struct Inspection {
     pub value: PropertyValue,
 }
 
-const TAG_TITLE: &str = "Tag definition: ";
-
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
         self.kind.source(&self.key, &self.rows)
@@ -65,20 +63,7 @@ impl Inspection {
     ) -> Option<(Range<usize>, Rgb)> {
         match self.kind {
             InspectionKind::Property => definitions.property_owner_color(&self.key, &self.key),
-            InspectionKind::Tag => {
-                let start = TAG_TITLE.len();
-                Some((
-                    start..start + self.key.len(),
-                    definitions.tag_color(&self.key)?,
-                ))
-            }
-        }
-    }
-
-    pub(crate) fn title(&self) -> String {
-        match self.kind {
-            InspectionKind::Property => self.key.clone(),
-            InspectionKind::Tag => format!("{TAG_TITLE}{}", self.key),
+            InspectionKind::Tag => Some((0..self.key.len(), definitions.tag_color(&self.key)?)),
         }
     }
 }
@@ -97,7 +82,16 @@ fn metadata(
         ("type", Some("property".to_owned())),
         ("description", description),
         ("value-type", Some(definition.value_type)),
-        ("visible", Some(definition.visible.to_string())),
+        ("inline", Some(definition.inline.to_string())),
+        (
+            "show-when-empty",
+            Some(
+                definition
+                    .show_when_empty
+                    .unwrap_or_else(|| definitions.show_when_empty("property"))
+                    .to_string(),
+            ),
+        ),
     ]
     .into_iter()
     .filter_map(|(name, value)| {
@@ -114,7 +108,8 @@ fn metadata_key(name: &str) -> Option<&'static str> {
     match name {
         "type" => Some("root.type"),
         "value-type" => Some("property.value-type"),
-        "visible" => Some("property.visible"),
+        "inline" => Some("property.inline"),
+        "show-when-empty" => Some("root.show-when-empty"),
         "description" => Some("root.description"),
         _ => None,
     }
@@ -380,7 +375,7 @@ mod tests {
         press(&mut browser, Char('g'));
         let definition = screen(&browser);
         for text in [
-            "Tag definition: rust.fn",
+            "rust.fn properties",
             "allow-custom-children: false",
             "allow-custom-properties: false",
             "children: generic-params, params, where, body",
@@ -391,7 +386,7 @@ mod tests {
         // The tag's type is itself a tag, and opening that same definition twice must terminate.
         press(&mut browser, Char('g'));
         let cycle = screen(&browser);
-        assert!(cycle.contains("Tag definition: tag"), "{cycle}");
+        assert!(cycle.contains("tag properties"), "{cycle}");
         press(&mut browser, Char('g'));
         assert_eq!(screen(&browser), cycle);
         press(&mut browser, Esc);
@@ -414,7 +409,7 @@ mod tests {
         );
         press(&mut browser, Char('g'));
         let review = screen(&browser);
-        assert!(review.contains("Tag definition: review"), "{review}");
+        assert!(review.contains("review properties"), "{review}");
         assert!(review.contains("description: Read this"), "{review}");
         assert!(review.contains("color: #123456"), "{review}");
         let page = browser
@@ -445,7 +440,7 @@ mod tests {
         assert_eq!(screen(&browser), tags);
         press(&mut browser, Char('g'));
         browser.refresh(files(None), &load);
-        assert!(screen(&browser).contains("Tag definition: review"));
+        assert!(screen(&browser).contains("review properties"));
         removed.set(true);
         browser.refresh(files(None), &load);
         let refreshed = screen(&browser);
@@ -498,12 +493,12 @@ mod tests {
         let leaf = screen(&browser);
         assert!(leaf.contains("> ⚬ type: rust.fn"), "{leaf}");
         browser.key(Char('t'), 5, false, &load);
-        assert!(screen(&browser).contains("Tag definition: rust.fn"));
+        assert!(screen(&browser).contains("rust.fn properties"));
         available.set(false);
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
         assert!(
-            missing.contains("> ⚬ type: rust.fn") && !missing.contains("Tag definition:"),
+            missing.contains("> ⚬ type: rust.fn") && !missing.contains("rust.fn properties"),
             "{missing}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -511,7 +506,7 @@ mod tests {
         available.set(true);
         browser.refresh(files(None), &load);
         browser.key(Char('t'), 5, false, &load);
-        assert!(screen(&browser).contains("Tag definition: rust.fn"));
+        assert!(screen(&browser).contains("rust.fn properties"));
     }
 
     #[test]
@@ -627,7 +622,8 @@ mod tests {
                 "task.deadline".into(),
                 PropertyDefinition {
                     value_type: "String".into(),
-                    visible: true,
+                    inline: true,
+                    show_when_empty: None,
                     description: Some("When the task is due.".into()),
                 },
             );
@@ -653,14 +649,15 @@ mod tests {
             }
             press(&mut browser, Char('v'));
             let inspected = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(inspected.contains("│passage › deadline "));
+            assert!(inspected.contains("┌─task.deadline properties─"));
+            assert!(!inspected.contains('›'));
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
                 "type: property",
                 "When the task is due.",
                 "value-type: String",
-                "visible: true",
+                "inline: true",
             ] {
                 below = below
                     .split_once(text)
@@ -671,14 +668,8 @@ mod tests {
             press(&mut browser, Down);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(nested.contains("property.value-type"));
-            assert!(nested.contains("│passage › deadline › value-type "));
-            let narrow = snapshot(&browser, 20, 12).0.join("\n");
-            let footer = narrow
-                .lines()
-                .find(|line| line.contains("│3 …"))
-                .expect("inspection depth under title");
-            assert!(footer.contains("value-type│"));
+            assert!(nested.contains("┌─property.value-type properties─"));
+            assert!(!nested.contains('›'));
             press(&mut browser, Down);
             press(&mut browser, Down);
             press(&mut browser, Char('v'));

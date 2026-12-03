@@ -212,7 +212,8 @@ shows its written `visibility` and `return-type`. An explicit `-> ()` supplies t
 has no value. Fields and parameters use `declared-type`. In a CEL formula that previously used `node.properties.type`
 for the written type, use `node.properties["declared-type"]`.
 
-Press `p` in Outline or Source to see every supplied value for the selected node. The title shows the node’s label
+Press `p` in Outline or Source to see the selected node’s properties. A declared property with no value appears when its
+`show-when-empty` setting is true. An empty row does not create a value in the source. The title shows the node’s label
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
 your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
@@ -225,23 +226,22 @@ visibility. To check why a child is hidden, unfold `children` and then `where`. 
 Unfold `tags` to list the node's additional tags. For example, `reviewer: Ada` appears at the top level and under
 `review`. Editing either row updates the same value. A shared inherited property appears in the first tag group that
 supplies it, starting with the node's type. Stored view and computed values stay at the top level. Tab on the outline
-node shows visible values in a flat list.
+node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, this is where you can read the full list of declared properties and children and the two extension
 permissions. Esc takes you back to the row you selected.
 
-From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
-`property`, value type `Integer`, and `visible: true`. The description explains its purpose. Under the inspection title,
-the path leads from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to
-the row you selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown
-checkbox's `checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review`
-refers to the blue tag, while `children: review` lists the child node that the tag contributes. A selected list stays on
-one row. Unfold it to read every item. Use Page Down and Page Up to read long scalar values.
+From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority properties`
+shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
+`root.type properties`, or `t` to see the tag’s properties, such as `rust.fn properties`. Esc returns to the row you
+selected. Expand `children`, `properties` or `actions` to read the individual entries. Use Page Down and Page Up to read
+long scalar values.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
-in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
-everywhere it is used. Editing `Ada` itself changes the reviewer on that function.
+in the property viewer, press `p`, then edit `inline` to `false` with `e` and Enter. This updates `review.reviewer`
+everywhere it is used. To hide this property only when it has no value, change `show-when-empty` to `false` on its
+declaration. Editing `Ada` itself changes the reviewer on that function.
 
 To explain a property, press `p` on its row, select `description` and press `e`. You can add a missing description or
 clear an existing one. To describe or recolor a project tag, select the tag, press `t` and edit `description` or
@@ -250,6 +250,19 @@ clear an existing one. To describe or recolor a project tag, select the tag, pre
 To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
 `params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
 `rust.params` in this project. Nodes with their own explicit setting keep it.
+
+To hide empty `visibility` rows on Rust functions in this project, open `rust.fn.visibility properties`, select
+`show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show the
+empty rows again, open a function’s `rust.fn` tag with `t` from its type row, expand `properties`, and inspect
+`rust.fn.visibility`. The project setting is stored in `.ardent/config.yaml`.
+
+```yaml
+tag-extensions:
+  rust.fn:
+    property-overrides:
+      visibility:
+        show-when-empty: false
+```
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
@@ -269,7 +282,7 @@ Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdo
 the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
-label. Both priorities appear inline because each tag declares `value-type: integer` and `visible: true`. The short form
+label. Both priorities appear inline because each tag declares `value-type: integer` and `inline: true`. The short form
 `priority: integer` shows the value only in the property modal. Press `p`, unfold `tags`, then unfold `urgent` for the
 inherited issue priority or `review` for the review priority. Select the value and press `e` to edit it. Editing the
 review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
@@ -314,7 +327,8 @@ review.priority: 1
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
 `fields`. Each description belongs to that entity. Every property declaration has type `#property`, which extends
-`#root` and declares `value-type` and `visible`. Older projects can still use the member keys `type` and `inline`.
+`#root` and declares `value-type` and `inline`. Its inherited `show-when-empty` setting defaults to true. Ardent also
+reads the earlier member keys `type` and `visible`.
 
 Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
 For example, if a computed property and the Markdown task view both supply a deadline, their labels are
@@ -433,9 +447,8 @@ commands are disabled.
 When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
 disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
 
-Press Tab to browse while the agent plans. From the outline, `g` returns to the agent and `s` returns to a minimized
-source property operation. Esc closes a text field, where `q` is ordinary text. During planning, `q` cancels the
-request.
+Press Tab to browse while the agent plans. Press `g` in the outline to return to the agent. Esc closes a text field,
+where `q` is ordinary text. During planning, `q` cancels the request.
 
 Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32` on the
 new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step and the
@@ -451,9 +464,10 @@ Press `q` to return to the function in the outline, then `a` to browse its actio
 node path. Select `set return-type` and press Right to see its arguments and constraints. Press Left to fold it or `q`
 to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
 
-To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
-or choose `return-type` to insert or replace the return annotation. You can rebind these keys with `outline.ask_agent`
-and `outline.set_property`.
+To edit a Rust signature, select the function and press `p`, or use `e` on the node to select its first inline property.
+Select `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to
+`pub(crate)` the same way. The editor uses the same granted `set` action as an approved agent plan. A trait method
+inherits its visibility, so its visibility row is read-only.
 
 ### Show progress beside a heading
 
@@ -550,7 +564,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

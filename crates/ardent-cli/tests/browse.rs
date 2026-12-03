@@ -272,16 +272,17 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"\x0bjpt")?; // Ctrl+k returns to Outline before inspecting the tag.
     session.wait_screen(
         &[
-            "Tag definition: rust.fn",
+            "rust.fn properties",
             "set visibility",
             "set return-type",
             "│ jk move · hl fold · p property · t tag · q/Esc close",
         ],
-        &["set declared-type"],
+        &["Tag definition:", "set declared-type", " › "],
     )?;
     session.keys(b"jjjjjjjjjjjjljl")?;
     session.wait_screen(
         &[
+            "▾ set visibility",
             "property: rust.fn.visibility",
             "granted-by: rust.fn",
             "arguments: value",
@@ -315,6 +316,121 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     assert_eq!(fs::read_to_string(path)?, source);
+    Ok(())
+}
+
+#[test]
+fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "fn reset() {}\n")?;
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j\t")?;
+    session.wait_screen(
+        &["⚬ visibility:", "⚬ return-type:"],
+        &["fn reset properties"],
+    )?;
+    session.keys(b"ee")?;
+    session.wait_for("Editing")?;
+    session.keys(b"pub\r")?;
+    session.wait_screen(&["⚬ visibility: pub"], &["Editing", "Saving…"])?;
+    assert_eq!(fs::read_to_string(&path)?, "pub fn reset() {}\n");
+    session.keys(b"e(crate)\r")?;
+    session.wait_screen(&["⚬ visibility: pub(crate)"], &["Editing", "Saving…"])?;
+    assert_eq!(fs::read_to_string(&path)?, "pub(crate) fn reset() {}\n");
+
+    session.keys(b"\x1b")?;
+    session.wait_until("return to the function", |screen| {
+        screen.contents().lines().any(|row| {
+            row.split_once("││").is_some_and(|(_, outline)| {
+                outline.trim_start().starts_with("> ") && outline.contains("fn reset")
+            })
+        })
+    })?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &["fn reset properties", "> ▸ type: rust.fn", "⚬ return-type:"],
+        &[],
+    )?;
+    session.keys(b"jjjjj")?;
+    session.wait_for("> ⚬ return-type:")?;
+    session.keys(b"eu32\r")?;
+    session.wait_screen(&["> ⚬ return-type: u32"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "pub(crate) fn reset() -> u32 {}\n"
+    );
+    session.keys(b"e\x7f\x7f64\r")?;
+    session.wait_screen(&["> ⚬ return-type: u64"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "pub(crate) fn reset() -> u64 {}\n"
+    );
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn first() {}\npub fn second() {}\n";
+    let path = root.join("engine.rs");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(40)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jpjjjjp")?;
+    session.wait_for("rust.fn.visibility properties")?;
+    session.keys(b"jjjj")?;
+    session.wait_for("> ⚬ show-when-empty: true")?;
+    session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
+    session.wait_screen(
+        &["fn first properties", "⚬ return-type:"],
+        &["⚬ visibility:", "Editing", "Saving…"],
+    )?;
+    session.keys(b"qjp")?;
+    session.wait_screen(
+        &[
+            "fn second properties",
+            "⚬ visibility: pub",
+            "⚬ return-type:",
+        ],
+        &[],
+    )?;
+    session.keys(b"qkpt")?;
+    session.wait_for("rust.fn properties")?;
+    session.keys(b"jjjjjjjjjjjjkl")?;
+    let expanded = session.wait_screen(&["> ▾ properties:", "▸ rust.fn.visibility"], &[])?;
+    let rows_below_header = expanded
+        .lines()
+        .skip_while(|line| !line.contains("> ▾ properties:"))
+        .position(|line| line.contains("▸ rust.fn.visibility"))
+        .expect("visibility entry in expanded property catalog");
+    session.keys(&vec![b'j'; rows_below_header])?;
+    session.wait_for(">   ▸ rust.fn.visibility")?;
+    session.keys(b"pjjjj")?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
+    session.keys(b"qp")?;
+    session.wait_screen(
+        &["fn first properties", "⚬ visibility:", "⚬ return-type:"],
+        &[],
+    )?;
+    assert_eq!(fs::read_to_string(path)?, source);
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
     Ok(())
 }
 
@@ -1205,7 +1321,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_for("allow-custom-properties: true")?;
         session.keys(b"\x1b")?;
         session.wait_for(">   ▸ tag: review")?;
-        session.keys(b"lj")?;
+        session.keys(b"ljj")?;
         session.wait_for(">     ⚬ review.priority:")?;
         Ok(session)
     };
@@ -1220,7 +1336,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             "type: property",
             "description: Priority of the review.",
             "value-type: Integer",
-            "visible: true",
+            "inline: true",
         ],
         &[],
     )?;
@@ -1238,9 +1354,9 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     let mut reopened = open()?;
     reopened.wait_for(">     ⚬ review.priority: 2")?;
     reopened.keys(b"pjjj")?;
-    reopened.wait_for("visible: true")?;
+    reopened.wait_for("inline: true")?;
     reopened.keys(b"e\x1b[F\x7f\x7f\x7f\x7ffalse\r")?;
-    reopened.wait_until("save review.priority visibility", |_| {
+    reopened.wait_until("save review.priority inline setting", |_| {
         fs::read_to_string(root.join(".ardent/config.yaml"))
             .ok()
             .and_then(|text| ardent_core::config::Config::browse_settings(&text).ok())
@@ -1248,10 +1364,10 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                 config
                     .tag_definitions
                     .property_definition("review.priority")
-                    .is_some_and(|property| !property.visible)
+                    .is_some_and(|property| !property.inline)
             })
     })?;
-    reopened.wait_screen(&["visible: false"], &["Editing", "Saving…"])?;
+    reopened.wait_screen(&["inline: false"], &["Editing", "Saving…"])?;
     reopened.keys(b"q\t")?;
     reopened.wait_screen(
         &["issue.priority: 3", "Send the report"],

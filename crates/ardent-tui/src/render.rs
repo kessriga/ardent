@@ -487,7 +487,11 @@ fn property_line(
 }
 
 fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
-    format!("{row_prefix}{}: {}", printable(name), printable(value))
+    if name.is_empty() {
+        format!("{row_prefix}{}", printable(value))
+    } else {
+        format!("{row_prefix}{}: {}", printable(name), printable(value))
+    }
 }
 
 // Ratatui clips single-line rows. Only format the part that can reach the window.

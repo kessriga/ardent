@@ -1,6 +1,7 @@
 //! Properties supplied for the current revision of an outline.
 
 use std::collections::BTreeMap;
+use std::{error::Error, fmt};
 
 use crate::tags::ValueType;
 use crate::view::FieldValue;
@@ -19,7 +20,8 @@ pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 /// A presentation field on an inspected property declaration or tag definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationField {
-    PropertyVisibility,
+    PropertyInline,
+    PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
     TagColor,
@@ -29,15 +31,18 @@ pub enum DeclarationField {
 impl DeclarationField {
     pub fn name(self) -> &'static str {
         match self {
-            Self::PropertyVisibility => "visible",
+            Self::PropertyInline => "inline",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
-            Self::TagShowWhenEmpty => "show-when-empty",
+            Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
         }
     }
 
     pub fn is_property(self) -> bool {
-        matches!(self, Self::PropertyVisibility | Self::PropertyDescription)
+        matches!(
+            self,
+            Self::PropertyInline | Self::PropertyShowWhenEmpty | Self::PropertyDescription
+        )
     }
 }
 
@@ -45,6 +50,11 @@ impl DeclarationField {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
     Stored,
+    Source {
+        revision: String,
+    },
+    /// A source edit reached disk. Retrying this target only refreshes the outline.
+    RefreshSource,
     /// The entry names the project config section. Keep its local value to distinguish an override from inheritance.
     Declaration {
         field: DeclarationField,
@@ -57,6 +67,17 @@ pub enum EditKind {
     String,
     Formula,
 }
+
+#[derive(Debug)]
+pub struct SourceSyncFailure(pub String);
+
+impl fmt::Display for SourceSyncFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Source saved. Press Enter to retry sync. {}", self.0)
+    }
+}
+
+impl Error for SourceSyncFailure {}
 
 /// Identifies a writable field and the value the reader saw before starting an edit.
 #[derive(Clone, Debug, PartialEq)]

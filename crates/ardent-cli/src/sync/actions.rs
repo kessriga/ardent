@@ -15,6 +15,7 @@ use ardent_format::FormatPlugin;
 
 mod discovery;
 mod properties;
+pub(crate) use properties::{owner_grants, unambiguous};
 
 use super::{Project, Report, Run, source, source_insertion, views};
 
@@ -174,6 +175,17 @@ impl Project {
         } else {
             project_lock(&dir, revision)?
         };
+        self.select_locked(parent, revision, planning, lock)
+    }
+
+    fn select_locked(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+        planning: Option<&dyn Fn() -> bool>,
+        lock: File,
+    ) -> io::Result<Selection> {
+        let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
         let (mut plugin, mut definitions) = discovery::format(self, &file, planning)?;
         let bytes = match planning {
