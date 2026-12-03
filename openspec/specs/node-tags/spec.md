@@ -107,9 +107,9 @@ source children and authored data.
 
 ### Requirement: Inherited visibility of empty nodes
 
-`#root` SHALL declare the Boolean property `show-when-empty` with a default of true. A node SHALL take its type's
-effective default unless it has an explicit value for this property. The property SHALL govern how the browser displays
-an empty node.
+`#root` SHALL declare the Boolean property `show-when-empty` with a default of true. A node SHALL use its explicit
+value, then its parent tag’s default for the named child, then its type’s effective default. The property SHALL govern
+how the browser displays an empty node.
 
 #### Scenario: An ordinary empty project child
 
@@ -148,3 +148,23 @@ edit location.
 - **WHEN** a function has no return annotation and the Rust plugin can locate its insertion point
 - **THEN** the function offers `set return-type` through the grant on `rust.fn`
 - **AND** a same-named property from an unrelated tag gains no permission
+
+### Requirement: Inherit properties from a tag-defined child
+
+A named direct child SHALL take an applicable project property default from its parent’s type or assigned tags. Defaults
+SHALL merge per property in base-first order, followed by assigned tags in assignment order. A value explicitly stored
+on a child SHALL take precedence, including false, zero or an empty string. A scoped empty-node default SHALL take
+precedence over the child type’s default. Project member defaults SHALL apply only to children that declare those
+members.
+
+#### Scenario: Reuse the same child under different parents
+
+- **WHEN** a parent tag supplies a description for its named `note` child
+- **THEN** matching children with no local description receive that text, including children created later
+- **AND** a child belonging to an unrelated parent retains its own description
+
+#### Scenario: Retain an explicit visibility choice
+
+- **WHEN** a function supplies `root.show-when-empty: true` for `params` and one empty parameter list has an explicit
+  false
+- **THEN** the browser hides that list and shows the other empty parameter lists under matching functions

@@ -236,11 +236,12 @@ fn load(
     presentation.diagnostics.extend(diagnostics);
     presentation.diagnostics.extend(metadata_error);
     presentation.diagnostics.extend(details.edit_error.take());
+    let defaults = properties::Defaults::resolve(&tag_definitions, &structure.outline, &tags);
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
         &plugins.authored_view_nodes,
-        &tag_definitions,
+        &defaults,
         &properties,
         &declarations,
     );
@@ -248,7 +249,7 @@ fn load(
         &structure,
         &details,
         &custom_members,
-        &tag_definitions,
+        &defaults,
         Arc::make_mut(&mut properties),
         &mut declarations,
         &mut edits,

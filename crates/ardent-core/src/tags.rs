@@ -12,10 +12,13 @@ use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields};
 
 mod builtins;
+mod child_defaults;
 mod definition;
 mod edit;
 mod extensions;
 mod metadata;
+pub use child_defaults::ChildDefaultField;
+use child_defaults::ChildDefaults;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
@@ -70,6 +73,8 @@ pub enum ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(default, rename = "child-defaults")]
+    child_defaults: ChildDefaults,
     #[serde(default)]
     actions: Vec<(ActionVerb, String)>,
     #[serde(
@@ -127,7 +132,7 @@ pub enum ValueType {
 }
 
 impl ValueType {
-    fn display(self, value: &FieldValue) -> Option<String> {
+    pub fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
             (Self::TypeReference, FieldValue::Text(v)) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
@@ -267,8 +272,13 @@ impl TagDefinitions {
                 )?;
             }
         }
-        self.formats = formats;
-        self.deferred_bases = deferred_bases;
+        let previous_formats = std::mem::replace(&mut self.formats, formats);
+        let previous_deferred = std::mem::replace(&mut self.deferred_bases, deferred_bases);
+        if let Err(error) = self.validate_child_defaults() {
+            self.formats = previous_formats;
+            self.deferred_bases = previous_deferred;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -423,7 +433,7 @@ impl TagDefinitions {
         if let Some((id, _)) = remaining.into_iter().find(|(_, count)| *count != 0) {
             return Err(format!("cyclic tag hierarchy involving {id}"));
         }
-        Ok(())
+        self.validate_child_defaults()
     }
 
     /// Visit each declaration after its bases, once across all roots, preserving assignment order.

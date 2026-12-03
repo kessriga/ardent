@@ -1,25 +1,112 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition, TagDefinitions};
+use ardent_core::theme::Rgb;
+use ardent_core::view::Fields;
 
 use super::details::Details;
+
+/// Defaults resolved on actual children of the tags present in this outline.
+pub(super) struct Defaults<'a> {
+    schema: &'a TagDefinitions,
+    children: BTreeMap<usize, BTreeMap<String, String>>,
+}
+
+impl<'a> Defaults<'a> {
+    pub(super) fn resolve(
+        schema: &'a TagDefinitions,
+        outline: &Outline,
+        tags: &BTreeMap<usize, Vec<(String, Rgb)>>,
+    ) -> Self {
+        let mut defaults = Self {
+            schema,
+            children: BTreeMap::new(),
+        };
+        if !schema.has_child_defaults() {
+            return defaults;
+        }
+        let mut direct = BTreeMap::<&str, Vec<usize>>::new();
+        for (index, node) in outline.nodes.iter().enumerate() {
+            if let Some(parent) = outline::parent_path(&node.path) {
+                direct.entry(parent).or_default().push(index);
+            }
+        }
+        let assigned = |index: usize| -> Vec<String> {
+            tags.get(&index)
+                .into_iter()
+                .flatten()
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for (parent, node) in outline.nodes.iter().enumerate() {
+            let Some(indices) = direct.remove(node.path.as_str()) else {
+                continue;
+            };
+            let Ok(rules) = schema.effective_child_defaults(&node.type_tag, &assigned(parent))
+            else {
+                continue;
+            };
+            if rules.is_empty() {
+                continue;
+            }
+            for (name, children) in outline.named_children(parent, indices) {
+                let Some(fields) = rules.get(name) else {
+                    continue;
+                };
+                for child in children {
+                    defaults.apply(
+                        child,
+                        &outline.nodes[child].type_tag,
+                        &assigned(child),
+                        fields,
+                    );
+                }
+            }
+        }
+        defaults
+    }
+
+    fn apply(&mut self, node: usize, type_tag: &str, tags: &[String], fields: &Fields) {
+        for (key, value) in fields {
+            if let Ok(Some((kind, _))) = self.schema.writable_child_property(type_tag, tags, key)
+                && let Some(value) = kind.display(value)
+            {
+                self.children
+                    .entry(node)
+                    .or_default()
+                    .insert(key.clone(), value);
+            }
+        }
+    }
+
+    fn value(&self, node: usize, key: &str) -> Option<&str> {
+        self.children.get(&node)?.get(key).map(String::as_str)
+    }
+
+    fn show_when_empty(&self, node: usize, type_tag: &str) -> bool {
+        self.value(node, "root.show-when-empty").map_or_else(
+            || self.schema.show_when_empty(type_tag),
+            |setting| setting == "true",
+        )
+    }
+}
 
 /// Only authored declarations are present here. Source properties and intrinsic type rows are joined in `finish`.
 pub(super) fn hidden_empty_nodes(
     outline: &Outline,
     bytes: &[u8],
     authored_view_nodes: &BTreeSet<String>,
-    schema: &TagDefinitions,
+    defaults: &Defaults<'_>,
     properties: &NodeProperties,
     authored: &BTreeMap<(usize, usize), String>,
 ) -> BTreeSet<usize> {
     let mut hidden = BTreeSet::new();
     for (index, node) in outline.nodes.iter().enumerate().skip(1) {
-        let mut show_empty = schema.show_when_empty(&node.type_tag);
+        let mut show_empty = defaults.show_when_empty(index, &node.type_tag);
         let mut has_authored_data = false;
         for (&(_, row), key) in authored.range((index, 0)..=(index, usize::MAX)) {
             let value = properties.get(&index).and_then(|rows| rows.get(row));
@@ -37,7 +124,8 @@ pub(super) fn hidden_empty_nodes(
             continue;
         }
         let source = node.source_range().and_then(|range| bytes.get(range));
-        if !source.is_some_and(|source| schema.has_source_content(&node.type_tag, source)) {
+        if !source.is_some_and(|source| defaults.schema.has_source_content(&node.type_tag, source))
+        {
             hidden.insert(index);
         }
     }
@@ -48,11 +136,12 @@ pub(super) fn finish(
     structure: &Structure,
     details: &Details,
     custom_members: &BTreeMap<usize, Vec<String>>,
-    schema: &TagDefinitions,
+    defaults: &Defaults<'_>,
     properties: &mut NodeProperties,
     declarations: &mut BTreeMap<(usize, usize), String>,
     edits: &mut EditTargets,
 ) -> BTreeMap<String, PropertyDefinition> {
+    let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
     let mut type_members = BTreeMap::new();
     for (node, item) in structure.outline.nodes.iter().enumerate() {
@@ -120,7 +209,7 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), "root.show-when-empty".into());
             rows.push(Property {
                 name: "show-when-empty".into(),
-                value: schema.show_when_empty(&item.type_tag).to_string(),
+                value: defaults.show_when_empty(node, &item.type_tag).to_string(),
                 inline: false,
             });
         }
@@ -140,7 +229,7 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), key.clone());
             rows.push(Property {
                 name: key.clone(),
-                value: String::new(),
+                value: defaults.value(node, key).unwrap_or_default().to_owned(),
                 inline: definition.inline,
             });
         }
@@ -265,7 +354,11 @@ tag-definitions:
             &structure,
             &Details::default(),
             &[(0, members.map(str::to_owned).into())].into(),
-            &config.tag_definitions,
+            &Defaults::resolve(
+                &config.tag_definitions,
+                &structure.outline,
+                &BTreeMap::new(),
+            ),
             &mut properties,
             &mut declarations,
             &mut EditTargets::new(),

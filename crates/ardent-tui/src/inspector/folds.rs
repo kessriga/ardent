@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{ActionDeclaration, ActionVerb, TagDefinitions, TagMetadata};
+use ardent_core::tags::{
+    self, ActionDeclaration, ActionVerb, ChildDefaultField, TagDefinitions, TagMetadata,
+};
 
 mod colors;
 mod values;
@@ -33,6 +35,8 @@ enum Contents {
     Scalar,
     Fields(Vec<Field>),
     Definition(String, DeclarationField),
+    DeclaredChild(String, String),
+    ChildDefault(String, String, ChildDefaultField),
     TagLeaf(String, Option<usize>),
     Children(Vec<usize>),
     Tag(String, Option<usize>),
@@ -41,19 +45,18 @@ enum Contents {
     Declaration(String),
 }
 
-#[derive(Clone, Copy)]
 enum Items {
     Tags(Option<usize>),
     Properties,
-    Children,
+    Children(String),
 }
 
 impl Items {
-    fn field(self, id: &str) -> Field {
+    fn field(&self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
-            Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), owner)),
+            Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), *owner)),
             Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
-            Self::Children => ("", None, Contents::Scalar),
+            Self::Children(owner) => ("", None, Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property(name, id.into()), declaration, contents)
     }
@@ -107,6 +110,13 @@ impl Row<'_> {
         }
     }
 
+    pub(super) fn declared_child(&self) -> Option<(&str, &str)> {
+        match &self.contents {
+            Contents::DeclaredChild(owner, child) => Some((owner, child)),
+            _ => None,
+        }
+    }
+
     pub fn edit_target<'d>(&self, doc: &'d Document, selected: usize) -> Option<&'d EditTarget> {
         let position = self.node_property.filter(|&(node, _)| node == selected)?;
         doc.edits.get(&position)
@@ -124,27 +134,53 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
-        let (key, field) = self.declaration_owner()?;
-        let edit = doc.tag_definitions.declaration_edit(key, field)?;
+        let (kind, section, key, row_name, original) = match &self.contents {
+            Contents::Definition(key, field) => {
+                let edit = doc.tag_definitions.declaration_edit(key, *field)?;
+                (
+                    EditKind::Declaration {
+                        field: *field,
+                        local: edit.local,
+                    },
+                    edit.section,
+                    key,
+                    field.name(),
+                    edit.value,
+                )
+            }
+            Contents::ChildDefault(owner, child, field) => (
+                EditKind::ChildDefault {
+                    owner: owner.clone(),
+                    child: child.clone(),
+                    declaration: field.kind,
+                    local: field.local.clone(),
+                },
+                field.section,
+                &field.key,
+                field.key.as_str(),
+                field.value.clone().unwrap_or_default(),
+            ),
+            _ => return None,
+        };
         Some(EditTarget {
-            kind: EditKind::Declaration {
-                field,
-                local: edit.local,
-            },
+            kind,
             file: doc.outline.nodes.first()?.label.clone(),
             node: doc.outline.nodes.get(selected)?.path.clone(),
             plugin: String::new(),
-            entry: edit.section.into(),
-            field: key.into(),
-            row_name: field.name().into(),
-            original: edit.value,
+            entry: section.into(),
+            field: key.clone(),
+            row_name: row_name.into(),
+            original,
         })
     }
 
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
-            Contents::Scalar | Contents::Definition(..) | Contents::TagLeaf(..)
+            Contents::Scalar
+                | Contents::ChildDefault(..)
+                | Contents::Definition(..)
+                | Contents::TagLeaf(..)
         )
     }
 
@@ -240,6 +276,14 @@ impl Page {
                         contents: metadata_contents(field, key, owner),
                     };
                     projection.append(row, None, &mut Vec::new());
+                }
+            }
+            Some(InspectionRows::Child(owner, child)) => {
+                for (root, field) in child_fields(owner, child, &self.document.tag_definitions)
+                    .into_iter()
+                    .enumerate()
+                {
+                    projection.field(root, &[], field, None, &mut Vec::new());
                 }
             }
             Some(InspectionRows::Tag(id)) => {
@@ -366,7 +410,7 @@ impl Page {
                 &mut entry.row,
                 &mut entry.folds,
                 &mut entry.value,
-                Some(entry.kind.source(&entry.key, &entry.rows)),
+                Some(entry.subject.source(&entry.rows)),
             ),
             None => (&mut cursor.row, &mut cursor.folds, &mut cursor.value, None),
         };
@@ -533,7 +577,9 @@ impl<'a> Projection<'a, '_> {
                 row.contents = Contents::Scalar;
                 vec![]
             }
-            Contents::Definition(..) => vec![],
+            Contents::DeclaredChild(owner, child) if open => {
+                child_fields(owner, child, &doc.tag_definitions)
+            }
             Contents::Declaration(key) => {
                 if let Some(definition) = doc.definition(key) {
                     if open {
@@ -591,6 +637,30 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         _ => Contents::Scalar,
     }
+}
+
+fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<Field> {
+    let Some(fields) = definitions.child_default_fields(owner, child) else {
+        return Vec::new();
+    };
+    let keys: Vec<_> = fields.iter().map(|field| field.key.clone()).collect();
+    let labels = tags::distinct_labels(&keys);
+    fields
+        .into_iter()
+        .map(|field| {
+            let key = field.key.clone();
+            let value = property(
+                labels[key.as_str()],
+                field.value.clone().unwrap_or_default(),
+            );
+            (
+                key.clone(),
+                value,
+                Some(key),
+                Contents::ChildDefault(owner.into(), child.into(), field),
+            )
+        })
+        .collect()
 }
 
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
@@ -659,7 +729,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         "children",
         meta.children.join(", "),
         None,
-        Contents::List(Items::Children, meta.children),
+        Contents::List(Items::Children(owner.into()), meta.children),
     );
     add(
         "properties",

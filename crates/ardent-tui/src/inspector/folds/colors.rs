@@ -58,7 +58,9 @@ impl Row<'_> {
             }
             Contents::Children(_)
             | Contents::Node(_)
-            | Contents::List(Items::Children, _)
+            | Contents::List(Items::Children(_), _)
+            | Contents::ChildDefault(..)
+            | Contents::DeclaredChild(..)
             | Contents::Definition(..)
             | Contents::Fields(_)
             | Contents::Scalar => None,

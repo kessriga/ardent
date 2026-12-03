@@ -1,11 +1,13 @@
 //! Display every property of the selected node in its document order.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
-use ardent_core::properties::{DeclarationField, Property};
+use ardent_core::properties::{DeclarationField, EditKind, Property};
 use ardent_core::theme::Rgb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
@@ -15,10 +17,13 @@ use super::source::{self, RowIndex};
 mod controls;
 #[cfg(test)]
 mod tag_color_tests;
-use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
+use super::{
+    Paging, modal_errors, pane_with_border, printable, property_line, property_text, selected_list,
+};
 use crate::Browser;
 use crate::Page;
 use crate::editor::PropertyCursor;
+use crate::inspector::InspectionSubject;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
@@ -44,8 +49,13 @@ pub(super) fn draw(
         .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (&entry.key, entry.row, &entry.value, &entry.folds),
-        None => (label, cursor.row, &cursor.value, &cursor.folds),
+        Some(entry) => (entry.subject.title(), entry.row, &entry.value, &entry.folds),
+        None => (
+            Cow::Borrowed(label.as_str()),
+            cursor.row,
+            &cursor.value,
+            &cursor.folds,
+        ),
     };
     let rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
     let selected = folds.position(&rows, root);
@@ -55,19 +65,26 @@ pub(super) fn draw(
     } else {
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
-        pane(
+        let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
+            Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
+            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::Magenta,
+            _ => match inspection.map(|entry| &entry.subject) {
+                Some(InspectionSubject::Property(_)) => Color::Yellow,
+                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => Color::Magenta,
+                None => Color::Cyan,
+            },
+        };
+        pane_with_border(
             frame,
             area,
             tag_label(&format!("{title} properties"), tag),
-            true,
+            border.into(),
         )
     };
     let writable = |index: usize| {
         let row = &rows[index];
         if inspection.is_some() {
-            row.declaration_owner()
-                .and_then(|(key, field)| open.document.tag_definitions.declaration_edit(key, field))
-                .is_some()
+            row.declaration_edit_target(&open.document, node).is_some()
         } else {
             row.edit_target(&open.document, node).is_some()
         }

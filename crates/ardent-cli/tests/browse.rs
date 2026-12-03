@@ -442,6 +442,61 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
 }
 
 #[test]
+fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn first() {}\nfn second() {}\n";
+    let path = root.join("engine.rs");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jpt")?;
+    let tag = session.wait_screen(&["rust.fn properties", "> ▸ type:", "▸ children:"], &[])?;
+    let children = tag
+        .lines()
+        .skip_while(|line| !line.contains("> ▸ type:"))
+        .position(|line| line.contains("▸ children:"))
+        .expect("child catalog below the type");
+    session.keys(&vec![b'j'; children])?;
+    session.keys(b"ljjp")?;
+    let child = session.wait_screen(&["rust.fn → params properties", "⚬ show-when-empty:"], &[])?;
+    let field = child
+        .lines()
+        .skip_while(|line| !line.contains("> ⚬"))
+        .position(|line| line.contains("⚬ show-when-empty:"))
+        .expect("editable empty-node default");
+    session.keys(&vec![b'j'; field])?;
+    session.keys(b"etrue\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
+    session.keys(b"ql")?;
+    session.wait_screen(
+        &["fn first", "params", "fn second"],
+        &["properties ─", "generic-params"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut reopened = Session::open(root, &slave, master)?;
+    reopened.wait_for("engine.rs")?;
+    reopened.open_selected_file()?;
+    reopened.keys(b"jjl")?;
+    reopened.wait_screen(&["fn second", "params"], &["generic-params"])?;
+    reopened.keys(b"q")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    assert_eq!(fs::read_to_string(path)?, source);
+    let config = fs::read_to_string(root.join(".ardent/config.yaml"))?;
+    assert!(config.contains("child-defaults:"));
+    assert!(config.contains("root.show-when-empty: true"));
+    Ok(())
+}
+
+#[test]
 fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     use vt100::Color::{Idx, Rgb};
 

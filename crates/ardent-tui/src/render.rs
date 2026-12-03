@@ -92,15 +92,19 @@ fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
 }
 
 fn pane<'a>(frame: &mut Frame<'_>, area: Rect, title: impl Into<Line<'a>>, focused: bool) -> Rect {
-    if area.height == 0 {
-        return area;
-    }
     let style = if focused {
         Style::default().fg(Color::Cyan)
     } else {
         Style::default()
     };
-    let mut label = title.into().style(Color::Reset);
+    pane_with_border(frame, area, title.into(), style)
+}
+
+fn pane_with_border(frame: &mut Frame<'_>, area: Rect, title: Line<'_>, style: Style) -> Rect {
+    if area.height == 0 {
+        return area;
+    }
+    let mut label = title.style(Color::Reset);
     label.spans.insert(0, Span::styled("─", style));
     if area.height < 3 || area.width < 3 {
         if area.height == 1 {

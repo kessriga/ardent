@@ -322,6 +322,9 @@ fn run_with_lock(
     report.tag_definitions = config.tag_definitions;
     // A first visibility override can target a format tag the project has never referenced.
     let edited_format_tag = match &mode {
+        Run::Edit { target, .. } if let EditKind::ChildDefault { owner, .. } = &target.kind => {
+            Some(owner.as_str())
+        }
         Run::Edit { target, .. }
             if target.entry == "property-overrides"
                 && matches!(
@@ -342,12 +345,13 @@ fn run_with_lock(
                     field: DeclarationField::TagShowWhenEmpty,
                     ..
                 }
-            ) && target.field.contains('.') =>
+            ) =>
         {
             Some(target.field.as_str())
         }
         _ => None,
-    };
+    }
+    .filter(|id| report.tag_definitions.tag_bases(id).is_none());
     tag_definitions::resolve(
         &mut report.tag_definitions,
         edited_format_tag,
@@ -382,7 +386,7 @@ fn run_with_lock(
                 value,
                 active,
             ),
-            EditKind::Declaration { .. } => {
+            EditKind::Declaration { .. } | EditKind::ChildDefault { .. } => {
                 definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
             }
             EditKind::String | EditKind::Formula => {

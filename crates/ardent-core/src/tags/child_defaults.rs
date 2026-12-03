@@ -1,0 +1,287 @@
+//! Project-owned property values supplied by the parent tag to a named child.
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use super::{AssignmentError, TagDefinitions, ValueType};
+use crate::view::{FieldValue, Fields};
+
+pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DefaultValue>>;
+
+// Use float bits so a finite numeric setting participates in the tag configuration's cache signature.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "FieldValue")]
+pub(super) enum DefaultValue {
+    Text(String),
+    Integer(i64),
+    Unsigned(u64),
+    Number(u64),
+    Flag(bool),
+}
+
+impl TryFrom<FieldValue> for DefaultValue {
+    type Error = &'static str;
+
+    fn try_from(value: FieldValue) -> Result<Self, Self::Error> {
+        match value {
+            FieldValue::Text(v) => Ok(Self::Text(v)),
+            FieldValue::Integer(v) => Ok(Self::Integer(v)),
+            FieldValue::Unsigned(v) => Ok(Self::Unsigned(v)),
+            FieldValue::Number(v) if v.is_finite() => Ok(Self::Number(v.to_bits())),
+            FieldValue::Flag(v) => Ok(Self::Flag(v)),
+            _ => Err("child-defaults expects a string, Boolean or finite number"),
+        }
+    }
+}
+
+impl DefaultValue {
+    fn value(&self) -> FieldValue {
+        match self {
+            Self::Text(v) => FieldValue::Text(v.clone()),
+            Self::Integer(v) => FieldValue::Integer(*v),
+            Self::Unsigned(v) => FieldValue::Unsigned(*v),
+            Self::Number(v) => FieldValue::Number(f64::from_bits(*v)),
+            Self::Flag(v) => FieldValue::Flag(*v),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChildDefaultField {
+    pub key: String,
+    pub kind: ValueType,
+    /// Value supplied by this parent tag, including inherited defaults.
+    pub value: Option<String>,
+    /// Value in the selected project's destination, for stale draft detection.
+    pub local: Option<String>,
+    pub section: &'static str,
+}
+
+impl TagDefinitions {
+    pub fn has_child_defaults(&self) -> bool {
+        self.custom
+            .values()
+            .any(|tag| !tag.child_defaults.is_empty())
+            || self
+                .extensions
+                .values()
+                .any(|tag| !tag.child_defaults.is_empty())
+    }
+
+    fn child_default_kind(&self, key: &str) -> Option<ValueType> {
+        match key {
+            "root.description" => Some(ValueType::String),
+            "root.show-when-empty" => Some(ValueType::Boolean),
+            _ => self
+                .project_property_source(key)
+                .map(|(_, m)| m.settings().0),
+        }
+    }
+
+    pub(super) fn validate_child_defaults(&self) -> Result<(), String> {
+        let sections = self
+            .custom
+            .iter()
+            .map(|(id, tag)| (id, &tag.child_defaults))
+            .chain(
+                self.extensions
+                    .iter()
+                    .map(|(id, tag)| (id, &tag.child_defaults)),
+            );
+        for (owner, defaults) in sections.filter(|(_, defaults)| !defaults.is_empty()) {
+            // Format child names become available when resolve_formats attaches package metadata.
+            let children = self.inspect_tag(owner).map(|meta| meta.children);
+            for (child, fields) in defaults {
+                if child.trim().is_empty()
+                    || children
+                        .as_ref()
+                        .is_some_and(|names| !names.contains(child))
+                {
+                    return Err(format!(
+                        "{owner}: child-defaults names undeclared child {child:?}"
+                    ));
+                }
+                for (key, value) in fields {
+                    let kind = self.child_default_kind(key).ok_or_else(||
+                        format!("{owner}: child-defaults for {child:?} names unknown or read-only property {key:?}"))?;
+                    if kind.display(&value.value()).is_none() {
+                        return Err(format!(
+                            "{owner}: {child:?} default {key:?} must have type {kind:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn declared_child_defaults(&self, owner: &str) -> impl Iterator<Item = &ChildDefaults> {
+        self.custom
+            .get(owner)
+            .map(|t| &t.child_defaults)
+            .into_iter()
+            .chain(self.extensions.get(owner).map(|t| &t.child_defaults))
+    }
+
+    fn collect_child_defaults<'a>(
+        &'a self,
+        owners: impl DoubleEndedIterator<Item = &'a str>,
+    ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
+        let mut defaults = BTreeMap::<String, Fields>::new();
+        self.visit_bases(owners, |owner| {
+            for section in self.declared_child_defaults(owner) {
+                for (child, fields) in section {
+                    defaults.entry(child.clone()).or_default().extend(
+                        fields
+                            .iter()
+                            .map(|(key, value)| (key.clone(), value.value())),
+                    );
+                }
+            }
+        })?;
+        Ok(defaults)
+    }
+
+    /// The property defaults for a concrete parent's children, resolved base first and then in tag assignment order.
+    pub fn effective_child_defaults(
+        &self,
+        parent_type: &str,
+        tags: &[String],
+    ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
+        let parent = Some(parent_type).filter(|id| self.formats.contains_key(*id));
+        self.collect_child_defaults(parent.into_iter().chain(tags.iter().map(String::as_str)))
+    }
+
+    /// Check a concrete child's own declarations before applying a parent default to it.
+    pub fn writable_child_property(
+        &self,
+        child_type: &str,
+        tags: &[String],
+        key: &str,
+    ) -> Result<Option<(ValueType, bool)>, AssignmentError> {
+        if self.child_default_kind(key).is_none() || self.is_format_member(child_type, key) {
+            return Ok(None);
+        }
+        Ok(self
+            .node_members(Some(child_type), tags)?
+            .get(key)
+            .map(|m| m.settings()))
+    }
+
+    /// Properties the reader can supply on the named child of a tag. Qualified project members take effect on
+    /// matching children that declare them through their type or assigned tags.
+    pub fn child_default_fields(&self, owner: &str, child: &str) -> Option<Vec<ChildDefaultField>> {
+        if !self
+            .inspect_tag(owner)?
+            .children
+            .iter()
+            .any(|name| name == child)
+        {
+            return None;
+        }
+        let custom = self.custom.get(owner);
+        let extension = self.extensions.get(owner);
+        let values = self
+            .collect_child_defaults(std::iter::once(owner))
+            .ok()?
+            .remove(child)
+            .unwrap_or_default();
+        let mut members = BTreeMap::new();
+        let declarations = self
+            .custom
+            .iter()
+            .map(|(id, t)| (id, &t.properties))
+            .chain(self.extensions.iter().map(|(id, t)| (id, &t.properties)));
+        for (id, properties) in declarations {
+            for (name, member) in properties.iter() {
+                members.insert(format!("{id}.{name}"), member.settings().0);
+            }
+        }
+        let roots = [
+            ("root.description".to_owned(), ValueType::String),
+            ("root.show-when-empty".to_owned(), ValueType::Boolean),
+        ];
+        Some(
+            roots
+                .into_iter()
+                .chain(members)
+                .map(|(key, kind)| {
+                    let extended = extension
+                        .and_then(|t| t.child_defaults.get(child))
+                        .and_then(|f| f.get(&key));
+                    let (section, local) = if custom.is_none()
+                        || extended.is_some()
+                        || extension.is_some_and(|t| t.children.iter().any(|n| n == child))
+                    {
+                        ("tag-extensions", extended)
+                    } else {
+                        (
+                            "tag-definitions",
+                            custom
+                                .and_then(|t| t.child_defaults.get(child))
+                                .and_then(|f| f.get(&key)),
+                        )
+                    };
+                    ChildDefaultField {
+                        value: values.get(&key).and_then(|v| kind.display(v)),
+                        local: local.and_then(|v| kind.display(&v.value())),
+                        key,
+                        kind,
+                        section,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// Set a typed project default. An empty draft removes a local setting and reveals its inherited value.
+    pub fn set_child_default(
+        &mut self,
+        owner: &str,
+        child: &str,
+        key: &str,
+        draft: &str,
+    ) -> Result<(), String> {
+        let field = self
+            .child_default_fields(owner, child)
+            .and_then(|fields| fields.into_iter().find(|f| f.key == key))
+            .ok_or_else(|| {
+                format!("{owner}: no writable child default for {child:?} and {key:?}")
+            })?;
+        if draft.is_empty() && field.local.is_none() {
+            return Ok(());
+        }
+        let value = if draft.is_empty() {
+            None
+        } else {
+            let value = field
+                .kind
+                .parse(draft)
+                .ok_or_else(|| format!("{key}: expected {:?}", field.kind))?;
+            Some(DefaultValue::try_from(value)?)
+        };
+        let defaults = if field.section == "tag-extensions" {
+            &mut self
+                .extensions
+                .entry(owner.to_owned())
+                .or_default()
+                .child_defaults
+        } else {
+            &mut self
+                .custom
+                .get_mut(owner)
+                .ok_or("missing custom tag")?
+                .child_defaults
+        };
+        let fields = defaults.entry(child.to_owned()).or_default();
+        if let Some(value) = value {
+            fields.insert(key.to_owned(), value);
+        } else {
+            fields.remove(key);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

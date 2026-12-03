@@ -60,6 +60,12 @@ pub enum EditKind {
         field: DeclarationField,
         local: Option<String>,
     },
+    ChildDefault {
+        owner: String,
+        child: String,
+        declaration: ValueType,
+        local: Option<String>,
+    },
     Tag {
         declaration: ValueType,
         original: FieldValue,

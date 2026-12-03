@@ -74,6 +74,10 @@ impl Draft {
         }
     }
 
+    pub(super) fn kind(&self) -> &EditKind {
+        &self.target.kind
+    }
+
     pub(super) fn formula_name(&self) -> Option<&str> {
         (self.target.kind == EditKind::Formula).then_some(&self.target.row_name)
     }
@@ -321,16 +325,39 @@ impl Page {
             self.restore_inspections(&mut cursor);
         }
         if let Some(draft) = cursor.draft.as_ref()
-            && matches!(draft.target.kind, EditKind::Declaration { .. })
+            && matches!(
+                draft.target.kind,
+                EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+            )
             && !self.row_target(&cursor).is_some_and(|target| {
-                matches!((&target.kind, &draft.target.kind), (EditKind::Declaration {field: new, ..}, EditKind::Declaration {field: old, ..}) if new == old)
+                let same_subject = match (&target.kind, &draft.target.kind) {
+                    (
+                        EditKind::Declaration { field: new, .. },
+                        EditKind::Declaration { field: old, .. },
+                    ) => new == old,
+                    (
+                        EditKind::ChildDefault {
+                            owner,
+                            child,
+                            declaration,
+                            ..
+                        },
+                        EditKind::ChildDefault {
+                            owner: old_owner,
+                            child: old_child,
+                            declaration: old_type,
+                            ..
+                        },
+                    ) => (owner, child, declaration) == (old_owner, old_child, old_type),
+                    _ => false,
+                };
+                same_subject
                     && target.field == draft.target.field
                     && target.entry == draft.target.entry
             })
         {
             cursor.draft = None;
-            cursor.error =
-                Some("The declaration is no longer available for editing.".into());
+            cursor.error = Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
         }
         self.cursor = Some(cursor);

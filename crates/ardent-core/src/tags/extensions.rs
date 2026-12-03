@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use super::{
-    Members, TagDefinitions, builtins, format_segment, is_format_reference, visibility_default,
+    ChildDefaults, Members, TagDefinitions, builtins, format_segment, is_format_reference,
+    visibility_default,
 };
 use crate::config::valid_property_name;
 
@@ -19,6 +20,8 @@ pub(super) struct PropertyOverride {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TagExtension {
+    #[serde(default, rename = "child-defaults")]
+    pub(super) child_defaults: ChildDefaults,
     #[serde(
         default,
         rename = "show-when-empty",

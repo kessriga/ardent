@@ -1,5 +1,6 @@
 //! Inspect a property declaration while retaining the cursor in its enclosing list.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use ardent_core::properties::{EditKind, Property};
@@ -25,13 +26,36 @@ pub(crate) enum InspectionKind {
 pub(crate) enum InspectionRows<'a> {
     Property(&'a str, &'a [Property]),
     Tag(&'a str),
+    Child(&'a str, &'a str),
 }
 
-impl InspectionKind {
-    pub(crate) fn source<'a>(self, key: &'a str, rows: &'a [Property]) -> InspectionRows<'a> {
+#[derive(PartialEq, Eq)]
+pub(crate) enum InspectionSubject {
+    Property(String),
+    Tag(String),
+    Child { owner: String, child: String },
+}
+
+impl InspectionSubject {
+    fn source<'a>(&'a self, rows: &'a [Property]) -> InspectionRows<'a> {
         match self {
-            Self::Property => InspectionRows::Property(key, rows),
-            Self::Tag => InspectionRows::Tag(key),
+            Self::Property(key) => InspectionRows::Property(key, rows),
+            Self::Tag(id) => InspectionRows::Tag(id),
+            Self::Child { owner, child } => InspectionRows::Child(owner, child),
+        }
+    }
+
+    pub(crate) fn title(&self) -> Cow<'_, str> {
+        match self {
+            Self::Property(key) | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
+        }
+    }
+
+    fn opened_with(&self) -> InspectionKind {
+        match self {
+            Self::Property(_) | Self::Child { .. } => InspectionKind::Property,
+            Self::Tag(_) => InspectionKind::Tag,
         }
     }
 }
@@ -43,10 +67,9 @@ enum InspectionOrigin {
 }
 
 pub(super) struct Inspection {
-    pub kind: InspectionKind,
+    pub subject: InspectionSubject,
     origin: InspectionOrigin,
     pub folds: Folds,
-    pub key: String,
     pub rows: Vec<Property>,
     pub row: usize,
     pub value: PropertyValue,
@@ -54,16 +77,18 @@ pub(super) struct Inspection {
 
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
-        self.kind.source(&self.key, &self.rows)
+        self.subject.source(&self.rows)
     }
 
     pub(crate) fn title_tag_color(
         &self,
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
-        match self.kind {
-            InspectionKind::Property => definitions.property_owner_color(&self.key, &self.key),
-            InspectionKind::Tag => Some((0..self.key.len(), definitions.tag_color(&self.key)?)),
+        match &self.subject {
+            InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
+            InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
+                Some((0..id.len(), definitions.tag_color(id)?))
+            }
         }
     }
 }
@@ -153,8 +178,15 @@ impl Page {
     ) -> Option<Inspection> {
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
-        let (key, fields) = match kind {
-            InspectionKind::Property => {
+        let (subject, fields) = match (kind, row.declared_child()) {
+            (InspectionKind::Property, Some((owner, child))) => (
+                InspectionSubject::Child {
+                    owner: owner.into(),
+                    child: child.into(),
+                },
+                Vec::new(),
+            ),
+            (InspectionKind::Property, None) => {
                 let key = row.declaration.as_deref()?;
                 let definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
@@ -162,14 +194,14 @@ impl Page {
                     self.document.definition(key)?
                 };
                 (
-                    key,
+                    InspectionSubject::Property(key.into()),
                     metadata(definition, key, &self.document.tag_definitions),
                 )
             }
-            InspectionKind::Tag => {
+            (InspectionKind::Tag, _) => {
                 let tag = row.tag_value()?;
                 self.document.tag_definitions.inspect_tag(tag)?;
-                (tag, Vec::new())
+                (InspectionSubject::Tag(tag.into()), Vec::new())
             }
         };
         let origin = match (row.node_property, &row.declaration) {
@@ -180,8 +212,7 @@ impl Page {
             _ => InspectionOrigin::Fold(row.path.clone()),
         };
         Some(Inspection {
-            kind,
-            key: key.to_owned(),
+            subject,
             origin,
             folds: Folds::default(),
             rows: fields,
@@ -223,7 +254,7 @@ impl Page {
         if cursor
             .inspections
             .iter()
-            .any(|entry| entry.kind == kind && entry.key == inspection.key)
+            .any(|entry| entry.subject == inspection.subject)
         {
             return;
         }
@@ -242,12 +273,16 @@ impl Page {
         let mut folds = &cursor.folds;
         let mut retained = 0;
         for inspection in &mut cursor.inspections {
-            let Some(current) =
-                self.selected_inspection(inspection.kind, cursor.list, source, root, folds)
-            else {
+            let Some(current) = self.selected_inspection(
+                inspection.subject.opened_with(),
+                cursor.list,
+                source,
+                root,
+                folds,
+            ) else {
                 break;
             };
-            if current.key != inspection.key || current.origin != inspection.origin {
+            if current.subject != inspection.subject || current.origin != inspection.origin {
                 break;
             }
             if current.rows != inspection.rows {
@@ -260,7 +295,7 @@ impl Page {
                 }
                 inspection.rows = current.rows;
             }
-            let metadata = inspection.kind.source(&inspection.key, &inspection.rows);
+            let metadata = inspection.subject.source(&inspection.rows);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
             let selected = rows
                 .iter()
@@ -569,7 +604,8 @@ mod tests {
                 browser
                     .property_cursor()
                     .and_then(|c| c.inspections.last())
-                    .map(|e| e.key.as_str()),
+                    .map(|e| e.subject.title())
+                    .as_deref(),
                 Some("root.description")
             );
             press(&mut browser, Esc);

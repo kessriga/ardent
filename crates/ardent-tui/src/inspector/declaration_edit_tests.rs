@@ -7,6 +7,7 @@ use ardent_core::properties::{DeclarationField, EditKind, Property};
 use ardent_core::theme::Rgb;
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
+use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 use crate::editor::PropertyList;
 use crate::render::{Paging, snapshot};
@@ -127,6 +128,30 @@ fn select(browser: &mut Browser, needle: &str, load: &impl Fn(&str) -> io::Resul
     assert!(text.contains(needle), "{needle}\n{text}");
 }
 
+fn assert_border(b: &Browser, expected: Color) {
+    let mut terminal = Terminal::new(TestBackend::new(90, 32)).expect("test terminal");
+    terminal
+        .draw(|frame| {
+            crate::render::draw(frame, b);
+        })
+        .expect("draw inspector");
+    let buffer = terminal.backend().buffer();
+    let top = (0..32)
+        .find(|&y| {
+            (0..90)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains(" properties")
+        })
+        .expect("property window title");
+    let right = (0..90)
+        .find(|&x| buffer[(x, top)].symbol() == "┐")
+        .expect("right corner");
+    assert_eq!(buffer[(right, top)].fg, expected);
+    assert_eq!(buffer[(right, top + 1)].symbol(), "│");
+    assert_eq!(buffer[(right, top + 1)].fg, expected);
+}
+
 #[test]
 fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     let load = |_: &str| {
@@ -149,9 +174,12 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     select(&mut browser, ">   ▸ review.priority", &load);
     press(&mut browser, Right);
     select(&mut browser, ">     ⚬ inline: false", &load);
+    assert_border(&browser, Color::Magenta);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
+    assert_border(&browser, Color::Yellow);
     press(&mut browser, Esc);
+    assert_border(&browser, Color::Magenta);
     assert!(
         snapshot(&browser, 90, 32)
             .0
@@ -193,7 +221,6 @@ fn save(
 
 #[test]
 fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> io::Result<()> {
-    use ratatui::{Terminal, backend::TestBackend, style::Color};
     use std::cell::RefCell;
 
     let definitions = RefCell::new(Config::from_yaml(
@@ -392,4 +419,100 @@ fn edit_format_default_without_a_declaration_hint() {
     );
     assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
     assert!(!screen(&browser).contains("Project default"));
+}
+
+#[test]
+fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -> io::Result<()> {
+    use ardent_core::tags::ValueType;
+    use std::cell::RefCell;
+
+    let tag = "schema: 1\ntag-definitions:\n  review: {base: [tag], color: '#123456', children: [params], properties: {priority: integer}}";
+    let definitions = RefCell::new(
+        Config::from_yaml(tag)
+            .map_err(io::Error::other)?
+            .tag_definitions,
+    );
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions = definitions.borrow().clone();
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('p'));
+    assert_border(&browser, Color::Cyan);
+    for key in [Down, Right, Down, Char('t')] {
+        press(&mut browser, key);
+    }
+    assert_border(&browser, Color::Magenta);
+    select(&mut browser, "> ▸ children:", &load);
+    press(&mut browser, Right);
+    select(&mut browser, ">   ▸ params", &load);
+    press(&mut browser, Char('p'));
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("review → params properties")
+    );
+    assert_border(&browser, Color::Magenta);
+    select(&mut browser, "> ⚬ priority:", &load);
+    press(&mut browser, Char('e'));
+    press(&mut browser, Char('7'));
+    assert_border(&browser, Color::Magenta);
+    browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
+        assert_eq!(target.entry, "tag-definitions");
+        assert_eq!(target.field, "review.priority");
+        assert_eq!(target.original, "");
+        assert!(matches!(&target.kind, EditKind::ChildDefault {owner, child, declaration: ValueType::Integer, local: None}
+            if owner == "review" && child == "params"));
+        definitions.borrow_mut().set_child_default("review", "params", "review.priority", text).map_err(io::Error::other)?;
+        let (sender, pending) = mpsc::channel();
+        sender.send(Ok(())).expect("live receiver");
+        Ok(pending)
+    });
+    assert!(browser.poll_save(&load));
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("> ⚬ priority: 7")
+    );
+    assert_border(&browser, Color::Magenta);
+    press(&mut browser, Char('p'));
+    assert_border(&browser, Color::Yellow);
+    select(&mut browser, "> ⚬ inline:", &load);
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    assert_border(&browser, Color::Yellow);
+    for _ in 0..3 {
+        press(&mut browser, Esc);
+    }
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains(">   ▸ params")
+    );
+    assert_border(&browser, Color::Magenta);
+    press(&mut browser, Right);
+    select(&mut browser, ">     ⚬ priority: 7", &load);
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    definitions.replace(
+        Config::from_yaml(&tag.replace("children: [params], ", ""))
+            .map_err(io::Error::other)?
+            .tag_definitions,
+    );
+    browser.refresh(files(None), &load);
+    assert!(!browser.typing());
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("no longer available")
+    );
+    Ok(())
 }

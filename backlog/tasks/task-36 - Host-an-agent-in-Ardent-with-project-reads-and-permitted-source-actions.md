@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 21:18'
+updated_date: '2026-12-03 22:03'
 labels: []
 milestone: m-4
 dependencies: []
@@ -27,6 +27,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-function-return-property
   - openspec/changes/archive/2026-12-03-task-36-unify-property-editing
   - openspec/changes/archive/2026-12-04-task-36-inspect-empty-properties
+  - openspec/changes/archive/2026-12-04-task-36-tag-child-defaults
 type: feature
 ordinal: 36000
 ---
@@ -63,6 +64,9 @@ write. The session must work even when local command execution is unavailable.
       function property and retrying a failed sync without replaying the write.
 - [x] #18 The inline and show-when-empty settings control property rows independently, including a project override for
       an individual plugin property. Inspections title the subject, omit breadcrumbs and show list entries directly.
+
+- [x] #19 From a tag definition, edit typed defaults for a named child. Apply them to matching instances, preserve
+      explicit child values, and distinguish node, tag and property scope in the viewer border.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -134,6 +138,9 @@ plugin ownership, inline setting, source values and grants intact.
 
 Keep every declared property in the full viewer. Apply the empty-value setting to inline display and verify both views
 with a packaged Rust function.
+
+Store typed child-defaults on the parent tag. Apply them to matching children unless explicitly overridden. Open child
+defaults with p in the tag catalog, distinguish definition borders, and verify persisted edits in the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -198,6 +205,10 @@ the tag catalog without changing source.
 
 An empty property remains available in the full viewer after a project hides it inline. The outline indicator and
 keyboard editor use the same inline filter.
+
+The packaged Rust terminal test edits the params default from the function tag and reopens the project. Core and browser
+tests cover typed project members, explicit child overrides and unrelated parents. Render tests inspect the border color
+during navigation and editing.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -213,12 +224,17 @@ properties and actions by name. Every declared property appears in the full view
 settings control which rows appear under the outline node. Projects can override the empty-row rule for one format
 property without changing the plugin or the source. Existing visible settings are accepted as input.
 
-The final just check-fast passed 233 tests. The authorized just check passed formatting, Clippy, 548 Rust tests
-including 35 terminal browser tests, the workspace build and 11 recipe tests. All 97 native guest tests including
+The final just check-fast passed 236 tests. The authorized just check passed formatting, Clippy, 555 Rust tests
+including 36 terminal browser tests, the workspace build and 11 recipe tests. All 97 native guest tests including
 doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
 the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
 
 The full gate ran on a clean build copy using the committed example configuration. Packaged terminal tests also verified
 that a function with a hidden empty inline return type can be edited directly in the full viewer, and that its rust.fn
 tag definition lists children and actions.
+
+In the tag catalog, p on a named child opens defaults for that parent tag. The browser applies typed project defaults to
+matching children and preserves explicit instance values. The shared editor uses a cyan border for node values, magenta
+for tag definitions and their child defaults, and yellow for property declarations. Terminal tests saved the rust.fn
+params default and verified a second function after reopening.
 <!-- SECTION:FINAL_SUMMARY:END -->

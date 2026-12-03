@@ -249,9 +249,22 @@ To explain a property, press `p` on its row, select `description` and press `e`.
 clear an existing one. To describe or recolor a project tag, select the tag, press `t` and edit `description` or
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
-To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
-`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
-`rust.params` in this project. Nodes with their own explicit setting keep it.
+To show empty parameter lists on every Rust function in this project, open a function’s properties with `p` and press
+`t` on `type: rust.fn`. In `rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
+`rust.fn → params properties`. Select `show-when-empty`, press `e`, enter `true` and save with Enter. An explicit
+setting on an individual parameter list takes precedence. Clear the field to remove the project’s local default.
+
+```yaml
+tag-extensions:
+  rust.fn:
+    child-defaults:
+      params:
+        root.show-when-empty: true
+```
+
+A child can also inherit a description or a typed project property. For example, a default for `review.priority` applies
+to matching children that carry that property. Node property windows use a cyan border. Tag definitions and their child
+defaults use magenta. Property declarations use yellow. The window title identifies the subject in each case.
 
 To hide empty inline `visibility` rows on Rust functions in this project, open `rust.fn.visibility properties`, select
 `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show empty

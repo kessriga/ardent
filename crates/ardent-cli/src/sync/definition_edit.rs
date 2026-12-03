@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 
+mod child_default;
 mod declaration;
 
 use super::source;
@@ -74,15 +75,25 @@ fn edit(
     let mut expected = Config::browse_settings(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
-    if let EditKind::Declaration { field, local } = &target.kind {
+    let declaration = matches!(
+        target.kind,
+        EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+    );
+    if declaration {
         expected.tag_definitions.use_format_metadata(resolved);
-        declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
-    } else {
-        edit_computed(&mut expected, &doc, target, value)?;
+    }
+    match &target.kind {
+        EditKind::Declaration { field, local } => {
+            declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+        }
+        EditKind::ChildDefault { .. } => {
+            child_default::edit(&mut expected.tag_definitions, &doc, target, value)?
+        }
+        _ => edit_computed(&mut expected, &doc, target, value)?,
     }
     let rendered = file.to_string();
     let mut candidate = Config::browse_settings(&rendered).map_err(io::Error::other)?;
-    if matches!(target.kind, EditKind::Declaration { .. }) {
+    if declaration {
         candidate.tag_definitions.use_format_metadata(resolved);
     }
     if candidate != expected {

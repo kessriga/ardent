@@ -157,7 +157,8 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.key.as_str()),
+            .map(|e| e.subject.title())
+            .as_deref(),
         Some("root.show-when-empty")
     );
     refreshed.cursor.as_mut().expect("cursor").inspections.pop();
@@ -168,7 +169,8 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.key.as_str()),
+            .map(|e| e.subject.title())
+            .as_deref(),
         Some("legacy.owner")
     );
     Ok(())
