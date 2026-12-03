@@ -325,7 +325,7 @@ const COMMANDS: &[Command] = bindings! {
         "edit" => Edit [key(Char('e'))],
         "create_child" => CreateChild [key(Char('o'))],
         "show_actions" => ShowActions [key(Char('a'))],
-        "ask_agent" => AskAgent [key(Char('A'))],
+        "ask_agent" => AskAgent [key(Char('g'))],
         "set_property" => SetProperty [key(Char('s'))],
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
         "page_up" => PageUp [key(PgUp)],
@@ -479,6 +479,46 @@ impl Keymap {
             }
             _ => None,
         })
+    }
+
+    /// A compact label using each command's primary binding in the active context.
+    pub(crate) fn hint(&self, context: Context, actions: &[Action], label: &str) -> Option<String> {
+        let keys = actions
+            .iter()
+            .filter_map(|action| {
+                self.active(context)
+                    .find(|b| b.command.action == *action)?
+                    .keys
+                    .first()
+                    .map(ToString::to_string)
+            })
+            .collect::<Vec<_>>();
+        if keys.is_empty() {
+            return None;
+        }
+        let separator = if keys.iter().all(|key| key.chars().count() == 1) {
+            ""
+        } else {
+            "/"
+        };
+        Some(format!("{} {label}", keys.join(separator)))
+    }
+
+    pub(crate) fn list_hints(&self, inspect: &[(Action, &str)]) -> Vec<String> {
+        let mut hints: Vec<_> = [
+            self.hint(Context::Properties, &[Next, Previous], "move"),
+            self.hint(Context::Properties, &[Fold, Unfold], "fold"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        hints.extend(
+            inspect
+                .iter()
+                .filter_map(|&(action, label)| self.hint(Context::Properties, &[action], label)),
+        );
+        hints.push("q/Esc close".into());
+        hints
     }
 
     pub(crate) fn keys(&self, context: Context, action: Action) -> String {

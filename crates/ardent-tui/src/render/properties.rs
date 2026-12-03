@@ -73,13 +73,7 @@ pub(super) fn draw(
             row.edit_target(&open.document, node).is_some()
         }
     };
-    let body = controls::draw(
-        frame,
-        body,
-        cursor,
-        keymap,
-        rows.get(selected).map(|row| (row, writable(selected))),
-    );
+    let body = controls::draw(frame, body, cursor, keymap);
     let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
@@ -515,10 +509,9 @@ mod tests {
             }
             assert!(!browser.typing());
             let footer = snapshot(&browser, 110, 30).0.join("\n");
-            assert!(footer.contains("n down") && footer.contains("q/Esc close"));
+            assert!(footer.contains("nk move · hl fold · v property · t tag · q/Esc close"));
             assert!(!footer.contains("x edit"));
             key(&mut browser, Char('n'));
-            assert!(snapshot(&browser, 110, 30).0.join("\n").contains("x edit"));
             key(&mut browser, Char('x'));
             assert!(browser.typing());
             let mut terminal = Terminal::new(TestBackend::new(74, 18)).expect("test terminal");

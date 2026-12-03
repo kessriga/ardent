@@ -1,6 +1,7 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
 mod formula;
+mod pane_hints;
 mod properties;
 mod property_style;
 mod status;
@@ -36,7 +37,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
         let area = frame.area();
         draw_panes(frame, area, browser);
-        return dialog.draw(frame, area);
+        return dialog.draw(frame, area, &browser.keymap);
     }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
@@ -208,6 +209,9 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             message, scroll, ..
         }) = browser.screen()
         {
+            if browser.focus == Focus::Outline {
+                pane_hints::draw(frame, area, browser);
+            }
             return page(
                 frame,
                 body,
@@ -247,19 +251,25 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     if minimized == Some(Focus::Outline) {
         minimized_pane(frame, nodes, "Outline (minimized)");
     } else {
-        let nodes = pane(
+        let body = pane(
             frame,
             nodes,
             title.as_str(),
             browser.focus == Focus::Outline,
         );
-        outline_rows(frame, nodes, open, &browser.theme.colors);
+        if browser.focus == Focus::Outline {
+            pane_hints::draw(frame, nodes, browser);
+        }
+        outline_rows(frame, body, open, &browser.theme.colors);
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
         return Paging::default();
     }
     let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
+    if browser.focus == Focus::Source {
+        pane_hints::draw(frame, source_area, browser);
+    }
     source_content(frame, body, open, browser)
 }
 
@@ -904,6 +914,44 @@ mod tests {
             browser.explorer.navigate(Action::Next);
         }
         Ok(())
+    }
+
+    #[test]
+    fn shortcuts_follow_focus_and_the_personal_keymap_without_using_a_content_row() {
+        use crate::keymap::Keymap;
+        use crate::tests::{editing_document, files};
+        use ardent_core::config::BrowserPreferences;
+
+        let mut browser = Browser::new(files(None));
+        browser.enter(&|_| editing_document("old"));
+        let prefs = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {outline: {next: n}, source: {left: x}}}",
+        )
+        .expect("test bindings");
+        browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+        for width in [42, 110] {
+            for (focus, expected) in [
+                (Focus::Outline, "nk move · hl fold"),
+                (Focus::Source, "xjkl move"),
+            ] {
+                browser.focus = focus;
+                let rows = snapshot(&browser, width, 24).0;
+                let hints: Vec<_> = rows.iter().filter(|row| row.contains(" move")).collect();
+                assert_eq!(hints.len(), 1);
+                assert!(hints[0].contains(expected) && hints[0].contains('┘'));
+            }
+            browser.focus = Focus::Explorer;
+            assert!(
+                !snapshot(&browser, width, 24)
+                    .0
+                    .iter()
+                    .any(|row| row.contains(" move"))
+            );
+        }
+        browser.focus = Focus::Source;
+        let (tiny, paging) = snapshot(&browser, 20, 2);
+        assert!(!tiny.iter().any(|row| row.contains(" move")));
+        assert_eq!(paging.page_height, 1);
     }
 
     #[test]

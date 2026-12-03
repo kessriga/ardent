@@ -19,6 +19,7 @@ use ardent_core::actions::{Created, PropertyAction, SourceActions};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::create::arguments::Arguments;
+use crate::keymap::Context;
 use crate::{Action, Browser, Document, Screen, render::Paging};
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
@@ -361,6 +362,23 @@ impl Browser {
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
+        let key = if let Stage::Available(list) = &mut dialog.stage {
+            match self.keymap.resolve(Context::Properties, key) {
+                Some(
+                    action @ (Action::Next | Action::Previous | Action::Fold | Action::Unfold),
+                ) => {
+                    list.navigate(action);
+                    dialog.scroll = 0;
+                    return true;
+                }
+                Some(Action::PageDown) => KeyCode::PageDown.into(),
+                Some(Action::PageUp) => KeyCode::PageUp.into(),
+                _ if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter) => key,
+                _ => return true,
+            }
+        } else {
+            key
+        };
         let modifiers = key.modifiers - KeyModifiers::SHIFT;
         if !modifiers.is_empty() {
             if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -374,10 +392,16 @@ impl Browser {
             }
             return true;
         }
-        if key.code == KeyCode::Esc
-            || (key.code == KeyCode::Char('q') && dialog.kind == DialogKind::Actions)
-        {
-            if dialog.worker.as_ref().is_none_or(|worker| !worker.writing) {
+        let text_entry = matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. });
+        let quit = key.code == KeyCode::Char('q')
+            && (dialog.kind == DialogKind::Actions
+                || (dialog.kind == DialogKind::Agent && !text_entry));
+        if quit || key.code == KeyCode::Esc {
+            if dialog.worker.as_ref().is_some_and(|worker| worker.writing) {
+                if quit {
+                    dialog.minimized = true;
+                }
+            } else {
                 if let Some(worker) = dialog.worker.take() {
                     self.cancelled_dialogs.0.push(worker.result);
                 }
@@ -409,17 +433,6 @@ impl Browser {
                 {
                     dialog.plan(agent.clone());
                 }
-            }
-            (
-                Stage::Available(list),
-                key @ (KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Char('h' | 'j' | 'k' | 'l')),
-            ) => {
-                list.navigate(key);
-                dialog.scroll = 0;
             }
             (Stage::Properties(list, i), KeyCode::Down | KeyCode::Tab) => {
                 *i = (*i + 1).min(list.len() - 1);

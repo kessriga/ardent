@@ -213,7 +213,8 @@ previously used `node.properties.type` for the written type, use `node.propertie
 
 Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
 marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. The footer shows
-your navigation keys and the shortcuts for the selected property. When you edit a value, it shows the editing controls.
+the primary keys from your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one
+level and `q` closes the list. Press `e` on a writable value to edit it. The footer then shows the editing controls.
 
 On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
@@ -355,6 +356,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `p` | Open all properties in a modal. |
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `a` | Browse the source actions available on this node. |
+| Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
@@ -366,6 +368,9 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
 | Property navigation | `q` | Close all inspection levels and return to the selected node. |
 | Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
+
+The bottom border of the focused Outline or Source pane shows shortcuts from your keymap. On a narrow terminal, Ardent
+shows as many complete hints as fit.
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.
@@ -412,7 +417,7 @@ external editor can still write between that final check and replacement.
 
 ### Ask an agent to edit the selection
 
-Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `A` and enter “add a function
+Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `g` and enter “add a function
 called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
 login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
 
@@ -422,11 +427,13 @@ reads of files with multiple hard links. It can send source read for the request
 commands are disabled.
 
 If the agent needs more information, type your answer in the modal and press Enter. To browse while it works, press Tab.
-Press `A` in the outline to return to the request and review its plan.
+Press `g` in the outline to return to the request and review its plan. Esc closes a text field, where `q` is ordinary
+text. During planning, `q` cancels the request.
 
-Review the two steps in the modal: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on the
-new function's `return` child. Press `y` to accept, or `n` or Esc to dismiss. Ardent writes and syncs each step. The
-result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
+Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on
+the new function's `return` child. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and syncs each
+approved step. Pressing `q` during execution returns to the outline while the edit finishes. Press `g` to see its
+outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
 `set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed

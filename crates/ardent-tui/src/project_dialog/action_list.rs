@@ -1,7 +1,7 @@
 //! Read-only action signatures for the selected outline node.
 
+use crate::keymap::Action;
 use ardent_core::actions::AvailableActions;
-use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Text};
@@ -74,26 +74,24 @@ impl ActionList {
         })
     }
 
-    pub(super) fn navigate(&mut self, key: KeyCode) {
+    pub(super) fn navigate(&mut self, action: Action) {
         let row = self.rows().nth(self.selected);
-        match (key, row) {
-            (KeyCode::Up | KeyCode::Char('k'), _) => {
-                self.selected = self.selected.saturating_sub(1)
-            }
-            (KeyCode::Down | KeyCode::Char('j'), _) => {
+        match (action, row) {
+            (Action::Previous, _) => self.selected = self.selected.saturating_sub(1),
+            (Action::Next, _) => {
                 self.selected = (self.selected + 1).min(self.rows().count().saturating_sub(1));
             }
-            (KeyCode::Right | KeyCode::Char('l'), Some((index, 0))) => {
+            (Action::Unfold, Some((index, 0))) => {
                 if self.entries[index].expanded {
                     self.selected += 1;
                 } else {
                     self.entries[index].expanded = true;
                 }
             }
-            (KeyCode::Left | KeyCode::Char('h'), Some((index, 0))) => {
+            (Action::Fold, Some((index, 0))) => {
                 self.entries[index].expanded = false;
             }
-            (KeyCode::Left | KeyCode::Char('h'), Some((_, field))) => self.selected -= field,
+            (Action::Fold, Some((_, field))) => self.selected -= field,
             _ => {}
         }
     }
@@ -211,21 +209,21 @@ mod tests {
             .into(),
         };
         let mut list = ActionList::new(target, actions);
-        list.navigate(KeyCode::Up);
+        list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ create rust.fn"));
         assert!(rows.contains("▸ set visibility on /return"));
         assert!(rows.contains("▸ set visibility on engine.rs#fn resetting/return"));
         assert!(!rows.contains(" on engine.rs#fn reset "));
         assert!(!rows.contains("required text"));
-        list.navigate(KeyCode::Right);
-        list.navigate(KeyCode::Char('l'));
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains(">   ⚬ child_type (required text): rust.fn"));
         assert!(rows.contains("⚬ name (required text): identifier"));
-        list.navigate(KeyCode::Char('h'));
-        list.navigate(KeyCode::Left);
-        list.navigate(KeyCode::Down);
+        list.navigate(Action::Fold);
+        list.navigate(Action::Fold);
+        list.navigate(Action::Next);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ set visibility "));
         assert!(!rows.contains("required text"));
@@ -247,12 +245,12 @@ mod tests {
         };
         let mut list = ActionList::new(target, actions);
         for _ in 1..20 {
-            list.navigate(KeyCode::Char('j'));
+            list.navigate(Action::Next);
         }
         assert!(view(&list, 25, 3, 0).0.contains("> ▸ set field-19"));
-        list.navigate(KeyCode::Right);
-        list.navigate(KeyCode::Down);
-        list.navigate(KeyCode::Down);
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Next);
+        list.navigate(Action::Next);
         let (first, page) = view(&list, 25, 3, 0);
         assert!(first.contains(">   ⚬ value"));
         assert!(page.more);

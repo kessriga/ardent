@@ -5,56 +5,31 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::editor::PropertyCursor;
-use crate::inspector::Row;
-use crate::keymap::{Action, Context, Keymap};
+use crate::keymap::{Action, Keymap};
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
-    selected: Option<(&Row<'_>, bool)>,
 ) -> Rect {
     if body.height <= 3 || body.width == 0 {
         return body;
     }
-    let mut hints = Vec::new();
-    if let Some(draft) = cursor.draft.as_ref() {
+    let hints = if let Some(draft) = cursor.draft.as_ref() {
         let status = draft.edit_status(body.width.into());
-        if !status.is_empty() {
-            hints.push(status);
+        if status.is_empty() {
+            return body;
         }
+        vec![status]
+    } else if cursor.row_error().is_some() {
+        vec!["q/Esc close".into()]
     } else {
-        let mut hint = |action, label| {
-            let keys = keymap.keys(Context::Properties, action);
-            if !keys.is_empty() {
-                hints.push(format!("{keys} {label}"));
-            }
-        };
-        if cursor.row_error().is_none() {
-            hint(Action::Previous, "up");
-            hint(Action::Next, "down");
-            hint(Action::Fold, "fold");
-            hint(Action::Unfold, "unfold");
-            if let Some((row, writable)) = selected {
-                if row.declaration.is_some() {
-                    hint(Action::ShowProperties, "property");
-                }
-                if row.tag_value().is_some() {
-                    hint(Action::ShowTag, "tag");
-                }
-                if writable {
-                    hint(Action::Edit, "edit");
-                }
-            }
-        }
-        if !cursor.inspections.is_empty() {
-            hints.push("Esc back".into());
-            hints.push("q close".into());
-        } else {
-            hints.push("q/Esc close".into());
-        }
-    }
+        keymap.list_hints(&[
+            (Action::ShowProperties, "property"),
+            (Action::ShowTag, "tag"),
+        ])
+    };
     let mut lines: Vec<Line<'_>> = Vec::new();
     for hint in hints {
         let hint = Span::raw(hint);

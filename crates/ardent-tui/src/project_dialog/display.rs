@@ -5,15 +5,16 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
 use super::{Dialog, DialogKind, Stage};
+use crate::keymap::Keymap;
 use crate::render::{self, Paging};
 use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Dialog {
-    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect) -> Paging {
+    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, keymap: &Keymap) -> Paging {
         let actions = self.kind == DialogKind::Actions;
         let width = area.width - 2 * (area.width / 12);
-        let width = if actions { width.div_ceil(2) } else { width };
+        let width = if actions { width - width / 4 } else { width };
         let area = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + area.height / 10,
@@ -33,18 +34,29 @@ impl Dialog {
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
+        let agent = self.kind == DialogKind::Agent;
+        let list_footer;
         let footer = match &self.stage {
-            Stage::Prompt => "Enter plan | Esc cancel",
-            Stage::Clarify { .. } => "Enter send answer | Esc cancel",
-            Stage::Review(_) => "Accept this plan? [Y]es / [N]o",
+            Stage::Prompt => "Enter plan · Esc close",
+            Stage::Clarify { .. } => "Enter send answer · Esc close",
+            Stage::Review(_) => "Accept this plan? [Y]es / [N]o · q close",
             Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
             Stage::Value(_) => "Enter set | Esc cancel",
+            Stage::Refresh(_) if agent => "Enter retry sync · q/Esc close",
+            Stage::Done | Stage::Updated(_) if agent => "q/Esc close",
             Stage::Refresh(_) => "Enter retry sync | Esc close",
             Stage::LoadingActions => "q/Esc close",
             Stage::Done if actions => "q/Esc close",
+            Stage::Waiting if agent && self.worker.as_ref().is_some_and(|w| w.writing) => {
+                "Executing… · q return to outline"
+            }
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => "Executing…",
+            Stage::Waiting if agent => "Tab return to outline · q/Esc cancel",
             Stage::Waiting => "Tab return to outline | Esc cancel",
-            Stage::Available(_) => "↑↓ move · ←→ fold · q/Esc close",
+            Stage::Available(_) => {
+                list_footer = keymap.list_hints(&[]).join(" · ");
+                &list_footer
+            }
             Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
@@ -66,12 +78,7 @@ impl Dialog {
         }
         match &self.stage {
             Stage::Review(plan) => {
-                lines.extend(
-                    plan.steps
-                        .iter()
-                        .enumerate()
-                        .map(|(i, step)| format!("{}. {}", i + 1, step)),
-                );
+                lines.extend(plan.steps.iter().map(|step| format!("• {step}")));
             }
             Stage::Properties(list, selected) => {
                 for (i, action) in list.iter().enumerate() {
@@ -92,7 +99,13 @@ impl Dialog {
             | Stage::Saved(_)
             | Stage::Refresh(_)
             | Stage::Updated(_)
-            | Stage::Done => lines.extend(self.log.iter().cloned()),
+            | Stage::Done => {
+                if agent {
+                    lines.extend(self.log.iter().map(|message| format!("• {message}")));
+                } else {
+                    lines.extend(self.log.iter().cloned());
+                }
+            }
             Stage::Available(list) => return list.draw(frame, content, self.scroll),
             Stage::Prompt => {}
             Stage::Clarify { question, .. } => lines.push(question.clone()),

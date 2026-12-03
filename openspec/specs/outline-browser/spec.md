@@ -145,10 +145,10 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL give the shortcut footer’s space to the panes. From Explorer, Source or an outline node, q SHALL quit.
-From property navigation, q SHALL close all inspection levels and return to the same node with its inline expansion
-preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve the draft in Vim Normal
-mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
+Only the focused Outline or Source pane SHALL show shortcuts on its bottom border. From Explorer, Source or an outline
+node, q SHALL quit. From property navigation, q SHALL close all inspection levels and return to the same node with its
+inline expansion preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve the draft
+in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -159,6 +159,13 @@ mode. Ardent SHALL restore the terminal on quit, interruption or a reported term
 
 - **WHEN** a reader follows two property declarations from an inline row or the property modal, then presses q
 - **THEN** the browser shows the same outline node and accepts outline navigation immediately
+
+#### Scenario: Switch focus between panes
+
+- **WHEN** the reader moves focus from Outline to Source
+- **THEN** the outline hints disappear and Source shows its own configured shortcuts
+- **AND** focusing Explorer or opening a modal hides both pane hints
+- **AND** a narrow pane shows only complete hints that fit, preserving the height available for the outline or source
 
 ### Requirement: Open the browser by default
 
@@ -661,8 +668,8 @@ return to its row in the modal when the target still exists.
 #### Scenario: Discover the property window controls
 
 - **WHEN** a reader opens the property list or a nested inspection
-- **THEN** the window shows its configured navigation keys and close controls above the breadcrumb, and offers edit for
-  a writable value
+- **THEN** the window groups its configured primary bindings above the breadcrumb. The default footer reads
+  `jk move · hl fold · p property · t tag · q/Esc close`
 - **AND** during value entry it shows the active editor’s controls
 - **AND** short windows give priority to property values and diagnostics
 

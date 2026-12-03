@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 11:15'
+updated_date: '2026-12-03 13:37'
 labels: []
 milestone: m-4
 dependencies: []
@@ -21,6 +21,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-action-window-title
   - openspec/changes/archive/2026-12-03-task-36-inline-property-arrows
   - openspec/changes/archive/2026-12-03-task-36-property-key-guide
+  - openspec/changes/archive/2026-12-03-task-36-dialog-shortcuts
 type: feature
 ordinal: 36000
 ---
@@ -91,6 +92,12 @@ leaving read-only nodes unmarked.
 
 Use paired triangles for editable inline properties. Display navigation keys in property windows and editing controls
 during value entry, using the configured bindings. Verify the controls and a sample for testing the hosted agent.
+
+Widen the action window, share compact keymap-driven list controls, and move Ask agent to g. Show the plan as bullets
+and handle q without approving or interrupting a write.
+
+Render keymap-aware hints on the focused Outline or Source border and exercise focus changes, personal bindings and
+narrow panes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -139,6 +146,10 @@ centering, truncation of long paths, first-row navigation and dismissal with a p
 Verified custom property movement and edit hints, the save/cancel footer on drafts, and the back/close keys in the
 packaged Rust tag inspector. For the hosted agent smoke test, a disposable sample with an empty inherent impl offers
 create rust.fn under the installed Codex CLI 0.173.0.
+
+The action and property lists use the same configured navigation keys. In Ask agent, q is always text in request and
+clarification fields. Esc closes those fields. During review q dismisses the plan, and during an approved write q
+returns to the outline while work continues.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -177,4 +188,11 @@ Editable inline properties now use ▼ when closed and ▲ when open. Property w
 above the breadcrumb, offer edit for writable rows and show the active editor’s controls during value entry. The final
 maintainer-authorized just check passed formatting, Clippy, 536 Rust tests (including 33 browser tests), the workspace
 build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
+
+The focused Outline and Source panes show shortcuts from the active keymap on their bottom borders. The action list is
+1.5 times its former width and shares compact movement and folding hints with the property editor. Ask agent opens with
+g, displays plan steps as bullets in execution order, and accepts q as text during request and clarification entry.
+Terminal and renderer tests exercised focus changes, custom bindings and dismissal. Final just check-fast passed 230
+tests. The authorized just check passed formatting, Clippy, 538 Rust tests including all 33 browser tests, the workspace
+build and 11 recipe tests. All 14 active OpenSpec specs passed strict validation.
 <!-- SECTION:FINAL_SUMMARY:END -->

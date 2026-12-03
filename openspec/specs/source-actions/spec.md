@@ -110,11 +110,13 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Browse several actions
 
 - **WHEN** a reader opens the available actions on a node
-- **THEN** the centered window uses half the usual project dialog width, identifies the selected node in its title and
-  starts the list on the first action
+- **THEN** the centered window uses three quarters of the usual project dialog width, identifies the selected node in
+  its title and starts the list on the first action
 - **AND** descendant targets use relative paths, and actions start folded
 - **AND** the reader can move with Up/Down or `k`/`j`, unfold with Right or `l`, fold with Left or `h`, and return to
   the same outline node with `q` or Esc
+- **AND** the list follows the configured property navigation bindings and shows their primary keys. The default footer
+  reads `jk move · hl fold · q/Esc close`
 - **AND** the title and content have a one-cell horizontal inset. When the path exceeds the title width, the visible
   suffix identifies the selected node
 

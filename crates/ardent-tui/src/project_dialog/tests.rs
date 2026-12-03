@@ -60,16 +60,16 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(Agent(writes.clone())));
     browser.enter(&load);
-    for decision in [Char('n'), Esc, Char('y')] {
-        press(&mut browser, Char('A'));
+    for decision in [Char('n'), Esc, Char('q'), Char('y')] {
+        press(&mut browser, Char('g'));
         for character in "reset".chars() {
             press(&mut browser, Char(character));
         }
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
-        assert!(rows.contains("1. create rust.fn reset"));
-        assert!(rows.contains("2. set declared-type u32"));
+        assert!(rows.contains("• create rust.fn reset"));
+        assert!(rows.contains("• set declared-type u32"));
         assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
         press(&mut browser, Enter);
         assert_eq!(writes.load(Ordering::SeqCst), 0);
@@ -85,6 +85,48 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
             assert_eq!(writes.load(Ordering::SeqCst), 0);
         }
     }
+}
+
+#[test]
+fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Result<()> {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+    browser.enter(&load);
+    press(&mut browser, Char('g'));
+    for c in "query".chars() {
+        press(&mut browser, Char(c));
+    }
+    assert_eq!(
+        browser.dialog.as_ref().expect("prompt").input.values[0],
+        "query"
+    );
+    press(&mut browser, Esc);
+    assert!(browser.dialog.is_none());
+
+    press(&mut browser, Char('g'));
+    let (release, waiting) = mpsc::channel();
+    browser
+        .dialog
+        .as_mut()
+        .expect("agent")
+        .work(true, "Executing", move |_| {
+            waiting
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(io::Error::other)?;
+            Ok(Stage::Done)
+        });
+    press(&mut browser, Char('q'));
+    assert!(browser.dialog.as_ref().expect("approved work").minimized);
+    release.send(()).map_err(io::Error::other)?;
+    finish(&mut browser);
+    press(&mut browser, Char('g'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("outcome").stage,
+        Stage::Done
+    ));
+    press(&mut browser, Char('q'));
+    assert!(browser.dialog.is_none());
+    Ok(())
 }
 
 struct Properties(Arc<AtomicUsize>);
@@ -117,7 +159,7 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     browser.agent = Some(Arc::new(FailsAfterCommit(writes.clone())));
     browser.actions = Some(Arc::new(Mutex::new(Properties(writes.clone()))));
     browser.enter(&load);
-    for key in [Char('A'), Char('a'), Enter] {
+    for key in [Char('g'), Char('a'), Enter] {
         press(&mut browser, key);
     }
     finish(&mut browser);
@@ -154,7 +196,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
     browser.enter(&load);
-    for key in [Char('A'), Char('a'), Enter, Tab, Down] {
+    for key in [Char('g'), Char('a'), Enter, Tab, Down] {
         press(&mut browser, key);
     }
     let Some(Screen::Outline(page)) = browser.screen() else {
@@ -189,10 +231,10 @@ fn browsing_during_planning_preserves_the_request_selection() {
         browser.dialog.as_ref().map(|d| &d.stage),
         Some(Stage::Review(_))
     ));
-    press(&mut browser, Char('A'));
+    press(&mut browser, Char('g'));
     let rows = snapshot(&browser, 68, 20).0.join("\n");
     assert!(rows.contains("Target: notes.md"));
-    assert!(rows.contains("1. create on notes.md"));
+    assert!(rows.contains("• create on notes.md"));
     press(&mut browser, Esc);
     assert!(browser.dialog.is_none());
 }
@@ -271,7 +313,7 @@ impl HostedAgent for ClarifyingAgent {
                 observed_revisions: [("other.rs".into(), "observed".into())].into(),
             });
         }
-        assert_eq!(request.clarifications, [(question.into(), "[one]".into())]);
+        assert_eq!(request.clarifications, [(question.into(), "q".into())]);
         assert_eq!(request.observed_revisions["other.rs"], "observed");
         AgentPlan::new(vec!["set visibility pub on one".into()], |_| Ok(())).map(AgentReply::Plan)
     }
@@ -282,14 +324,18 @@ fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(ClarifyingAgent));
     browser.enter(&load);
-    press(&mut browser, Char('A'));
-    for word in ["reset", "one"] {
+    press(&mut browser, Char('g'));
+    for word in ["reset", "q"] {
         let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
-        browser.dialog_key(KeyEvent::new(Char('['), altgr), &Paging::default());
+        if word == "reset" {
+            browser.dialog_key(KeyEvent::new(Char('['), altgr), &Paging::default());
+        }
         for c in word.chars() {
             press(&mut browser, Char(c));
         }
-        browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default());
+        if word == "reset" {
+            browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default());
+        }
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
@@ -323,14 +369,14 @@ fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()
         let mut browser = Browser::new(files(None));
         browser.agent = Some(Arc::new(CancellableAgent(started, stopped)));
         browser.enter(&load);
-        for key in [Char('A'), Char('a'), Enter] {
+        for key in [Char('g'), Char('a'), Enter] {
             press(&mut browser, key);
         }
         waiting
             .recv_timeout(Duration::from_secs(3))
             .map_err(io::Error::other)?;
         if cancel_first {
-            press(&mut browser, Esc);
+            press(&mut browser, Char('q'));
         }
         drop(browser);
         done.try_recv().map_err(io::Error::other)?;
@@ -340,7 +386,9 @@ fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()
 
 #[test]
 fn action_dialog_pages_from_the_visible_row_after_a_resize() {
+    use crate::keymap::Keymap;
     use ardent_core::actions::AvailableActions;
+    use ardent_core::config::BrowserPreferences;
     use std::fmt::Write;
 
     let mut long = String::new();
@@ -370,7 +418,25 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
             set,
         },
     ));
-    for key in [KeyCode::Right, Down, Down] {
+    let prefs = BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {properties: {unfold: Ctrl+x}}}",
+    )
+    .expect("test bindings");
+    browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+    let rows = snapshot(&browser, 120, 22).0.join("\n");
+    assert!(rows.contains("jk move · h/Ctrl+x fold · q/Esc close"));
+    press(&mut browser, KeyCode::Right);
+    assert!(
+        snapshot(&browser, 120, 22)
+            .0
+            .join("\n")
+            .contains("▸ set property")
+    );
+    browser.dialog_key(
+        KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
+        &Paging::default(),
+    );
+    for key in [Down, Down] {
         press(&mut browser, key);
     }
     let mut narrow = snapshot(&browser, 26, 10).1;
@@ -422,10 +488,10 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
             .expect("action title");
         let (before, dialog) = title.split_once("┌ Actions:").expect("left border");
         let end = dialog.find('┐').expect("right border");
-        assert_eq!(before.chars().count(), 28);
+        assert_eq!(before.chars().count(), 18);
         assert_eq!(
             "┌ Actions:".chars().count() + dialog[..end].chars().count() + 1,
-            40
+            60
         );
         assert!(title.contains("…") && title.contains("engine.rs#fn reset"));
         assert!(!rows.iter().any(|row| row.contains("Target:")));

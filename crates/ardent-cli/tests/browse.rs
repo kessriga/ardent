@@ -251,13 +251,21 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.resize(&slave, 42, 110)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
-    session.keys(b"jpt")?;
+    session.wait_screen(
+        &["jk move · hl fold · p properties · a actions · g agent"],
+        &["hjkl move"],
+    )?;
+    session.keys(b"\x0a")?; // Ctrl+j focuses Source.
+    session.wait_screen(
+        &["hjkl move · Ctrl+u/Ctrl+d half page"],
+        &["jk move · hl fold"],
+    )?;
+    session.keys(b"\x0bjpt")?; // Ctrl+k returns to Outline before inspecting the tag.
     session.wait_screen(
         &[
             "Tag definition: rust.fn",
             "actions: set visibility",
-            "Esc back",
-            "q close",
+            "jk move · hl fold · p property · t tag · q/Esc close",
         ],
         &["set declared-type"],
     )?;
@@ -275,6 +283,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "┌ Actions: engine.rs#fn reset ",
+            "jk move · hl fold · q/Esc close",
             "▸ set visibility",
             "▸ set declared-type on /return",
         ],
