@@ -418,12 +418,17 @@ fn outline_line(
         .enumerate()
         .any(|(row, property)| property.inline && open.document.edits.contains_key(&(index, row)))
     {
-        append_inline_edit_marker(&mut line, width);
+        let marker = if open.tree.properties_open(index) {
+            " ⇧"
+        } else {
+            " ⇩"
+        };
+        append_inline_edit_marker(&mut line, width, marker);
     }
     line
 }
 
-fn append_inline_edit_marker(line: &mut Line<'_>, width: usize) {
+fn append_inline_edit_marker(line: &mut Line<'_>, width: usize, marker: &'static str) {
     // Reserve the selection prefix and the space before the arrow even when the label is clipped.
     let mut remaining = width.saturating_sub(4);
     for (index, span) in line.spans.iter_mut().enumerate() {
@@ -436,7 +441,7 @@ fn append_inline_edit_marker(line: &mut Line<'_>, width: usize) {
         }
         remaining -= cells;
     }
-    line.spans.push(Span::styled(" ⇩", Color::DarkGray));
+    line.spans.push(Span::styled(marker, Color::DarkGray));
 }
 
 fn property_line(
@@ -850,13 +855,25 @@ mod tests {
             .find(|(row, _)| page.document.edits.contains_key(&(1, *row)))
             .expect("Tab reveals the marked field");
         assert_eq!(editable.name, "deadline");
+        assert!(
+            outline_line(&page, 1, None, 11, &theme)
+                .to_string()
+                .ends_with("ab ⇧")
+        );
+        page.tree.navigate(Action::ToggleProperties);
+        assert!(
+            outline_line(&page, 1, None, 11, &theme)
+                .to_string()
+                .ends_with("ab ⇩")
+        );
+        page.tree.navigate(Action::ToggleProperties);
 
         Arc::make_mut(&mut page.document.properties)
             .get_mut(&1)
             .expect("node properties")[2]
             .inline = false;
         let line = outline_line(&page, 1, None, 11, &theme);
-        assert!(!line.to_string().contains('⇩'));
+        assert!(!line.to_string().contains(['⇩', '⇧']));
         Ok(())
     }
 

@@ -177,13 +177,13 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
-A gray `⇩` after a node label means it has an editable inline property. Press Tab to show the selected node’s inline
-properties before its children. Press Tab again to hide them. You can keep several nodes’ properties open while you
-read. For example, a Markdown checkbox item shows `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which
-properties to show. The Rust plugin shows written visibility and types where they apply. Expand a function to see the
-parts that contain code. For example, the `observe` method under `impl Observe for Gauge` in `examples/rust/gauge.rs`
-shows `params`, `return` and `body`. Its `review` tag adds an empty `review` child and sets the reviewer to Ada. Select
-any part to preview its source.
+A gray `⇩` after a node label means it has an editable inline property. The arrow points up (`⇧`) while that node’s
+inline list is open. Press Tab to show the selected node’s inline properties before its children. Press Tab again to
+hide them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
+`⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
+visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
+method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
+adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
 
 The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
 comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a

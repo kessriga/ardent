@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 10:14'
+updated_date: '2026-12-03 10:42'
 labels: []
 milestone: m-4
 dependencies: []
@@ -19,6 +19,7 @@ references:
   - TASK-39
   - openspec/changes/archive/2026-12-03-task-36-outline-action-browser
   - openspec/changes/archive/2026-12-03-task-36-action-window-title
+  - openspec/changes/archive/2026-12-03-task-36-inline-property-arrows
 type: feature
 ordinal: 36000
 ---
@@ -83,6 +84,9 @@ outline dialog. Update key bindings, tests and documentation.
 
 Move the shared target to the action window title, halve its width and close only that window with q. Check normal,
 narrow, empty and loading states.
+
+Reflect the per-node inline list state in the editable property marker. Test opening and closing the same list and
+leaving read-only nodes unmarked.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -154,4 +158,10 @@ OpenSpec specs passed.
 The action list now occupies half its former width. Its title identifies the selected node, focus starts on the first
 action and q returns to the same outline node. The final maintainer-authorized just check passed formatting, Clippy, 536
 Rust tests, the workspace build and 11 recipe tests. The 228 fast tests and 14 active OpenSpec specs also passed.
+
+Editable inline properties now show ⇩ when closed and ⇧ when open. The render test follows both Tab transitions on a
+clipped node label and checks that read-only properties show neither arrow. Discovery with the packaged Rust plugin on
+the gauge example confirmed that the trait method observe offers the return type edit and a free function offers both
+visibility and return type. The final maintainer-authorized just check passed formatting, Clippy, 536 Rust tests, the
+workspace build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
 <!-- SECTION:FINAL_SUMMARY:END -->

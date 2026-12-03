@@ -349,7 +349,8 @@ preview scroll and child expansion.
 #### Scenario: Identify editable inline properties
 
 - **WHEN** a node has at least one editable property that Tab can reveal
-- **THEN** a subdued gray `⇩` appears after its label and tags
+- **THEN** the subdued gray marker after its label and tags shows `⇩` while its inline list is closed and `⇧` while it
+  is open
 - **AND** nodes with only read-only or modal-only properties omit the marker
 
 ### Requirement: Select a property row
