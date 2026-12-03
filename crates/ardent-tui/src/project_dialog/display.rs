@@ -36,10 +36,21 @@ impl Dialog {
 
         let agent = self.kind == DialogKind::Agent;
         let list_footer;
+        let full_approval = "Accept this plan? [Y]es / [N]o · q close";
+        let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
             Stage::Prompt => "Enter plan · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Esc close",
-            Stage::Review(_) => "Accept this plan? [Y]es / [N]o · q close",
+            Stage::Review(_)
+                if inner.height < 2 || usize::from(inner.width) < compact_approval.len() =>
+            {
+                frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
+                return Paging::default();
+            }
+            Stage::Review(_) if usize::from(inner.width) < full_approval.chars().count() => {
+                compact_approval
+            }
+            Stage::Review(_) => full_approval,
             Stage::Properties(_, _) => "↑/↓ choose | Enter edit | Esc close",
             Stage::Value(_) => "Enter set | Esc cancel",
             Stage::Refresh(_) if agent => "Enter retry sync · q/Esc close",
@@ -80,7 +91,21 @@ impl Dialog {
         }
         match &self.stage {
             Stage::Review(plan) => {
-                lines.extend(plan.steps.iter().map(|step| format!("• {step}")));
+                let review = plan
+                    .steps
+                    .iter()
+                    .map(|step| format!("• {}", review_text(step)))
+                    .chain(lines.iter().map(|line| review_text(line)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let (rows, paging) = wrapped_page(
+                    &review,
+                    usize::from(content.width),
+                    usize::from(content.height),
+                    self.scroll,
+                );
+                frame.render_widget(Paragraph::new(rows), content);
+                return paging;
             }
             Stage::Properties(list, selected) => {
                 for (i, action) in list.iter().enumerate() {
@@ -144,6 +169,29 @@ impl Dialog {
             .map(Line::from);
         render::page(frame, history, rows)
     }
+}
+
+pub(super) fn wrapped_page(
+    text: &str,
+    width: usize,
+    height: usize,
+    scroll: usize,
+) -> (Vec<Line<'static>>, Paging) {
+    let mut first_row = scroll;
+    let mut lines = render::wrapped(text, width).skip(first_row).peekable();
+    // A resize can put the old page beyond the end of the text.
+    if first_row > 0 && lines.peek().is_none() {
+        first_row = render::wrapped(text, width).count().saturating_sub(height);
+        lines = render::wrapped(text, width).skip(first_row).peekable();
+    }
+    let visible = lines.by_ref().take(height).map(Line::from).collect();
+    let paging = Paging {
+        page_height: height,
+        width,
+        first_row: Some(first_row),
+        more: lines.next().is_some(),
+    };
+    (visible, paging)
 }
 
 fn action_title(target: &str, width: u16) -> String {

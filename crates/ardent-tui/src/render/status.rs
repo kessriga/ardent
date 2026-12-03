@@ -46,19 +46,27 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     };
     let ready = browser
         .dialog
-        .as_ref()
-        .filter(|dialog| dialog.ready_in_background())
-        .map(|_| {
-            let keys = browser.keymap.keys(Context::Outline, Action::AskAgent);
-            format!("Request ready. Press {keys} in the outline to review.")
-        });
+        .iter()
+        .chain(&browser.background_dialogs)
+        .filter_map(|dialog| dialog.ready_command())
+        .map(|command| {
+            let keys = browser.keymap.keys(Context::Outline, command);
+            let name = if command == Action::AskAgent {
+                "Agent request"
+            } else {
+                "Source properties"
+            };
+            format!("{name} ready. Press {keys} in the outline to review.")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
         .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
-        .or(ready.as_deref())
+        .or_else(|| (!ready.is_empty()).then_some(ready.as_str()))
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();

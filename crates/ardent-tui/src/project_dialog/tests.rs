@@ -88,6 +88,53 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
 }
 
 #[test]
+fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
+    use KeyCode::PageDown;
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(writes.clone())));
+    browser.enter(&load);
+    press(&mut browser, Char('g'));
+    for key in "reset".chars() {
+        press(&mut browser, Char(key));
+    }
+    press(&mut browser, Enter);
+    finish(&mut browser);
+
+    for (width, height) in [(40, 3), (12, 10)] {
+        let (_, paging) = snapshot(&browser, width, height);
+        browser.dialog_key(Char('Y').into(), &paging);
+        assert!(matches!(
+            browser.dialog.as_ref().expect("review").stage,
+            Stage::Review(_)
+        ));
+    }
+    let (rows, paging) = snapshot(&browser, 40, 4);
+    let text = rows.join("\n");
+    assert!(
+        text.contains("• create rust.fn reset") && text.contains("Accept? Y/N"),
+        "{text}"
+    );
+    let mut paging = paging;
+    let mut second_step = false;
+    for _ in 0..3 {
+        assert!(paging.more);
+        browser.dialog_key(PageDown.into(), &paging);
+        let (rows, next) = snapshot(&browser, 40, 4);
+        paging = next;
+        if rows.join("\n").contains("• set declared-type u32") {
+            second_step = true;
+            break;
+        }
+    }
+    assert!(second_step, "second step must be reachable");
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    browser.dialog_key(Char('y').into(), &paging);
+    finish(&mut browser);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Result<()> {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
@@ -239,6 +286,55 @@ fn browsing_during_planning_preserves_the_request_selection() {
     assert!(browser.dialog.is_none());
 }
 
+#[test]
+fn minimized_operations_finish_and_reopen_with_their_own_shortcuts() {
+    use ardent_core::config::BrowserPreferences;
+    let preferences = BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {ask_agent: G, set_property: S}}}",
+    )
+    .expect("custom shortcuts");
+    let mut browser = crate::configured(files(None), Default::default(), Ok(preferences));
+    let (release, wait) = mpsc::channel();
+    browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
+    browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
+        AtomicUsize::new(0),
+    )))));
+    browser.enter(&load);
+    for key in [Char('S'), Tab, Char('G'), Char('x'), Enter, Tab, Char('a')] {
+        press(&mut browser, key);
+    }
+    release.send(()).expect("finish planning");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while browser
+        .background_dialogs
+        .iter()
+        .any(|d| d.worker.is_some())
+        || browser.dialog.as_ref().is_some_and(|d| d.worker.is_some())
+    {
+        browser.poll_dialog(&load);
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+    press(&mut browser, Char('q'));
+    let status = snapshot(&browser, 120, 20).0.join("\n");
+    assert!(status.contains("Agent request ready. Press G"), "{status}");
+    assert!(
+        status.contains("Source properties ready. Press S"),
+        "{status}"
+    );
+    press(&mut browser, Char('S'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("properties").stage,
+        Stage::Properties(..)
+    ));
+    press(&mut browser, Esc);
+    press(&mut browser, Char('G'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("plan").stage,
+        Stage::Review(_)
+    ));
+}
+
 impl SourceActions for Properties {
     fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
         Ok(vec![])
@@ -306,6 +402,7 @@ struct ClarifyingAgent;
 impl HostedAgent for ClarifyingAgent {
     fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
         assert_eq!(request.prompt, "[reset]");
+        assert_eq!(request.revision, "at submission");
         let question = "Which function?";
         if request.clarifications.is_empty() {
             return Ok(AgentReply::Clarify {
@@ -336,6 +433,16 @@ fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
         if word == "reset" {
             browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default());
         }
+        browser.refresh(files(None), &|path| {
+            let mut doc = load(path)?;
+            doc.action_revision = if word == "reset" {
+                "at submission"
+            } else {
+                "during clarification"
+            }
+            .into();
+            Ok(doc)
+        });
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
@@ -346,6 +453,30 @@ fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
             assert!(rows.contains("Accept this plan?"));
         }
     }
+}
+
+#[test]
+fn losing_the_target_while_composing_does_not_submit_on_another_node() {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ClarifyingAgent));
+    browser.enter(&load);
+    for key in [Down, Char('g'), Char('x')] {
+        press(&mut browser, key);
+    }
+    browser.refresh(files(None), &|path| {
+        let mut doc = load(path)?;
+        doc.outline.nodes.truncate(1);
+        Ok(doc)
+    });
+    press(&mut browser, Enter);
+    let dialog = browser.dialog.as_ref().expect("feedback");
+    assert!(matches!(dialog.stage, Stage::Done) && dialog.worker.is_none());
+    assert!(
+        dialog
+            .log
+            .last()
+            .is_some_and(|line| line.contains("target is no longer available"))
+    );
 }
 
 struct CancellableAgent(mpsc::Sender<()>, mpsc::Sender<()>);

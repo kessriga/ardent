@@ -20,7 +20,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::create::arguments::Arguments;
 use crate::keymap::Context;
-use crate::{Action, Browser, Document, Screen, render::Paging};
+use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
@@ -68,8 +68,16 @@ pub(super) struct Dialog {
 }
 
 impl Dialog {
-    pub(super) fn ready_in_background(&self) -> bool {
-        self.minimized && self.worker.is_none()
+    fn command(&self) -> Action {
+        match self.kind {
+            DialogKind::Agent => Action::AskAgent,
+            DialogKind::Property => Action::SetProperty,
+            DialogKind::Actions => Action::ShowActions,
+        }
+    }
+
+    pub(super) fn ready_command(&self) -> Option<Action> {
+        (self.minimized && self.worker.is_none()).then(|| self.command())
     }
 
     fn new(kind: DialogKind, request: AgentRequest) -> Self {
@@ -163,10 +171,31 @@ impl Dialog {
         });
     }
 
-    fn plan(&mut self, agent: Arc<dyn HostedAgent>) {
+    fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
+        let file = opened.filter(|file| file.path == self.request.file)?;
+        let Screen::Outline(page) = &file.screen else {
+            return None;
+        };
+        page.document
+            .outline
+            .nodes
+            .iter()
+            .any(|node| node.path == self.request.node_path)
+            .then_some(page.document.action_revision.as_str())
+    }
+
+    fn plan(&mut self, agent: Arc<dyn HostedAgent>, opened: Option<&OpenFile>) {
         let answer = std::mem::take(&mut self.input.values[0]);
         match &mut self.stage {
-            Stage::Prompt => self.request.prompt = answer,
+            Stage::Prompt => {
+                let Some(revision) = self.target_revision(opened) else {
+                    self.log.push("The target is no longer available. Select a node and submit a new request.".into());
+                    self.stage = Stage::Done;
+                    return;
+                };
+                self.request.revision = revision.to_owned();
+                self.request.prompt = answer;
+            }
             Stage::Clarify {
                 question,
                 observed_revisions,
@@ -296,17 +325,32 @@ impl Drop for Dialog {
 
 impl Browser {
     pub(super) fn open_dialog(&mut self, command: Action) {
-        if command == Action::ShowActions && self.actions.is_none() {
-            return;
-        }
-        if command != Action::ShowActions
-            && let Some(dialog) = &mut self.dialog
+        if let Some(dialog) = &mut self.dialog
+            && dialog.command() == command
         {
             dialog.minimized = false;
             return;
         }
-        let Some(Screen::Outline(page)) = self.screen() else {
+        let mut next = if let Some(index) = self
+            .background_dialogs
+            .iter()
+            .position(|d| d.command() == command)
+        {
+            self.background_dialogs.remove(index)
+        } else if let Some(dialog) = self.new_dialog(command) {
+            dialog
+        } else {
             return;
+        };
+        next.minimized = false;
+        if let Some(previous) = self.dialog.replace(next) {
+            self.background_dialogs.push(previous);
+        }
+    }
+
+    fn new_dialog(&self, command: Action) -> Option<Dialog> {
+        let Screen::Outline(page) = self.screen()? else {
+            return None;
         };
         let request = AgentRequest {
             file: self.open_path().unwrap_or_default().to_owned(),
@@ -316,10 +360,7 @@ impl Browser {
             clarifications: Vec::new(),
             observed_revisions: Default::default(),
         };
-        if command == Action::ShowActions {
-            self.background_dialog = self.dialog.take();
-        }
-        self.dialog = match command {
+        match command {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
             }
@@ -334,20 +375,29 @@ impl Browser {
                 dialog
             }),
             _ => None,
-        };
+        }
     }
 
     pub(super) fn poll_dialog(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
         self.cancelled_dialogs.0.retain(|job| !job.is_finished());
-        let Some(dialog) = &mut self.dialog else {
-            return false;
-        };
-        let (changed, wrote) = dialog.poll();
+        let mut changed = false;
+        let mut wrote = false;
+        let mut selected = None;
+        for dialog in self.background_dialogs.iter_mut().chain(&mut self.dialog) {
+            let (updated, written) = dialog.poll();
+            changed |= updated;
+            wrote |= written;
+            if written
+                && let Stage::Updated(path) = &dialog.stage
+                && self
+                    .opened
+                    .as_ref()
+                    .is_some_and(|file| file.path == dialog.request.file)
+            {
+                selected = Some(path.clone());
+            }
+        }
         if wrote && let Some(file) = self.opened.take() {
-            let selected = match &dialog.stage {
-                Stage::Updated(path) if file.path == dialog.request.file => Some(path.clone()),
-                _ => None,
-            };
             self.reload(file, None, load);
             if let Some(path) = selected
                 && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
@@ -411,7 +461,7 @@ impl Browser {
                 if let Some(worker) = dialog.worker.take() {
                     self.cancelled_dialogs.0.push(worker.result);
                 }
-                self.dialog = self.background_dialog.take();
+                self.dialog = self.background_dialogs.pop();
             }
             return true;
         }
@@ -437,7 +487,7 @@ impl Browser {
                 if !dialog.input.values[0].trim().is_empty()
                     && let Some(agent) = &self.agent
                 {
-                    dialog.plan(agent.clone());
+                    dialog.plan(agent.clone(), self.opened.as_ref());
                 }
             }
             (Stage::Properties(list, i), KeyCode::Down | KeyCode::Tab) => {
@@ -464,7 +514,9 @@ impl Browser {
             (Stage::Prompt | Stage::Clarify { .. } | Stage::Value(_), key) => {
                 dialog.input.edit(key);
             }
-            (Stage::Review(_), KeyCode::Char('y' | 'Y')) => {
+            (Stage::Review(_), KeyCode::Char('y' | 'Y'))
+                if paging.page_height > 0 && paging.width > 0 =>
+            {
                 if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
                     dialog.work(true, "Executing approved plan…", move |feedback| {
                         (plan.execute)(feedback)?;
@@ -475,7 +527,7 @@ impl Browser {
             }
             (Stage::Review(_), KeyCode::Char('n' | 'N'))
             | (Stage::Done | Stage::Updated(_) | Stage::Available(_), KeyCode::Enter) => {
-                self.dialog = self.background_dialog.take()
+                self.dialog = self.background_dialogs.pop()
             }
             (Stage::Waiting, KeyCode::Tab)
                 if dialog.worker.as_ref().is_some_and(|worker| !worker.writing) =>

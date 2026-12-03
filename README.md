@@ -429,14 +429,19 @@ and tests without an outline. Git ignore rules, project exclusions and nested-pr
 reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
 commands are disabled.
 
-If the agent needs more information, type your answer in the modal and press Enter. To browse while it works, press Tab.
-Press `g` in the outline to return to the request and review its plan. Esc closes a text field, where `q` is ordinary
-text. During planning, `q` cancels the request.
+When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
+disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
+
+Press Tab to browse while the agent plans. From the outline, `g` returns to the agent and `s` returns to a minimized
+source property operation. Esc closes a text field, where `q` is ordinary text. During planning, `q` cancels the
+request.
 
 Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `declared-type` to `u32` on
-the new function's `return` child. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and syncs each
-approved step. Pressing `q` during execution returns to the outline while the edit finishes. Press `g` to see its
-outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
+the new function's `return` child. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show
+both a step and the approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss.
+Ardent writes and syncs each approved step. Pressing `q` during execution returns to the outline while the edit
+finishes. Press `g` to see its outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal
+identifies the completed edits.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
 `set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed

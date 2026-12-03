@@ -4,10 +4,10 @@ use crate::keymap::Action;
 use ardent_core::actions::AvailableActions;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::text::{Line, Text};
+use ratatui::text::Text;
 use ratatui::widgets::Paragraph;
 
-use super::display::review_text;
+use super::display::{self, review_text};
 use crate::render::{self, Paging};
 
 struct Entry {
@@ -100,7 +100,8 @@ impl ActionList {
         let height = usize::from(area.height);
         if self.entries.is_empty() {
             let text = "No source actions available on this node.";
-            let (lines, paging) = wrapped_page(text, usize::from(area.width), height, scroll);
+            let (lines, paging) =
+                display::wrapped_page(text, usize::from(area.width), height, scroll);
             frame.render_widget(Paragraph::new(lines), area);
             return paging;
         }
@@ -122,7 +123,7 @@ impl ActionList {
             .take(height)
             .map(|(index, label)| {
                 let offset = if index == self.selected { scroll } else { 0 };
-                let (lines, paging) = wrapped_page(&label, width, height, offset);
+                let (lines, paging) = display::wrapped_page(&label, width, height, offset);
                 if index == self.selected {
                     selected_page = paging;
                 }
@@ -131,29 +132,6 @@ impl ActionList {
         render::selected_list(frame, area, items, self.selected.saturating_sub(start));
         selected_page
     }
-}
-
-fn wrapped_page(
-    text: &str,
-    width: usize,
-    height: usize,
-    scroll: usize,
-) -> (Vec<Line<'static>>, Paging) {
-    let mut first_row = scroll;
-    let mut lines = render::wrapped(text, width).skip(first_row).peekable();
-    // A resize can put the old page beyond the end of the text.
-    if first_row > 0 && lines.peek().is_none() {
-        first_row = render::wrapped(text, width).count().saturating_sub(height);
-        lines = render::wrapped(text, width).skip(first_row).peekable();
-    }
-    let visible = lines.by_ref().take(height).map(Line::from).collect();
-    let paging = Paging {
-        page_height: height,
-        width,
-        first_row: Some(first_row),
-        more: lines.next().is_some(),
-    };
-    (visible, paging)
 }
 
 #[cfg(test)]
