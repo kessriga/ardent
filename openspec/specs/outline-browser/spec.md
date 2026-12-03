@@ -145,10 +145,10 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-Only the focused Outline or Source pane SHALL show shortcuts on its bottom border. From Explorer, Source or an outline
-node, q SHALL quit. From property navigation, q SHALL close all inspection levels and return to the same node with its
-inline expansion preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve the draft
-in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
+Only the focused Outline or Source pane SHALL show shortcuts at the bottom of its content. From Explorer, Source or an
+outline node, q SHALL quit. From property navigation, q SHALL close all inspection levels and return to the same node
+with its inline expansion preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve
+the draft in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -165,7 +165,7 @@ in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a
 - **WHEN** the reader moves focus from Outline to Source
 - **THEN** the outline hints disappear and Source shows its own configured shortcuts
 - **AND** focusing Explorer or opening a modal hides both pane hints
-- **AND** a narrow pane shows only complete hints that fit, preserving the height available for the outline or source
+- **AND** hints wrap inside a narrow pane and leave at least one content row for reading
 
 ### Requirement: Open the browser by default
 
@@ -570,8 +570,8 @@ a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordina
 
 The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
 `e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
-The browser SHALL center the formula editor, apply the configured property editing preset, and show editing shortcuts in
-its bottom border. Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL
+The browser SHALL center the formula editor, apply the configured property editing preset, and show editing shortcuts on
+its last content line. Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL
 discard the draft.
 
 #### Scenario: Edit a heading name in place
@@ -584,7 +584,7 @@ discard the draft.
 
 - **WHEN** a configured count has a CEL error and the reader presses `e` on its row
 - **THEN** a floating editor opens with the formula that failed and only the property name in its title
-- **AND** in Vim, the bottom border shows one dash after the left corner, then `NORMAL` or `INSERT` before the shortcuts
+- **AND** in Vim, the last content line shows `NORMAL` or `INSERT` before the shortcuts
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
@@ -611,6 +611,14 @@ the viewer SHALL preserve the outline selection, folds and source reading positi
 - **THEN** the type contributes its checkbox state, `urgent` contributes the shared issue priority, and `review`
   contributes its separately declared review priority
 - **AND** the stored deadline remains available and an edit to one priority preserves the other
+
+#### Scenario: Inspect from Source
+
+- **WHEN** Source has focus and the reader presses `p`
+- **THEN** the selected outline node’s property list opens and closing it returns to Source
+- **AND** the focused pane shows the configured keys for inline properties, the property list and resize, by default
+  `Tab properties · p property list · m resize`
+- **AND** Tab toggles the node’s inline rows in Outline, or returns to a suspended inline draft
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -668,7 +676,7 @@ return to its row in the modal when the target still exists.
 #### Scenario: Discover the property window controls
 
 - **WHEN** a reader opens the property list or a nested inspection
-- **THEN** the window groups its configured primary bindings above the breadcrumb. The default footer reads
+- **THEN** the window groups its configured primary bindings on the last content lines. The default footer reads
   `jk move · hl fold · p property · t tag · q/Esc close`
 - **AND** during value entry it shows the active editor’s controls
 - **AND** short windows give priority to property values and diagnostics
@@ -723,14 +731,14 @@ restore the preceding selection. Repeated inspection SHALL terminate when it wou
 
 ### Requirement: Show the inspection path
 
-The property viewer SHALL show the selected outline label and each opened property in navigation order on its bottom
-border. When the path exceeds the available width, the viewer SHALL indicate its depth and prioritize the most recent
-part of the path.
+The property list title SHALL show the selected outline label followed by `properties`. Nested inspections SHALL show
+the path from the node to the selected property directly below their title. When the path exceeds the available width,
+the viewer SHALL indicate its depth and prioritize the most recent part of the path.
 
 #### Scenario: Follow a property through two levels
 
 - **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
-- **THEN** the bottom border reads `item.2 › review.priority › value-type`
+- **THEN** the path beneath the inspection title reads `item.2 › review.priority › value-type`
 - **AND** pressing Esc removes the last segment and returns to the preceding list
 
 ### Requirement: Omit empty rows from outline navigation

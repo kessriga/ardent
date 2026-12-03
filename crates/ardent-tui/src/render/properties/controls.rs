@@ -1,8 +1,6 @@
 //! Keyboard hints for property navigation and value editing.
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::layout::Rect;
 
 use crate::editor::PropertyCursor;
 use crate::keymap::{Action, Keymap};
@@ -30,21 +28,5 @@ pub(super) fn draw(
             (Action::ShowTag, "tag"),
         ])
     };
-    let mut lines: Vec<Line<'_>> = Vec::new();
-    for hint in hints {
-        let hint = Span::raw(hint);
-        if let Some(last) = lines.last_mut()
-            && last.width() + 3 + hint.width() <= usize::from(body.width)
-        {
-            last.push_span(" · ");
-            last.push_span(hint);
-        } else {
-            lines.push(Line::from(hint));
-        }
-    }
-    let height = lines.len().min(usize::from(body.height.saturating_sub(3))) as u16;
-    let [list, footer] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
-    frame.render_widget(Paragraph::new(lines), footer);
-    list
+    super::super::pane_hints::footer(frame, body, hints, 3)
 }

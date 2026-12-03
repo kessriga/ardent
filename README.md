@@ -211,10 +211,11 @@ integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`
 shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
 previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
 
-Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
-marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. The footer shows
-the primary keys from your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one
-level and `q` closes the list. Press `e` on a writable value to edit it. The footer then shows the editing controls.
+Press `p` in Outline or Source to see every supplied value for the selected node. The title shows the node’s label
+followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
+unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. The footer shows the primary keys from your keymap:
+`jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes the list.
+Press `e` on a writable value to edit it. The footer then shows the editing controls.
 
 On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
@@ -230,12 +231,12 @@ Press `t` on a type or an individual tag to open its definition, even when the r
 permissions. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
-`property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
-path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
-selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown checkbox's
-`checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review` refers to
-the blue tag, while `children: review` lists the child node that the tag contributes. A selected list stays on one row.
-Unfold it to read every item. Use Page Down and Page Up to read long scalar values.
+`property`, value type `Integer`, and `visible: true`. The description explains its purpose. Under the inspection title,
+the path leads from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to
+the row you selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown
+checkbox's `checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review`
+refers to the blue tag, while `children: review` lists the child node that the tag contributes. A selected list stays on
+one row. Unfold it to read every item. Use Page Down and Page Up to read long scalar values.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
 in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
@@ -352,8 +353,9 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
 | Explorer | Enter | Toggle a directory or open the selected file. |
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
-| Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
-| Outline node | `p` | Open all properties in a modal. |
+| Outline node or Source | Tab | Toggle the selected node’s inline properties in Outline. If an inline draft is open, Tab from Source returns to it. |
+| Outline node | `e` | Select the first inline property row. |
+| Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
@@ -369,8 +371,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Property navigation | `q` | Close all inspection levels and return to the selected node. |
 | Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
 
-The bottom border of the focused Outline or Source pane shows shortcuts from your keymap. On a narrow terminal, Ardent
-shows as many complete hints as fit.
+The focused Outline or Source pane shows shortcuts from your keymap on its last content line. On narrow terminals the
+hints wrap above the bottom border. The property and action lists use the same placement.
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.
@@ -544,7 +546,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
-| `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
+| `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

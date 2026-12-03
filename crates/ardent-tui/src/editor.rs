@@ -406,7 +406,10 @@ impl Page {
 impl Browser {
     pub(super) fn property_cursor(&self) -> Option<&PropertyCursor> {
         match self.screen()? {
-            Screen::Outline(page) if self.focus == Focus::Outline => page.cursor.as_ref(),
+            Screen::Outline(page) => page.cursor.as_ref().filter(|c| {
+                self.focus == Focus::Outline
+                    || (self.focus == Focus::Source && c.list == PropertyList::Modal)
+            }),
             _ => None,
         }
     }
@@ -465,7 +468,9 @@ impl Browser {
         key: KeyCode,
         submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
     ) -> bool {
-        if self.focus != Focus::Outline || key == KeyCode::BackTab {
+        if (self.focus != Focus::Outline && self.property_cursor().is_none())
+            || key == KeyCode::BackTab
+        {
             return false;
         }
         let Some(file) = &mut self.opened else {

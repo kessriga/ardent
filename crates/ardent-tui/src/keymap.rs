@@ -268,7 +268,7 @@ impl Command {
             FocusOutline => context == Context::Source,
             SwitchFocus => true,
             MinimizeNeighbor if self.group == "outline" && context == Context::Properties => true,
-            ShowProperties if context == Context::Properties => true,
+            ShowProperties if context == Context::Properties => self.group == "outline",
             PageUp | PageDown
                 if self.group == "outline"
                     && matches!(context, Context::Properties | Context::Editor) =>
@@ -332,6 +332,8 @@ const COMMANDS: &[Command] = bindings! {
         "page_down" => PageDown [key(PgDn)],
     }
     "source" {
+        "show_properties" => ShowProperties [key(Char('p'))],
+        "toggle_properties" => ToggleProperties [key(Tab)],
         "previous" => Previous [key(Char('k'))],
         "next" => Next [key(Char('j'))],
         "left" => Left [key(Char('h'))],
@@ -630,6 +632,7 @@ mod tests {
             }
         }
         let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "source", "toggle_properties", "v");
         remap(&mut prefs, "source", "next", "Ctrl+i");
         let map = Keymap::new(&prefs)?;
         for event in [

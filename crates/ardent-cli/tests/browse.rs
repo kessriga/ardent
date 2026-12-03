@@ -252,14 +252,21 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
     session.wait_screen(
-        &["jk move · hl fold · p properties · a actions · g agent"],
+        &["jk move · hl fold · Tab properties · p property list · m resize"],
         &["hjkl move"],
     )?;
     session.keys(b"\x0a")?; // Ctrl+j focuses Source.
     session.wait_screen(
-        &["hjkl move · Ctrl+u/Ctrl+d half page"],
+        &["hjkl move · Tab properties · p property list · m resize"],
         &["jk move · hl fold"],
     )?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &["engine.rs properties", "p property · t tag"],
+        &["hjkl move"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_screen(&["hjkl move · Tab properties"], &["engine.rs properties"])?;
     session.keys(b"\x0bjpt")?; // Ctrl+k returns to Outline before inspecting the tag.
     session.wait_screen(
         &[
@@ -1175,7 +1182,11 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                 "issue.priority: 3",
                 "review.priority:",
             ],
-            &["type: markdown.checkbox", "tags: #urgent", "Properties"],
+            &[
+                "type: markdown.checkbox",
+                "tags: #urgent",
+                "item.2 properties",
+            ],
         )?;
         session.keys(b"\t")?;
         session.wait_screen(&["Send the report"], &["review.priority:"])?;
@@ -1245,7 +1256,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     reopened.keys(b"q\t")?;
     reopened.wait_screen(
         &["issue.priority: 3", "Send the report"],
-        &["review.priority:", "┌─Properties"],
+        &["review.priority:", "item.2 properties"],
     )?;
     assert!(fs::read_to_string(tags)?.contains("review.priority: 2"));
     reopened.keys(b"q")?;

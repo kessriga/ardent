@@ -37,14 +37,16 @@ pub(super) fn draw(
     let body = if area.height >= min_height && area.width >= 3 {
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
-            .title(format!("─ {} ", printable(name)))
-            .title_bottom(format!(
-                "─{}",
-                draft.edit_status(area.width.saturating_sub(3).into())
-            ));
+            .title(format!("─ {} ", printable(name)));
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        inner
+        let status = draft.edit_status(inner.width.into());
+        super::pane_hints::footer(
+            frame,
+            inner,
+            [status],
+            if cursor.error.is_some() { 2 } else { 1 },
+        )
     } else {
         area
     };
@@ -117,12 +119,12 @@ mod tests {
             assert_eq!(screen[7].chars().nth(56), Some('┐'));
             assert_eq!(screen[15].chars().nth(22), Some('└'));
             assert_eq!(screen[15].chars().nth(56), Some('┘'));
-            screen[15]
+            screen[14]
                 .chars()
                 .skip(23)
                 .take(33)
                 .collect::<String>()
-                .trim_end_matches('─')
+                .trim_end()
                 .to_owned()
         };
         for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
@@ -134,16 +136,16 @@ mod tests {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
-                assert_eq!(footer(&browser), "─Enter save | Esc cancel");
+                assert_eq!(footer(&browser), "Enter save | Esc cancel");
                 press(&mut browser, Char('3'));
             } else {
-                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), "NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'k', 'A', '3'] {
                     press(&mut browser, Char(c));
                 }
-                assert_eq!(footer(&browser), "─INSERT | Enter save");
+                assert_eq!(footer(&browser), "INSERT | Enter save");
                 press(&mut browser, Esc);
-                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), "NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'I', '4'] {
                     press(&mut browser, Char(c));
                 }

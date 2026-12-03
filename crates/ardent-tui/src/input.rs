@@ -15,9 +15,9 @@ impl Browser {
     pub(super) fn context(&self) -> Context {
         match self.focus {
             Focus::Explorer => Context::Explorer,
+            _ if self.typing() => Context::Editor,
+            _ if self.property_cursor().is_some() => Context::Properties,
             Focus::Source => Context::Source,
-            Focus::Outline if self.typing() => Context::Editor,
-            Focus::Outline if self.property_cursor().is_some() => Context::Properties,
             Focus::Outline => Context::Outline,
         }
     }
@@ -237,6 +237,33 @@ impl Browser {
             }
         };
         match action {
+            Action::ToggleProperties if self.focus == Focus::Source => {
+                if page.cursor.as_ref().is_some_and(|c| c.draft.is_some()) {
+                    self.set_focus(Focus::Outline);
+                } else {
+                    page.cursor = None;
+                    page.tree.navigate(action);
+                }
+                return;
+            }
+            Action::ShowProperties
+                if self.focus == Focus::Source
+                    && page
+                        .cursor
+                        .as_ref()
+                        .is_some_and(|c| c.list == PropertyList::Inline) =>
+            {
+                // Promote a suspended inline row, including its draft, to the full list.
+                if let Some(mut cursor) = page.cursor.take() {
+                    cursor.row = page
+                        .property_rows(page.tree.selected, PropertyList::Inline)
+                        .nth(cursor.row)
+                        .map_or(0, |(index, _)| index);
+                    cursor.list = PropertyList::Modal;
+                    page.cursor = Some(cursor);
+                }
+                return;
+            }
             Action::ShowProperties => {
                 page.show_properties();
                 return;
@@ -329,6 +356,58 @@ mod tests {
     use super::*;
     use crate::render;
     use crate::tests::{editing_document, files};
+
+    #[test]
+    fn source_shortcuts_toggle_the_selected_node_and_return_to_the_same_pane() {
+        use KeyCode::{Char, Down, Esc};
+        use ardent_core::config::BrowserPreferences;
+        let mut browser = Browser::new(files(None));
+        let prefs = BrowserPreferences::from_yaml("schema: 1\nbrowser: {keymap: {source: {toggle_properties: v, show_properties: b, minimize_neighbor: z}}}").expect("test bindings");
+        browser.keymap = keymap::Keymap::new(&prefs).expect("valid bindings");
+        let load = |_: &str| editing_document("old");
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.set_focus(Focus::Source);
+        let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
+        let hints = render::snapshot(&browser, 110, 30).0.join("\n");
+        assert!(hints.contains("v properties · b property list · z resize"));
+        for open in [true, false] {
+            press(&mut browser, Char('v'));
+            let Some(Screen::Outline(page)) = browser.screen() else {
+                unreachable!()
+            };
+            assert_eq!(page.tree.properties_open(page.tree.selected), open);
+            assert_eq!(browser.context(), Context::Source);
+        }
+        for close in [Esc, Char('q')] {
+            press(&mut browser, Char('b'));
+            assert_eq!(browser.context(), Context::Properties);
+            assert!(
+                render::snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("passage properties")
+            );
+            press(&mut browser, close);
+            assert_eq!(browser.context(), Context::Source);
+        }
+        press(&mut browser, Char('z'));
+        assert_eq!(browser.minimized, Some(Focus::Outline));
+        press(&mut browser, Char('z'));
+        assert_eq!(browser.minimized, None);
+        browser.set_focus(Focus::Outline);
+        for key in [Char('e'), Down, Char('e'), Char('x')] {
+            press(&mut browser, key);
+        }
+        browser.set_focus(Focus::Source);
+        press(&mut browser, Char('b'));
+        let cursor = browser.property_cursor().expect("resumed draft");
+        assert!(cursor.list == PropertyList::Modal);
+        assert_eq!(cursor.draft.as_ref().expect("inline draft").text, "oldx");
+        press(&mut browser, Esc);
+        press(&mut browser, Esc);
+        assert_eq!(browser.context(), Context::Source);
+    }
 
     #[test]
     fn q_closes_property_navigation_at_any_depth_then_quits_from_the_node() {

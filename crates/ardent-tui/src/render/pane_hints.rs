@@ -1,15 +1,16 @@
-//! Show shortcuts on the focused document pane's bottom border.
+//! Show shortcuts in the last content lines of the focused pane.
 use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::text::Line;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
 
 use crate::editor::PropertyList;
 use crate::keymap::{Action::*, Context};
 use crate::{Browser, Screen};
 
-pub(super) fn draw(frame: &mut Frame<'_>, pane: Rect, browser: &Browser) {
-    if pane.height < 3 || pane.width < 4 || browser.dialog.as_ref().is_some_and(|d| !d.minimized) {
-        return;
+pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect {
+    if body.height < 2 || body.width < 1 || browser.dialog.as_ref().is_some_and(|d| !d.minimized) {
+        return body;
     }
     let context = browser.context();
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
@@ -17,17 +18,20 @@ pub(super) fn draw(frame: &mut Frame<'_>, pane: Rect, browser: &Browser) {
         (Context::Outline, Some(Screen::Outline(open))) if open.create.is_none() => &[
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
-            (&[ShowProperties], "properties"),
+            (&[ToggleProperties], "properties"),
+            (&[ShowProperties], "property list"),
+            (&[MinimizeNeighbor], "resize"),
             (&[ShowActions], "actions"),
             (&[AskAgent], "agent"),
             (&[CreateChild], "child"),
-            (&[ToggleProperties], "inline"),
         ],
         (Context::Source, _) => &[
             (&[Left, Next, Previous, Right], "move"),
+            (&[ToggleProperties], "properties"),
+            (&[ShowProperties], "property list"),
+            (&[MinimizeNeighbor], "resize"),
             (&[HalfPageUp, HalfPageDown], "half page"),
             (&[PageUp, PageDown], "page"),
-            (&[MinimizeNeighbor], "resize"),
         ],
         (Context::Properties, _)
             if browser
@@ -41,7 +45,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, pane: Rect, browser: &Browser) {
                 (&[Edit], "edit"),
             ]
         }
-        _ => return,
+        _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
         [ShowActions | CreateChild] if browser.actions.is_none() => None,
@@ -53,22 +57,32 @@ pub(super) fn draw(frame: &mut Frame<'_>, pane: Rect, browser: &Browser) {
     } else {
         "q quit"
     };
-    let mut line = Line::default();
-    for hint in hints.chain(std::iter::once(close.into())) {
-        let separator = if line.spans.is_empty() { " " } else { " · " };
-        if line.width() + separator.chars().count() + Line::from(hint.as_str()).width() + 1
-            > usize::from(pane.width - 2)
+    footer(frame, body, hints.chain(std::iter::once(close.into())), 1)
+}
+
+pub(super) fn footer(
+    frame: &mut Frame<'_>,
+    body: Rect,
+    hints: impl IntoIterator<Item = String>,
+    content_rows: u16,
+) -> Rect {
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    for hint in hints {
+        let hint = Span::raw(hint);
+        if let Some(last) = lines.last_mut()
+            && last.width() + 3 + hint.width() <= usize::from(body.width)
         {
-            break;
+            last.push_span(" · ");
+            last.push_span(hint);
+        } else {
+            lines.push(Line::from(hint));
         }
-        line.push_span(separator);
-        line.push_span(hint);
     }
-    if !line.spans.is_empty() {
-        line.push_span(" ");
-        frame.render_widget(
-            line,
-            Rect::new(pane.x + 1, pane.bottom() - 1, pane.width - 2, 1),
-        );
-    }
+    let height = lines
+        .len()
+        .min(usize::from(body.height.saturating_sub(content_rows))) as u16;
+    let [list, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
+    frame.render_widget(Paragraph::new(lines), footer);
+    list
 }

@@ -209,9 +209,11 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             message, scroll, ..
         }) = browser.screen()
         {
-            if browser.focus == Focus::Outline {
-                pane_hints::draw(frame, area, browser);
-            }
+            let body = if browser.focus == Focus::Outline {
+                pane_hints::draw(frame, body, browser)
+            } else {
+                body
+            };
             return page(
                 frame,
                 body,
@@ -257,9 +259,11 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             title.as_str(),
             browser.focus == Focus::Outline,
         );
-        if browser.focus == Focus::Outline {
-            pane_hints::draw(frame, nodes, browser);
-        }
+        let body = if browser.focus == Focus::Outline {
+            pane_hints::draw(frame, body, browser)
+        } else {
+            body
+        };
         outline_rows(frame, body, open, &browser.theme.colors);
     }
     if minimized == Some(Focus::Source) {
@@ -267,9 +271,11 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         return Paging::default();
     }
     let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
-    if browser.focus == Focus::Source {
-        pane_hints::draw(frame, source_area, browser);
-    }
+    let body = if browser.focus == Focus::Source {
+        pane_hints::draw(frame, body, browser)
+    } else {
+        body
+    };
     source_content(frame, body, open, browser)
 }
 
@@ -303,7 +309,7 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
         body,
         open,
         &browser.theme.colors,
-        browser.focus == Focus::Source,
+        browser.context() == Context::Source,
     )
 }
 
@@ -917,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_follow_focus_and_the_personal_keymap_without_using_a_content_row() {
+    fn shortcuts_follow_focus_and_the_personal_keymap_inside_the_pane() {
         use crate::keymap::Keymap;
         use crate::tests::{editing_document, files};
         use ardent_core::config::BrowserPreferences;
@@ -938,7 +944,7 @@ mod tests {
                 let rows = snapshot(&browser, width, 24).0;
                 let hints: Vec<_> = rows.iter().filter(|row| row.contains(" move")).collect();
                 assert_eq!(hints.len(), 1);
-                assert!(hints[0].contains(expected) && hints[0].contains('┘'));
+                assert!(hints[0].contains(expected) && hints[0].ends_with('│'));
             }
             browser.focus = Focus::Explorer;
             assert!(

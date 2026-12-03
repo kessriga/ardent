@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 13:37'
+updated_date: '2026-12-03 14:17'
 labels: []
 milestone: m-4
 dependencies: []
@@ -22,6 +22,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-inline-property-arrows
   - openspec/changes/archive/2026-12-03-task-36-property-key-guide
   - openspec/changes/archive/2026-12-03-task-36-dialog-shortcuts
+  - openspec/changes/archive/2026-12-03-task-36-pane-property-controls
 type: feature
 ordinal: 36000
 ---
@@ -98,6 +99,10 @@ and handle q without approving or interrupting a write.
 
 Render keymap-aware hints on the focused Outline or Source border and exercise focus changes, personal bindings and
 narrow panes.
+
+Expose property and resize controls in the focused reading panes, render hints inside their content area, and put the
+selected node and inspection context at the top of the property window. Check personal bindings, source paging and
+narrow layouts.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -195,4 +200,11 @@ g, displays plan steps as bullets in execution order, and accepts q as text duri
 Terminal and renderer tests exercised focus changes, custom bindings and dismissal. Final just check-fast passed 230
 tests. The authorized just check passed formatting, Clippy, 538 Rust tests including all 33 browser tests, the workspace
 build and 11 recipe tests. All 14 active OpenSpec specs passed strict validation.
+
+Source and Outline now show Tab properties, p property list and m resize using their configured keys. The focused pane
+lays out its hints inside the content area. The property list title names the node, nested inspections show their path
+beneath the title, and closing a list opened from Source restores Source. The terminal and renderer tests passed,
+including draft preservation and remapped controls. The final just check-fast passed 231 tests. The full just check
+passed formatting, Clippy, all 539 Rust tests, the workspace build and 11 recipe tests. All 14 active OpenSpec specs
+passed strict validation.
 <!-- SECTION:FINAL_SUMMARY:END -->

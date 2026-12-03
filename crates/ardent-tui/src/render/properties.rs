@@ -38,11 +38,16 @@ pub(super) fn draw(
     );
     frame.render_widget(Clear, area);
     let node = open.tree.selected;
+    let label = open
+        .document
+        .names
+        .get(&node)
+        .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
         Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
         None => (
-            "Properties".into(),
+            format!("{} properties", printable(label)),
             cursor.row,
             &cursor.value,
             &cursor.folds,
@@ -57,11 +62,14 @@ pub(super) fn draw(
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let body = pane(frame, area, tag_label(&title, tag), true);
-        if area.height >= 3 && area.width >= 3 {
-            let border = Rect::new(body.x, body.bottom(), body.width, 1);
-            breadcrumb(frame, border, open, cursor);
+        if inspection.is_some() && body.height >= 3 {
+            let [path, list] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(body);
+            breadcrumb(frame, path, open, cursor, label);
+            list
+        } else {
+            body
         }
-        body
     };
     let writable = |index: usize| {
         let row = &rows[index];
@@ -135,13 +143,13 @@ pub(super) fn draw(
     paging
 }
 
-fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &PropertyCursor) {
-    let node = open.tree.selected;
-    let label = open
-        .document
-        .names
-        .get(&node)
-        .unwrap_or(&open.document.outline.nodes[node].label);
+fn breadcrumb(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    open: &Page,
+    cursor: &PropertyCursor,
+    label: &str,
+) {
     let mut line = Line::styled(printable(label), Color::Reset);
     for depth in 0..cursor.inspections.len() {
         let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
@@ -154,13 +162,13 @@ fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &Propert
         }
     }
 
-    if line.width() <= usize::from(border.width) {
-        frame.render_widget(line, border);
+    if line.width() <= usize::from(area.width) {
+        frame.render_widget(line, area);
     } else {
         let depth = Line::styled(format!("{} …", cursor.inspections.len() + 1), Color::Reset);
         let [prefix, tail] =
             Layout::horizontal([Constraint::Length(depth.width() as u16), Constraint::Min(0)])
-                .areas(border);
+                .areas(area);
         frame.render_widget(depth, prefix);
         frame.render_widget(line.right_aligned(), tail);
     }

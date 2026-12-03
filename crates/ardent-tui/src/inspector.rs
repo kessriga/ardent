@@ -645,11 +645,15 @@ mod tests {
             }
             let before = snapshot(&browser, 70, 18).0;
             if start == Char('v') {
-                assert!(before.iter().any(|line| line.contains("└passage─")));
+                assert!(
+                    before
+                        .iter()
+                        .any(|line| line.contains("┌─passage properties─"))
+                );
             }
             press(&mut browser, Char('v'));
             let inspected = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(inspected.contains("└passage › deadline─"));
+            assert!(inspected.contains("│passage › deadline "));
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
@@ -668,13 +672,13 @@ mod tests {
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("property.value-type"));
-            assert!(nested.contains("└passage › deadline › value-type─"));
+            assert!(nested.contains("│passage › deadline › value-type "));
             let narrow = snapshot(&browser, 20, 12).0.join("\n");
             let footer = narrow
                 .lines()
-                .find(|line| line.contains("└3 …"))
-                .expect("depth on bottom border");
-            assert!(footer.contains("value-type┘"));
+                .find(|line| line.contains("│3 …"))
+                .expect("inspection depth under title");
+            assert!(footer.contains("value-type│"));
             press(&mut browser, Down);
             press(&mut browser, Down);
             press(&mut browser, Char('v'));
