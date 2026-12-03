@@ -40,7 +40,7 @@ pub(super) fn draw(
             .title(format!("─ {} ", printable(name)))
             .title_bottom(format!(
                 "─{}",
-                draft.formula_status(area.width.saturating_sub(3).into())
+                draft.edit_status(area.width.saturating_sub(3).into())
             ));
         let inner = block.inner(area);
         frame.render_widget(block, area);

@@ -253,7 +253,12 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.open_selected_file()?;
     session.keys(b"jpt")?;
     session.wait_screen(
-        &["Tag definition: rust.fn", "actions: set visibility"],
+        &[
+            "Tag definition: rust.fn",
+            "actions: set visibility",
+            "Esc back",
+            "q close",
+        ],
         &["set declared-type"],
     )?;
     session.keys(b"jjjjjjjjjjjjljl")?;

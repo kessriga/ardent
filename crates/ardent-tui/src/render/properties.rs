@@ -13,17 +13,20 @@ use ratatui::widgets::Clear;
 use super::property_style::{PropertyStyle, tag_label};
 use super::source::{self, RowIndex};
 
+mod controls;
 #[cfg(test)]
 mod tag_color_tests;
 use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
 use crate::Page;
 use crate::editor::PropertyCursor;
+use crate::keymap::Keymap;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     screen: Rect,
     open: &Page,
     cursor: &PropertyCursor,
+    keymap: &Keymap,
 ) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
@@ -60,6 +63,23 @@ pub(super) fn draw(
         }
         body
     };
+    let writable = |index: usize| {
+        let row = &rows[index];
+        if inspection.is_some() {
+            row.declaration_owner()
+                .and_then(|(key, field)| open.document.tag_definitions.declaration_edit(key, field))
+                .is_some()
+        } else {
+            row.edit_target(&open.document, node).is_some()
+        }
+    };
+    let body = controls::draw(
+        frame,
+        body,
+        cursor,
+        keymap,
+        rows.get(selected).map(|row| (row, writable(selected))),
+    );
     let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
@@ -92,15 +112,7 @@ pub(super) fn draw(
                 let property = &row.property;
                 let prefix = row.prefix(folds);
                 let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only = if inspection.is_some() {
-                    row.declaration_owner()
-                        .and_then(|(key, field)| {
-                            open.document.tag_definitions.declaration_edit(key, field)
-                        })
-                        .is_none()
-                } else {
-                    row.edit_target(&open.document, node).is_none()
-                };
+                let read_only = !writable(index);
                 let value_tags = if draft.is_none() {
                     row.value_tag_colors(&open.document)
                 } else {
@@ -502,7 +514,11 @@ mod tests {
                 key(&mut browser, code);
             }
             assert!(!browser.typing());
+            let footer = snapshot(&browser, 110, 30).0.join("\n");
+            assert!(footer.contains("n down") && footer.contains("q/Esc close"));
+            assert!(!footer.contains("x edit"));
             key(&mut browser, Char('n'));
+            assert!(snapshot(&browser, 110, 30).0.join("\n").contains("x edit"));
             key(&mut browser, Char('x'));
             assert!(browser.typing());
             let mut terminal = Terminal::new(TestBackend::new(74, 18)).expect("test terminal");
@@ -523,6 +539,8 @@ mod tests {
             assert!(screen.contains("123"));
             assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
             if kind != EditKind::Formula {
+                assert!(screen.contains("Enter save | Esc cancel"), "{screen}");
+                assert!(!screen.contains("q/Esc close"), "{screen}");
                 assert!(screen.contains("> ⚬ deadline: 123"), "{screen}");
             }
 

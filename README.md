@@ -177,7 +177,7 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
-A gray `⇩` after a node label means it has an editable inline property. The arrow points up (`⇧`) while that node’s
+A gray `▼` after a node label means it has an editable inline property. The arrow points up (`▲`) while that node’s
 inline list is open. Press Tab to show the selected node’s inline properties before its children. Press Tab again to
 hide them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
 `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
@@ -212,7 +212,8 @@ shows its visibility when written. The Rust plugin calls a written Rust type `de
 previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
 
 Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
-marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent.
+marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. The footer shows
+your navigation keys and the shortcuts for the selected property. When you edit a value, it shows the editing controls.
 
 On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows

@@ -44,7 +44,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, area, open, cursor);
+        paging = properties::draw(frame, area, open, cursor, &browser.keymap);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
@@ -419,9 +419,9 @@ fn outline_line(
         .any(|(row, property)| property.inline && open.document.edits.contains_key(&(index, row)))
     {
         let marker = if open.tree.properties_open(index) {
-            " ⇧"
+            " ▲"
         } else {
-            " ⇩"
+            " ▼"
         };
         append_inline_edit_marker(&mut line, width, marker);
     }
@@ -815,11 +815,11 @@ mod tests {
         terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(!line(0).contains(['#', '⇩']));
+        assert!(!line(0).contains(['#', '▼']));
         let selected = line(1);
         assert!(selected.starts_with('>'));
-        assert!(selected.trim_end().ends_with("computed #urgent #review ⇩"));
-        let arrow = selected.find('⇩').expect("inline edit marker") as u16;
+        assert!(selected.trim_end().ends_with("computed #urgent #review ▼"));
+        let arrow = selected.find('▼').expect("inline edit marker") as u16;
         assert_eq!(buffer[(arrow, 1)].fg, Color::DarkGray);
         for (text, color) in [
             ("computed", Color::Rgb(1, 2, 3)),
@@ -845,7 +845,7 @@ mod tests {
         let mut page = Page::new(document)?;
         let theme = Theme::default();
         let line = outline_line(&page, 1, None, 11, &theme);
-        assert!(line.to_string().ends_with("ab ⇩"));
+        assert!(line.to_string().ends_with("ab ▼"));
         assert!(line.width() <= 9);
 
         page.tree.navigate(Action::Right);
@@ -858,13 +858,13 @@ mod tests {
         assert!(
             outline_line(&page, 1, None, 11, &theme)
                 .to_string()
-                .ends_with("ab ⇧")
+                .ends_with("ab ▲")
         );
         page.tree.navigate(Action::ToggleProperties);
         assert!(
             outline_line(&page, 1, None, 11, &theme)
                 .to_string()
-                .ends_with("ab ⇩")
+                .ends_with("ab ▼")
         );
         page.tree.navigate(Action::ToggleProperties);
 
@@ -873,7 +873,7 @@ mod tests {
             .expect("node properties")[2]
             .inline = false;
         let line = outline_line(&page, 1, None, 11, &theme);
-        assert!(!line.to_string().contains(['⇩', '⇧']));
+        assert!(!line.to_string().contains(['▼', '▲']));
         Ok(())
     }
 

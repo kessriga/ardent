@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 10:42'
+updated_date: '2026-12-03 11:15'
 labels: []
 milestone: m-4
 dependencies: []
@@ -20,6 +20,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-outline-action-browser
   - openspec/changes/archive/2026-12-03-task-36-action-window-title
   - openspec/changes/archive/2026-12-03-task-36-inline-property-arrows
+  - openspec/changes/archive/2026-12-03-task-36-property-key-guide
 type: feature
 ordinal: 36000
 ---
@@ -87,6 +88,9 @@ narrow, empty and loading states.
 
 Reflect the per-node inline list state in the editable property marker. Test opening and closing the same list and
 leaving read-only nodes unmarked.
+
+Use paired triangles for editable inline properties. Display navigation keys in property windows and editing controls
+during value entry, using the configured bindings. Verify the controls and a sample for testing the hosted agent.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -131,6 +135,10 @@ resizing a long action or an empty result.
 
 Verified the half-width title and q dismissal with the packaged Rust terminal test. TestBackend coverage checks
 centering, truncation of long paths, first-row navigation and dismissal with a pending agent request.
+
+Verified custom property movement and edit hints, the save/cancel footer on drafts, and the back/close keys in the
+packaged Rust tag inspector. For the hosted agent smoke test, a disposable sample with an empty inherent impl offers
+create rust.fn under the installed Codex CLI 0.173.0.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -164,4 +172,9 @@ clipped node label and checks that read-only properties show neither arrow. Disc
 the gauge example confirmed that the trait method observe offers the return type edit and a free function offers both
 visibility and return type. The final maintainer-authorized just check passed formatting, Clippy, 536 Rust tests, the
 workspace build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
+
+Editable inline properties now use ▼ when closed and ▲ when open. Property windows show the configured navigation keys
+above the breadcrumb, offer edit for writable rows and show the active editor’s controls during value entry. The final
+maintainer-authorized just check passed formatting, Clippy, 536 Rust tests (including 33 browser tests), the workspace
+build and 11 recipe tests. All 228 fast tests and 14 active OpenSpec specs passed.
 <!-- SECTION:FINAL_SUMMARY:END -->

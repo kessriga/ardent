@@ -101,11 +101,13 @@ impl Draft {
         }
     }
 
-    pub(super) fn formula_status(&self, width: usize) -> String {
+    pub(super) fn edit_status(&self, width: usize) -> String {
         if self.saving() {
             return String::new();
         }
         let hints: &[&str] = match self.mode {
+            Mode::Standard if self.formula_name().is_none() => &["Enter save", "Esc cancel"],
+            Mode::Insert if self.formula_name().is_none() => &["Enter save", "Esc normal"],
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
             Mode::Insert => &["Enter save", "Alt+Enter newline"],
             Mode::Normal(None) => &["Esc cancel", "Enter save"],

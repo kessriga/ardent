@@ -349,7 +349,7 @@ preview scroll and child expansion.
 #### Scenario: Identify editable inline properties
 
 - **WHEN** a node has at least one editable property that Tab can reveal
-- **THEN** the subdued gray marker after its label and tags shows `⇩` while its inline list is closed and `⇧` while it
+- **THEN** the subdued gray marker after its label and tags shows `▼` while its inline list is closed and `▲` while it
   is open
 - **AND** nodes with only read-only or modal-only properties omit the marker
 
@@ -657,6 +657,14 @@ return to its row in the modal when the target still exists.
 
 - **WHEN** the selected property contains a list wider than the modal
 - **THEN** its summary occupies one row and unfolding it reveals the individual entries
+
+#### Scenario: Discover the property window controls
+
+- **WHEN** a reader opens the property list or a nested inspection
+- **THEN** the window shows its configured navigation keys and close controls above the breadcrumb, and offers edit for
+  a writable value
+- **AND** during value entry it shows the active editor’s controls
+- **AND** short windows give priority to property values and diagnostics
 
 ### Requirement: Colored additional tag labels
 

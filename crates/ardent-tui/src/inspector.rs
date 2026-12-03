@@ -9,7 +9,7 @@ use ardent_core::theme::Rgb;
 #[cfg(test)]
 mod declaration_edit_tests;
 mod folds;
-pub(crate) use folds::Folds;
+pub(crate) use folds::{Folds, Row};
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
