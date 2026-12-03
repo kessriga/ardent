@@ -71,11 +71,6 @@ impl Browser {
                 | Action::ShowProperties
                 | Action::ShowTag
                 | Action::Edit => !formula,
-                Action::ShowActions => {
-                    !inspecting
-                        && !formula
-                        && cursor.is_some_and(|c| c.draft.is_none() && c.error.is_none())
-                }
                 Action::Fold | Action::Unfold if context == Context::Properties => {
                     list_modal && !formula
                 }
@@ -287,7 +282,7 @@ impl Browser {
             if frame.page_height == 0 || frame.width == 0 {
                 return;
             }
-            if let Some(top) = frame.source_top {
+            if let Some(top) = frame.first_row {
                 page.scroll = top;
             }
             scroll(&mut page.scroll, action, frame);
@@ -313,7 +308,7 @@ impl Browser {
             page_height: height,
             more,
             width: 32,
-            source_top: None,
+            first_row: None,
         };
         self.handle_key(KeyEvent::from(key), &frame, load, |_, _, _| {
             Err(io::Error::other("no save callback in navigation test"))

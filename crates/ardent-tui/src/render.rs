@@ -28,7 +28,7 @@ use crate::{Browser, Focus, Page, Screen};
 pub(super) struct Paging {
     pub page_height: usize,
     pub width: usize,
-    pub source_top: Option<usize>,
+    pub first_row: Option<usize>,
     pub more: bool,
 }
 
@@ -44,18 +44,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        let action_key = if browser.actions.is_some()
-            && cursor.inspections.is_empty()
-            && cursor.draft.is_none()
-            && cursor.error.is_none()
-        {
-            browser
-                .keymap
-                .keys(Context::Properties, Action::ShowActions)
-        } else {
-            String::new()
-        };
-        paging = properties::draw(frame, area, open, cursor, &action_key);
+        paging = properties::draw(frame, area, open, cursor);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
@@ -423,7 +412,31 @@ fn outline_line(
                 .map(|(name, color)| Span::styled(format!(" #{}", printable(name)), rgb(color))),
         );
     }
+    if open
+        .properties(index)
+        .iter()
+        .enumerate()
+        .any(|(row, property)| property.inline && open.document.edits.contains_key(&(index, row)))
+    {
+        append_inline_edit_marker(&mut line, width);
+    }
     line
+}
+
+fn append_inline_edit_marker(line: &mut Line<'_>, width: usize) {
+    // Reserve the selection prefix and the space before the arrow even when the label is clipped.
+    let mut remaining = width.saturating_sub(4);
+    for (index, span) in line.spans.iter_mut().enumerate() {
+        let cells = span.width();
+        if cells > remaining {
+            let end = prefix(&span.content, remaining).len();
+            span.content.to_mut().truncate(end);
+            line.spans.truncate(index + 1);
+            break;
+        }
+        remaining -= cells;
+    }
+    line.spans.push(Span::styled(" ⇩", Color::DarkGray));
 }
 
 fn property_line(
@@ -463,14 +476,14 @@ fn prefix(text: &str, width: usize) -> &str {
     }
     let mut cells = 0;
     for (byte, glyph) in text.grapheme_indices(true) {
-        if cells >= width {
-            return &text[..byte];
-        }
         cells += if glyph.starts_with(char::is_control) {
             glyph.chars().count()
         } else {
             usize::from(glyph.cell_width())
         };
+        if cells > width {
+            return &text[..byte];
+        }
     }
     text
 }
@@ -520,7 +533,7 @@ fn kind_color(kind: &str) -> Color {
     }
 }
 
-fn selected_list(
+pub(super) fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
     items: impl Iterator<Item = impl Into<ListItem<'static>>>,
@@ -547,7 +560,7 @@ pub(super) fn page(
     frame.render_widget(Paragraph::new(text), area);
     Paging {
         width: usize::from(area.width),
-        source_top: None,
+        first_row: None,
         page_height,
         more: rows.next().is_some(),
     }
@@ -797,10 +810,12 @@ mod tests {
         terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(!line(0).contains('#'));
+        assert!(!line(0).contains(['#', '⇩']));
         let selected = line(1);
         assert!(selected.starts_with('>'));
-        assert!(selected.contains("computed #urgent #review"));
+        assert!(selected.trim_end().ends_with("computed #urgent #review ⇩"));
+        let arrow = selected.find('⇩').expect("inline edit marker") as u16;
+        assert_eq!(buffer[(arrow, 1)].fg, Color::DarkGray);
         for (text, color) in [
             ("computed", Color::Rgb(1, 2, 3)),
             ("#urgent", Color::Rgb(255, 0, 0)),
@@ -811,6 +826,37 @@ mod tests {
                 assert_eq!(buffer[(x, 1)].fg, color);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn outline_marks_only_writable_inline_rows_even_when_a_long_label_is_clipped()
+    -> std::io::Result<()> {
+        use crate::tests::editing_document;
+        use std::sync::Arc;
+
+        let mut document = editing_document("Friday")?;
+        document.names.insert(1, "ab界界界".into());
+        let mut page = Page::new(document)?;
+        let theme = Theme::default();
+        let line = outline_line(&page, 1, None, 11, &theme);
+        assert!(line.to_string().ends_with("ab ⇩"));
+        assert!(line.width() <= 9);
+
+        page.tree.navigate(Action::Right);
+        page.tree.navigate(Action::ToggleProperties);
+        let (_, editable) = page
+            .property_rows(1, PropertyList::Inline)
+            .find(|(row, _)| page.document.edits.contains_key(&(1, *row)))
+            .expect("Tab reveals the marked field");
+        assert_eq!(editable.name, "deadline");
+
+        Arc::make_mut(&mut page.document.properties)
+            .get_mut(&1)
+            .expect("node properties")[2]
+            .inline = false;
+        let line = outline_line(&page, 1, None, 11, &theme);
+        assert!(!line.to_string().contains('⇩'));
         Ok(())
     }
 
@@ -921,7 +967,7 @@ mod tests {
         let (rows, paging) = snapshot(&browser, 24, 2);
         assert_eq!(paging.page_height, 1);
         assert!(
-            paging.source_top.is_some() && !rows[0].is_empty(),
+            paging.first_row.is_some() && !rows[0].is_empty(),
             "{rows:?}"
         );
         Ok(())

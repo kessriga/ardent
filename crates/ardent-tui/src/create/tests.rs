@@ -114,7 +114,7 @@ fn name_correction_and_creation_run_through_outline_input() {
         Ok(document(created.then_some("fn q")))
     };
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     assert!(
         snapshot(&browser, 110, 30)
             .0
@@ -171,7 +171,7 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     })));
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     assert!(!snapshot(&browser, 110, 30).0.join("\n").contains("+ rust."));
     browser.actions = Some(Arc::new(Mutex::new(Fixture {
         types: vec![
@@ -180,12 +180,12 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         ],
         submissions: submissions.clone(),
     })));
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
     assert!(picker.contains("+ rust.fn"));
     assert!(picker.contains("+ rust.empty"));
     press(&mut browser, Esc, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     press(&mut browser, Down, &load);
     press(&mut browser, Enter, &load);
     assert!(submissions.lock().expect("submissions").is_empty());
@@ -212,7 +212,7 @@ fn focus_first_required_argument_and_cancel_before_submission() {
     })));
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     press(&mut browser, Enter, &load);
     assert!(
         snapshot(&browser, 110, 30)
@@ -267,7 +267,7 @@ fn refreshing_a_draft_keeps_its_original_revision() {
     })));
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     press(&mut browser, Char('q'), &load);
     let reload = |_: &str| Ok(document(Some("other")));
     browser.refresh(files(None), &reload);
@@ -290,7 +290,7 @@ fn unsupported_creation_returns_queued_quit_to_the_outline() {
     })));
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
-    for key in [Char('a'), Char('q')] {
+    for key in [Char('o'), Char('q')] {
         browser.key(key, 12, false, &load);
     }
     let keys = browser.finish_action(&load);
@@ -315,7 +315,7 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
     let busy = service.lock().expect("lock service");
-    for key in [Char('a'), Char('q'), Enter] {
+    for key in [Char('o'), Char('q'), Enter] {
         browser.key(key, 12, false, &load);
     }
     drop(busy);
@@ -336,7 +336,7 @@ fn rejected_name_wraps_in_the_bottom_bar_and_keeps_source_visible() {
     })));
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     for c in "duplicate_with_a_name_far_wider_than_the_terminal".chars() {
         press(&mut browser, Char(c), &load);
     }
@@ -366,7 +366,7 @@ fn rejected_name_wraps_in_the_bottom_bar_and_keeps_source_visible() {
     assert_eq!(snapshot(&browser, 24, 16).0.last().expect("idle bar"), "");
     press(&mut browser, Esc, &load);
     press(&mut browser, Char('m'), &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     press(&mut browser, Enter, &load);
     let minimized = snapshot(&browser, 36, 12).0;
     assert!(
@@ -390,24 +390,24 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
         Ok(document(refreshed.then_some("fn retry")))
     };
     press(&mut browser, Enter, &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     for c in "retry".chars() {
         press(&mut browser, Char(c), &load);
     }
     press(&mut browser, Enter, &load);
     let feedback = snapshot(&browser, 40, 20).0.join("\n");
-    assert!(feedback.contains("Child created. Press a"));
+    assert!(feedback.contains("Child created. Press o"));
     assert!(feedback.contains("initial refresh failed"));
 
     browser.refresh(files(Some("watcher error")), &load);
     press(&mut browser, Esc, &load);
     assert_eq!(browser.focus, crate::Focus::Explorer);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     assert_eq!(calls.lock().expect("submissions").len(), 1);
     press(&mut browser, Enter, &load);
     assert!(matches!(browser.screen(), Some(Screen::Unavailable { .. })));
-    browser.key(Char('a'), 12, false, &load);
-    browser.key(Char('a'), 12, false, &load);
+    browser.key(Char('o'), 12, false, &load);
+    browser.key(Char('o'), 12, false, &load);
     browser.key(KeyCode::BackTab, 12, false, &load);
     browser.finish_action(&load);
     assert_eq!(browser.focus, crate::Focus::Explorer);
@@ -419,7 +419,7 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
             .contains("refresh is busy")
     );
     browser.refresh(files(None), &load);
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('o'), &load);
     assert!(browser.refresh_failures.is_empty());
     assert_eq!(
         calls.lock().expect("submissions").as_slice(),

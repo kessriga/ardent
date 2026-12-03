@@ -617,7 +617,7 @@ mod tests {
     #[test]
     fn inspect_from_either_list_and_return_to_the_selected_row() {
         let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}}}",
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}}}",
         )
         .expect("valid bindings");
         let load = |_: &str| {
@@ -633,7 +633,7 @@ mod tests {
             );
             Ok(doc)
         };
-        for (start, row) in [(Char('o'), 2), (Char('e'), 1)] {
+        for (start, row) in [(Char('v'), 2), (Char('e'), 1)] {
             let mut browser = Browser::new(files(None));
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
@@ -644,10 +644,10 @@ mod tests {
                 press(&mut browser, Down);
             }
             let before = snapshot(&browser, 70, 18).0;
-            if start == Char('o') {
+            if start == Char('v') {
                 assert!(before.iter().any(|line| line.contains("└passage─")));
             }
-            press(&mut browser, Char('o'));
+            press(&mut browser, Char('v'));
             let inspected = snapshot(&browser, 70, 18).0.join("\n");
             assert!(inspected.contains("└passage › deadline─"));
             let mut below = inspected.as_str();
@@ -665,7 +665,7 @@ mod tests {
             }
             press(&mut browser, Down);
             press(&mut browser, Down);
-            press(&mut browser, Char('o'));
+            press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("property.value-type"));
             assert!(nested.contains("└passage › deadline › value-type─"));
@@ -677,7 +677,7 @@ mod tests {
             assert!(footer.contains("value-type┘"));
             press(&mut browser, Down);
             press(&mut browser, Down);
-            press(&mut browser, Char('o'));
+            press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);
             assert_eq!(browser.focus, Focus::Outline);

@@ -152,6 +152,13 @@ impl Row<'_> {
         )
     }
 
+    pub(crate) fn is_list_summary(&self) -> bool {
+        matches!(
+            self.contents,
+            Contents::List(..) | Contents::Children(_) | Contents::Fields(_)
+        )
+    }
+
     pub fn nested(&self) -> bool {
         self.path.len() > 1
     }
@@ -688,7 +695,7 @@ fn action_field(action: ActionDeclaration) -> Field {
         }
         ActionVerb::Create => (
             format!("create {}", action.target),
-            "child type",
+            "child-type",
             Contents::Tag(action.target.clone(), None),
         ),
     };
@@ -700,8 +707,8 @@ fn action_field(action: ActionDeclaration) -> Field {
             target_contents,
         ),
         (
-            "granted by".into(),
-            property("granted by", action.granted_by.join(", ")),
+            "granted-by".into(),
+            property("granted-by", action.granted_by.join(", ")),
             None,
             Contents::List(Items::Tags(None), action.granted_by),
         ),

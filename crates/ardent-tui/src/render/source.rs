@@ -134,7 +134,7 @@ pub(super) fn draw(
             .visible_rows(&text, width, scroll)
             .map(|row| row.styled(&mut style_at)),
     );
-    paging.source_top = Some(scroll);
+    paging.first_row = Some(scroll);
     paging
 }
 
@@ -412,7 +412,7 @@ mod tests {
         terminal.backend_mut().resize(8, 2);
         let mut top = None;
         terminal.draw(|frame| {
-            top = draw(frame, frame.area(), &open, &Theme::default(), false).source_top;
+            top = draw(frame, frame.area(), &open, &Theme::default(), false).first_row;
         })?;
         assert_eq!(top, Some(0));
         assert_eq!(open.document.bytes, b"0123456789");

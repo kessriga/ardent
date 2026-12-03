@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
 use super::{Dialog, Stage};
 use crate::render::{self, Paging};
@@ -18,7 +18,8 @@ impl Dialog {
         frame.render_widget(Clear, area);
         let block = Block::bordered()
             .border_style(Style::new().fg(Color::Cyan))
-            .title(self.title);
+            .title(format!(" {} ", self.title))
+            .padding(Padding::horizontal(1));
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -32,14 +33,18 @@ impl Dialog {
             Stage::LoadingActions => "Esc cancel",
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => "Executing…",
             Stage::Waiting => "Tab return to outline | Esc cancel",
-            Stage::Saved(_) | Stage::Updated(_) | Stage::Done | Stage::Available(_) => {
-                "Enter or Esc to close"
-            }
+            Stage::Available(_) => "↑/↓ move | ←/→ fold/unfold | Esc close",
+            Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
             .collect();
-        let footer_height = footer.len().min(usize::from(inner.height)) as u16;
+        let max_footer = if matches!(self.stage, Stage::Available(_)) {
+            inner.height.saturating_sub(1)
+        } else {
+            inner.height
+        };
+        let footer_height = footer.len().min(usize::from(max_footer)) as u16;
         let [content, choice] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(inner);
         frame.render_widget(Paragraph::new(footer), choice);
@@ -54,7 +59,9 @@ impl Dialog {
                         .map(|(i, step)| format!("{}. {}", i + 1, step)),
                 );
             }
-            Stage::Available(actions) => lines.extend(actions.iter().cloned()),
+            Stage::Available(actions) => {
+                return actions.draw(frame, content, &self.request.node_path, self.scroll);
+            }
             Stage::Properties(list, selected) => {
                 for (i, action) in list.iter().enumerate() {
                     let marker = if i == *selected { ">" } else { " " };
@@ -113,7 +120,7 @@ impl Dialog {
 }
 
 // Keep untrusted paths, progress messages and plan arguments on their own logical line.
-fn review_text(text: &str) -> String {
+pub(super) fn review_text(text: &str) -> String {
     let mut visible = String::new();
     for c in text.chars() {
         if c.is_control()

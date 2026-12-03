@@ -82,12 +82,12 @@ Source actions SHALL support incremental edits without requiring a build or type
 - **WHEN** a caller submits the permitted return type on an empty return child
 - **THEN** sync reports the written value at the same node path and preserves the function body and surrounding source
 
-### Requirement: Explain declared and available source actions in the property inspector
+### Requirement: Explain action grants and browse available actions from the outline
 
 A tag definition SHALL expose a read-only `actions` field with an expandable entry for each distinct effective action
-grant. Each entry SHALL identify its verb, target and declaring tags. From the selected node’s property list, the reader
-SHALL be able to request the granted actions supported at that revision, with their concrete target paths, ordered
-arguments and available constraints. Inspection SHALL leave source unchanged.
+grant. Each entry SHALL identify its verb, target and declaring tags under `granted-by`. From the selected outline node,
+the reader SHALL be able to request the granted actions supported at that revision, with their concrete target paths,
+ordered arguments and available constraints. Inspection SHALL leave source unchanged.
 
 #### Scenario: Inspect a Rust function tag
 
@@ -102,7 +102,16 @@ arguments and available constraints. Inspection SHALL leave source unchanged.
 
 #### Scenario: Inspect the selected function’s actions
 
-- **WHEN** a reader requests available actions from the property list for a Rust function
-- **THEN** the result includes the available visibility and return type actions with their respective node paths,
-  arguments and constraints
+- **WHEN** a reader requests available actions with the default outline key `a` on a Rust function
+- **THEN** the result includes the available visibility and return type actions as distinct, foldable entries with their
+  respective targets, arguments and constraints
 - **AND** an empty result or discovery failure is visible to the reader
+
+#### Scenario: Browse several actions
+
+- **WHEN** a reader opens the available actions on a node
+- **THEN** the browser shows the full target once, displays actions on descendants with a relative path, and leaves each
+  action folded
+- **AND** the reader can move with Up/Down or `k`/`j`, unfold with Right or `l`, fold with Left or `h`, and return to
+  the same outline node with Esc
+- **AND** the title and content have a one-cell horizontal inset

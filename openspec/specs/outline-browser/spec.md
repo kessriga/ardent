@@ -346,6 +346,12 @@ preview scroll and child expansion.
 - **WHEN** the reader consults the reader guide
 - **THEN** the guide identifies Tab for properties and Shift+Tab for switching panes
 
+#### Scenario: Identify editable inline properties
+
+- **WHEN** a node has at least one editable property that Tab can reveal
+- **THEN** a subdued gray `⇩` appears after its label and tags
+- **AND** nodes with only read-only or modal-only properties omit the marker
+
 ### Requirement: Select a property row
 
 With the outline focused, pressing `e` on a node with inline properties SHALL open them and select the first row. On a
@@ -619,7 +625,7 @@ return to its row in the modal when the target still exists.
 
 #### Scenario: Read a long property
 
-- **WHEN** the reader selects a property whose name and value are wider than the modal
+- **WHEN** the reader selects a scalar property whose name and value are wider than the modal
 - **THEN** the selected row wraps so the reader can see its text
 - **AND** if the text fills the modal, Page Down and Page Up reveal the rest and return to the start without moving the
   selection
@@ -645,6 +651,11 @@ return to its row in the modal when the target still exists.
 
 - **WHEN** the formula editor rejects a draft opened from the property list
 - **THEN** the reason appears once in the formula editor
+
+#### Scenario: Select a list summary
+
+- **WHEN** the selected property contains a list wider than the modal
+- **THEN** its summary occupies one row and unfolding it reveals the individual entries
 
 ### Requirement: Colored additional tag labels
 
@@ -906,10 +917,11 @@ creation progress, validation errors and refresh failures.
 
 ### Requirement: Create a child through an inline draft
 
-Create child SHALL open a temporary draft row beneath the selected parent when at least one child type is permitted. The
-row SHALL select the sole available type automatically or offer an inline choice among permitted types. It SHALL show
-the arguments for the chosen type and focus the first required field, if any. The draft SHALL stay local to the browser
-until the reader submits a complete request with Enter.
+The default outline key for Create child SHALL be `o`. Create child SHALL open a temporary draft row beneath the
+selected parent when at least one child type is permitted. The row SHALL select the sole available type automatically or
+offer an inline choice among permitted types. It SHALL show the arguments for the chosen type and focus the first
+required field, if any. The draft SHALL stay local to the browser until the reader submits a complete request with
+Enter.
 
 #### Scenario: Name the function before committing the edit
 

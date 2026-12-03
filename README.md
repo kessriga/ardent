@@ -177,12 +177,13 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
-In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
-them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
-`⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
-method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
-adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+A gray `⇩` after a node label means it has an editable inline property. Press Tab to show the selected node’s inline
+properties before its children. Press Tab again to hide them. You can keep several nodes’ properties open while you
+read. For example, a Markdown checkbox item shows `⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which
+properties to show. The Rust plugin shows written visibility and types where they apply. Expand a function to see the
+parts that contain code. For example, the `observe` method under `impl Observe for Gauge` in `examples/rust/gauge.rs`
+shows `params`, `return` and `body`. Its `review` tag adds an empty `review` child and sets the reviewer to Ada. Select
+any part to preview its source.
 
 The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
 comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
@@ -231,8 +232,8 @@ From the list or a selected inline row, press `p` to inspect its declaration. Fo
 path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
 selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown checkbox's
 `checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review` refers to
-the blue tag, while `children: review` lists the child node that the tag contributes. Use Page Down and Page Up to read
-long values.
+the blue tag, while `children: review` lists the child node that the tag contributes. A selected list stays on one row.
+Unfold it to read every item. Use Page Down and Page Up to read long scalar values.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
 in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
@@ -351,9 +352,10 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
 | Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
 | Outline node | `p` | Open all properties in a modal. |
-| Outline node | `a` | Start an inline draft for a permitted child type. |
+| Outline node | `o` | Start an inline draft for a permitted child type. |
+| Outline node | `a` | Browse the source actions available on this node. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
-| Node property list | `a` / Esc | Inspect the selected node’s available source actions / return to its properties. |
+| Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Esc returns to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
@@ -379,7 +381,7 @@ if it still exists.
 
 ### Create a Rust function
 
-Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `a`, type
+Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `o`, type
 `reset` and press Enter. The draft creates `fn reset() {}` inside `morning`. The outline selects the new function and
 the bottom bar confirms creation for one second by default. To try an associated function, select `impl Entry` under
 `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress and errors. If the name
@@ -426,12 +428,13 @@ new function's `return` child. Press `y` to accept, or `n` or Esc to dismiss. Ar
 result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
-`set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the granting tag.
-Inherited actions also name their granting tags. The return child’s `rust.return` tag grants `set declared-type`.
+`set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed
+under `granted-by`. Inherited actions also name their granting tags. The return child’s `rust.return` tag grants
+`set declared-type`.
 
-Press Esc to return to the function’s property list. Press `a` there to see which actions the active format supports on
-this function, including each target node path, ordered arguments and constraints. The return action targets the
-function’s `/return` child. You can rebind this shortcut with `properties.show_actions`.
+Press `q` to return to the function in the outline, then `a` to browse its actions. The full node path appears once
+under Target. Select `set declared-type on /return` and press Right to see its arguments and constraints. Press Left to
+fold it or Esc to close. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To edit a function yourself, select it and press `s`. Choose `visibility` to set a Rust modifier such as `pub(crate)`,
 or set the return child's `declared-type`, even when the child is hidden. You can rebind these keys with
@@ -531,8 +534,8 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `show_actions`, `edit` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and

@@ -218,7 +218,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"j")?;
     session.wait_for("impl Engine")?;
-    session.keys(b"a")?;
+    session.keys(b"o")?;
     session.wait_for("name:")?;
     session.keys(b"reset\r")?;
     session.wait_until("select the new function", |screen| {
@@ -259,26 +259,35 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "property: rust.fn.visibility",
-            "granted by: rust.fn",
+            "granted-by: rust.fn",
             "arguments: value",
         ],
         &[],
     )?;
-    session.keys(b"\x1b")?;
-    session.wait_for("Properties")?;
+    session.keys(b"q")?;
     session.keys(b"a")?;
     session.wait_screen(
         &[
             "Available source actions",
-            "set visibility on engine.rs#fn reset",
-            "set declared-type on engine.rs#fn reset/return",
-            "value (required text)",
+            "Target: engine.rs#fn reset",
+            "▸ set visibility",
+            "▸ set declared-type on /return",
         ],
+        &["engine.rs#fn reset/return", "value (required text)"],
+    )?;
+    session.keys(b"jl")?;
+    session.wait_screen(
+        &["▾ set declared-type on /return", "value (required text)"],
         &[],
     )?;
-    session.keys(b"\r")?;
-    session.wait_for("Properties")?;
-    session.keys(b"qq")?;
+    session.keys(b"h")?;
+    session.wait_screen(
+        &["▸ set declared-type on /return"],
+        &["value (required text)"],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["fn reset"], &["Available source actions"])?;
+    session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     assert_eq!(fs::read_to_string(path)?, source);

@@ -1,5 +1,6 @@
 //! Review one project operation in the terminal while the host works on a background thread.
 
+mod action_list;
 mod agent;
 mod display;
 #[cfg(test)]
@@ -9,6 +10,7 @@ use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
+use action_list::ActionList;
 pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
 };
@@ -37,7 +39,7 @@ enum Stage {
     Review(AgentPlan),
     Properties(Vec<PropertyAction>, usize),
     LoadingActions,
-    Available(Vec<String>),
+    Available(ActionList),
     Value(PropertyAction),
     Saved(Created),
     Refresh(String),
@@ -130,29 +132,8 @@ impl Dialog {
             let mut host = actions
                 .lock()
                 .map_err(|_| io::Error::other("Source actions unavailable"))?;
-            let mut lines = Vec::new();
             let available = host.available(&target, &revision)?;
-            for action in available.create {
-                lines.push(format!("create {} on {target}", action.child_type));
-                lines.push(format!(
-                    "  child_type (required text): {}",
-                    action.child_type
-                ));
-                for arg in action.arguments {
-                    let required = if arg.required { "required" } else { "optional" };
-                    let constraint = arg.constraint.map(|c| format!(": {c}")).unwrap_or_default();
-                    lines.push(format!("  {} ({required} text){constraint}", arg.name));
-                }
-            }
-            for action in available.set {
-                lines.push(format!("set {} on {}", action.property, action.node_path));
-                lines.push(format!("  property (required text): {}", action.property));
-                lines.push(format!("  value (required text): {}", action.constraint));
-            }
-            if lines.is_empty() {
-                lines.push("No source actions available on this node.".into());
-            }
-            Ok(Stage::Available(lines))
+            Ok(Stage::Available(ActionList::new(&target, available)))
         });
         if self.worker.is_some() {
             self.stage = Stage::LoadingActions;
@@ -395,11 +376,17 @@ impl Browser {
                 return true;
             }
             KeyCode::PageUp => {
-                dialog.scroll = dialog.scroll.saturating_sub(paging.page_height.max(1));
+                dialog.scroll = paging
+                    .first_row
+                    .unwrap_or(dialog.scroll)
+                    .saturating_sub(paging.page_height.max(1));
                 return true;
             }
             KeyCode::PageDown if paging.more => {
-                dialog.scroll = dialog.scroll.saturating_add(paging.page_height.max(1));
+                dialog.scroll = paging
+                    .first_row
+                    .unwrap_or(dialog.scroll)
+                    .saturating_add(paging.page_height.max(1));
                 return true;
             }
             _ => {}
@@ -411,6 +398,17 @@ impl Browser {
                 {
                     dialog.plan(agent.clone());
                 }
+            }
+            (
+                Stage::Available(list),
+                key @ (KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Char('h' | 'j' | 'k' | 'l')),
+            ) => {
+                list.navigate(key);
+                dialog.scroll = 0;
             }
             (Stage::Properties(list, i), KeyCode::Down | KeyCode::Tab) => {
                 *i = (*i + 1).min(list.len() - 1);

@@ -323,7 +323,8 @@ const COMMANDS: &[Command] = bindings! {
         "show_properties" => ShowProperties [key(Char('p'))],
         "toggle_properties" => ToggleProperties [key(Tab)],
         "edit" => Edit [key(Char('e'))],
-        "create_child" => CreateChild [key(Char('a'))],
+        "create_child" => CreateChild [key(Char('o'))],
+        "show_actions" => ShowActions [key(Char('a'))],
         "ask_agent" => AskAgent [key(Char('A'))],
         "set_property" => SetProperty [key(Char('s'))],
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
@@ -342,7 +343,6 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
-        "show_actions" => ShowActions [key(Char('a'))],
         "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],
         "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
@@ -522,6 +522,24 @@ mod tests {
         for arrow in [Up, Down, ArrowLeft, ArrowRight] {
             assert_eq!(map.resolve(Context::Explorer, KeyEvent::from(arrow)), None);
         }
+    }
+
+    #[test]
+    fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
+        let map = Keymap::default();
+        for (letter, action) in [('a', ShowActions), ('o', CreateChild)] {
+            let key = KeyEvent::from(Char(letter));
+            assert_eq!(map.resolve(Context::Outline, key), Some(action));
+            assert_eq!(map.resolve(Context::Properties, key), None);
+        }
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "show_actions", "x");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Outline, KeyEvent::from(Char('x'))),
+            Some(ShowActions)
+        );
+        Ok(())
     }
 
     #[test]

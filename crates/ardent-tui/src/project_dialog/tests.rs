@@ -167,7 +167,6 @@ fn browsing_during_planning_preserves_the_request_selection() {
     browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
         AtomicUsize::new(0),
     )))));
-    press(&mut browser, Char('p'));
     press(&mut browser, Char('a'));
     release.send(()).expect("continue planning");
     finish(&mut browser);
@@ -182,7 +181,6 @@ fn browsing_during_planning_preserves_the_request_selection() {
             .as_ref()
             .is_some_and(|dialog| dialog.minimized)
     );
-    press(&mut browser, Char('q'));
     finish(&mut browser);
     let rows = snapshot(&browser, 68, 20).0.join("\n");
     assert!(!rows.contains("Accept this plan?"));
@@ -338,4 +336,63 @@ fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()
         done.try_recv().map_err(io::Error::other)?;
     }
     Ok(())
+}
+
+#[test]
+fn action_dialog_pages_from_the_visible_row_after_a_resize() {
+    use ardent_core::actions::AvailableActions;
+    use std::fmt::Write;
+
+    let mut long = String::new();
+    for index in 0..256 {
+        write!(long, "{index:03} ").expect("write to string");
+    }
+    for empty in [true, false] {
+        let mut browser = Browser::new(files(None));
+        browser.actions = Some(Arc::new(Mutex::new(Properties(Arc::new(
+            AtomicUsize::new(0),
+        )))));
+        browser.enter(&load);
+        press(&mut browser, Char('a'));
+        finish(&mut browser);
+        let dialog = browser.dialog.as_mut().expect("action list");
+        let target = if empty { long.as_str() } else { "notes.md" };
+        dialog.request.node_path = target.into();
+        let set = if empty {
+            Vec::new()
+        } else {
+            vec![PropertyAction {
+                node_path: target.into(),
+                property: "property".into(),
+                constraint: long.clone(),
+            }]
+        };
+        dialog.stage = Stage::Available(ActionList::new(
+            target,
+            AvailableActions {
+                revision: String::new(),
+                create: vec![],
+                set,
+            },
+        ));
+        if !empty {
+            for key in [KeyCode::Right, Down, Down] {
+                press(&mut browser, key);
+            }
+        }
+        let mut narrow = snapshot(&browser, 26, 10).1;
+        while narrow.more {
+            browser.dialog_key(KeyCode::PageDown.into(), &narrow);
+            narrow = snapshot(&browser, 26, 10).1;
+        }
+        let (last, widened) = snapshot(&browser, 84, 10);
+        assert!(last.iter().any(|row| row.contains("255")));
+        assert!(!widened.more);
+        browser.dialog_key(KeyCode::PageUp.into(), &widened);
+        let (prior, page) = snapshot(&browser, 84, 10);
+        assert_ne!(last, prior);
+        assert!(page.more);
+        browser.dialog_key(KeyCode::PageDown.into(), &page);
+        assert_eq!(last, snapshot(&browser, 84, 10).0);
+    }
 }

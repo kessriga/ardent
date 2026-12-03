@@ -24,7 +24,6 @@ pub(super) fn draw(
     screen: Rect,
     open: &Page,
     cursor: &PropertyCursor,
-    action_key: &str,
 ) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
@@ -40,11 +39,7 @@ pub(super) fn draw(
     let (title, root, value, folds) = match inspection {
         Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
         None => (
-            if action_key.is_empty() {
-                "Properties".into()
-            } else {
-                format!("Properties · {action_key} actions")
-            },
+            "Properties".into(),
             cursor.row,
             &cursor.value,
             &cursor.folds,
@@ -119,7 +114,8 @@ pub(super) fn draw(
                     value_tags,
                 );
                 let width = usize::from(list.width);
-                if index == selected && cursor.draft.is_none() && error.is_none() {
+                if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary()
+                {
                     let (text, page) =
                         value.page(&prefix, property, &style, width.saturating_sub(2), height);
                     paging = page;
@@ -220,7 +216,7 @@ impl PropertyValue {
                 width,
                 page_height: height,
                 more: rows.next().is_some(),
-                source_top: None,
+                first_row: None,
             },
         )
     }
@@ -484,7 +480,7 @@ mod tests {
     #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}, properties: {next: n, edit: x}}}",
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x}}}",
         ).expect("test bindings");
         for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
             let value = RefCell::new(String::from("123"));
@@ -502,7 +498,7 @@ mod tests {
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
             let key = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
-            for code in [Down, Char('o'), Char('n'), Char('x')] {
+            for code in [Down, Char('v'), Char('n'), Char('x')] {
                 key(&mut browser, code);
             }
             assert!(!browser.typing());

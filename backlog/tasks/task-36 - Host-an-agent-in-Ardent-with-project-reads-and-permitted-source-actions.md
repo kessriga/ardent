@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-02 23:12'
+updated_date: '2026-12-03 09:41'
 labels: []
 milestone: m-4
 dependencies: []
@@ -17,6 +17,7 @@ references:
   - openspec/changes/archive/2026-12-02-task-36-host-agent
   - openspec/changes/archive/2026-12-03-task-36-explain-source-actions
   - TASK-39
+  - openspec/changes/archive/2026-12-03-task-36-outline-action-browser
 type: feature
 ordinal: 36000
 ---
@@ -45,7 +46,7 @@ write. The session must work even when local command execution is unavailable.
 - [x] #12 Both callers can set visibility and return type using the default Rust grants.
 - [x] #13 Create and set each sync independently, producing fn reset() -> u32 {} with its body empty.
 - [x] #14 Planning can find and read complete project source files, including files with no outline.
-- [x] #15 Inspecting tags explains inherited grants. A node’s property list shows its current action signatures.
+- [x] #15 Tags explain grants. The outline shows editable inline properties and offers a foldable action list on a.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -75,6 +76,9 @@ compact Rust signatures. Rebuild the guest and verify the full gate.
 
 Explain declared and inherited actions in the tag inspector, expose live signatures for the selected node, document both
 views, and verify them on rust.fn. Track prepared multi-file edits and dependent previews separately.
+
+Keep folded lists on one row, mark nodes with inline-editable properties and move source action discovery to a navigable
+outline dialog. Update key bindings, tests and documentation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -112,6 +116,10 @@ The tag inspector shows direct and inherited action grants. The node property li
 discovery as the hosted agent. A terminal test with the packaged Rust plugin followed rust.fn to its visibility grant,
 found the return child in live discovery, and confirmed the source stayed byte-identical. TASK-39 tracks prepared
 workspace edits and dependent previews.
+
+Verified the action list with the packaged Rust plugin on a pseudo-terminal. The test opens and folds set declared-type
+on /return, closes with Esc and checks unchanged source. Keyboard regression tests also exercise both page keys after
+resizing a long action or an empty result.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -129,4 +137,10 @@ its return child and argument constraints. The packaged terminal test verified b
 for byte. After this addition, the maintainer-authorized just check passed formatting, Clippy, 530 Rust tests (including
 33 browser tests), the workspace build and 11 recipe tests on macOS. The fast gate passed 222 tests, and all 14 active
 OpenSpec specs passed strict validation. TASK-39 covers prepared workspace edits and dependent previews.
+
+The outline now opens available actions with a and child creation with o. Foldable action rows use relative child paths
+and show their arguments on demand. A gray ⇩ marks nodes with writable inline properties. List summaries occupy one row
+and the tag inspector shows granted-by. The final maintainer-authorized just check passed formatting, Clippy, all 535
+Rust tests (including 33 browser tests), the workspace build and 11 recipe tests. All 227 fast tests and 14 active
+OpenSpec specs passed.
 <!-- SECTION:FINAL_SUMMARY:END -->
