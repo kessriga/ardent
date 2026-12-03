@@ -5,13 +5,13 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
 use super::{Dialog, DialogKind, Stage};
-use crate::keymap::Keymap;
+use crate::Browser;
 use crate::render::{self, Paging};
 use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Dialog {
-    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, keymap: &Keymap) -> Paging {
+    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         let actions = self.kind == DialogKind::Actions;
         let width = area.width - 2 * (area.width / 12);
         let width = if actions { width - width / 4 } else { width };
@@ -54,7 +54,7 @@ impl Dialog {
             Stage::Waiting if agent => "Tab return to outline · q/Esc cancel",
             Stage::Waiting => "Tab return to outline | Esc cancel",
             Stage::Available(_) => {
-                list_footer = keymap.list_hints(&[]).join(" · ");
+                list_footer = browser.keymap.list_hints(&[]).join(" · ");
                 &list_footer
             }
             Stage::Saved(_) | Stage::Updated(_) | Stage::Done => "Enter or Esc to close",
@@ -62,7 +62,9 @@ impl Dialog {
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
             .collect();
-        let max_footer = if actions {
+        let max_footer = if actions && !browser.show_key_hints {
+            0
+        } else if actions {
             inner.height.saturating_sub(1)
         } else {
             inner.height

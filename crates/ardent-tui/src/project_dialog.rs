@@ -362,6 +362,12 @@ impl Browser {
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
+        if dialog.kind == DialogKind::Actions
+            && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
+        {
+            self.show_key_hints = !self.show_key_hints;
+            return true;
+        }
         let key = if let Stage::Available(list) = &mut dialog.stage {
             match self.keymap.resolve(Context::Properties, key) {
                 Some(

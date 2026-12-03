@@ -145,7 +145,7 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-Only the focused Outline or Source pane SHALL show shortcuts at the bottom of its content. From Explorer, Source or an
+Navigation hints SHALL start hidden. When enabled, hints SHALL appear in the focused pane. From Explorer, Source or an
 outline node, q SHALL quit. From property navigation, q SHALL close all inspection levels and return to the same node
 with its inline expansion preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve
 the draft in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
@@ -162,10 +162,17 @@ the draft in Vim Normal mode. Ardent SHALL restore the terminal on quit, interru
 
 #### Scenario: Switch focus between panes
 
-- **WHEN** the reader moves focus from Outline to Source
+- **WHEN** the reader enables hints and moves focus from Outline to Source
 - **THEN** the outline hints disappear and Source shows its own configured shortcuts
 - **AND** focusing Explorer or opening a modal hides both pane hints
 - **AND** hints wrap inside a narrow pane and leave at least one content row for reading
+
+#### Scenario: Toggle shortcut hints across views
+
+- **WHEN** the reader presses the configured hint key (default `?`) during navigation
+- **THEN** hints toggle together for Outline, Source, property views and the action list for this browser session
+- **AND** each visible hint line begins one cell inside the left content edge
+- **AND** hidden hints reserve no content rows and typing `?` into a text field leaves the setting unchanged
 
 ### Requirement: Open the browser by default
 
@@ -570,9 +577,9 @@ a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordina
 
 The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
 `e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
-The browser SHALL center the formula editor, apply the configured property editing preset, and show editing shortcuts on
-its last content line. Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL
-discard the draft.
+The browser SHALL center the formula editor, apply the configured property editing preset, and show enabled shortcut
+hints on its last content line. Saving SHALL persist only that definition on that node and refresh its values. Canceling
+SHALL discard the draft.
 
 #### Scenario: Edit a heading name in place
 
@@ -584,7 +591,7 @@ discard the draft.
 
 - **WHEN** a configured count has a CEL error and the reader presses `e` on its row
 - **THEN** a floating editor opens with the formula that failed and only the property name in its title
-- **AND** in Vim, the last content line shows `NORMAL` or `INSERT` before the shortcuts
+- **AND** in Vim, with hints enabled the last content line shows `NORMAL` or `INSERT` before the shortcuts
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
@@ -616,8 +623,8 @@ the viewer SHALL preserve the outline selection, folds and source reading positi
 
 - **WHEN** Source has focus and the reader presses `p`
 - **THEN** the selected outline node’s property list opens and closing it returns to Source
-- **AND** the focused pane shows the configured keys for inline properties, the property list and resize, by default
-  `Tab properties · p property list · m resize`
+- **AND** when hints are enabled, the focused pane shows the configured keys for inline properties, the property list
+  and resize, by default `Tab properties · p property list · m resize`
 - **AND** Tab toggles the node’s inline rows in Outline, or returns to a suspended inline draft
 
 ### Requirement: Navigate and edit properties in the modal
@@ -675,7 +682,7 @@ return to its row in the modal when the target still exists.
 
 #### Scenario: Discover the property window controls
 
-- **WHEN** a reader opens the property list or a nested inspection
+- **WHEN** a reader opens the property list or a nested inspection with hints enabled
 - **THEN** the window groups its configured primary bindings on the last content lines. The default footer reads
   `jk move · hl fold · p property · t tag · q/Esc close`
 - **AND** during value entry it shows the active editor’s controls

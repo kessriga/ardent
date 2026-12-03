@@ -62,7 +62,7 @@ fn modal(browser: &Browser, width: u16) -> io::Result<Buffer> {
     let mut terminal = Terminal::new(TestBackend::new(width, 50)).expect("test terminal");
     terminal
         .draw(|frame| {
-            super::draw(frame, frame.area(), page, cursor, &browser.keymap);
+            super::draw(frame, frame.area(), page, cursor, browser);
         })
         .expect("draw frame");
     Ok(terminal.backend().buffer().clone())

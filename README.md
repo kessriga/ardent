@@ -213,9 +213,9 @@ previously used `node.properties.type` for the written type, use `node.propertie
 
 Press `p` in Outline or Source to see every supplied value for the selected node. The title shows the node’s label
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
-unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. The footer shows the primary keys from your keymap:
-`jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes the list.
-Press `e` on a writable value to edit it. The footer then shows the editing controls.
+unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
+your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
+the list. Press `e` on a writable value to edit it. When hints are on, the footer shows the editing controls.
 
 On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
@@ -371,8 +371,9 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Property navigation | `q` | Close all inspection levels and return to the selected node. |
 | Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
 
-The focused Outline or Source pane shows shortcuts from your keymap on its last content line. On narrow terminals the
-hints wrap above the bottom border. The property and action lists use the same placement.
+Shortcut hints start hidden each time you launch the browser. Press `?` while navigating to show or hide them for the
+session. The focused Outline or Source pane, the property viewer and the action list show hints on their last content
+lines, one space in from the left. In a text field, `?` enters a question mark.
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.
@@ -459,11 +460,11 @@ save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The s
 
 Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
 `$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
-centered window. The title shows the property name. The footer shows editing shortcuts and, in Vim, the current mode. In
-Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines. In Standard or Vim
-Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node. In the standard
-editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a property to repair a
-formula or template that failed.
+centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
+current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.
+In Standard or Vim Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node.
+In the standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a
+property to repair a formula or template that failed.
 
 To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
 For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
@@ -542,6 +543,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 
 | Context | Action names |
 | --- | --- |
+| `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `set_property`, `minimize_neighbor`, `page_up`, `page_down` |

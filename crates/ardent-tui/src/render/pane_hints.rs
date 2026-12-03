@@ -9,7 +9,11 @@ use crate::keymap::{Action::*, Context};
 use crate::{Browser, Screen};
 
 pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect {
-    if body.height < 2 || body.width < 1 || browser.dialog.as_ref().is_some_and(|d| !d.minimized) {
+    if !browser.show_key_hints
+        || body.height < 2
+        || body.width < 1
+        || browser.dialog.as_ref().is_some_and(|d| !d.minimized)
+    {
         return body;
     }
     let context = browser.context();
@@ -66,11 +70,15 @@ pub(super) fn footer(
     hints: impl IntoIterator<Item = String>,
     content_rows: u16,
 ) -> Rect {
+    let width = body.width.saturating_sub(1);
+    if width == 0 {
+        return body;
+    }
     let mut lines: Vec<Line<'_>> = Vec::new();
     for hint in hints {
         let hint = Span::raw(hint);
         if let Some(last) = lines.last_mut()
-            && last.width() + 3 + hint.width() <= usize::from(body.width)
+            && last.width() + 3 + hint.width() <= usize::from(width)
         {
             last.push_span(" · ");
             last.push_span(hint);
@@ -83,6 +91,9 @@ pub(super) fn footer(
         .min(usize::from(body.height.saturating_sub(content_rows))) as u16;
     let [list, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
-    frame.render_widget(Paragraph::new(lines), footer);
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect::new(footer.x + 1, footer.y, width, footer.height),
+    );
     list
 }

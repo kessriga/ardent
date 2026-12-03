@@ -15,7 +15,7 @@ pub(super) fn draw(
         return body;
     }
     let hints = if let Some(draft) = cursor.draft.as_ref() {
-        let status = draft.edit_status(body.width.into());
+        let status = draft.edit_status(body.width.saturating_sub(1).into());
         if status.is_empty() {
             return body;
         }

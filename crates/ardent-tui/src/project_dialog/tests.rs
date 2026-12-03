@@ -424,7 +424,14 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     .expect("test bindings");
     browser.keymap = Keymap::new(&prefs).expect("valid bindings");
     let rows = snapshot(&browser, 120, 22).0.join("\n");
-    assert!(rows.contains("jk move · h/Ctrl+x fold · q/Esc close"));
+    assert!(!rows.contains("q/Esc close"));
+    press(&mut browser, Char('?'));
+    assert!(
+        snapshot(&browser, 120, 22)
+            .0
+            .join("\n")
+            .contains("│ jk move · h/Ctrl+x fold · q/Esc close")
+    );
     press(&mut browser, KeyCode::Right);
     assert!(
         snapshot(&browser, 120, 22)

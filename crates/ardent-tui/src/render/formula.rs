@@ -17,6 +17,7 @@ pub(super) fn draw(
     draft: &Draft,
     name: &str,
     cursor: &PropertyCursor,
+    show_key_hints: bool,
 ) -> Paging {
     let width = (screen.width - (screen.width / 8).min(16))
         .div_ceil(2)
@@ -40,13 +41,17 @@ pub(super) fn draw(
             .title(format!("─ {} ", printable(name)));
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let status = draft.edit_status(inner.width.into());
-        super::pane_hints::footer(
-            frame,
-            inner,
-            [status],
-            if cursor.error.is_some() { 2 } else { 1 },
-        )
+        if show_key_hints {
+            let status = draft.edit_status(inner.width.saturating_sub(1).into());
+            super::pane_hints::footer(
+                frame,
+                inner,
+                [status],
+                if cursor.error.is_some() { 2 } else { 1 },
+            )
+        } else {
+            inner
+        }
     } else {
         area
     };
@@ -132,20 +137,31 @@ mod tests {
             browser.property_editor = preset;
             browser.enter(&load);
             let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
-            for key in [Down, Char('e'), Down, Char('e')] {
+            for key in [Char('?'), Down, Char('e'), Down, Char('e')] {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
-                assert_eq!(footer(&browser), "Enter save | Esc cancel");
+                assert_eq!(footer(&browser), " Enter save | Esc cancel");
+                press(&mut browser, Char('?'));
+                assert!(browser.show_key_hints);
+                assert!(
+                    browser
+                        .property_cursor()
+                        .and_then(|c| c.draft.as_ref())
+                        .expect("formula draft")
+                        .text
+                        .contains('?')
+                );
+                press(&mut browser, KeyCode::Backspace);
                 press(&mut browser, Char('3'));
             } else {
-                assert_eq!(footer(&browser), "NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), " NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'k', 'A', '3'] {
                     press(&mut browser, Char(c));
                 }
-                assert_eq!(footer(&browser), "INSERT | Enter save");
+                assert_eq!(footer(&browser), " INSERT | Enter save");
                 press(&mut browser, Esc);
-                assert_eq!(footer(&browser), "NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), " NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'I', '4'] {
                     press(&mut browser, Char(c));
                 }

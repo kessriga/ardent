@@ -38,6 +38,7 @@ impl Context {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    ToggleHints,
     FocusExplorer,
     FocusLastRight,
     FocusSource,
@@ -259,6 +260,7 @@ struct Command {
 impl Command {
     fn applies(&self, context: Context) -> bool {
         match self.action {
+            ToggleHints => context != Context::Editor,
             FocusExplorer => context != Context::Explorer,
             FocusLastRight => context == Context::Explorer,
             FocusSource => matches!(
@@ -287,6 +289,9 @@ macro_rules! bindings {
 }
 
 const COMMANDS: &[Command] = bindings! {
+    "navigation" {
+        "toggle_hints" => ToggleHints [key(Char('?'))],
+    }
     "focus" {
         "explorer" => FocusExplorer [ctrl('h')],
         "last_right" => FocusLastRight [ctrl('l')],
@@ -668,6 +673,7 @@ mod tests {
     fn shifted_punctuation_uses_the_printed_character_unless_explicitly_bound()
     -> Result<(), BindingError> {
         let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "navigation", "toggle_hints", "F2");
         remap(&mut prefs, "source", "next", "?");
         let map = Keymap::new(&prefs)?;
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {

@@ -52,6 +52,11 @@ impl Browser {
             }
             return true;
         }
+        let action = self.keymap.resolve(context, key);
+        if action == Some(Action::ToggleHints) {
+            self.show_key_hints = !self.show_key_hints;
+            return false;
+        }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
@@ -62,21 +67,18 @@ impl Browser {
             self.edit_key(KeyCode::Char('\n'), submit);
             return false;
         }
-        let action = self
-            .keymap
-            .resolve(context, key)
-            .filter(|action| match action {
-                Action::Previous
-                | Action::Next
-                | Action::ShowProperties
-                | Action::ShowTag
-                | Action::Edit => !formula,
-                Action::Fold | Action::Unfold if context == Context::Properties => {
-                    list_modal && !formula
-                }
-                Action::PageUp | Action::PageDown => true,
-                _ => !formula && !list_modal,
-            });
+        let action = action.filter(|action| match action {
+            Action::Previous
+            | Action::Next
+            | Action::ShowProperties
+            | Action::ShowTag
+            | Action::Edit => !formula,
+            Action::Fold | Action::Unfold if context == Context::Properties => {
+                list_modal && !formula
+            }
+            Action::PageUp | Action::PageDown => true,
+            _ => !formula && !list_modal,
+        });
         if list_modal
             && context == Context::Properties
             && cursor.is_some_and(|cursor| cursor.error.is_none())
@@ -362,13 +364,14 @@ mod tests {
         use KeyCode::{Char, Down, Esc};
         use ardent_core::config::BrowserPreferences;
         let mut browser = Browser::new(files(None));
-        let prefs = BrowserPreferences::from_yaml("schema: 1\nbrowser: {keymap: {source: {toggle_properties: v, show_properties: b, minimize_neighbor: z}}}").expect("test bindings");
+        let prefs = BrowserPreferences::from_yaml("schema: 1\nbrowser: {keymap: {navigation: {toggle_hints: F2}, source: {toggle_properties: v, show_properties: b, minimize_neighbor: z}}}").expect("test bindings");
         browser.keymap = keymap::Keymap::new(&prefs).expect("valid bindings");
         let load = |_: &str| editing_document("old");
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
         browser.set_focus(Focus::Source);
         let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
+        press(&mut browser, KeyCode::F(2));
         let hints = render::snapshot(&browser, 110, 30).0.join("\n");
         assert!(hints.contains("v properties · b property list · z resize"));
         for open in [true, false] {

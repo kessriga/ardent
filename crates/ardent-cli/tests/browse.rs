@@ -251,13 +251,15 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.resize(&slave, 42, 110)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
+    session.wait_screen(&["engine.rs"], &["jk move", "q/Esc close"])?;
+    session.keys(b"?")?;
     session.wait_screen(
-        &["jk move · hl fold · Tab properties · p property list · m resize"],
+        &["│ jk move · hl fold · Tab properties · p property list · m resize"],
         &["hjkl move"],
     )?;
     session.keys(b"\x0a")?; // Ctrl+j focuses Source.
     session.wait_screen(
-        &["hjkl move · Tab properties · p property list · m resize"],
+        &["│ hjkl move · Tab properties · p property list · m resize"],
         &["jk move · hl fold"],
     )?;
     session.keys(b"p")?;
@@ -272,7 +274,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "Tag definition: rust.fn",
             "actions: set visibility",
-            "jk move · hl fold · p property · t tag · q/Esc close",
+            "│ jk move · hl fold · p property · t tag · q/Esc close",
         ],
         &["set declared-type"],
     )?;
@@ -290,7 +292,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "┌ Actions: engine.rs#fn reset ",
-            "jk move · hl fold · q/Esc close",
+            "│ jk move · hl fold · q/Esc close",
             "▸ set visibility",
             "▸ set declared-type on /return",
         ],
@@ -300,6 +302,8 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
             "value (required text)",
         ],
     )?;
+    session.keys(b"?")?;
+    session.wait_screen(&["▸ set visibility"], &["q/Esc close"])?;
     session.keys(b"jl")?;
     session.wait_screen(
         &["▾ set declared-type on /return", "value (required text)"],

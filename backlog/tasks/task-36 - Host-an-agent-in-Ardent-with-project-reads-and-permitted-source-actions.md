@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 14:17'
+updated_date: '2026-12-03 15:24'
 labels: []
 milestone: m-4
 dependencies: []
@@ -23,6 +23,7 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-property-key-guide
   - openspec/changes/archive/2026-12-03-task-36-dialog-shortcuts
   - openspec/changes/archive/2026-12-03-task-36-pane-property-controls
+  - openspec/changes/archive/2026-12-03-task-36-toggle-key-hints
 type: feature
 ordinal: 36000
 ---
@@ -103,6 +104,9 @@ narrow panes.
 Expose property and resize controls in the focused reading panes, render hints inside their content area, and put the
 selected node and inspection context at the top of the property window. Check personal bindings, source paging and
 narrow layouts.
+
+Hide navigation hints at launch, toggle them during navigation with the question-mark binding, and inset every footer
+line by a cell. Exercise focus changes, action lists, editor text and the packaged terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -207,4 +211,11 @@ beneath the title, and closing a list opened from Source restores Source. The te
 including draft preservation and remapped controls. The final just check-fast passed 231 tests. The full just check
 passed formatting, Clippy, all 539 Rust tests, the workspace build and 11 recipe tests. All 14 active OpenSpec specs
 passed strict validation.
+
+Shortcut hints start hidden and share one setting across Outline, Source, the property viewer and the action list. The
+navigation toggle defaults to ? and accepts personal key bindings. Visible hints have a one-cell left inset. The
+packaged terminal test exercised showing and hiding hints across all four views. Renderer tests verified remapping,
+formula text entry and padding. The final just check-fast passed 231 tests. The full just check passed formatting,
+Clippy, 539 Rust tests including all 33 browser tests, the workspace build and 11 recipe tests. All 14 active OpenSpec
+specs passed strict validation.
 <!-- SECTION:FINAL_SUMMARY:END -->

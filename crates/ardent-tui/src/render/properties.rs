@@ -17,16 +17,16 @@ mod controls;
 #[cfg(test)]
 mod tag_color_tests;
 use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
+use crate::Browser;
 use crate::Page;
 use crate::editor::PropertyCursor;
-use crate::keymap::Keymap;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     screen: Rect,
     open: &Page,
     cursor: &PropertyCursor,
-    keymap: &Keymap,
+    browser: &Browser,
 ) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
@@ -81,7 +81,11 @@ pub(super) fn draw(
             row.edit_target(&open.document, node).is_some()
         }
     };
-    let body = controls::draw(frame, body, cursor, keymap);
+    let body = if browser.show_key_hints {
+        controls::draw(frame, body, cursor, &browser.keymap)
+    } else {
+        body
+    };
     let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
@@ -517,7 +521,10 @@ mod tests {
             }
             assert!(!browser.typing());
             let footer = snapshot(&browser, 110, 30).0.join("\n");
-            assert!(footer.contains("nk move · hl fold · v property · t tag · q/Esc close"));
+            assert!(!footer.contains("q/Esc close"));
+            key(&mut browser, Char('?'));
+            let footer = snapshot(&browser, 110, 30).0.join("\n");
+            assert!(footer.contains("│ nk move · hl fold · v property · t tag · q/Esc close"));
             assert!(!footer.contains("x edit"));
             key(&mut browser, Char('n'));
             key(&mut browser, Char('x'));

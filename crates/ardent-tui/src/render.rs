@@ -37,7 +37,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
         let area = frame.area();
         draw_panes(frame, area, browser);
-        return dialog.draw(frame, area, &browser.keymap);
+        return dialog.draw(frame, area, browser);
     }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
@@ -45,13 +45,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, area, open, cursor, &browser.keymap);
+        paging = properties::draw(frame, area, open, cursor, browser);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
         if let Some(name) = draft.formula_name() {
-            paging = formula::draw(frame, area, draft, name, cursor);
+            paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
@@ -935,6 +935,10 @@ mod tests {
         )
         .expect("test bindings");
         browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+        assert!(!snapshot(&browser, 110, 24).0.join("\n").contains(" move"));
+        browser.key(crossterm::event::KeyCode::Char('?'), 4, false, &|_| {
+            editing_document("old")
+        });
         for width in [42, 110] {
             for (focus, expected) in [
                 (Focus::Outline, "nk move · hl fold"),
@@ -944,7 +948,7 @@ mod tests {
                 let rows = snapshot(&browser, width, 24).0;
                 let hints: Vec<_> = rows.iter().filter(|row| row.contains(" move")).collect();
                 assert_eq!(hints.len(), 1);
-                assert!(hints[0].contains(expected) && hints[0].ends_with('│'));
+                assert!(hints[0].contains(&format!("│ {expected}")) && hints[0].ends_with('│'));
             }
             browser.focus = Focus::Explorer;
             assert!(

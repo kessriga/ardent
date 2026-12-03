@@ -115,10 +115,10 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 - **AND** descendant targets use relative paths, and actions start folded
 - **AND** the reader can move with Up/Down or `k`/`j`, unfold with Right or `l`, fold with Left or `h`, and return to
   the same outline node with `q` or Esc
-- **AND** the list follows the configured property navigation bindings and shows their primary keys. The default footer
-  reads `jk move · hl fold · q/Esc close`
-- **AND** the title and content have a one-cell horizontal inset. When the path exceeds the title width, the visible
-  suffix identifies the selected node
+- **AND** the list follows the configured property navigation bindings and shows their primary keys when hints are
+  enabled. The default footer reads `jk move · hl fold · q/Esc close`
+- **AND** the reader can show or hide hints with the shared navigation hint key. The title and content have a one-cell
+  horizontal inset. When the path exceeds the title width, the visible suffix identifies the selected node
 
 #### Scenario: Dismiss discovery
 
