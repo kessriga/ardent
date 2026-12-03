@@ -328,7 +328,7 @@ mod tests {
     use std::cell::Cell;
 
     use ardent_core::config::BrowserPreferences;
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp};
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
 
     use super::*;
     use crate::keymap::Keymap;
@@ -665,7 +665,7 @@ mod tests {
             );
             Ok(doc)
         };
-        for (start, row) in [(Char('v'), 2), (Char('e'), 1)] {
+        for (start, row) in [(Char('v'), 2), (Tab, 1)] {
             let mut browser = Browser::new(files(None));
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
@@ -744,7 +744,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Char('p'), Down] {
+        for key in [Down, Tab, Char('p'), Down] {
             browser.key(key, 0, false, &load);
         }
         let screen = |browser: &Browser| snapshot(browser, 40, 8);
@@ -788,7 +788,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Char('p'), Down, Char('p')] {
+        for key in [Down, Tab, Char('p'), Down, Char('p')] {
             browser.key(key, 5, false, &load);
         }
         assert!(

@@ -164,6 +164,13 @@ The host checks references, inheritance, types and indices before accepting a re
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
 
+Export `source-node-edits` to offer a primary edit on a format type. Each declaration names the local tag, its operation
+(`set-name` or `edit-contents`) and the argument editor (`single-line` or `multiline`). On discovery, return the scanner
+index and the exact byte range to edit for each applicable node. A zero-length range can identify an empty body. During
+preparation, return the requested text at that same range. The host checks the range against the reviewed revision,
+verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties such as a
+parameter’s `declared-type`.
+
 ## Host limits for format plugins
 
 A scanner receives source bytes and the WASI 0.2 clock, random and environment functions it needs for deterministic

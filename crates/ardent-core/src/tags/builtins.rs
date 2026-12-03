@@ -49,6 +49,10 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
             "Boolean",
             "Whether users can add properties to this tag definition.",
         ),
+        "tag.edit-action" => (
+            "Action",
+            "The primary source action for nodes with this type.",
+        ),
         "tag.color" => ("Color", "The color of the custom tag's label."),
         "property.value-type" => ("ValueType", "The type of values this property accepts."),
         "property.inline" => (

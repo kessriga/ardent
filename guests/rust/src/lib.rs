@@ -9,6 +9,7 @@ use tree_sitter::Node as SyntaxNode;
 mod actions;
 mod functions;
 mod highlight;
+mod node_edits;
 mod properties;
 mod property_actions;
 mod tags;
@@ -102,6 +103,8 @@ guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions
 guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 #[cfg(target_arch = "wasm32")]
 guest::tag_child_types::export!(Component with_types_in guest::tag_child_types);
+#[cfg(target_arch = "wasm32")]
+guest::node_edits::export!(Component with_types_in guest::node_edits);
 #[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]

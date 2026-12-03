@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::{
-    AvailableActions, CreateSignature, Created, PropertyAction, SourceActions,
+    AvailableActions, CreateSignature, Created, NodeAction, PropertyAction, SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
@@ -14,6 +14,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
 mod discovery;
+mod node_edits;
 mod properties;
 pub(crate) use properties::{owner_grants, unambiguous};
 
@@ -310,6 +311,16 @@ impl SourceActions for Project {
     ) -> io::Result<Created> {
         Ok(self.set_at(node, Some(revision), property, value)?.0)
     }
+    fn edit_node(
+        &mut self,
+        node: &str,
+        revision: &str,
+        action: NodeAction,
+        value: &str,
+    ) -> io::Result<Created> {
+        Ok(self.edit_node_at(node, Some(revision), action, value)?.0)
+    }
+
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;

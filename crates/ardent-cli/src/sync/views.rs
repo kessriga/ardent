@@ -21,7 +21,9 @@ pub(super) use action_tags::discovered_tags;
 mod context;
 mod edit;
 pub(super) use edit::commit;
+#[cfg(test)]
 pub(crate) use edit::save_edit;
+pub(crate) use edit::save_edit_with_result;
 mod files;
 mod tags;
 pub(crate) use tags::tag_properties;

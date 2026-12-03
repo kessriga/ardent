@@ -208,6 +208,7 @@ mod tests {
             children,
         };
         let mut doc = Document {
+            node_edits: BTreeMap::new(),
             action_revision: String::new(),
             highlights: Default::default(),
             properties: Default::default(),

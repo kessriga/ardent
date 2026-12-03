@@ -179,3 +179,108 @@ fn navigates_a_tag_child_without_offering_it_a_source_edit() -> io::Result<()> {
     assert!(project.discover(node, None)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io::Result<()> {
+    let source = b"fn sample(old: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let file = dir.path().join("a.rs");
+    let original = "a.rs#fn sample/params/old";
+    let rename = json!({"verb":"set-name","target":{"node_path":original},"arguments":["fresh"]});
+    let body = "\n    fn nested() {}\n";
+    let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
+    let set_type = json!({"verb":"set","target":{"step":1},"arguments":["declared-type","u32"]});
+    let function = json!({"node_path":"a.rs#fn sample"});
+    let visibility = json!({"verb":"set","target":function,"arguments":["visibility","pub"]});
+    let return_type = json!({"verb":"set","target":function,"arguments":["return-type","u32"]});
+    let steps = json!({"steps":[rename,set_type,visibility,return_type,edit]});
+    let reviews = || BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let mut revisions = reviews();
+    let plan = serde_json::from_value::<Plan>(steps.clone())?;
+    let summary = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(summary.len(), 5);
+    assert_eq!(fs::read(&file)?, source);
+    assert!(
+        plan.execute(&project, revisions, &|| false, &|_| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(&file)?, source);
+    let stale = serde_json::from_value::<Plan>(json!({"steps":[rename,rename]}))?;
+    assert!(stale.review(&project, &mut reviews(), &|| true).is_err());
+    let refused = serde_json::from_value::<Plan>(
+        json!({"steps":[{"verb":"edit-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
+    )?;
+    assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
+    let mut revisions = reviews();
+    let plan = serde_json::from_value::<Plan>(steps)?;
+    plan.review(&project, &mut revisions, &|| true)?;
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read_to_string(&file)?,
+        format!("pub fn sample(fresh: u32) -> u32 {{{body}}}\n")
+    );
+    Ok(())
+}
+
+fn rust_project(source: &[u8]) -> io::Result<(tempfile::TempDir, Project)> {
+    let dir = tempfile::tempdir()?;
+    let package = dir.path().join(".ardent/plugins/rust");
+    fs::create_dir_all(&package)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\n",
+    )?;
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");
+    for name in ["plugin.yaml", "format.wasm"] {
+        fs::copy(bundled.join(name), package.join(name))?;
+    }
+    fs::write(dir.path().join("a.rs"), source)?;
+    let project = Project::new(dir.path());
+    Ok((dir, project))
+}
+
+#[test]
+fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> io::Result<()> {
+    let source = b"fn outer(original: [u8; { fn inner(nested: u8) {} 1 }], sibling: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let parameter = |label| {
+        outline
+            .nodes
+            .iter()
+            .find(|node| node.type_tag == "rust.parameter" && node.label == label)
+            .map(|n| n.path.as_str())
+            .ok_or_else(|| io::Error::other(format!("missing {label} parameter")))
+    };
+    let outer = parameter("original")?;
+    let inner = parameter("nested")?;
+    let sibling = parameter("sibling")?;
+    let change_type =
+        json!({"verb":"set","target":{"node_path":outer},"arguments":["declared-type","u32"]});
+    let rename =
+        |path| json!({"verb":"set-name","target":{"node_path":path},"arguments":["renamed"]});
+    let use_result = json!({"verb":"set-name","target":{"step":1},"arguments":["again"]});
+    let review = |steps| -> io::Result<Vec<String>> {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
+        plan.review(&project, &mut revisions, &|| true)
+    };
+    for invalid in [
+        json!([change_type, rename(inner)]),
+        json!([rename(inner), change_type, use_result]),
+    ] {
+        let error =
+            review(invalid).expect_err("type replacement invalidates the contained parameter");
+        assert!(error.to_string().contains("prior action"), "{error}");
+    }
+    assert_eq!(review(json!([change_type, rename(sibling)]))?.len(), 2);
+    assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
+    let body = json!({"verb":"edit-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
+    for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
+        let signature =
+            json!({"verb":"set","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
+        assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
+    }
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}

@@ -374,9 +374,9 @@ fn run_with_lock(
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
-            EditKind::Source { .. } | EditKind::RefreshSource => Err(io::Error::other(
-                "Source properties require a source action",
-            )),
+            EditKind::Source { .. } | EditKind::NodeSource { .. } | EditKind::RefreshSource => Err(
+                io::Error::other("Source properties require a source action"),
+            ),
             EditKind::Stored | EditKind::Tag { .. } => views::commit(
                 &ardent_dir,
                 &report,

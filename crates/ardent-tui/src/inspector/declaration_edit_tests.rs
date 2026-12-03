@@ -49,7 +49,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
     let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
-    for key in [Down, Char('e'), Char('p'), Down, Down, Down, Char('e')] {
+    for key in [Down, KeyCode::Tab, Char('p'), Down, Down, Down, Char('e')] {
         press(&mut browser, key);
     }
     assert!(browser.typing());
@@ -97,7 +97,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
             assert_eq!(draft, "false");
             visible.set(false);
             let (sender, pending) = mpsc::channel();
-            sender.send(Ok(())).expect("live receiver");
+            sender.send(Ok(None)).expect("live receiver");
             Ok(pending)
         },
     );
@@ -212,7 +212,7 @@ fn save(
             );
             apply(text);
             let (sender, pending) = mpsc::channel();
-            sender.send(Ok(())).expect("live receiver");
+            sender.send(Ok(None)).expect("live receiver");
             Ok(pending)
         },
     );
@@ -470,7 +470,7 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
             if owner == "review" && child == "params"));
         definitions.borrow_mut().set_child_default("review", "params", "review.priority", text).map_err(io::Error::other)?;
         let (sender, pending) = mpsc::channel();
-        sender.send(Ok(())).expect("live receiver");
+        sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
     });
     assert!(browser.poll_save(&load));

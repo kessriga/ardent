@@ -40,6 +40,36 @@ tag-definitions:
 }
 
 #[test]
+fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>> {
+    use crate::actions::ArgumentEditor;
+
+    let edit = NodeEditDeclaration {
+        action: NodeAction::SetName,
+        editor: ArgumentEditor::SingleLine,
+    };
+    let tag = FormatTag {
+        edit_action: Some(edit),
+        base: vec!["root".into()],
+        ..Default::default()
+    };
+    let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
+    let mut defs = Config::from_yaml(
+        "schema: 1\nformats: {demo: {}}\ntag-definitions: {entry: {base: [tag, demo.item], color: '#123456'}}",
+    )?.tag_definitions;
+    defs.extend_format_metadata([("demo.item".into(), cached)].into());
+    let inherited = defs.inspect_tag("entry").expect("derived tag");
+    assert_eq!(inherited.edit_action, Some(edit));
+    assert!(
+        inherited
+            .actions
+            .iter()
+            .any(|a| a.verb == ActionVerb::SetName && a.granted_by == ["demo.item"])
+    );
+    assert_eq!(defs.edit_action("root"), None);
+    Ok(())
+}
+
+#[test]
 fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Error>> {
     let config = "schema: 1
 formats: {example: {}}

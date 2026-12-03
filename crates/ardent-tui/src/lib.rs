@@ -5,7 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::SourceActions;
+use ardent_core::actions::{NodeEditRange, SourceActions};
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -86,6 +86,8 @@ impl FileList {
 
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
+    /// Live source ranges for the default edit action on each eligible outline node.
+    pub node_edits: BTreeMap<usize, NodeEditRange>,
     /// Revision of the source and owning format used for action discovery and execution.
     pub action_revision: String,
     /// Sorted, disjoint syntax spans in these source bytes. An empty list displays plain text.
@@ -199,6 +201,13 @@ impl Page {
         if node.path == old.path {
             self.create = previous.create.take();
             self.restore_cursor(&mut previous);
+        } else if previous
+            .cursor
+            .as_ref()
+            .is_some_and(|c| c.list == PropertyList::Node)
+            && previous.recovering_source_edit()
+        {
+            self.cursor = previous.cursor.take();
         } else if previous.create.is_some() {
             self.document
                 .diagnostics
@@ -588,7 +597,12 @@ pub fn run_configured(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
-    terminal::run(configured(list, theme, preferences), load, refresh, save)
+    terminal::run(
+        configured(list, theme, preferences),
+        load,
+        refresh,
+        move |target, text, active| save(target, text, active).map(|()| None),
+    )
 }
 
 /// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
@@ -606,7 +620,9 @@ pub fn run_with_actions(
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
     let browser = action_browser(list.into(), theme, preferences, actions);
-    terminal::run(browser, load, refresh, save)
+    terminal::run(browser, load, refresh, move |target, text, active| {
+        save(target, text, active).map(|()| None)
+    })
 }
 
 /// Opens the project browser with a hosted agent and the same actions used by the outline.
@@ -620,7 +636,10 @@ pub fn run_with_agent(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
     services: (
         impl SourceActions + Send + 'static,
         impl HostedAgent + 'static,
@@ -703,6 +722,7 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
+            node_edits: Default::default(),
             action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -756,7 +776,7 @@ mod tests {
     ) -> bool {
         let handled = browser.edit_key(key, |target, draft, _| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(save(target, draft))
+            tx.send(save(target, draft).map(|()| None))
                 .expect("receiver is still open");
             Ok(rx)
         });
@@ -772,7 +792,7 @@ mod tests {
         let load = |_: &str| editing_document("original");
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e')] {
+        for key in [Down, KeyCode::Tab, Down, Char('e')] {
             browser.key(key, 4, false, &load);
         }
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -792,7 +812,7 @@ mod tests {
         };
         focus(&mut browser, 'j');
         assert_eq!(browser.focus, Focus::Source);
-        sender.send(Ok(())).expect("pending save");
+        sender.send(Ok(None)).expect("pending save");
         browser.poll_save(&|_| Err(io::Error::other("source unavailable")));
         assert_eq!(browser.focus, Focus::Outline);
         focus(&mut browser, 'h');
@@ -931,13 +951,13 @@ mod tests {
 
     #[test]
     fn refresh_leaves_property_mode_when_the_last_read_only_row_disappears() {
-        use KeyCode::{Char, Down, Up};
+        use KeyCode::{Down, Up};
 
         let load = |_: &str| editing_document("old");
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        browser.key(Char('e'), 4, false, &load);
+        browser.key(KeyCode::Tab, 4, false, &load);
         assert!(browser.property_cursor().is_some());
         browser.refresh(files(None), &document);
         assert!(browser.property_cursor().is_none());
@@ -954,7 +974,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         let reordered = |_: &str| {
@@ -990,7 +1011,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         assert!(browser.typing());
@@ -1024,7 +1046,7 @@ mod tests {
                 browser.key(key, 4, false, &load);
             }
         };
-        for key in [Down, Char('e'), Down] {
+        for key in [Down, KeyCode::Tab, Down] {
             press(&mut browser, key);
         }
         for typing in [false, true] {
@@ -1059,7 +1081,8 @@ mod tests {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
                 browser.key(Down, 4, false, &load);
-                for key in [Char('e'), Down, Char('e')] {
+                browser.key(Tab, 4, false, &load);
+                for key in [Down, Char('e')] {
                     assert!(edit_key(&mut browser, key, &load, &save));
                 }
                 browser.focus = focus;
@@ -1088,7 +1111,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e')] {
             assert!(browser.edit_key(key, |_, _, _| Err(io::Error::other(
                 "unexpected submission"
             ))));
@@ -1191,7 +1215,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         browser.refresh(files(None), &load);
@@ -1297,7 +1322,7 @@ mod tests {
         browser.key(Tab, 3, false, &load);
         let rows = snapshot(&browser, 100, 16).0;
         assert!(
-            rows.windows(3).any(|r| r[0].contains('>')
+            rows.windows(3).any(|r| r[1].contains('>')
                 && r[0].trim_end_matches('│').trim_end().ends_with("passage")
                 && r[1]
                     .trim_end_matches('│')
@@ -1341,6 +1366,7 @@ mod tests {
             browser.key(Down, 3, false, &load);
             browser.key(PageDown, 3, true, &load);
             browser.key(Tab, 3, false, &load);
+            browser.key(KeyCode::Esc, 3, false, &load);
             let collapsed = snapshot(&browser, width, 25).0;
             assert!(collapsed.iter().any(|r| r.contains("⚬ flag: outer")));
             assert!(
@@ -1364,6 +1390,7 @@ mod tests {
                 "{short:?}"
             );
             browser.key(Tab, 3, false, &load);
+            browser.key(KeyCode::Esc, 3, false, &load);
             let rows = snapshot(&browser, width, 25).0;
             assert!(
                 rows.windows(4).any(

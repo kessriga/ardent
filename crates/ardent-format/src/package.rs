@@ -11,7 +11,7 @@ mod session;
 pub use session::FormatSession;
 
 use crate::SourceRows;
-use ardent_core::actions::{CreateSignature, PropertyEdit};
+use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
@@ -471,6 +471,25 @@ impl FormatPlugin {
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
         self.with_runtime(|runtime| runtime.prepare_create(source, parent, child_type, arguments))
+    }
+
+    /// Discover intrinsic edits on scanner nodes, indexed in the outline including its file root.
+    pub fn node_edits(
+        &mut self,
+        source: &[u8],
+    ) -> Result<BTreeMap<usize, NodeEditRange>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.node_edits(source))
+    }
+
+    /// Prepare a replacement for the same source revision and concrete node.
+    pub fn prepare_node_edit(
+        &mut self,
+        source: &[u8],
+        owner: usize,
+        action: NodeAction,
+        value: &str,
+    ) -> Result<(Range<usize>, Vec<u8>), RuntimeError> {
+        self.with_runtime(|runtime| runtime.prepare_node_edit(source, owner, action, value))
     }
 
     /// Discover source properties the format grants on this declaration and its signature parts.

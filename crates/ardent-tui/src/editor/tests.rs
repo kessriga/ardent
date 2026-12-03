@@ -155,7 +155,7 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
                     } else {
                         Err(io::Error::other("missing marker"))
                     };
-                    send.send(result).expect("live receiver");
+                    send.send(result.map(|()| None)).expect("live receiver");
                     Ok(receive)
                 }
             ));
@@ -163,7 +163,7 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
         };
         press(&mut browser, Enter);
         press(&mut browser, Down);
-        press(&mut browser, Char('e'));
+        press(&mut browser, KeyCode::Tab);
         press(&mut browser, Char('e'));
         assert!(!browser.typing(), "first row is read-only");
         press(&mut browser, Char('j'));
@@ -212,7 +212,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
     };
     let mut browser = Browser::new(files(None));
     browser.property_editor = PropertyEditor::Standard;
-    for key in [Enter, Down, Char('e'), Char('j'), Char('e')] {
+    for key in [Enter, Down, KeyCode::Tab, Char('j'), Char('e')] {
         browser.key(key, 5, false, &load);
     }
     let attempts = RefCell::new(Vec::new());
@@ -225,7 +225,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
                 Ok(())
             };
             attempts.borrow_mut().push(target.kind.clone());
-            send.send(result).expect("live receiver");
+            send.send(result.map(|()| None)).expect("live receiver");
             Ok(receive)
         });
         let first = attempts.borrow().len() == 1 && key == Enter;

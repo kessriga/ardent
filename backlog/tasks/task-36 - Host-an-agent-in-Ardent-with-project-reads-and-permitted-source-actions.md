@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 22:03'
+updated_date: '2026-12-03 23:16'
 labels: []
 milestone: m-4
 dependencies: []
@@ -28,6 +28,8 @@ references:
   - openspec/changes/archive/2026-12-03-task-36-unify-property-editing
   - openspec/changes/archive/2026-12-04-task-36-inspect-empty-properties
   - openspec/changes/archive/2026-12-04-task-36-tag-child-defaults
+  - openspec/changes/archive/2026-12-04-task-36-child-visibility-titles
+  - openspec/changes/archive/2026-12-04-task-36-edit-source-nodes
 type: feature
 ordinal: 36000
 ---
@@ -67,6 +69,9 @@ write. The session must work even when local command execution is unavailable.
 
 - [x] #19 From a tag definition, edit typed defaults for a named child. Apply them to matching instances, preserve
       explicit child values, and distinguish node, tag and property scope in the viewer border.
+
+- [x] #20 Readers use e on a supported source node to invoke its declared edit-action. Agents and readers can edit a
+      simple parameter name, its written type and a written function body through the same revision-bound actions.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -141,6 +146,13 @@ with a packaged Rust function.
 
 Store typed child-defaults on the parent tag. Apply them to matching children unless explicitly overridden. Open child
 defaults with p in the tag catalog, distinguish definition borders, and verify persisted edits in the terminal.
+
+Resolve the child catalog’s empty-node Boolean from the declared child type, preserving local overrides and reset. Mark
+tags and properties in inspector titles and verify packaged navigation and saving.
+
+Implement the approved node edit actions in this PR. Publish the primary action and its argument editor in format
+metadata, wire outline and property editing to live action discovery, verify agent approval and bounded source writes,
+then test the bundled Rust plugin and terminal workflow.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -224,17 +236,23 @@ properties and actions by name. Every declared property appears in the full view
 settings control which rows appear under the outline node. Projects can override the empty-row rule for one format
 property without changing the plugin or the source. Existing visible settings are accepted as input.
 
-The final just check-fast passed 236 tests. The authorized just check passed formatting, Clippy, 555 Rust tests
-including 36 terminal browser tests, the workspace build and 11 recipe tests. All 97 native guest tests including
+The final just check-fast passed 244 tests. The authorized just check passed formatting, Clippy, 571 Rust tests
+including 37 terminal browser tests, the workspace build and 11 recipe tests. All 100 native guest tests including
 doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
 the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
 
-The full gate ran on a clean build copy using the committed example configuration. Packaged terminal tests also verified
+The full gate ran in the task worktree using the committed example configuration. Packaged terminal tests also verified
 that a function with a hidden empty inline return type can be edited directly in the full viewer, and that its rust.fn
 tag definition lists children and actions.
 
 In the tag catalog, p on a named child opens defaults for that parent tag. The browser applies typed project defaults to
 matching children and preserves explicit instance values. The shared editor uses a cyan border for node values, magenta
-for tag definitions and their child defaults, and yellow for property declarations. Terminal tests saved the rust.fn
-params default and verified a second function after reopening.
+for tag definitions and their child defaults, and yellow for property declarations. The tag catalog shows the inherited
+Boolean for each named Rust function child. Terminal tests observed false on generic-params, set it to true, reopened a
+second function and cleared the override back to false. Tag titles use # and property declaration titles use ⁘.
+
+The outline edit key invokes the type’s primary source action. The packaged browser changed a parameter name, updated
+its declared type and filled an empty function body through the function’s concrete child row. The same actions are
+available to an approved agent plan. Type edits preserve independent step targets and invalidate references to replaced
+nested nodes.
 <!-- SECTION:FINAL_SUMMARY:END -->

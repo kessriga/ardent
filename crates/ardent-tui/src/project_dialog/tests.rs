@@ -449,6 +449,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::new(
         target,
         AvailableActions {
+            node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],
             set,
@@ -511,6 +512,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::new(
             path,
             AvailableActions {
+                node_edits: Vec::new(),
                 revision: String::new(),
                 create: vec![],
                 set: vec![],

@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::actions::CreateGrant;
+use crate::actions::{CreateGrant, NodeAction, NodeEditDeclaration};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields};
@@ -51,6 +51,9 @@ pub struct TagDefinitions {
 pub struct FormatTag {
     #[serde(skip)]
     pub set_properties: Vec<String>,
+    /// Primary action shown in the catalog. Writers verify the grant against the live component.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_action: Option<NodeEditDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<CreateGrant>,
     pub show_when_empty: Option<bool>,
@@ -71,6 +74,10 @@ pub struct FormatTag {
 pub enum ActionVerb {
     Create,
     Set,
+    #[serde(skip)]
+    SetName,
+    #[serde(skip)]
+    EditContents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -469,7 +476,14 @@ impl TagDefinitions {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
             }
-        } else if let Some(tag) = self.formats.get(owner) {
+        } else if let Some((owner, tag)) = self.formats.get_key_value(owner) {
+            if let Some(declaration) = tag.edit_action {
+                let verb = match declaration.action {
+                    NodeAction::SetName => ActionVerb::SetName,
+                    NodeAction::EditContents => ActionVerb::EditContents,
+                };
+                visit(verb, owner);
+            }
             for grant in &tag.actions {
                 visit(ActionVerb::Create, grant.child_type());
             }

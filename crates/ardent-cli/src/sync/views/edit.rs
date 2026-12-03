@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::SourceActions;
-use ardent_core::properties::{EditKind, EditTarget, SourceSyncFailure};
+use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, SourceSyncFailure};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -13,24 +13,45 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 use super::{Context, Contribution, context, files, read_regular, resolve, tags, view_path};
 use crate::sync::{self, CacheNames, Report, Run};
 
+#[cfg(test)]
 pub(crate) fn save_edit(
     project: &sync::Project,
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    save_edit_with_result(project, target, value, active).map(|_| ())
+}
+
+pub(crate) fn save_edit_with_result(
+    project: &sync::Project,
+    target: &EditTarget,
+    value: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<Option<String>> {
     match &target.kind {
         EditKind::Source { revision } => {
             let changed = project.set_source_field(target, revision, value, active)?;
             return match changed.refresh_error {
                 Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
-                None => Ok(()),
+                None => Ok(None),
+            };
+        }
+        EditKind::NodeSource { .. } => {
+            let changed = project.save_node_edit(target, value, active)?;
+            return match changed.refresh_error {
+                Some(error) => Err(io::Error::other(NodeSourceSyncFailure {
+                    node_path: changed.node_path,
+                    error,
+                })),
+                None => Ok(Some(changed.node_path)),
             };
         }
         EditKind::RefreshSource => {
             return project
                 .clone()
                 .refresh(&target.node)
+                .map(|()| Some(target.node.clone()))
                 .map_err(|error| io::Error::other(SourceSyncFailure(error.to_string())));
         }
         _ => {}
@@ -43,7 +64,7 @@ pub(crate) fn save_edit(
             active,
         },
     )
-    .map(|_| ())
+    .map(|_| None)
     .map_err(|err| io::Error::other(err.to_string()))
 }
 

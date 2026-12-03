@@ -203,6 +203,7 @@ impl Runtime {
             tag.allow_custom_children = layout.allow_custom_children;
             tag.allow_custom_properties = layout.allow_custom_properties;
         }
+        self.add_node_edits(format, &mut types)?;
         self.add_create_grants(format, &mut types)?;
         self.add_property_grants(format, &mut types)?;
         Ok(types)

@@ -35,7 +35,10 @@ pub(super) fn run(
     browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
 ) -> io::Result<()> {
     require_terminal()?;
     #[cfg(unix)]
@@ -102,7 +105,10 @@ fn event_loop(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);

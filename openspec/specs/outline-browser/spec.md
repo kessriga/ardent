@@ -334,7 +334,8 @@ preview scroll and child expansion.
 
 #### Scenario: Compare two nodes
 
-- **WHEN** the reader opens properties on one node, moves Down to the next visible node, and presses Tab again
+- **WHEN** the reader opens properties on one node, presses Esc, moves Down to the next visible node, and presses Tab
+  again
 - **THEN** both nodes show their own properties and the preview shows the second node
 - **AND** pressing Tab again hides only the second node’s rows
 
@@ -369,28 +370,19 @@ preview scroll and child expansion.
 
 ### Requirement: Select a property row
 
-With the outline focused, pressing `e` on a node with inline properties SHALL open them and select the first row. On a
-node with no inline properties, the browser SHALL keep outline mode and preserve the row expansion state. In property
-mode, Up/k and Down/j SHALL move among that node’s rows by default, including read-only rows. Ardent SHALL draw
-read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline mode on the same node with
-its properties open.
+With the outline focused, Tab SHALL open inline properties and select the first displayed row. Up/k and Down/j SHALL
+navigate that node’s property rows. Read-only rows SHALL appear gray and writable rows in the main text color. Esc SHALL
+return to the same outline node with its properties open. Tab on an inline row SHALL collapse the list.
 
 #### Scenario: Select a deadline below a source property
 
-- **WHEN** the reader presses `e` on a checkbox with hidden properties and an existing deadline
-- **THEN** the cursor appears on the gray `checked` row and pressing `e` there leaves its value intact
-- **AND** `j` selects the deadline in the main text color and Esc returns to the checkbox
-
-#### Scenario: Reuse open rows
-
-- **WHEN** the reader uses Tab to show properties before pressing `e`
-- **THEN** the rows stay open and the cursor selects the first row
+- **WHEN** the reader presses Tab on a checkbox with an existing deadline
+- **THEN** the cursor selects the read-only `checked` row and `j` selects the writable deadline
 
 #### Scenario: Keep navigating on a node without inline rows
 
-- **WHEN** the reader presses `e` on a node without inline properties
-- **THEN** the selection stays on that node and the next outline navigation key works immediately
-- **AND** the same behavior applies when a plugin supplies only non-inline properties
+- **WHEN** a reader presses Tab on a node without inline properties
+- **THEN** the node stays selected and the next outline navigation key works immediately
 
 ### Requirement: Edit the selected value
 
@@ -1103,3 +1095,28 @@ definition being edited. The title SHALL continue to identify the subject.
 
 - **WHEN** a reader opens a function’s properties, inspects its tag, then inspects a property declaration
 - **THEN** the border changes at each level and going back restores the previous color
+
+### Requirement: Edit a source node with its primary action
+
+On an outline node or a concrete child row, the edit binding SHALL open the current source value with the argument
+editor declared by the applicable `edit-action`. The tag viewer SHALL identify that action. The action list SHALL
+describe its argument editor. Nodes without an applicable action SHALL stay selected. A selected property row SHALL keep
+its own edit behavior.
+
+#### Scenario: Edit a parameter declaration
+
+- **WHEN** a reader presses `e` on `count` in `mut count: u32`, replaces the name and saves
+- **THEN** the browser selects the resulting parameter and preserves its modifier and type
+- **AND** editing its `declared-type` row changes only the written type
+
+#### Scenario: Fill an empty function body
+
+- **WHEN** a reader selects the concrete `body` row inside a function’s property viewer and presses `e`
+- **THEN** a multiline editor opens with its contents, including an empty draft for `{}`
+- **AND** saving replaces only the contents inside the braces and restores the viewer
+- **AND** an ordinary outline `body` row offers the same action
+
+#### Scenario: Keep layout names fixed
+
+- **WHEN** a reader presses `e` on the function’s `params` container or a receiver without a name edit
+- **THEN** the browser keeps the selection and source intact

@@ -7,6 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
+use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration};
 use ardent_core::yaml;
 
 #[test]
@@ -59,7 +60,10 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
         tags["rust.fn"].set_properties,
         ["rust.fn.visibility", "rust.fn.return-type"]
     );
-    assert!(tags["rust.parameter"].set_properties.is_empty());
+    assert_eq!(
+        tags["rust.parameter"].set_properties,
+        ["rust.parameter.declared-type"]
+    );
     let edits = rust.property_edits(&source, 2)?;
     let edit = edits
         .iter()
@@ -71,6 +75,81 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     source.splice(range, bytes);
     assert_eq!(source, b"impl A { fn reset() -> u32 {} }");
     assert!(rust.property_edits(&source, 1)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box<dyn Error>> {
+    let source = b"trait T { fn f(&self, (x, y): (i8, u8)); fn g(&self, mut value: u32) {} fn h(self: Box<Self>, u32, _: i16); }";
+    let mut rust = common::plugin("rust")?;
+    let tags = rust.tag_definitions()?;
+    assert_eq!(
+        tags["rust.parameter"].edit_action,
+        Some(NodeEditDeclaration {
+            action: NodeAction::SetName,
+            editor: ArgumentEditor::SingleLine
+        })
+    );
+    assert_eq!(
+        tags["rust.body"].edit_action,
+        Some(NodeEditDeclaration {
+            action: NodeAction::EditContents,
+            editor: ArgumentEditor::Multiline
+        })
+    );
+    let outline = rust.outline("a.rs", source)?;
+    let editable = rust
+        .editable_properties(source, &outline)?
+        .ok_or("missing property registry")?;
+    let edits = rust.node_edits(source)?;
+    assert_eq!(edits.len(), 2);
+    for (index, edit) in edits {
+        let (original, value) = match edit.action {
+            NodeAction::SetName => {
+                assert_eq!(outline.nodes[index].type_tag, "rust.parameter");
+                ("value", "r#match")
+            }
+            NodeAction::EditContents => {
+                assert_eq!(outline.nodes[index].label, "body");
+                ("", "\n // braces stay in source\n")
+            }
+        };
+        assert_eq!(&source[edit.range.clone()], original.as_bytes());
+        let (range, replacement) = rust.prepare_node_edit(source, index, edit.action, value)?;
+        assert_eq!(range, edit.range);
+        assert_eq!(replacement, value.as_bytes());
+    }
+    let properties = rust.source_properties(source, &outline)?;
+    for (index, _) in outline
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.type_tag == "rust.parameter")
+    {
+        let written = properties
+            .properties
+            .get(&index)
+            .and_then(|rows| rows.iter().find(|row| row.name == "declared-type"));
+        let key = "rust.parameter.declared-type";
+        assert_eq!(
+            editable
+                .get(&index)
+                .is_some_and(|keys| keys.iter().any(|k| k == key)),
+            written.is_some()
+        );
+        if let Some(written) = written {
+            let edit = rust
+                .property_edits(source, index)?
+                .pop()
+                .ok_or("missing declared-type edit")?;
+            let ty = &source[edit.range.clone()];
+            assert_eq!(ty, written.value.as_bytes());
+            assert_eq!(
+                rust.prepare_property(source, index, "declared-type", "i64")?,
+                (edit.range, b"i64".to_vec())
+            );
+        }
+    }
     Ok(())
 }
 

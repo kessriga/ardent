@@ -3,7 +3,6 @@ use tree_sitter::Node;
 
 pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     let mut result = Vec::new();
-    let tuple_field = kind == "field" && node.kind() != "field_declaration";
     if let Some(value) = visibility(kind, node).and_then(|v| v.utf8_text(source).ok()) {
         result.push(properties::inline("visibility", value));
     }
@@ -15,8 +14,22 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
         result.push(properties::inline("return-type", value));
     }
 
-    let declared_type = match kind {
-        "field" if tuple_field => Some(node),
+    if let Some(value) = declared_type(kind, node).and_then(|ty| ty.utf8_text(source).ok()) {
+        result.push(properties::inline("declared-type", value));
+    }
+    if kind == "generic"
+        && let Some(bounds) = node.child_by_field_name("bounds")
+        && let Ok(text) = bounds.utf8_text(source)
+        && let Some(value) = text.strip_prefix(':')
+    {
+        result.push(properties::inline("bound", value.trim()));
+    }
+    result
+}
+
+pub(super) fn declared_type<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+    match kind {
+        "field" if node.kind() != "field_declaration" => Some(node),
         "parameter"
             if !matches!(
                 node.kind(),
@@ -29,18 +42,7 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
             node.child_by_field_name("type")
         }
         _ => None,
-    };
-    if let Some(value) = declared_type.and_then(|ty| ty.utf8_text(source).ok()) {
-        result.push(properties::inline("declared-type", value));
     }
-    if kind == "generic"
-        && let Some(bounds) = node.child_by_field_name("bounds")
-        && let Ok(text) = bounds.utf8_text(source)
-        && let Some(value) = text.strip_prefix(':')
-    {
-        result.push(properties::inline("bound", value.trim()));
-    }
-    result
 }
 
 pub(super) fn function_allows_visibility(node: Node<'_>) -> bool {

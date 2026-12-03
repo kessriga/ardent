@@ -21,6 +21,18 @@ pub(super) struct ActionList {
     selected: usize,
 }
 
+fn action_label(mut label: String, target: &str, path: &str) -> String {
+    if path != target {
+        let path = path
+            .strip_prefix(target)
+            .filter(|suffix| suffix.starts_with(['/', '#']))
+            .unwrap_or(path);
+        label.push_str(" on ");
+        label.push_str(path);
+    }
+    label
+}
+
 impl ActionList {
     pub(super) fn new(target: &str, actions: AvailableActions) -> Self {
         let mut entries = Vec::new();
@@ -38,21 +50,25 @@ impl ActionList {
             });
         }
         for action in actions.set {
-            let mut label = format!("set {}", action.property);
-            if action.node_path != target {
-                let path = action
-                    .node_path
-                    .strip_prefix(target)
-                    .filter(|suffix| suffix.starts_with(['/', '#']))
-                    .unwrap_or(&action.node_path);
-                label.push_str(" on ");
-                label.push_str(path);
-            }
             entries.push(Entry {
-                label,
+                label: action_label(
+                    format!("set {}", action.property),
+                    target,
+                    &action.node_path,
+                ),
                 arguments: vec![
                     format!("property (required text): {}", action.property),
                     format!("value (required text): {}", action.constraint),
+                ],
+                expanded: false,
+            });
+        }
+        for action in actions.node_edits {
+            entries.push(Entry {
+                label: action_label(action.action.as_str().into(), target, &action.node_path),
+                arguments: vec![
+                    "value (required text)".into(),
+                    format!("editor: {}", action.editor.as_str()),
                 ],
                 expanded: false,
             });
@@ -137,7 +153,10 @@ impl ActionList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardent_core::actions::{CreateArgument, CreateSignature, PropertyAction};
+    use ardent_core::actions::{
+        ArgumentEditor, CreateArgument, CreateSignature, NodeAction, NodeActionOffer,
+        PropertyAction,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -165,6 +184,7 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            node_edits: Vec::new(),
             revision: "r1".into(),
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
@@ -208,9 +228,31 @@ mod tests {
     }
 
     #[test]
+    fn explains_the_live_node_edit_and_its_argument_editor() {
+        let target = "example#block";
+        let actions = AvailableActions {
+            revision: String::new(),
+            create: Vec::new(),
+            set: Vec::new(),
+            node_edits: vec![NodeActionOffer {
+                node_path: target.into(),
+                action: NodeAction::EditContents,
+                editor: ArgumentEditor::Multiline,
+            }],
+        };
+        let mut list = ActionList::new(target, actions);
+        list.navigate(Action::Unfold);
+        let rows = view(&list, 50, 5, 0).0;
+        assert!(rows.contains("▾ edit-contents"));
+        assert!(rows.contains("⚬ value (required text)"));
+        assert!(rows.contains("⚬ editor: multiline"));
+    }
+
+    #[test]
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],
             set: (0..20)

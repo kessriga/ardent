@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ardent_core::actions::PropertyEdit;
+use ardent_core::actions::{NodeEditRange, PropertyEdit};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
@@ -32,6 +32,7 @@ pub(super) enum EditableProperties {
 }
 
 struct Cached {
+    node_edits: Option<BTreeMap<usize, NodeEditRange>>,
     editable: Option<EditableProperties>,
     source_hash: String,
     format_hash: String,
@@ -121,14 +122,9 @@ impl DocumentPlugins {
         document: &mut Document,
         stamp: &Stamp,
     ) -> io::Result<()> {
-        let Some(index) = self
-            .cached
-            .as_mut()
-            .filter(|cached| {
-                cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
-            })
-            .and_then(|cached| cached.editable.as_mut())
-        else {
+        let Some(cached) = self.cached.as_mut().filter(|cached| {
+            cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
+        }) else {
             return Ok(());
         };
         let Some(plugin) = self
@@ -138,7 +134,40 @@ impl DocumentPlugins {
         else {
             return Ok(());
         };
-        super::source_edits::attach(document, plugin, index)
+        let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
+            super::source_edits::attach(document, plugin, editable)
+        });
+        let ranges = match &mut cached.node_edits {
+            Some(ranges) => ranges,
+            slot => slot.insert(
+                plugin
+                    .node_edits(&document.bytes)
+                    .map_err(io::Error::other)?,
+            ),
+        };
+        if !ranges.is_empty() {
+            let source_nodes = document
+                .outline
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| node.source_range().is_some());
+            for (index, (display, node)) in source_nodes.enumerate() {
+                let Some(edit) = ranges.get(&index) else {
+                    continue;
+                };
+                if edit.range.start >= node.range.start
+                    && edit.range.end <= node.range.end
+                    && document
+                        .tag_definitions
+                        .edit_action(&node.type_tag)
+                        .is_some_and(|decl| decl.action == edit.action)
+                {
+                    document.node_edits.insert(display, edit.clone());
+                }
+            }
+        }
+        properties
     }
 
     pub(super) fn clear(&mut self) {
@@ -162,6 +191,7 @@ impl DocumentPlugins {
         });
         let cached = self.cached.get_or_insert_with(|| Cached {
             editable: None,
+            node_edits: None,
             source_hash: stamp.hash.clone(),
             format_hash: stamp.format_hash.clone(),
             outline_len,
@@ -178,6 +208,7 @@ impl DocumentPlugins {
             cached.definitions = Arc::default();
             cached.outline_len = outline_len;
             cached.editable = None;
+            cached.node_edits = None;
         }
         if cached.highlights.is_none() {
             cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);

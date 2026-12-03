@@ -6,6 +6,7 @@ use std::ops::Range;
 use indexmap::{IndexMap, IndexSet};
 
 use super::{ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use crate::actions::NodeEditDeclaration;
 use crate::theme::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub struct TagMetadata {
     pub allow_custom_children: bool,
     pub allow_custom_properties: bool,
     pub show_when_empty: bool,
+    pub edit_action: Option<NodeEditDeclaration>,
     pub children: Vec<String>,
     pub actions: Vec<ActionDeclaration>,
     /// Qualified property declarations in base-first order.
@@ -78,6 +80,18 @@ impl TagDefinitions {
     pub fn use_format_metadata(&mut self, resolved: &Self) {
         self.formats.clone_from(&resolved.formats);
         self.deferred_bases.clone_from(&resolved.deferred_bases);
+    }
+
+    /// Primary source edit from the node type and its format bases. Per-node discovery verifies applicability.
+    pub fn edit_action(&self, type_tag: &str) -> Option<NodeEditDeclaration> {
+        let mut action = None;
+        self.visit_bases(std::iter::once(type_tag), |id| {
+            if let Some(declaration) = self.formats.get(id).and_then(|tag| tag.edit_action) {
+                action = Some(declaration);
+            }
+        })
+        .ok()?;
+        action
     }
 
     /// The visibility of an empty node of this type before per-node overrides.
@@ -161,6 +175,7 @@ impl TagDefinitions {
                 ],
                 TAG => &[
                     "tag.color",
+                    "tag.edit-action",
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
@@ -205,6 +220,7 @@ impl TagDefinitions {
             allow_custom_children,
             allow_custom_properties,
             show_when_empty: self.show_when_empty(id),
+            edit_action: self.edit_action(id),
             children: children.into_iter().collect(),
             actions: actions
                 .into_iter()

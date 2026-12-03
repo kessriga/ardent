@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::ops::Range;
 
@@ -116,7 +117,8 @@ impl Project {
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
         let mut selection = self.select(path, revision, None)?;
-        selection.property_actions(self)
+        let grants = selection.property_grants(self)?;
+        Ok(selection.property_actions(grants))
     }
 
     pub(crate) fn available_actions(
@@ -125,31 +127,53 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
+        Ok(self.review_actions(path, revision, active, None)?.0)
+    }
+
+    pub(crate) fn review_actions(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+        active: Option<&dyn Fn() -> bool>,
+        property: Option<&str>,
+    ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
         let mut selection = self.select(path, revision, active)?;
         let revision = super::action_revision(
             &selection.plugin,
             &structure::content_hash(&selection.bytes),
         );
-        let set = selection.property_actions(self)?;
-        Ok(AvailableActions {
-            revision,
-            set,
-            create: selection.signatures,
-        })
+        let grants = selection.property_grants(self)?;
+        let displaced = property
+            .and_then(|name| {
+                grants
+                    .iter()
+                    .find(|g| Some(g.target) == selection.index && g.edit.property == name)
+            })
+            .map(|grant| displaced_paths(&selection.outline, path, &grant.edit.range))
+            .unwrap_or_default();
+        let set = selection.property_actions(grants);
+        Ok((
+            AvailableActions {
+                revision,
+                set,
+                node_edits: selection.node_action_offers()?,
+                create: selection.signatures,
+            },
+            displaced,
+        ))
     }
 }
 
 impl Selection {
-    fn property_actions(&mut self, project: &Project) -> io::Result<Vec<PropertyAction>> {
-        Ok(self
-            .property_grants(project)?
+    fn property_actions(&self, grants: Vec<Granted>) -> Vec<PropertyAction> {
+        grants
             .into_iter()
             .map(|g| PropertyAction {
                 node_path: self.outline.nodes[g.target].path.clone(),
                 property: g.edit.property,
                 constraint: g.edit.constraint,
             })
-            .collect())
+            .collect()
     }
 }
 
@@ -161,6 +185,17 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
+        self.set_with_displaced(path, revision, property, value)
+            .map(|(changed, revision, _)| (changed, revision))
+    }
+
+    pub(crate) fn set_with_displaced(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+        property: &str,
+        value: &str,
+    ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let selection = self.select(path, revision, None)?;
         self.apply_set(selection, path, property, value, None)
     }
@@ -182,7 +217,7 @@ impl Project {
             value,
             Some((&target.row_name, active)),
         )
-        .map(|(created, _)| created)
+        .map(|(created, _, _)| created)
     }
 
     fn apply_set(
@@ -192,7 +227,7 @@ impl Project {
         property: &str,
         value: &str,
         draft: Option<(&str, &dyn Fn() -> bool)>,
-    ) -> io::Result<(Created, String)> {
+    ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let grant = selection
             .property_grants(self)?
             .into_iter()
@@ -237,7 +272,7 @@ impl Project {
             .plugin
             .outline(&selection.file, &candidate)
             .map_err(io::Error::other)?;
-        check_structure(
+        let displaced = check_structure(
             &selection.outline,
             &selection.bytes,
             range,
@@ -275,6 +310,7 @@ impl Project {
                 refresh_error,
             },
             super::action_revision(&selection.plugin, &structure::content_hash(&candidate)),
+            displaced,
         ))
     }
 }
@@ -307,6 +343,25 @@ fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&
         .map(|(_, property)| property.value.as_str())
 }
 
+// A type may contain outlined declarations, such as a function inside a const expression.
+fn displaced_paths(outline: &Outline, path: &str, span: &Range<usize>) -> BTreeSet<String> {
+    let mut contained = BTreeSet::new();
+    for node in &outline.nodes {
+        if node
+            .path
+            .strip_prefix(path)
+            .is_some_and(|s| s.starts_with('/'))
+            && ((!node.range.is_empty()
+                && span.start <= node.range.start
+                && node.range.end <= span.end)
+                || outline::parent_path(&node.path).is_some_and(|p| contained.contains(p)))
+        {
+            contained.insert(node.path.clone());
+        }
+    }
+    contained
+}
+
 fn check_structure(
     before: &Outline,
     old: &[u8],
@@ -315,43 +370,26 @@ fn check_structure(
     new: &[u8],
     added: Range<usize>,
     path: &str,
-) -> io::Result<()> {
+) -> io::Result<BTreeSet<String>> {
     let mut ancestors = std::collections::BTreeSet::new();
     let mut ancestor = Some(path);
     while let Some(node) = ancestor {
         ancestors.insert(node);
         ancestor = outline::parent_path(node);
     }
-    // Types may themselves contain outlined items, for example a const inside an array length.
-    fn outside<'a>(
-        outline: &'a Outline,
-        path: &str,
-        span: Range<usize>,
-    ) -> impl Iterator<Item = &'a Node> {
-        let mut contained = std::collections::BTreeSet::new();
-        for node in &outline.nodes {
-            if node
-                .path
-                .strip_prefix(path)
-                .is_some_and(|s| s.starts_with('/'))
-                && ((!node.range.is_empty()
-                    && span.start <= node.range.start
-                    && node.range.end <= span.end)
-                    || outline::parent_path(&node.path).is_some_and(|p| contained.contains(p)))
-            {
-                contained.insert(node.path.as_str());
-            }
-        }
-        outline
-            .nodes
-            .iter()
-            .filter(move |node| !contained.contains(node.path.as_str()))
-    }
-    let mut previous = outside(before, path, removed);
-    let mut current = outside(after, path, added);
+    let removed_paths = displaced_paths(before, path, &removed);
+    let added_paths = displaced_paths(after, path, &added);
+    let mut previous = before
+        .nodes
+        .iter()
+        .filter(|n| !removed_paths.contains(&n.path));
+    let mut current = after
+        .nodes
+        .iter()
+        .filter(|n| !added_paths.contains(&n.path));
     loop {
         match (previous.next(), current.next()) {
-            (None, None) => return Ok(()),
+            (None, None) => return Ok(removed_paths),
             (Some(a), Some(b))
                 if a.path == b.path
                     && a.type_tag == b.type_tag

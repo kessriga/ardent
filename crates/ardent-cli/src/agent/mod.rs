@@ -91,7 +91,9 @@ impl HostedAgent for Project {
         let revisions = tools.revisions;
         let project = self.clone();
         AgentPlan::new(descriptions, move |feedback| {
-            plan.execute(&project, revisions, feedback)
+            plan.execute(&project, revisions, &|| feedback.active(), &|message| {
+                feedback.status(message)
+            })
         })
         .map(AgentReply::Plan)
     }
@@ -143,6 +145,13 @@ fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
             json!({"verb":"set","node_path":action.node_path,"parameters":[
                 {"name":"property","type":"string","required":true,"allowed":[action.property]},
                 {"name":"value","type":"string","required":true,"constraint":action.constraint}
+            ]}),
+        );
+    }
+    for offer in available.node_edits {
+        actions.push(
+            json!({"verb":offer.action.as_str(),"node_path":offer.node_path,"parameters":[
+                {"name":"value","type":"string","required":true,"editor":offer.editor}
             ]}),
         );
     }

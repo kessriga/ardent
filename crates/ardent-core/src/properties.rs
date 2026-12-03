@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
+use crate::actions::{ArgumentEditor, NodeAction};
 use crate::tags::ValueType;
 use crate::view::FieldValue;
 
@@ -53,6 +54,11 @@ pub enum EditKind {
     Source {
         revision: String,
     },
+    NodeSource {
+        revision: String,
+        action: NodeAction,
+        editor: ArgumentEditor,
+    },
     /// A source edit reached disk. Retrying this target only refreshes the outline.
     RefreshSource,
     /// The entry names the project config section. Keep its local value to distinguish an override from inheritance.
@@ -84,6 +90,21 @@ impl fmt::Display for SourceSyncFailure {
 }
 
 impl Error for SourceSyncFailure {}
+
+/// A node edit reached disk at this path, but the subsequent sync failed.
+#[derive(Debug)]
+pub struct NodeSourceSyncFailure {
+    pub node_path: String,
+    pub error: String,
+}
+
+impl fmt::Display for NodeSourceSyncFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Source saved. Press Enter to retry sync. {}", self.error)
+    }
+}
+
+impl Error for NodeSourceSyncFailure {}
 
 /// Identifies a writable field and the value the reader saw before starting an edit.
 #[derive(Clone, Debug, PartialEq)]

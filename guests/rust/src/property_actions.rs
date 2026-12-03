@@ -16,8 +16,8 @@ impl ardent_format_guest::editable_properties::Guest for Component {
                 .as_ref()
                 .map_err(ToString::to_string)?
                 .collect(&source, |node, kind, syntax, _| {
-                    (kind == "fn").then(|| {
-                        let edits = function_edits(syntax)?;
+                    edits_for_node(kind, syntax).map(|result| {
+                        let edits = result?;
                         let properties = edits
                             .into_iter()
                             .map(|edit| format!("{}.{}", edit.target_type, edit.property))
@@ -34,13 +34,17 @@ impl ardent_format_guest::editable_properties::Guest for Component {
 
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
-        [("fn", "visibility"), ("fn", "return-type")]
-            .into_iter()
-            .map(|(owner, property)| Grant {
-                owner: owner.into(),
-                property: property.into(),
-            })
-            .collect()
+        [
+            ("fn", "visibility"),
+            ("fn", "return-type"),
+            ("parameter", "declared-type"),
+        ]
+        .into_iter()
+        .map(|(owner, property)| Grant {
+            owner: owner.into(),
+            property: property.into(),
+        })
+        .collect()
     }
 
     fn creation_constraint(child_type: String, argument: String) -> Option<String> {
@@ -81,6 +85,7 @@ impl Guest for Component {
                     value
                 }
             }
+            "declared-type" if syn::parse_str::<Type>(&value).is_ok() => value,
             _ => return Err(edit.constraint),
         };
         // Keep compact signatures when the replacement still separates itself from the next keyword.
@@ -106,11 +111,32 @@ fn edits(source: &[u8], owner: u32) -> Result<Vec<PropertyEdit>, String> {
             .as_ref()
             .map_err(ToString::to_string)?
             .collect(source, |index, kind, syntax, _| {
-                (owner == index && kind == "fn").then(|| function_edits(syntax))
+                (owner == index)
+                    .then(|| edits_for_node(kind, syntax))
+                    .flatten()
             })
             .map_err(|error| error.to_string())?;
         found.pop().unwrap_or_else(|| Ok(Vec::new()))
     })
+}
+
+fn edits_for_node(kind: &str, node: Node<'_>) -> Option<Result<Vec<PropertyEdit>, String>> {
+    match kind {
+        "fn" => Some(function_edits(node)),
+        "parameter" => {
+            let ty = properties::declared_type(kind, node)?;
+            Some(
+                property_edit(
+                    "rust.parameter",
+                    "declared-type",
+                    ty.byte_range(),
+                    "One Rust type, such as u32 or Result<u32, E>",
+                )
+                .map(|edit| vec![edit]),
+            )
+        }
+        _ => None,
+    }
 }
 
 fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
@@ -122,6 +148,7 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
             .find(|node| node.kind() == "visibility_modifier")
             .map_or(start..start, |modifier| modifier.byte_range());
         edits.push(property_edit(
+            "rust.fn",
             "visibility",
             range,
             "One written Rust visibility modifier, such as pub or pub(crate)",
@@ -133,6 +160,7 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
             .child_by_field_name("return_type")
             .map_or(end..end, |ty| ty.byte_range());
         edits.push(property_edit(
+            "rust.fn",
             "return-type",
             range,
             "One Rust type, such as u32 or Result<u32, E>",
@@ -142,12 +170,13 @@ fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
 }
 
 fn property_edit(
+    target_type: &str,
     property: &str,
     range: Range<usize>,
     constraint: &str,
 ) -> Result<PropertyEdit, String> {
     Ok(PropertyEdit {
-        target_type: "rust.fn".into(),
+        target_type: target_type.into(),
         property: property.into(),
         start: u32::try_from(range.start).map_err(|_| "source exceeds offset limit")?,
         end: u32::try_from(range.end).map_err(|_| "source exceeds offset limit")?,

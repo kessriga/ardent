@@ -284,11 +284,10 @@ tag-extensions:
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.
-The first checkbox shows only its own state. Pressing `e` on a node with no inline properties keeps the outline keys
-active.
+The first checkbox shows only its own state.
 
-To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
-first row. Press `j` until you reach `deadline`, then press `e` again. Replace the value with a calendar date such as
+To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
+first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
 `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the plugin’s reason. In the
 standard editor, press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
 also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
@@ -385,8 +384,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
 | Explorer | Enter | Toggle a directory or open the selected file. |
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
-| Outline node or Source | Tab | Toggle the selected node’s inline properties in Outline. If an inline draft is open, Tab from Source returns to it. |
-| Outline node | `e` | Select the first inline property row. |
+| Outline node or Source | Tab | Open the selected node’s inline properties and select the first row, or close the list. If an inline draft is open, Tab from Source returns to it. |
+| Outline node | `e` | Open the editor for the node’s primary source action, when available. |
 | Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `a` | Browse the source actions available on this node. |
@@ -481,10 +480,22 @@ Press `q` to return to the function in the outline, then `a` to browse its actio
 node path. Select `set return-type` and press Right to see its arguments and constraints. Press Left to fold it or `q`
 to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
 
-To edit a Rust signature, select the function and press `p`, or use `e` on the node to select its first inline property.
-Select `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to
-`pub(crate)` the same way. The editor uses the same granted `set` action as an approved agent plan. A trait method
-inherits its visibility, so its visibility row is read-only.
+To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
+`return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
+same way. The editor uses the same granted `set` action as an approved agent plan. A trait method inherits its
+visibility, so its visibility row is read-only.
+
+For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
+source name. Changing it updates the declaration. References in the body keep their spelling. To change the type, press
+`p` on the parameter, select `declared-type` and press `e`. Receivers such as `self` and patterns such as `(x, y)` have
+no single-name edit.
+
+On a written function’s `body`, `e` opens a multiline editor containing the text inside its braces. If the empty body is
+hidden, open the function’s property viewer, expand `children`, select the concrete `body` row and press `e`. Alt+Enter
+inserts a newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
+
+Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
+agent sees the same `set-name`, `set declared-type` and `edit-contents` actions for applicable nodes.
 
 ### Show progress beside a heading
 
@@ -493,7 +504,7 @@ Only the evening **East ladder** has a count. In a text editor, check “Copy th
 save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
 `### East ladder`.
 
-Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
+Select that heading and press `p` to open its property list. Move to `name` and press `e` again to edit
 `$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
 centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
 current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.

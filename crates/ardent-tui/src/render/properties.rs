@@ -95,6 +95,9 @@ pub(super) fn draw(
             row.declaration_edit_target(&open.document, node).is_some()
         } else {
             row.edit_target(&open.document, node).is_some()
+                || row
+                    .concrete_child()
+                    .is_some_and(|child| open.document.node_edits.contains_key(&child))
         }
     };
     let body = if browser.show_key_hints {
@@ -327,6 +330,7 @@ mod tests {
         for inline_open in [false, true] {
             if inline_open {
                 key(&mut browser, Tab);
+                key(&mut browser, Esc);
             }
             let before = snapshot(&browser, 60, 14).0;
             key(&mut browser, Char('p'));
@@ -560,7 +564,7 @@ mod tests {
                     );
                     text.clone_into(&mut value.borrow_mut());
                     let (tx, rx) = mpsc::channel();
-                    tx.send(Ok(())).expect("pending save");
+                    tx.send(Ok(None)).expect("pending save");
                     Ok(rx)
                 },
             );

@@ -100,6 +100,20 @@ impl Session {
         })
     }
 
+    fn select_lower_property_row(&mut self, selected: &str, target: &str) -> io::Result<()> {
+        let view = self.wait_screen(&[selected, target], &[])?;
+        let steps = view
+            .lines()
+            .skip_while(|line| !line.contains(selected))
+            .position(|line| line.contains(target))
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "{target} is not below {selected} in the property viewer"
+                ))
+            })?;
+        self.keys(&vec![b'j'; steps])
+    }
+
     // Diagnostics can wrap in the middle of a word after the absolute project path.
     fn wait_status_text(&mut self, expected: &str) -> io::Result<String> {
         let compact = |s: &str| s.split_whitespace().collect::<String>();
@@ -279,7 +293,8 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         ],
         &["Tag definition:", "set declared-type", " › "],
     )?;
-    session.keys(b"jjjjjjjjjjjjljl")?;
+    session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+    session.keys(b"ljl")?;
     session.wait_screen(
         &[
             "▾ set visibility",
@@ -339,7 +354,7 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
         &["⚬ visibility:"],
         &["⚬ return-type:", "fn reset properties"],
     )?;
-    session.keys(b"ee")?;
+    session.keys(b"e")?;
     session.wait_for("Editing")?;
     session.keys(b"pub\r")?;
     session.wait_screen(&["⚬ visibility: pub"], &["Editing", "Saving…"])?;
@@ -382,6 +397,49 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
 }
 
 #[test]
+fn edits_a_parameter_and_the_contents_of_a_hidden_body() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "fn reset(mut count: u32) {}\n")?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jljlj")?;
+    session.wait_for("count")?;
+    session.keys(b"a")?;
+    session.wait_screen(&["Actions:", "set-name", "set declared-type"], &[])?;
+    session.keys(b"qe")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"total\r")?;
+    session.wait_until("save the parameter name", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "fn reset(mut total: u32) {}\n")
+    })?;
+    session.wait_screen(&["total"], &["Saving…", "Editing"])?;
+    session.keys(b"\t")?;
+    session.wait_for("⚬ declared-type: u32")?;
+    session.keys(b"e\x7f\x7f64\r")?;
+    session.wait_screen(&["⚬ declared-type: u64"], &["Editing", "Saving…"])?;
+    session.keys(b"qkkpl")?;
+    session.wait_for("fn reset properties")?;
+    session.select_lower_property_row("> ▾ type:", "▸ children:")?;
+    session.keys(b"ljjjje")?;
+    session.wait_for("─ edit-contents ")?;
+    session.keys(b"\x1b\r    let copy = total;\x1b\r\r")?;
+    session.wait_until("save the hidden function body", |_| {
+        fs::read_to_string(&path)
+            .is_ok_and(|s| s == "fn reset(mut total: u64) {\n    let copy = total;\n}\n")
+    })?;
+    session.wait_screen(&["fn reset properties"], &["─ edit-contents ", "Saving…"])?;
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -404,7 +462,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
         &["⚬ return-type:"],
         &["⚬ visibility:", "⁘rust.fn.visibility properties"],
     )?;
-    session.keys(b"p")?;
+    session.keys(b"qp")?;
     session.wait_screen(
         &["fn first properties", "⚬ visibility:", "⚬ return-type:"],
         &[],
@@ -416,14 +474,9 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     )?;
     session.keys(b"\tkpt")?;
     session.wait_screen(&["#rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
-    session.keys(b"jjjjjjjjjjjjkl")?;
-    let expanded = session.wait_screen(&["> ▾ properties:", "▸ rust.fn.visibility"], &[])?;
-    let rows_below_header = expanded
-        .lines()
-        .skip_while(|line| !line.contains("> ▾ properties:"))
-        .position(|line| line.contains("▸ rust.fn.visibility"))
-        .expect("visibility entry in expanded property catalog");
-    session.keys(&vec![b'j'; rows_below_header])?;
+    session.select_lower_property_row("> ▸ type:", "▸ properties:")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ properties:", "▸ rust.fn.visibility")?;
     session.wait_for(">   ▸ rust.fn.visibility")?;
     session.keys(b"pjjjj")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
@@ -498,13 +551,8 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
 
 fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
     session.keys(b"pt")?;
-    let tag = session.wait_screen(&["#rust.fn properties", "> ▸ type:", "▸ children:"], &[])?;
-    let children = tag
-        .lines()
-        .skip_while(|line| !line.contains("> ▸ type:"))
-        .position(|line| line.contains("▸ children:"))
-        .expect("child catalog below the type");
-    session.keys(&vec![b'j'; children])?;
+    session.wait_for("#rust.fn properties")?;
+    session.select_lower_property_row("> ▸ type:", "▸ children:")?;
     session.keys(b"ljp")?;
     let child = session.wait_screen(
         &["#rust.fn → generic-params properties", "⚬ show-when-empty:"],
@@ -1278,7 +1326,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
         session.wait_for("Send the report")?;
-        session.keys(b"e")?;
+        session.keys(b"\t")?;
         Ok(session)
     };
     let mut session = open()?;
@@ -1458,7 +1506,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         &["review.priority:", "item.2 properties"],
     )?;
     assert!(fs::read_to_string(tags)?.contains("review.priority: 2"));
-    reopened.keys(b"q")?;
+    reopened.keys(b"qq")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());
     assert_eq!(fs::read_to_string(deadline)?, original_deadline);
@@ -1496,7 +1544,7 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
     session.open_selected_file()?;
-    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[Be")?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B\t")?;
     session.wait_screen(&["deadline: 2026-12-01"], &[])?;
     session.keys(b"ne")?;
     session.wait_for("NORMAL")?;
@@ -1554,11 +1602,11 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\t")?;
         session.wait_screen(&["checked: false", "Inventory supplies"], &["deadline:"])?;
-        session.keys(b"\x1b[B\t")?;
+        session.keys(b"q\x1b[B\t")?;
         Ok(session)
     };
     let close = |mut session: Session| -> io::Result<()> {
-        session.keys(b"q")?;
+        session.keys(b"qq")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
         Ok(())
@@ -1568,7 +1616,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
     let screen = session.wait_for("deadline: 2026-12-01")?;
     assert_eq!(screen.matches("checked: false").count(), 2);
     assert_eq!(screen.matches("deadline:").count(), 1);
-    session.keys(b"\x1b[B\t")?;
+    session.keys(b"q\x1b[B\t")?;
     let screen = session.wait_for("Keep the receipt")?;
     assert_eq!(screen.matches("deadline:").count(), 1);
     let edited = ENTRY.replace("2026-12-01", "2026-12-02");
@@ -1696,7 +1744,7 @@ entries:
         fs::read_to_string(&referring)?.replace("tomorrow", "Friday"),
     )?;
     session.wait_screen(&["link-summary: deadline: Friday"], &["deadline: tomorrow"])?;
-    session.keys(b"q")?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -1713,14 +1761,14 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("b.rs")?;
     session.open_selected_file()?;
-    session.keys(b"\x1b[C\x1b[C\x1b[C\t\x1b[B\t")?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\tq\x1b[B\t")?;
     session.wait_screen(
         &["⚬ checked: true", "⚬ checked: false", "- [ ] Pending"],
         &[],
     )?;
     fs::write(root.join("a.md"), "- [ ] Done\n- [ ] Pending\n")?;
     session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
-    session.keys(b"\x1b[Zj\r\x1b[C\t")?;
+    session.keys(b"q\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
         &[
             "static EAST_FIELD",
@@ -1729,7 +1777,7 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
         ],
         &["⚬ checked"],
     )?;
-    session.keys(b"q")?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())

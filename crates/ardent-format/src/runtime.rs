@@ -12,6 +12,7 @@ mod actions;
 pub mod computed;
 mod diagnostic;
 mod highlight;
+mod node_edits;
 mod nodes;
 mod properties;
 mod property_edits;

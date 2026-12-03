@@ -171,6 +171,13 @@ impl Tree {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return false;
         };
+        let mut index = index;
+        while !self.rows[index].shown {
+            let Some(parent) = self.rows[index].parent else {
+                return false;
+            };
+            index = parent;
+        }
         self.selected = index;
         let mut parent = self.rows[index].parent;
         while let Some(index) = parent {

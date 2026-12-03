@@ -28,7 +28,11 @@ impl Browser {
         event: KeyEvent,
         frame: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
-        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
+        submit: impl FnOnce(
+            &EditTarget,
+            &str,
+            Weak<()>,
+        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
     ) -> bool {
         let key = keymap::normalize_event(event);
         let context = self.context();
@@ -60,10 +64,10 @@ impl Browser {
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
-        let formula = cursor
+        let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
-            .is_some_and(|draft| draft.formula_name().is_some());
-        if formula && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
+            .is_some_and(|draft| draft.multiline_name().is_some());
+        if multiline && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
             self.edit_key(KeyCode::Char('\n'), submit);
             return false;
         }
@@ -72,12 +76,12 @@ impl Browser {
             | Action::Next
             | Action::ShowProperties
             | Action::ShowTag
-            | Action::Edit => !formula,
+            | Action::Edit => !multiline,
             Action::Fold | Action::Unfold if context == Context::Properties => {
-                list_modal && !formula
+                list_modal && !multiline
             }
             Action::PageUp | Action::PageDown => true,
-            _ => !formula && !list_modal,
+            _ => !multiline && !list_modal,
         });
         if list_modal
             && context == Context::Properties
@@ -237,6 +241,10 @@ impl Browser {
             }
         };
         match action {
+            Action::ToggleProperties if self.focus == Focus::Outline => {
+                page.toggle_inline();
+                return;
+            }
             Action::ToggleProperties if self.focus == Focus::Source => {
                 if page.cursor.as_ref().is_some_and(|c| c.draft.is_some()) {
                     self.set_focus(Focus::Outline);
@@ -397,7 +405,7 @@ mod tests {
         press(&mut browser, Char('z'));
         assert_eq!(browser.minimized, None);
         browser.set_focus(Focus::Outline);
-        for key in [Char('e'), Down, Char('e'), Char('x')] {
+        for key in [KeyCode::Tab, Down, Char('e'), Char('x')] {
             press(&mut browser, key);
         }
         browser.set_focus(Focus::Source);
@@ -418,7 +426,7 @@ mod tests {
             doc.declarations.insert((1, 1), "root.description".into());
             Ok(doc)
         };
-        for start in [Char('e'), Char('p')] {
+        for start in [Tab, Char('p')] {
             for depth in [0, 1, 2] {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
@@ -428,7 +436,10 @@ mod tests {
                     })
                 };
                 press(&mut browser, Down);
-                press(&mut browser, Tab);
+                if start == Char('p') {
+                    press(&mut browser, Tab);
+                    press(&mut browser, KeyCode::Esc);
+                }
                 let before = render::snapshot(&browser, 70, 18).0;
                 press(&mut browser, start);
                 if start == Char('p') {
@@ -447,6 +458,9 @@ mod tests {
                 );
                 assert!(!press(&mut browser, Char('q')));
                 assert_eq!(browser.context(), Context::Outline);
+                if start == Tab {
+                    press(&mut browser, Tab);
+                }
                 assert_eq!(render::snapshot(&browser, 70, 18).0, before);
                 assert!(press(&mut browser, Char('q')));
             }
@@ -466,7 +480,7 @@ mod tests {
                 let mut browser = Browser::new(files(None));
                 browser.property_editor = preset;
                 browser.enter(&load);
-                for key in [Down, Char('e'), Down, Char('e')] {
+                for key in [Down, KeyCode::Tab, Down, Char('e')] {
                     browser.key(key, 4, false, &load);
                 }
                 if preset == PropertyEditor::Vim {
@@ -503,7 +517,7 @@ mod tests {
             let mut browser = Browser::new(files(None));
             browser.property_editor = preset;
             browser.enter(&load);
-            for key in [Down, Char('e'), Down, Char('e')] {
+            for key in [Down, KeyCode::Tab, Down, Char('e')] {
                 browser.key(key, 4, false, &load);
             }
             if preset == Vim {
@@ -543,7 +557,14 @@ mod tests {
         press(&mut browser, Char('l'), ctrl);
         assert_eq!(browser.focus, Focus::Explorer);
         browser.enter(&load);
-        for key in [Down, Char('e'), Char('j'), Char('e'), Char('i'), Char('X')] {
+        for key in [
+            Down,
+            KeyCode::Tab,
+            Char('j'),
+            Char('e'),
+            Char('i'),
+            Char('X'),
+        ] {
             press(&mut browser, key, plain);
         }
         press(&mut browser, Char('j'), ctrl);
@@ -592,7 +613,14 @@ mod tests {
         use KeyCode::{Char, Down, Enter, Esc};
         let plain = KeyModifiers::NONE;
         press(&mut browser, Char('q'), KeyModifiers::SHIFT);
-        for key in [Down, Char('m'), Char('e'), Char('j'), Char('e'), Char('d')] {
+        for key in [
+            Down,
+            Char('m'),
+            KeyCode::Tab,
+            Char('j'),
+            Char('e'),
+            Char('d'),
+        ] {
             press(&mut browser, key, plain);
         }
         press(&mut browser, Char('x'), KeyModifiers::CONTROL);

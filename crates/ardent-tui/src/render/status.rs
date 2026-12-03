@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     use crate::render::snapshot;
     use crate::tests::{editing_document, files};
-    use crossterm::event::KeyCode::{Char, Down, Enter, PageDown};
+    use crossterm::event::KeyCode::{Char, Down, Enter, PageDown, Tab};
     use std::io;
 
     #[test]
@@ -161,7 +161,7 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e')] {
+        for key in [Down, Tab, Down, Char('e')] {
             browser.key(key, 1, false, &load);
         }
         browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {

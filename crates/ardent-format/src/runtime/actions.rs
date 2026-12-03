@@ -150,6 +150,7 @@ fn checked_insertion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardent_core::actions::NodeAction;
     #[test]
     fn rejects_empty_or_out_of_bounds_insertions() {
         for (offset, bytes) in [(0, vec![]), (2, vec![1])] {
@@ -165,6 +166,12 @@ mod tests {
         assert!(scanner.create_signatures("demo", b"sample", 0)?.is_empty());
         assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
+        assert!(scanner.node_edits(b"sample")?.is_empty());
+        assert!(
+            scanner
+                .prepare_node_edit(b"sample", 1, NodeAction::SetName, "name")
+                .is_err()
+        );
         assert!(
             scanner
                 .prepare_create(b"sample", 0, "demo.text", &[])

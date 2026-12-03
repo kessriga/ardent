@@ -54,11 +54,65 @@ pub struct PropertyAction {
     pub constraint: String,
 }
 
+/// A format's primary edit on a concrete source node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NodeAction {
+    SetName,
+    EditContents,
+}
+
+impl NodeAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SetName => "set-name",
+            Self::EditContents => "edit-contents",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ArgumentEditor {
+    SingleLine,
+    Multiline,
+}
+
+impl ArgumentEditor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SingleLine => "single-line",
+            Self::Multiline => "multiline",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct NodeEditDeclaration {
+    pub action: NodeAction,
+    pub editor: ArgumentEditor,
+}
+
+/// Exact source span that initializes the editor for this revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeEditRange {
+    pub action: NodeAction,
+    pub range: Range<usize>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NodeActionOffer {
+    pub node_path: String,
+    pub action: NodeAction,
+    pub editor: ArgumentEditor,
+}
+
 /// Actions offered for the same node and source revision.
 pub struct AvailableActions {
     pub revision: String,
     pub create: Vec<CreateSignature>,
     pub set: Vec<PropertyAction>,
+    pub node_edits: Vec<NodeActionOffer>,
 }
 
 /// A write has committed even if the following sync failed.
@@ -75,6 +129,7 @@ pub trait SourceActions {
             revision: revision.to_owned(),
             create: self.list(node, revision)?,
             set: self.properties(node, revision)?,
+            node_edits: Vec::new(),
         })
     }
 
@@ -90,6 +145,16 @@ pub trait SourceActions {
         _value: &str,
     ) -> io::Result<Created> {
         Err(io::Error::other("no property edit is available"))
+    }
+
+    fn edit_node(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _action: NodeAction,
+        _value: &str,
+    ) -> io::Result<Created> {
+        Err(io::Error::other("no node edit is available"))
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>>;

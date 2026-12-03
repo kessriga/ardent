@@ -50,7 +50,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
-        if let Some(name) = draft.formula_name() {
+        if let Some(name) = draft.multiline_name() {
             paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
         }
         if draft.vim_insert() {
@@ -355,7 +355,13 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let (position, start) = match &open.cursor {
         Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
             let position = node_position + 1 + cursor.row;
-            (position, position.saturating_sub(height.saturating_sub(1)))
+            let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
+            (
+                position,
+                position
+                    .saturating_sub(height.saturating_sub(1))
+                    .max(show_block.min(position)),
+            )
         }
         _ => (
             node_position,
@@ -416,6 +422,22 @@ fn outline_line(
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
     let indent = " ".repeat(node_indent);
+    if index == open.tree.selected
+        && let Some(cursor) = &open.cursor
+        && cursor.list == PropertyList::Node
+        && let Some(draft) = cursor
+            .draft
+            .as_ref()
+            .filter(|draft| draft.multiline_name().is_none())
+    {
+        return editable_line(
+            format!("{indent}{marker} "),
+            &draft.text,
+            draft.caret,
+            width.saturating_sub(2),
+            |text, _| Line::raw(text),
+        );
+    }
     let mut line = Line::from(vec![
         Span::raw(format!("{indent}{marker}")),
         Span::styled(
@@ -474,8 +496,12 @@ fn property_line(
     draft: Option<&Draft>,
     width: usize,
 ) -> Line<'static> {
-    if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
-        let label = format!("{row_prefix}{}: ", printable(&property.name));
+    if let Some(draft) = draft.filter(|draft| draft.multiline_name().is_none()) {
+        let label = if property.name.is_empty() {
+            row_prefix.to_owned()
+        } else {
+            format!("{row_prefix}{}: ", printable(&property.name))
+        };
         return editable_line(
             label,
             &draft.text,
@@ -733,6 +759,7 @@ mod tests {
             }];
         }
         let page = Page::new(Document {
+            node_edits: Default::default(),
             action_revision: String::new(),
             outline: Outline::build("test", "a", b"a", &children),
             hidden_empty_nodes: Default::default(),
@@ -783,7 +810,7 @@ mod tests {
                 assert!(doc.edits.contains_key(&(1, 2)));
                 Ok(doc)
             };
-            for mode in [Tab, Char('e'), Char('p')] {
+            for mode in [Tab, Char('p')] {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
                 browser.key(Down, 10, false, &load);
@@ -1062,7 +1089,7 @@ mod tests {
     #[test]
     fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
         use crate::tests::{editing_document, files};
-        use crossterm::event::KeyCode::{Char, Down};
+        use crossterm::event::KeyCode::{Char, Down, Tab};
         use ratatui::{
             Terminal,
             backend::{Backend, TestBackend},
@@ -1071,7 +1098,7 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e'), Char('i'), Char('X')] {
+        for key in [Down, Tab, Down, Char('e'), Char('i'), Char('X')] {
             browser.key(key, 4, false, &load);
         }
         for width in [45, 80] {
@@ -1104,6 +1131,7 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                node_edits: Default::default(),
                 action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
@@ -1147,6 +1175,7 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                node_edits: Default::default(),
                 action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
@@ -1188,6 +1217,7 @@ mod tests {
             children: vec![],
         };
         let mut open = Page::new(crate::Document {
+            node_edits: Default::default(),
             action_revision: String::new(),
             outline: Outline::build("test", "a", &bytes, &[child]),
             hidden_empty_nodes: Default::default(),

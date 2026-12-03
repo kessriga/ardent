@@ -120,3 +120,88 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     );
     Ok(())
 }
+
+#[test]
+fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
+    let project = Project::new()?;
+    let file = "src/example.rs";
+    let parameter = "src/example.rs#fn sample/params/old";
+    let body = "src/example.rs#fn sample/body";
+    let initial = "fn sample(old: u8, kept: u8) {}\nfn untouched() {}\n";
+    project.write(file, initial)?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", "--with-revision", parameter])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let listing = String::from_utf8(list.stdout)?;
+    assert!(listing.contains("set-name <value>"));
+    assert!(listing.contains("single-line"));
+    let revision = listing
+        .lines()
+        .find_map(|s| s.strip_prefix("revision "))
+        .expect("revision");
+    let conflict = action(&["run", parameter, "set-name", "kept"])?;
+    assert!(!conflict.status.success());
+    assert_eq!(fs::read_to_string(project.path(file))?, initial);
+    let renamed = action(&[
+        "run",
+        "--revision",
+        revision,
+        parameter,
+        "set-name",
+        "new_name",
+    ])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(renamed.stdout)?.trim(),
+        "src/example.rs#fn sample/params/new_name"
+    );
+    assert!(
+        !action(&[
+            "run",
+            "--revision",
+            revision,
+            body,
+            "edit-contents",
+            "stale"
+        ])?
+        .status
+        .success()
+    );
+    let text = "\n    fn nested() {}\n    let x = 1;\n";
+    let changed = action(&["run", body, "edit-contents", text])?;
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    assert_eq!(String::from_utf8(changed.stdout)?.trim(), body);
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        format!("fn sample(new_name: u8, kept: u8) {{{text}}}\nfn untouched() {{}}\n")
+    );
+    let cleared = action(&["run", body, "edit-contents", ""])?;
+    assert!(
+        cleared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleared.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        initial.replace("old:", "new_name:")
+    );
+    Ok(())
+}

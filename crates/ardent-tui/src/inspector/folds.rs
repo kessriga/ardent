@@ -41,6 +41,7 @@ enum Contents {
     Children(Vec<usize>),
     Tag(String, Option<usize>),
     Node(usize),
+    NodeLeaf(usize),
     List(Items, Vec<String>),
     Declaration(String),
 }
@@ -117,6 +118,13 @@ impl Row<'_> {
         }
     }
 
+    pub(crate) fn concrete_child(&self) -> Option<usize> {
+        match self.contents {
+            Contents::Node(node) | Contents::NodeLeaf(node) => Some(node),
+            _ => None,
+        }
+    }
+
     pub fn edit_target<'d>(&self, doc: &'d Document, selected: usize) -> Option<&'d EditTarget> {
         let position = self.node_property.filter(|&(node, _)| node == selected)?;
         doc.edits.get(&position)
@@ -178,6 +186,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::NodeLeaf(_)
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
                 | Contents::TagLeaf(..)
@@ -522,7 +531,7 @@ impl<'a> Projection<'a, '_> {
             Contents::Node(node) => {
                 let node = *node;
                 if self.page.properties(node).is_empty() {
-                    row.contents = Contents::Scalar;
+                    row.contents = Contents::NodeLeaf(node);
                 }
                 self.rows.push(row);
                 if open {
@@ -737,7 +746,11 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Properties, meta.properties),
     );
-    let actions: Vec<_> = meta.actions.into_iter().map(action_field).collect();
+    let actions: Vec<_> = meta
+        .actions
+        .into_iter()
+        .map(|action| action_field(action, definitions))
+        .collect();
     let summary = actions
         .iter()
         .map(|(_, p, _, _)| p.value.as_str())
@@ -749,10 +762,18 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Contents::Fields(actions)
     };
     add("actions", summary, None, contents);
+    add(
+        "edit-action",
+        meta.edit_action
+            .map_or("", |edit| edit.action.as_str())
+            .into(),
+        Some("tag.edit-action"),
+        Contents::Scalar,
+    );
     fields
 }
 
-fn action_field(action: ActionDeclaration) -> Field {
+fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Field {
     let (label, target_name, target_contents) = match action.verb {
         ActionVerb::Set => {
             let name = action.target.rsplit('.').next().unwrap_or(&action.target);
@@ -762,6 +783,16 @@ fn action_field(action: ActionDeclaration) -> Field {
                 Contents::Declaration(action.target.clone()),
             )
         }
+        ActionVerb::SetName | ActionVerb::EditContents => (
+            if action.verb == ActionVerb::SetName {
+                "set-name"
+            } else {
+                "edit-contents"
+            }
+            .into(),
+            "type",
+            Contents::Tag(action.target.clone(), None),
+        ),
         ActionVerb::Create => (
             format!("create {}", action.target),
             "child-type",
@@ -783,7 +814,7 @@ fn action_field(action: ActionDeclaration) -> Field {
         ),
     ];
     let arguments = match action.verb {
-        ActionVerb::Set => "value (required text)",
+        ActionVerb::Set | ActionVerb::SetName | ActionVerb::EditContents => "value (required text)",
         ActionVerb::Create => "child type, then arguments supplied for the selected node",
     };
     fields.push((
@@ -792,6 +823,16 @@ fn action_field(action: ActionDeclaration) -> Field {
         None,
         Contents::Scalar,
     ));
+    if matches!(action.verb, ActionVerb::SetName | ActionVerb::EditContents)
+        && let Some(edit) = definitions.edit_action(&action.target)
+    {
+        fields.push((
+            "editor".into(),
+            property("editor", edit.editor.as_str().into()),
+            None,
+            Contents::Scalar,
+        ));
+    }
     (
         format!("{target_name}/{}", action.target),
         property("", label),

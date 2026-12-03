@@ -58,6 +58,7 @@ impl Row<'_> {
             }
             Contents::Children(_)
             | Contents::Node(_)
+            | Contents::NodeLeaf(_)
             | Contents::List(Items::Children(_), _)
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)

@@ -269,7 +269,9 @@ impl Command {
             FocusOutline => context == Context::Source,
             SwitchFocus => true,
             MinimizeNeighbor if self.group == "outline" && context == Context::Properties => true,
-            ShowProperties if context == Context::Properties => self.group == "outline",
+            ShowProperties | ToggleProperties if context == Context::Properties => {
+                self.group == "outline"
+            }
             PageUp | PageDown
                 if self.group == "outline"
                     && matches!(context, Context::Properties | Context::Editor) =>

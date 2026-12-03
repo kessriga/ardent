@@ -92,7 +92,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 }
             }))
         },
-        move |target, value, active| sync::views::save_edit(&save_project, target, value, active),
+        move |target, value, active| {
+            sync::views::save_edit_with_result(&save_project, target, value, active)
+        },
         (project.clone(), project),
     )?;
     Ok(if failed || invalid_selector {
@@ -255,6 +257,7 @@ fn load(
         &mut edits,
     );
     let mut document = Document {
+        node_edits: BTreeMap::new(),
         action_revision: structure::action_revision(
             &structure.stamp.hash,
             &structure.stamp.format,

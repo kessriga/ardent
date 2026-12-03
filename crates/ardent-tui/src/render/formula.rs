@@ -1,4 +1,4 @@
-//! Draw a node's CEL expression above the browser panes.
+//! Draw a multiline argument or formula above the browser panes.
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
@@ -137,7 +137,7 @@ mod tests {
             browser.property_editor = preset;
             browser.enter(&load);
             let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
-            for key in [Char('?'), Down, Char('e'), Down, Char('e')] {
+            for key in [Char('?'), Down, KeyCode::Tab, Down, Char('e')] {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
@@ -199,7 +199,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e'), BackTab] {
+        for key in [Down, KeyCode::Tab, Down, Char('e'), BackTab] {
             browser.key(key, 4, false, &load);
         }
         assert_eq!(browser.focus, Focus::Outline);
