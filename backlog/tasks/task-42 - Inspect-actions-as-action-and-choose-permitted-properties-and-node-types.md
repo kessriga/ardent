@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 22:22'
+updated_date: '2026-12-04 22:47'
 labels: []
 dependencies: []
 references:
@@ -33,17 +33,17 @@ must keep the same choices and per-node restrictions when existing grants are gr
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 `p` on an action opens its properties. Closing the viewer returns to the selected action.
-- [ ] #2 `#action` extends `#root` with `enabled` (Boolean), `granted-by` (tags) and `arguments` (ordered strings).
-- [ ] #3 Each tag’s `set-property` declares `allowed-properties`. Its `create-node` declares `allowed-types`.
-- [ ] #4 Effective lists include inherited choices once and retain the declaring tags for each choice.
-- [ ] #5 The picker shows one foldable row per grouped action. Unfolding lists its permitted properties or child types.
-- [ ] #6 Enter on a group does nothing, even with one choice. Enter on a choice starts that specific action.
-- [ ] #7 Each choice identifies its node path, ordered arguments and constraints. Other actions keep their behavior.
+- [x] #1 `p` on an action opens its properties. Closing the viewer returns to the selected action.
+- [x] #2 `#action` extends `#root` with `enabled` (Boolean), `granted-by` (tags) and `arguments` (ordered strings).
+- [x] #3 Each tag’s `set-property` declares `allowed-properties`. Its `create-node` declares `allowed-types`.
+- [x] #4 Effective lists include inherited choices once and retain the declaring tags for each choice.
+- [x] #5 The picker shows one foldable row per grouped action. Unfolding lists its permitted properties or child types.
+- [x] #6 Enter on a group does nothing, even with one choice. Enter on a choice starts that specific action.
+- [x] #7 Each choice identifies its node path, ordered arguments and constraints. Other actions keep their behavior.
 - [ ] #8 Agents can read both lists as structured data and submit a permitted choice with its required arguments.
 - [ ] #9 Disabled choices stay inspectable. The picker, agent and direct invocation enforce each choice’s permissions.
-- [ ] #10 Every Rust and Markdown tag lists all properties it permits setting in `set-property.allowed-properties`.
-- [ ] #11 Every Rust and Markdown tag lists all child types it permits creating in `create-node.allowed-types`.
+- [x] #10 Every Rust and Markdown tag lists all properties it permits setting in `set-property.allowed-properties`.
+- [x] #11 Every Rust and Markdown tag lists all child types it permits creating in `create-node.allowed-types`.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -51,8 +51,8 @@ must keep the same choices and per-node restrictions when existing grants are gr
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
@@ -65,3 +65,12 @@ must keep the same choices and per-node restrictions when existing grants are gr
 3. Expose the same choices to the hosted agent and verify direct submission, saved restrictions and reviewed plans.
 4. Follow the linked OpenSpec tasks for documentation, checks and finalization.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The final just check-fast passed 292 tests (90 core, 162 TUI, 40 CLI). A live terminal session followed visibility and
+rust.fn to their declarations, restored the selected rows with Esc, set a function's return type to u32 and created a
+named function under an impl. The packaged Rust and Markdown inventory test covered every format tag. Strict OpenSpec
+validation passed all 16 items. Hosted-plan regressions and the full suite await finalization.
+<!-- SECTION:NOTES:END -->
