@@ -41,11 +41,13 @@ fn scalar(id: &str, name: &str, value: &str) -> Field {
 
 fn enabled_field(instance: Option<&InspectorAction>) -> Field {
     let enabled = instance.is_none_or(|action| action.enabled);
-    let contents = instance
-        .filter(|action| action.can_change_enabled)
-        .map_or(Contents::Scalar, |action| {
-            Contents::ActionEnabled(action.key.clone())
-        });
+    let contents =
+        instance
+            .filter(|action| action.can_change_enabled)
+            .map_or(Contents::Scalar, |action| Contents::ActionEnabled {
+                key: action.key.clone(),
+                node_path: action.node_path.clone(),
+            });
     (
         "enabled".into(),
         property("enabled", enabled.to_string()),

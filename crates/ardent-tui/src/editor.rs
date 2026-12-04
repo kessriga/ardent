@@ -348,7 +348,7 @@ impl Page {
             let rows = self.fold_rows(cursor.list, None, &cursor.folds);
             let row = rows.get(cursor.folds.position(&rows, cursor.row))?;
             return row
-                .action_enabled_target(&self.document, self.tree.selected)
+                .action_enabled_target(&self.document)
                 .map(Cow::Owned)
                 .or_else(|| row.edit_target(&self.document).map(Cow::Borrowed));
         }
@@ -521,6 +521,26 @@ impl Page {
     }
 
     pub(crate) fn restore_instance_action_cursor(&mut self) {
+        if self
+            .cursor
+            .as_ref()
+            .and_then(|c| c.folds.selected_action_child())
+            .and_then(|path| {
+                self.document
+                    .outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == path)
+            })
+            .is_some_and(|node| {
+                matches!(
+                    self.instance_actions(node),
+                    crate::instance_actions::InstanceActions::Loading
+                )
+            })
+        {
+            return;
+        }
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };

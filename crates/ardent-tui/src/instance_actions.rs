@@ -149,20 +149,48 @@ pub(crate) enum InstanceActions<'a> {
 
 #[derive(Default)]
 pub(super) struct Cache {
-    entries: BTreeMap<usize, Vec<InspectorAction>>,
-    failure: Option<(usize, String)>,
+    entries: BTreeMap<String, Vec<InspectorAction>>,
+    failures: BTreeMap<String, String>,
     lifetime: Arc<()>,
 }
 
 impl Page {
     pub(crate) fn instance_actions(&self, node: usize) -> InstanceActions<'_> {
-        let cache = &self.inspected_actions;
-        if let Some(actions) = cache.entries.get(&node) {
+        self.inspected_actions
+            .get(&self.document.outline.nodes[node].path)
+    }
+
+    fn next_action_subject(&self) -> Option<usize> {
+        let selected = self.tree.selected;
+        if matches!(self.instance_actions(selected), InstanceActions::Loading) {
+            return Some(selected);
+        }
+        self.cursor
+            .as_ref()?
+            .folds
+            .opened_action_children()
+            .find_map(|path| {
+                if matches!(self.inspected_actions.get(path), InstanceActions::Loading) {
+                    self.document
+                        .outline
+                        .nodes
+                        .iter()
+                        .position(|node| node.path == path)
+                } else {
+                    None
+                }
+            })
+    }
+}
+
+impl Cache {
+    fn get(&self, path: &str) -> InstanceActions<'_> {
+        if let Some(actions) = self.entries.get(path) {
             return InstanceActions::Ready(actions);
         }
-        match &cache.failure {
-            Some((failed, error)) if *failed == node => InstanceActions::Failed(error),
-            _ => InstanceActions::Loading,
+        match self.failures.get(path) {
+            Some(error) => InstanceActions::Failed(error),
+            None => InstanceActions::Loading,
         }
     }
 }
@@ -297,8 +325,11 @@ pub(super) struct Discovery {
 }
 
 impl Discovery {
-    fn start(page: &Page, host: Arc<Mutex<dyn SourceActions + Send>>) -> io::Result<Self> {
-        let node = page.tree.selected;
+    fn start(
+        page: &Page,
+        node: usize,
+        host: Arc<Mutex<dyn SourceActions + Send>>,
+    ) -> io::Result<Self> {
         let path = page.document.outline.nodes[node].path.clone();
         let revision = page.document.action_revision.clone();
         let lifetime = Arc::downgrade(&page.inspected_actions.lifetime);
@@ -327,16 +358,19 @@ impl Discovery {
             .result
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Action discovery stopped")));
+        let path = page.document.outline.nodes[self.node].path.clone();
         match result {
             Ok(available) => {
                 let actions = describe_instance(&page.document, self.node, available);
-                page.inspected_actions.entries.insert(self.node, actions);
+                page.inspected_actions.entries.insert(path, actions);
             }
-            Err(error) => page.inspected_actions.failure = Some((self.node, error.to_string())),
+            Err(error) => {
+                page.inspected_actions
+                    .failures
+                    .insert(path, error.to_string());
+            }
         }
-        if self.node == page.tree.selected {
-            page.restore_instance_action_cursor();
-        }
+        page.restore_instance_action_cursor();
         true
     }
 }
@@ -358,32 +392,35 @@ impl Browser {
             return true;
         }
         if !visible {
-            page.inspected_actions.failure = None;
+            page.inspected_actions.failures.clear();
             return false;
         }
-        let node = page.tree.selected;
-        if self.inspector_worker.is_some()
-            || !matches!(page.instance_actions(node), InstanceActions::Loading)
-        {
+        if self.inspector_worker.is_some() {
             return false;
         }
+        let Some(node) = page.next_action_subject() else {
+            return false;
+        };
+        let path = &page.document.outline.nodes[node].path;
         let Some(host) = self.actions.clone() else {
             let snapshot = InspectedActions {
                 supported: AvailableActions::default(),
                 disabled: BTreeMap::new(),
             };
             let actions = describe_instance(&page.document, node, snapshot);
-            page.inspected_actions.entries.insert(node, actions);
+            page.inspected_actions.entries.insert(path.clone(), actions);
             page.restore_instance_action_cursor();
             return true;
         };
-        match Discovery::start(page, host) {
+        match Discovery::start(page, node, host) {
             Ok(worker) => {
                 self.inspector_worker = Some(worker);
                 false
             }
             Err(error) => {
-                page.inspected_actions.failure = Some((node, error.to_string()));
+                page.inspected_actions
+                    .failures
+                    .insert(path.clone(), error.to_string());
                 page.restore_instance_action_cursor();
                 true
             }

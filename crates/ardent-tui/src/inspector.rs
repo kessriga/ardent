@@ -509,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_inspection_of_a_leaf_closes_when_the_schema_disappears() {
+    fn tag_inspection_closes_when_the_schema_disappears() {
         use ardent_core::tags::FormatTag;
         use std::sync::Arc;
         let available = Cell::new(true);
@@ -536,8 +536,11 @@ mod tests {
             browser.key(key, 5, false, &load);
         }
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
-        let leaf = screen(&browser);
-        assert!(leaf.contains("> ⚬ type: rust.fn"), "{leaf}");
+        let open = screen(&browser);
+        assert!(
+            open.contains("> ▾ type: rust.fn") && open.contains("actions: Loading…"),
+            "{open}"
+        );
         browser.key(Char('t'), 5, false, &load);
         assert!(screen(&browser).contains("#rust.fn properties"));
         available.set(false);

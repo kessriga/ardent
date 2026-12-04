@@ -34,7 +34,7 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
-    ActionEnabled(String),
+    ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
     Definition(String, DeclarationField),
     DeclaredChild(String, String),
@@ -125,11 +125,11 @@ impl Row<'_> {
     }
 
     pub(crate) fn can_edit_action_enabled(&self) -> bool {
-        matches!(self.contents, Contents::ActionEnabled(_))
+        matches!(self.contents, Contents::ActionEnabled { .. })
     }
 
-    pub(crate) fn action_enabled_target(&self, doc: &Document, node: usize) -> Option<EditTarget> {
-        let Contents::ActionEnabled(key) = &self.contents else {
+    pub(crate) fn action_enabled_target(&self, doc: &Document) -> Option<EditTarget> {
+        let Contents::ActionEnabled { key, node_path } = &self.contents else {
             return None;
         };
         Some(EditTarget {
@@ -137,7 +137,7 @@ impl Row<'_> {
                 revision: doc.action_revision.clone(),
             },
             file: doc.outline.nodes.first()?.label.clone(),
-            node: doc.outline.nodes.get(node)?.path.clone(),
+            node: node_path.clone(),
             plugin: String::new(),
             entry: String::new(),
             field: key.clone(),
@@ -202,7 +202,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
-                | Contents::ActionEnabled(_)
+                | Contents::ActionEnabled { .. }
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
                 | Contents::TagLeaf(..)
@@ -237,9 +237,39 @@ impl Row<'_> {
 
 impl Folds {
     pub(crate) fn instance_action_selected(&self) -> bool {
-        self.selected
-            .first()
-            .is_some_and(|key| key.starts_with("@actions/"))
+        self.action_parent().is_some()
+    }
+
+    fn action_parent(&self) -> Option<&[String]> {
+        self.selected.iter().enumerate().find_map(|(i, key)| {
+            let parent = &self.selected[..i];
+            (key.starts_with("@actions/")
+                && (parent.is_empty()
+                    || matches!(parent, [.., field] if field == "root.type")
+                    || matches!(parent, [.., field, _] if field == "root.tags")))
+            .then_some(parent)
+        })
+    }
+
+    pub(crate) fn selected_action_child(&self) -> Option<&str> {
+        Self::tag_child(self.action_parent()?)
+    }
+
+    pub(crate) fn opened_action_children(&self) -> impl Iterator<Item = &str> {
+        self.opened.iter().filter_map(|path| {
+            let child = Self::tag_child(path)?;
+            (1..path.len())
+                .all(|n| self.opened.contains(&path[..n]))
+                .then_some(child)
+        })
+    }
+
+    fn tag_child(path: &[String]) -> Option<&str> {
+        match path {
+            [.., child, key] if key == "root.type" => Some(child),
+            [.., child, key, _] if key == "root.tags" => Some(child),
+            _ => None,
+        }
     }
 
     pub fn position(&self, rows: &[Row<'_>], root: usize) -> usize {
@@ -523,8 +553,21 @@ impl<'a> Projection<'a, '_> {
             Contents::Tag(id, Some(node)) => {
                 let node = *node;
                 let group = groups.and_then(|groups| groups.tags.get(id));
-                let Some(group) = group.filter(|g| !g.values.is_empty() || !g.children.is_empty())
-                else {
+                let has_members = group.is_some_and(|g| {
+                    !g.values.is_empty() || !g.children.is_empty() || g.declares_actions
+                });
+                let action_list = if open || !has_members {
+                    sections::action_list(
+                        id,
+                        id == &doc.outline.nodes[node].type_tag,
+                        group.is_some_and(|g| g.declares_actions),
+                        &self.page.instance_actions(node),
+                        &doc.tag_definitions,
+                    )
+                } else {
+                    None
+                };
+                let Some(group) = group.filter(|_| has_members || action_list.is_some()) else {
                     row.contents = Contents::TagLeaf(id.clone(), Some(node));
                     self.rows.push(row);
                     return;
@@ -555,6 +598,9 @@ impl<'a> Projection<'a, '_> {
                             groups,
                             ancestors,
                         );
+                    }
+                    if let Some(field) = action_list {
+                        self.field(root, &path, field, groups, ancestors);
                     }
                 }
                 return;

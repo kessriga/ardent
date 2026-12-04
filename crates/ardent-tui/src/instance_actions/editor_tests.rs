@@ -31,7 +31,7 @@ fn set_offers(browser: &mut Browser, supported: bool) {
         .expect("open page");
     let node = &page.document.outline.nodes[0];
     page.inspected_actions.entries.insert(
-        0,
+        node.path.clone(),
         vec![InspectorAction {
             declaration: None,
             owner: node.type_tag.clone(),

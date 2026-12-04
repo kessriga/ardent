@@ -129,6 +129,117 @@ fn function_view(show_where: bool) -> io::Result<Page> {
 }
 
 #[test]
+fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
+    use crate::{Browser, Screen, tests::files};
+    use ardent_core::config::Config;
+
+    fn page(browser: &mut Browser) -> &mut Page {
+        let Screen::Outline(page) = &mut browser.opened.as_mut().expect("open file").screen else {
+            unreachable!()
+        };
+        page
+    }
+    fn focus(page: &mut Page, path: &[&str]) {
+        let visible = rows(page);
+        let target = visible
+            .iter()
+            .position(|row| row.path == path)
+            .expect("visible row");
+        let cursor = page.cursor.as_ref().expect("open viewer");
+        let current = cursor.folds.position(&visible, cursor.row);
+        for _ in 0..current.abs_diff(target) {
+            page.navigate_property(if current < target {
+                Action::Next
+            } else {
+                Action::Previous
+            });
+        }
+    }
+    fn unfold(page: &mut Page, path: &[&str]) {
+        focus(page, path);
+        page.navigate_property(Action::Unfold);
+    }
+    let load = |_: &str| {
+        let mut doc = function_document(false);
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  layout: {color: '#123456', actions: [[create, rust.fn]]}",
+        ).expect("project tag").tag_definitions;
+        doc.tag_definitions.extend_format_metadata(
+            ["rust.fn", "rust.where"]
+                .map(|tag| (tag.into(), FormatTag::default()))
+                .into(),
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    page(&mut browser).tree.navigate(Action::Next);
+    page(&mut browser).show_properties();
+    assert!(browser.poll_instance_actions());
+    let subject = page(&mut browser);
+    unfold(subject, &["root.type"]);
+    unfold(subject, &["root.tags"]);
+    unfold(subject, &["root.tags", "layout"]);
+    let selected_path = &subject.document.outline.nodes[1].path;
+    let name = format!("set root.name on {selected_path}");
+    let create = format!("create rust.fn on {selected_path}");
+    for (prefix, section, action, grantor) in [
+        (vec!["root.type"], "@actions/rust.fn", name.as_str(), "root"),
+        (
+            vec!["root.tags", "layout"],
+            "@actions/layout",
+            create.as_str(),
+            "layout",
+        ),
+    ] {
+        for mut path in [prefix, vec![]] {
+            path.push(section);
+            let mut item_path = path.clone();
+            item_path.push(action);
+            assert!(!rows(subject).iter().any(|row| row.path == item_path));
+            unfold(subject, &path);
+            path.push(action);
+            unfold(subject, &path);
+            path.push("granted-by");
+            let visible = rows(subject);
+            let row = visible
+                .iter()
+                .find(|row| row.path == path)
+                .expect("grantor row");
+            assert_eq!(row.property.value, grantor);
+        }
+    }
+    let child = subject.document.outline.nodes[2].path.clone();
+    let mut child_path = vec!["@children/rust.fn"];
+    unfold(subject, &child_path);
+    child_path.push(&child);
+    unfold(subject, &child_path);
+    child_path.push("root.type");
+    unfold(subject, &child_path);
+    assert!(browser.poll_instance_actions());
+    child_path.push("@actions/rust.where");
+    unfold(page(&mut browser), &child_path);
+    let child_name = format!("set root.name on {child}");
+    child_path.push(&child_name);
+    unfold(page(&mut browser), &child_path);
+    child_path.push("enabled");
+    focus(page(&mut browser), &child_path);
+    browser.refresh(files(None), &load);
+    assert!(browser.poll_instance_actions());
+    assert!(browser.poll_instance_actions());
+    assert_eq!(
+        page(&mut browser)
+            .cursor
+            .as_ref()
+            .expect("restored viewer")
+            .folds
+            .selected,
+        child_path
+    );
+    assert!(!browser.poll_instance_actions());
+}
+
+#[test]
 fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Result<()> {
     let mut page = function_view(false)?;
     page.tree.navigate(Action::Unfold);
@@ -255,6 +366,8 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
     let document = |order: [&str; 2]| {
         let mut doc = function_document(false);
         doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {color: '#dddddd', properties: {priority: integer}}\n  urgent: {tags: [issue], color: '#ff0000'}\n  review: {tags: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
+        doc.tag_definitions
+            .extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
         doc.tags
             .insert(1, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
         let properties = Arc::make_mut(&mut doc.properties)
@@ -303,6 +416,7 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
             "show-when-empty",
             "visibility",
             "children",
+            "actions",
             "issue.priority",
             "review.priority",
             "deadline"
@@ -330,7 +444,7 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
             .filter(|row| row.root == 0)
             .map(|row| row.property.value.as_str())
             .collect::<Vec<_>>(),
-        ["rust.fn", "true", "pub"]
+        ["rust.fn", "true", "pub", "Loading…"]
     );
     for (name, value) in [
         ("tags", "#urgent #review"),

@@ -140,7 +140,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
     )
 }
 
-fn action_list(
+pub(super) fn action_list(
     tag: &str,
     is_type: bool,
     declared: bool,
@@ -148,8 +148,10 @@ fn action_list(
     definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
-        InstanceActions::Loading if is_type && declared => ("Loading…".into(), Contents::Scalar),
-        InstanceActions::Failed(error) if is_type => ((*error).to_owned(), Contents::Scalar),
+        InstanceActions::Loading if declared => ("Loading…".into(), Contents::Scalar),
+        InstanceActions::Failed(error) if is_type || declared => {
+            ((*error).to_owned(), Contents::Scalar)
+        }
         InstanceActions::Ready(actions) => {
             let fields: Vec<_> = actions
                 .iter()
@@ -259,7 +261,7 @@ mod tests {
             let arguments = fields(signature).expect("expandable signature");
             assert_eq!(arguments[0].1.value, action.enabled.to_string());
             assert_eq!(
-                matches!(arguments[0].3, Contents::ActionEnabled(_)),
+                matches!(arguments[0].3, Contents::ActionEnabled { .. }),
                 action.can_change_enabled
             );
             let grant = action.declaration.as_ref().expect("grant");

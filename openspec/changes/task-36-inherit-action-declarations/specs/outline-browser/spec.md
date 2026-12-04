@@ -114,7 +114,8 @@ The instance property viewer SHALL show root values first and group other rows b
 SHALL begin with a labelled dotted divider. Dividers SHALL be outside keyboard selection. The viewer SHALL show the
 concrete children and inherited actions of the selected node, including disabled ones, as expandable lists where entries
 exist. Expanding an instance action SHALL show its declared target, arguments and granting tags even when its enabled
-value is false.
+value is false. Expanding the type or an assigned tag on an instance SHALL show the actions contributed by that tag with
+the same contextual state and fields as in its contributor section.
 
 #### Scenario: Inspect a reviewed Rust function
 
@@ -127,6 +128,8 @@ value is false.
 
 - **WHEN** the reader expands the trait method’s actions
 - **THEN** the list shows `set return-type` enabled and `set visibility` disabled
+- **AND** expanding `type: rust.fn → actions` on that method also shows both grants, their arguments and each action’s
+  enabled value for the method
 - **AND** expanding its children reveals the actual parameter list and body
 
 ### Requirement: Toggle inline properties independently
