@@ -90,10 +90,7 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
             .iter()
             .find(|f| f.0 == "allowed-types")
             .expect("allowed types");
-        assert_eq!(
-            allowed.2.as_deref(),
-            Some("@action.create-node.allowed-types")
-        );
+        assert_eq!(allowed.2.as_deref(), Some("action.allowed-types"));
         assert!(allowed.1.value.is_empty());
         assert!(matches!(allowed.3, Contents::Scalar));
     }

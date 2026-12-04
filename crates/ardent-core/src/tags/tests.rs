@@ -7,42 +7,25 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
-fn action_types_expose_typed_references_without_reserving_custom_tag_names()
--> Result<(), Box<dyn Error>> {
+fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml("schema: 1\ntag-definitions: {set-property: {color: '#ffffff'}}")?
         .tag_definitions;
-    for (tag, field, kind) in [
-        (
-            "@action.set-property",
-            "@action.set-property.allowed-properties",
-            "List<Property>",
-        ),
-        (
-            "@action.create-node",
-            "@action.create-node.allowed-types",
-            "List<Tag>",
-        ),
+    let metadata = defs.inspect_tag("action").ok_or("missing action tag")?;
+    for (key, kind) in [
+        ("root.name", "String"),
+        ("action.enabled", "Boolean"),
+        ("action.arguments", "List<String>"),
+        ("action.granted-by", "List<Tag>"),
+        ("action.allowed-properties", "List<Property>"),
+        ("action.allowed-types", "List<Tag>"),
     ] {
-        let metadata = defs.inspect_tag(tag).ok_or("missing action type")?;
-        assert_eq!(metadata.tags, ["action"]);
-        for (key, expected) in [
-            ("root.name", "String"),
-            ("action.enabled", "Boolean"),
-            ("action.arguments", "List<String>"),
-            ("action.granted-by", "List<Tag>"),
-            (field, kind),
-        ] {
-            assert!(
-                metadata.properties.iter().any(|name| name == key),
-                "{tag}: {key}"
-            );
-            assert_eq!(
-                defs.property_definition(key)
-                    .ok_or("missing declaration")?
-                    .value_type,
-                expected
-            );
-        }
+        assert!(metadata.properties.iter().any(|name| name == key), "{key}");
+        assert_eq!(
+            defs.property_definition(key)
+                .ok_or("missing declaration")?
+                .value_type,
+            kind
+        );
     }
     assert!(defs.tag_color("set-property").is_some());
     Ok(())

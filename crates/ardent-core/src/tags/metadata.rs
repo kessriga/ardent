@@ -210,13 +210,10 @@ impl TagDefinitions {
             TAG => Some(ROOT.into()),
             _ => Some(TAG.into()),
         };
-        let tags = match id {
-            "@action.set-property" | "@action.create-node" => vec![ACTION.into()],
-            _ => self
-                .declaration(id)
-                .map(|(tags, _)| tags.to_vec())
-                .unwrap_or_default(),
-        };
+        let tags = self
+            .declaration(id)
+            .map(|(tags, _)| tags.to_vec())
+            .unwrap_or_default();
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
@@ -234,9 +231,13 @@ impl TagDefinitions {
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
-                ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
-                "@action.set-property" => &["@action.set-property.allowed-properties"],
-                "@action.create-node" => &["@action.create-node.allowed-types"],
+                ACTION => &[
+                    "action.enabled",
+                    "action.granted-by",
+                    "action.arguments",
+                    "action.allowed-properties",
+                    "action.allowed-types",
+                ],
                 PROPERTY => &["property.value-type", "property.inline"],
                 _ => &[],
             };

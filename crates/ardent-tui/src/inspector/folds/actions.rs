@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use ardent_core::actions::DELETE_NODE_DESCRIPTION;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
-use super::{Contents, Field, Items, declaration_label, property};
+use super::{Contents, Field, Items, property};
 use crate::instance_actions::{self, InspectorAction};
 
 struct Grant<'a> {
@@ -165,10 +165,18 @@ fn rows(
 }
 
 fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -> Field {
-    let (name, list) = if verb == ActionVerb::SetProperty {
-        ("set-property", "allowed-properties")
+    let (name, list, description) = if verb == ActionVerb::SetProperty {
+        (
+            "set-property",
+            "allowed-properties",
+            "Sets a source property on a node.",
+        )
     } else {
-        ("create-node", "allowed-types")
+        (
+            "create-node",
+            "allowed-types",
+            "Creates a child under a node.",
+        )
     };
     let choices: Vec<_> = grants.iter().filter(|g| g.verb == verb).collect();
     let mut tags = Vec::new();
@@ -177,8 +185,7 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
             tags.push(tag.clone());
         }
     }
-    let type_tag = format!("@action.{name}");
-    let mut fields = root_fields(name, &type_tag, definitions);
+    let mut fields = root_fields(name, description, definitions);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     // Subsequent create arguments depend on the selected child type.
@@ -204,7 +211,7 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
     fields.push((
         list.into(),
         property(list, labels),
-        Some(format!("{type_tag}.{list}")),
+        Some(format!("action.{list}")),
         if choices.is_empty() {
             Contents::Scalar
         } else {
@@ -220,11 +227,14 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
 }
 
 fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
-    let name = match grant.verb {
-        ActionVerb::SetContents => "set-contents",
-        _ => "delete-node",
+    let (name, description) = match grant.verb {
+        ActionVerb::SetContents => (
+            "set-contents",
+            "Replaces the editable contents of the selected node.",
+        ),
+        _ => ("delete-node", DELETE_NODE_DESCRIPTION),
     };
-    let mut fields = root_fields(name, "action", definitions);
+    let mut fields = root_fields(name, description, definitions);
     fields.extend(grant.details());
     if grant.verb == ActionVerb::SetContents && !grant.target.is_empty() {
         fields.push((
@@ -255,18 +265,13 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     )
 }
 
-fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<Field> {
-    let description = match name {
-        "delete-node" => DELETE_NODE_DESCRIPTION,
-        "set-contents" => "Replaces the editable contents of the selected node.",
-        _ => definitions.tag_description(type_tag).unwrap_or_default(),
-    };
+fn root_fields(name: &str, description: &str, definitions: &TagDefinitions) -> Vec<Field> {
     vec![
         (
             "type".into(),
-            property("type", declaration_label(type_tag).into()),
+            property("type", "action".into()),
             Some("root.type".into()),
-            Contents::Tag(type_tag.into(), None),
+            Contents::Tag("action".into(), None),
         ),
         scalar("name", name, Some("root.name")),
         (
@@ -278,7 +283,7 @@ fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<
         scalar("description", description, Some("root.description")),
         scalar(
             "show-when-empty",
-            &definitions.show_when_empty(type_tag).to_string(),
+            &definitions.show_when_empty("action").to_string(),
             Some("root.show-when-empty"),
         ),
     ]

@@ -163,35 +163,40 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
     assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ▸ actions:", &load);
     browser.key(Right, 5, false, &load);
-    select(&mut browser, ">   ▸ @set-property", &load);
-    browser.key(Char('p'), 5, false, &load);
-    assert_border(&browser, Color::Magenta);
-    let screen = snapshot(&browser, 90, 32).0.join("\n");
-    assert!(screen.contains("┌─@set-property properties─"), "{screen}");
-    assert!(screen.contains("name: set-property"), "{screen}");
-    assert!(screen.contains("type: #action.set-property"), "{screen}");
-    browser.key(Char('t'), 5, false, &load);
-    let tag = snapshot(&browser, 90, 32).0.join("\n");
-    assert!(tag.contains("┌─#action.set-property properties─"), "{tag}");
-    assert!(tag.contains("name: action.set-property"), "{tag}");
-    select(&mut browser, "> ▸ properties:", &load);
-    browser.key(Right, 5, false, &load);
-    select(
-        &mut browser,
-        ">   ▸ action.set-property.allowed-properties",
-        &load,
-    );
-    browser.key(Char('p'), 5, false, &load);
-    let property = snapshot(&browser, 90, 32).0.join("\n");
-    assert!(
-        property.contains("┌─⁘action.set-property.allowed-properties properties─"),
-        "{property}"
-    );
-    for _ in 0..2 {
+    for (verb, list) in [
+        ("set-property", "allowed-properties"),
+        ("create-node", "allowed-types"),
+    ] {
+        select(&mut browser, &format!(">   ▸ @{verb}"), &load);
+        browser.key(Char('p'), 5, false, &load);
+        assert_border(&browser, Color::Magenta);
+        let screen = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(
+            screen.contains(&format!("┌─@{verb} properties─")),
+            "{screen}"
+        );
+        assert!(screen.contains(&format!("name: {verb}")), "{screen}");
+        assert!(
+            screen.lines().any(|line| line.contains("type: #action ")),
+            "{screen}"
+        );
+        assert_eq!(screen.matches("allowed-").count(), 1, "{screen}");
+        browser.key(Char('t'), 5, false, &load);
+        let tag = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(tag.contains("┌─#action properties─"), "{tag}");
         browser.key(Esc, 5, false, &load);
+        let marker = if verb == "set-property" { "▸" } else { "⚬" };
+        select(&mut browser, &format!("> {marker} {list}:"), &load);
+        browser.key(Char('p'), 5, false, &load);
+        let property = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(
+            property.contains(&format!("┌─⁘action.{list} properties─")),
+            "{property}"
+        );
+        browser.key(Esc, 5, false, &load);
+        browser.key(Esc, 5, false, &load);
+        assert_border(&browser, Color::LightBlue);
     }
-    browser.key(Esc, 5, false, &load);
-    assert_border(&browser, Color::LightBlue);
 }
 
 #[test]

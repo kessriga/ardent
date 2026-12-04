@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 23:10'
+updated_date: '2026-12-04 23:47'
 labels: []
 dependencies: []
 references:
@@ -84,4 +84,7 @@ consumes a scope field.
 
 After the display and discovery updates, just check-fast passed 294 tests (90 core, 164 TUI, 40 CLI), and all 16
 OpenSpec items passed strict validation.
+
+All actions now have type #action. Its tag declaration defines both permitted list properties. Each action instance
+exposes only the list for its verb. Following the type opens #action; inspecting a list opens its property declaration.
 <!-- SECTION:NOTES:END -->
