@@ -1,9 +1,11 @@
 ---
 id: TASK-37
 title: Delete a permitted source subtree from the outline or hosted agent
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 17:01'
+updated_date: '2026-12-04 19:29'
 labels: []
 milestone: m-4
 dependencies:
@@ -12,6 +14,7 @@ references:
   - decision-12
   - TASK-31
   - TASK-33
+  - openspec/changes/task-37-delete-subtree
 type: feature
 ordinal: 37000
 ---
@@ -19,9 +22,10 @@ ordinal: 37000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A reader or agent needs to remove a complete source node while preserving its surroundings. Use a Rust function with
-attached documentation, attributes and a body to exercise the delete contract. The user or agent handles any remaining
-uses of the deleted function.
+A reader or hosted agent can remove any source subtree that its format plugin can delete atomically. Every node type
+inherits delete-node from #root. Both bundled plugins support it. An annotated Rust function, an impl with methods and a
+Markdown section with a nested heading exercise the contract. Preserve unrelated bytes and leave repairs to remaining
+references to the user or agent.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -40,7 +44,30 @@ uses of the deleted function.
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the inherited delete action for atomically removable source subtrees in both bundled format plugins. Follow
+the linked OpenSpec checklist for host validation, outline confirmation, hosted plan execution and verification.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented inherited subtree deletion for Rust and Markdown in the outline, CLI and hosted agent. The final
+implementation passed just check-fast (89 core, 157 outline and 34 CLI integration tests), the guest workspace and
+packaging tests, and strict OpenSpec validation. The maintainer will run just check before the change is archived and
+the task is closed.
+
+The outline now binds d to outline.delete. It checks the selected node and opens the same confirmation as the action
+picker. After this change just check-fast passed all 280 tests.
+
+The outline, CLI and hosted agent now use create-node, delete-node and set-contents. The CLI accepts the earlier verbs,
+and existing grants and disabled-actions entries still apply. The plugin interface and outline shortcuts remain
+compatible. All 280 fast tests passed after the rename.
+<!-- SECTION:NOTES:END -->

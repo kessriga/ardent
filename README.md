@@ -4,9 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers can create a Rust function, set its visibility and return type, or approve a hosted
-> agent's plan to do the same. The markdown-task view plugin shows stored deadlines on checkbox items. Run
-> `backlog milestone list` for milestone progress.
+> Rust supply outlines. Readers can create a Rust function, edit its properties, delete a permitted source subtree in
+> either format, or approve a hosted agent's plan to make those edits. The markdown-task view plugin shows stored
+> deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -334,9 +334,10 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For
-`set-property`, use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The
-active format plugin determines which granted actions it supports on that node.
+Project tags can grant source actions with
+`actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
+declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin determines
+which granted actions it supports on that node.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -394,6 +395,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `e` | Open the editor for the node’s primary source action, when available. |
 | Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
 | Outline node | `o` | Start an inline draft for a permitted child type. |
+| Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
@@ -448,11 +450,15 @@ ardent action run 'rust/shift_log.rs#mod log/mod morning' create-node rust.fn re
 
 Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
 prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set-property visibility pub` or to
-a `create-node` action. Ardent rejects the edit if the source, owning format, or installed component changed.
+a `create-node` action. To remove an eligible node and all its descendants, run
+`ardent action run --revision TOKEN NODE delete-node`. The command takes no action arguments and prints the surviving
+parent's node path. Ardent rejects the edit if the source, owning format, or installed component changed.
 
-The list prints `create-node rust.fn <name>`. Listing reads the current source and tag assignments without updating project
-structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
-preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
+The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
+
+The list prints `create-node rust.fn <name>`. Listing reads the current source and tag assignments without updating
+project structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions
+and preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
 external editor can still write between that final check and replacement.
 
 ### Ask an agent to edit the selection
@@ -480,6 +486,10 @@ execution returns to the outline while the edit finishes. Press `g` to see its o
 `fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
 step fails, the modal identifies the completed edits.
 
+An agent can also propose deleting a Rust item or a Markdown section. The plan shows the node path and says that the
+deletion includes all its descendants. Approving the plan authorizes that deletion. A later step can use its result to
+act on the surviving parent. For example, after deleting a method, the agent can create a new method in the same impl.
+
 Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
 type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
 the function's properties, children and inherited actions. Expanding its `type: rust.fn` row also shows those actions
@@ -495,6 +505,14 @@ granting tags when inspected on a concrete function.
 Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
 node path. Select `set-property return-type` and press Right to see its arguments and constraints. Press Left to fold it
 or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
+
+To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
+key). You can also press `a`, select `delete-node` and press Enter. Review the node path. If the confirmation spans
+several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
+Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. Every
+node type inherits `delete-node` from `#root`. The picker offers it when the format can remove the subtree atomically
+and deletion is enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with
+all its descendants.
 
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
@@ -625,7 +643,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
