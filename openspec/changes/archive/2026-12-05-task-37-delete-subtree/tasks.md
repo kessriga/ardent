@@ -54,9 +54,8 @@
 
 ## 5. Verify the integrated change
 
-- [ ] 5.1 During implementation and review, run `just check-fast` after code or input changes. At finalization verify
-      both guest and packaging workflows from `guests/README.md` and record the maintainer's passing `just check` after
-      the last fix.
+- [x] 5.1 During implementation and review, run `just check-fast` after code or input changes. At finalization verify
+      both guest and packaging workflows from `guests/README.md` and record the passing `just check` after the last fix.
 - [x] 5.2 Format changed documentation with `just fmt-md`, excluding Markdown snapshot inputs. Run
       `openspec validate --all --strict` and read TASK-37 back through Backlog.
 

@@ -48,8 +48,8 @@ the exact steps, in order, at most once. Any change to the plan SHALL require fr
 #### Scenario: Review two steps
 
 - **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
-- **THEN** the modal shows `create rust.fn reset` on that impl followed by `set return-type u32` on the function created
-  in step one
+- **THEN** the modal shows `create-node rust.fn reset` on that impl followed by `set-property return-type u32` on the
+  function created in step one
 - **AND** the source remains identical while the question is open and after No, `q` or Esc
 
 #### Scenario: Refuse an unapproved write
@@ -123,3 +123,31 @@ action, target and replacement text, preserving the existing approval and stale-
 - **WHEN** an agent proposes a change to a parameter declaration or function body
 - **THEN** review shows the concrete target and requested change before writing
 - **AND** a stale target or an action the plugin no longer offers cannot publish a replacement
+
+### Requirement: Approve and execute a delete step
+
+A hosted plan MAY request `delete-node` with an empty argument list on an eligible node. Review SHALL identify the
+target and the scope of the whole subtree. Approval SHALL authorize that exact step once without a second prompt. The
+result SHALL identify the surviving parent after sync. A later step SHALL act only on the node the reader reviewed or
+the referenced step result.
+
+#### Scenario: Use the surviving parent
+
+- **WHEN** a reader approves deletion of a Rust method and a later permitted step targeting that deletion's result
+- **THEN** execution deletes the method without a separate confirmation and resolves the result to the containing impl
+
+#### Scenario: Show the parent after an approved deletion
+
+- **WHEN** a hosted deletion syncs successfully in the displayed file
+- **THEN** the outline selects and reveals its surviving parent, even if a later plan step fails
+
+#### Scenario: A path is reused by another sibling
+
+- **WHEN** a plan deletes the first of three identically named sections and another step names the former first section
+  or one of its descendants by its pre-deletion path
+- **THEN** Ardent prevents that step from acting on the sibling that now occupies the path
+
+#### Scenario: Reject an invalid plan
+
+- **WHEN** an agent supplies an argument for delete or tries to execute a deletion outside the reader-approved plan
+- **THEN** Ardent rejects the request without writing source

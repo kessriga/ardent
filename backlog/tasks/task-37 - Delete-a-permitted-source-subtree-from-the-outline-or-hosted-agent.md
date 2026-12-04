@@ -1,11 +1,11 @@
 ---
 id: TASK-37
 title: Delete a permitted source subtree from the outline or hosted agent
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 21:02'
+updated_date: '2026-12-04 21:48'
 labels: []
 milestone: m-4
 dependencies:
@@ -14,7 +14,7 @@ references:
   - decision-12
   - TASK-31
   - TASK-33
-  - openspec/changes/task-37-delete-subtree
+  - openspec/changes/archive/2026-12-05-task-37-delete-subtree
 type: feature
 ordinal: 37000
 ---
@@ -30,23 +30,23 @@ references to the user or agent.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both callers discover a zero-argument delete action only for a granted subtree the format plugin can remove.
-- [ ] #2 Discovery names the subtree scope. The outline requests confirmation. Cancelling leaves the file intact.
-- [ ] #3 An agent can submit a complete delete request without an interactive prompt.
-- [ ] #4 Deletion removes the full plugin-defined extent and required separators while preserving unrelated bytes.
-- [ ] #5 Before writing, Ardent rescans the candidate and checks the removal, source revision, grants and format.
-- [ ] #6 Ardent rejects file roots, stale or denied targets, invalid candidates and extra arguments without writing.
-- [ ] #7 After sync both callers receive the surviving parent’s node path and the outline selects that parent.
+- [x] #1 Both callers discover a zero-argument delete action only for a granted subtree the format plugin can remove.
+- [x] #2 Discovery names the subtree scope. The outline requests confirmation. Cancelling leaves the file intact.
+- [x] #3 An agent can submit a complete delete request without an interactive prompt.
+- [x] #4 Deletion removes the full plugin-defined extent and required separators while preserving unrelated bytes.
+- [x] #5 Before writing, Ardent rescans the candidate and checks the removal, source revision, grants and format.
+- [x] #6 Ardent rejects file roots, stale or denied targets, invalid candidates and extra arguments without writing.
+- [x] #7 After sync both callers receive the surviving parent’s node path and the outline selects that parent.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -91,3 +91,17 @@ quoted Markdown list. Removing a sole Rust where predicate preserves preceding b
 hides an empty deletion parent as soon as selection leaves it. All 288 fast tests passed with the committed examples,
 along with the guest and packaging suites and strict OpenSpec validation. The maintainer’s full gate remains pending.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Added atomic subtree deletion for Rust and Markdown through the outline, CLI and hosted agent. The grant is inherited
+from #root. Pressing d in the outline asks for confirmation. After deletion, callers receive the surviving parent. Rust
+attributes and doc comments are children of their owner. The CLI advertises create-node, delete-node and set-contents
+and accepts the earlier spellings.
+
+The maintainer delegated the final just check. It passed on the committed examples after the last browser test fix,
+including formatting, Clippy, 637 Rust tests, the workspace build and 11 recipe tests. All 288 fast tests, 114 guest
+tests and 2 packaging tests passed. Both bundled plugins matched their release artifacts. The OpenSpec change was
+archived in PR #54.
+<!-- SECTION:FINAL_SUMMARY:END -->

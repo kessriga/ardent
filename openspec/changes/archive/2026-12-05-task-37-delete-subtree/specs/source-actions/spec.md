@@ -80,18 +80,12 @@ path.
   action that an approved agent plan uses
 - **AND** disabling that action on the instance also disables its outline shortcut
 
-#### Scenario: Honor an existing contents restriction
-
-- **WHEN** a node has a stored `disabled-actions` entry for `edit-contents`
-- **THEN** discovery omits `set-contents` and direct execution rejects it for that node
-
 ### Requirement: Discover and invoke actions without interaction
 
-Ardent SHALL expose discovery and invocation for a target node path without requiring an interactive terminal. Discovery
-SHALL identify the permitted verb, child type and ordered argument names required by the format plugin. A create request
-SHALL carry the child type first, followed by the arguments for that type. Missing or invalid arguments SHALL return an
-error to the caller. The CLI SHALL advertise `create-node`, `delete-node` and `set-contents` and accept their earlier
-names `create`, `delete` and `edit-contents` as aliases.
+Ardent SHALL let callers list and invoke actions on a node path without a terminal. Discovery SHALL report the permitted
+verb, child type and ordered argument names. A create request SHALL supply the child type followed by its arguments.
+Ardent SHALL report missing or invalid arguments. The CLI SHALL advertise `create-node`, `delete-node` and
+`set-contents` and accept `create`, `delete` and `edit-contents` as aliases.
 
 #### Scenario: An agent creates a named function
 

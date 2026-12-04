@@ -124,30 +124,52 @@ the kind `variant`, with the variant name as its label.
 
 ### Requirement: Doc comments and attributes
 
-The outer doc comments (`///` and `/** */`) and outer attributes (`#[...]`) directly before an item, a field, or an enum
-variant SHALL be part of its node, and the range of the node SHALL start at the first of them. Blank lines between them
-SHALL NOT end the run, and an ordinary comment SHALL end it. Inner doc comments (`//!`) and inner attributes (`#![...]`)
-SHALL stay part of the node that contains them.
+Outer attributes and doc comments on outlined declarations, including fields, variants and parameters, SHALL be direct
+children in source order with kinds `attribute` and `doc-comment`. The declaration SHALL start at its first annotation.
+Blank lines and ordinary comments SHALL preserve attachment. Ordinary comments SHALL have no nodes. Inner attributes and
+doc comments SHALL belong to the enclosing scope.
+
+#### Scenario: Recognize Rust annotation spellings
+
+- **WHEN** an outlined declaration has an outer attribute (`#[...]`) or outer doc comment (`///` or `/** */`)
+- **THEN** each appears under the declaration
+- **AND** inner attributes (`#![...]`) and inner doc comments (`//!` or `/*! */`) appear under their enclosing scope
 
 #### Scenario: Documented struct
 
-- **WHEN** `src/engine.rs` starts with the lines `/// The engine.`, `#[derive(Debug)]`, and `pub struct Engine;`
-- **THEN** the node `src/engine.rs#struct Engine` has the range `0..51`
+- **WHEN** a file starts with `/// The engine.`, `#[derive(Debug)]` and `pub struct Engine;` on successive lines
+- **THEN** the struct starts at byte zero and its first two children are the doc comment and the attribute
 
 #### Scenario: Edited doc comment
 
-- **WHEN** a person changes the doc comment of `fn run` and changes nothing else
-- **THEN** the fingerprint of the node `fn run` changes
+- **WHEN** only the doc comment of `fn run` changes
+- **THEN** the function fingerprint changes
 
 #### Scenario: Ordinary comment between a doc comment and its item
 
-- **WHEN** `src/lib.rs` has the lines `/// Runs it.`, `// TODO: faster`, and `fn run() {}`
-- **THEN** the range of the node `src/lib.rs#fn run` starts at `fn run`
+- **WHEN** `/// Runs it.` and `fn run() {}` have an ordinary comment between them
+- **THEN** the function starts at the doc comment and owns it as its first child
+
+#### Scenario: Ordinary comment between an attribute and its function
+
+- **WHEN** an ordinary comment precedes `#[cfg(any())]` and another ordinary comment separates it from `fn hidden`
+- **THEN** removing the function removes the attribute and the intervening comment, preserves the preceding comment, and
+  leaves the next function's bytes intact
+
+#### Scenario: Delete one annotation
+
+- **WHEN** a reader deletes the first attribute of an indented method with an ordinary comment before its signature
+- **THEN** the method survives, its range starts at its next annotation or signature, and the comment keeps its bytes
 
 #### Scenario: Attribute on a tuple field
 
-- **WHEN** `src/id.rs` has `struct Id(#[serde(skip)] pub u64);`
-- **THEN** the range of the node `src/id.rs#struct Id/field.1` starts at `#[serde(skip)]`
+- **WHEN** a file contains `struct Id(#[serde(skip)] pub u64);`
+- **THEN** the field starts at its attribute and contains that attribute as a child
+
+#### Scenario: Document a module from the inside
+
+- **WHEN** an inline module begins with `//! Engine.` and `#![allow(unused)]` before its first item
+- **THEN** both are direct children of the module in source order
 
 ### Requirement: Rust code that is not a node
 
@@ -300,7 +322,7 @@ source preview SHALL preserve the written predicate and exclude its separating c
 
 The Rust format plugin SHALL give an inherent implementation the type `rust.inherent-impl` and a trait implementation
 the type `rust.trait-impl`. Both SHALL derive from `rust.impl` and preserve the structural kind, label, node path and
-source range. Only the inherent subtype SHALL declare and support `create rust.fn` for a block with a body.
+source range. Only the inherent subtype SHALL declare and support `create-node rust.fn` for a block with a body.
 
 #### Scenario: Distinguish two implementations for the same generic type
 
@@ -317,8 +339,8 @@ already used by an explicit function or associated constant in the selected bloc
 
 #### Scenario: Insert into one of two inherent impls
 
-- **WHEN** two inherent impls for different types appear in one file and a caller runs `create rust.fn reset` on the
-  second
+- **WHEN** two inherent impls for different types appear in one file and a caller runs `create-node rust.fn reset` on
+  the second
 - **THEN** the second block gains `fn reset() {}` and sync shows a direct `rust.fn` child there
 - **AND** the first block, existing comments, attributes and source outside the insertion keep their original bytes
 
@@ -335,14 +357,14 @@ already used by an explicit function or associated constant in the selected bloc
 
 ### Requirement: Create a free function in an inline module
 
-The Rust plugin SHALL grant `create rust.fn` to `rust.mod` and offer the named function signature when the selected
+The Rust plugin SHALL grant `create-node rust.fn` to `rust.mod` and offer the named function signature when the selected
 module has an inline body. It SHALL apply the same identifier and argument checks as for an associated function, insert
 a private free function immediately before the closing brace and preserve surrounding bytes. It SHALL reject a name used
 by a function, constant, static, tuple struct or unit struct declared directly in that body.
 
 #### Scenario: Create in a nested module
 
-- **WHEN** a caller runs `create rust.fn report` on `mod morning` within `mod log`
+- **WHEN** a caller runs `create-node rust.fn report` on `mod morning` within `mod log`
 - **THEN** sync exposes `fn report` as a direct child of `mod morning` and sibling modules keep their source bytes
 
 #### Scenario: Select an external module declaration
@@ -375,3 +397,32 @@ SHALL require neither a compiling function nor an inferred return expression.
 - **WHEN** a caller sets a return type on an eligible function with a written where clause
 - **THEN** the annotation appears between the parameter list and the where clause and the existing clause keeps its
   bytes
+
+### Requirement: Remove an atomic Rust subtree
+
+The Rust format plugin SHALL support deletion wherever it can remove a written node and its complete subtree in one edit
+while preserving the surrounding Rust syntax and unrelated bytes. It SHALL include the annotations attached to the item
+by the outline and any separators needed at the deletion boundary.
+
+#### Scenario: Remove an annotated function
+
+- **WHEN** a reader deletes a function with attached outer documentation, an attribute and a written body
+- **THEN** all three disappear with the function, and an adjacent unrelated comment, sibling declaration and call site
+  retain their original bytes
+
+#### Scenario: Remove a container
+
+- **WHEN** a reader deletes an impl containing two methods, a struct containing fields, or an inline module containing
+  items
+- **THEN** the complete declaration and its descendants disappear together and the surrounding items survive
+
+#### Scenario: Remove a field with a separator
+
+- **WHEN** a reader deletes the middle field from `struct Point { x: i32, y: i32, z: i32 }`
+- **THEN** the resulting struct contains the original first and last fields in order, separated by one comma
+
+#### Scenario: Remove the sole where predicate
+
+- **WHEN** a reader deletes the only predicate from a written function `where` clause
+- **THEN** the `where` node survives as an empty clause and any trailing predicate comma disappears
+- **AND** any ordinary comment between the keyword and predicate keeps its original bytes

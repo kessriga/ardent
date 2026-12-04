@@ -14,6 +14,11 @@ Ardent SHALL recognize stored `create TYPE`, `delete` and `edit-contents` restri
 - **WHEN** a reader disables deletion and a property action on a node, reopens the project and re-enables deletion
 - **THEN** the supported delete action becomes available again and the property action remains disabled
 
+#### Scenario: Honor an existing contents restriction
+
+- **WHEN** a node has a stored `disabled-actions` entry for `edit-contents`
+- **THEN** discovery omits `set-contents` and direct execution rejects it for that node
+
 ## MODIFIED Requirements
 
 ### Requirement: Declare permitted source actions on project tags

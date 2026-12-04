@@ -87,11 +87,16 @@ by a function, constant, static, tuple struct or unit struct declared directly i
 
 ### Requirement: Doc comments and attributes
 
-The Rust format plugin SHALL emit each outer attribute (`#[...]`) and each outer doc comment (`///` or `/** */`) on an
-outlined declaration as a direct child in source order, with kind `attribute` or `doc-comment`. This includes fields,
-enum variants and parameters. The declaration's range SHALL start at the first attached annotation. Blank lines and
-ordinary comments SHALL preserve attachment. Ordinary comments SHALL have no outline nodes. Inner attributes (`#![...]`)
-and inner doc comments (`//!` or `/*! */`) SHALL be children of the enclosing scope.
+Outer attributes and doc comments on outlined declarations, including fields, variants and parameters, SHALL be direct
+children in source order with kinds `attribute` and `doc-comment`. The declaration SHALL start at its first annotation.
+Blank lines and ordinary comments SHALL preserve attachment. Ordinary comments SHALL have no nodes. Inner attributes and
+doc comments SHALL belong to the enclosing scope.
+
+#### Scenario: Recognize Rust annotation spellings
+
+- **WHEN** an outlined declaration has an outer attribute (`#[...]`) or outer doc comment (`///` or `/** */`)
+- **THEN** each appears under the declaration
+- **AND** inner attributes (`#![...]`) and inner doc comments (`//!` or `/*! */`) appear under their enclosing scope
 
 #### Scenario: Documented struct
 
