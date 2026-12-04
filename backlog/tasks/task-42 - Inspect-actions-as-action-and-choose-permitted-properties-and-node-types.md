@@ -1,10 +1,11 @@
 ---
 id: TASK-42
 title: 'Inspect actions as #action and choose permitted properties and node types'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 21:22'
+updated_date: '2026-12-04 22:22'
 labels: []
 dependencies: []
 references:
@@ -12,6 +13,7 @@ references:
   - openspec/specs/node-tags/spec.md
   - openspec/specs/hosted-agent/spec.md
   - decision-12
+  - openspec/changes/task-42-inspect-grouped-actions
 type: feature
 ordinal: 42000
 ---
@@ -53,3 +55,13 @@ must keep the same choices and per-node restrictions when existing grants are gr
 - [ ] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Resolve the two allowed lists from existing grants and preserve each choice’s target, declaring tags and permissions.
+2. Restore action inspection and declaration navigation in the property viewer, then route selected action-list choices
+   to the edit and creation flows.
+3. Expose the same choices to the hosted agent and verify direct submission, saved restrictions and reviewed plans.
+4. Follow the linked OpenSpec tasks for documentation, checks and finalization.
+<!-- SECTION:PLAN:END -->
