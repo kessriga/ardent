@@ -396,7 +396,7 @@ fn delete_requires_confirmation_of_the_reviewed_subtree_and_selects_its_parent()
     finish(&mut browser);
     assert_eq!(
         host.lock().expect("deletion host").deleted,
-        [target.clone()]
+        [target.as_str()]
     );
     let Some(Screen::Outline(page)) = browser.screen() else {
         return Err(io::Error::other("expected an open outline"));
