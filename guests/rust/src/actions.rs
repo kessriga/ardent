@@ -55,7 +55,7 @@ pub(super) fn valid_identifier(name: &str) -> bool {
         .chars()
         .any(|c| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_'))
         && name != "gen"
-        && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident.to_string() == name)
+        && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
 }
 
 fn with_body<T>(

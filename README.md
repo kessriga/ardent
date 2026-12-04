@@ -177,13 +177,12 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
-A gray `▼` after a node label means it has an editable inline property. The arrow points up (`▲`) while that node’s
-inline list is open. Press Tab to show the selected node’s inline properties before its children. Press Tab again to
-hide them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
-`⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
-method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params` and `body`. Its `review` tag adds an
-empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+Press Tab to show the selected node’s inline properties before its children. Press Tab again to hide them. You can keep
+several nodes’ properties open while you read. For example, a Markdown checkbox item shows `⚬ checked: true` or
+`⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written visibility and types
+where they apply. Expand a function to see the parts that contain code. For example, the `observe` method under
+`impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params` and `body`. Its `review` tag adds an empty `review`
+child and sets the reviewer to Ada. Select any part to preview its source.
 
 The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
 comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
@@ -269,20 +268,20 @@ tag-extensions:
         root.show-when-empty: true
 ```
 
-The list shows editable properties from the child's type and its bases. It also shows defaults already configured for
-that child. For example, a saved `review.priority` default appears there and applies to children tagged with `review`.
-Clearing its last configured value removes the row from the list for an ordinary Rust parameter list. Node property
-windows use a cyan border. Tag definitions and their child defaults use magenta. Property declarations use yellow. The
-window title identifies the subject in each case.
+The list shows editable properties from the child's type and its contributing tags. It also shows defaults already
+configured for that child. For example, a saved `review.priority` default appears there and applies to children tagged
+with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
+Node property windows use a cyan border. Tag definitions and their child defaults use magenta. Property declarations use
+yellow. The window title identifies the subject in each case.
 
-To hide empty inline `visibility` rows on Rust functions in this project, open `⁘rust.fn.visibility properties`, select
-`show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show empty
-rows inline again, open the function’s property viewer, select `visibility`, press `p` and set `show-when-empty` to
-`true`. The project setting is stored in `.ardent/config.yaml`.
+To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
+select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
+empty rows inline again, open the function’s property viewer, select `visibility`, press `p` and set `show-when-empty`
+to `true`. The project setting is stored in `.ardent/config.yaml`.
 
 ```yaml
 tag-extensions:
-  rust.fn:
+  rust.vis-item:
     property-overrides:
       visibility:
         show-when-empty: false
@@ -311,9 +310,9 @@ inherited issue priority or `review` for the review priority. Select the value a
 review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
-gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
-`priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
-custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
+`issue.priority`. The `review` tag declares a second integer called `priority`. In the property viewer, follow a tag’s
+`type` to `#tag`, then to `#root`, where the chain ends. Expand `tags` to inspect additional prototypes.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -335,9 +334,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create, rust.fn], [set, rust.fn.visibility]]`. For `set`, use the
-property’s declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin
-determines which granted actions it supports on that node.
+Project tags can grant source actions with `actions: [[create, rust.fn], [set, rust.vis-item.visibility]]`. For `set`,
+use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The active format
+plugin determines which granted actions it supports on that node.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -485,8 +484,10 @@ the function's properties, children and inherited actions. Expand `children` to 
 `#review` section contains both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
-`set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed
-under `granted-by`. Inherited actions also name their granting tags. The same function tag grants `set return-type`.
+`set visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the tags
+listed under `granted-by`. The visibility grant comes from `rust.vis-item`, also listed in the function tag’s `tags`.
+The function’s own tag grants `set return-type`. Both declarations keep their target, argument and granting tags when
+inspected on a concrete function.
 
 Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
 node path. Select `set return-type` and press Right to see its arguments and constraints. Press Left to fold it or `q`
@@ -496,9 +497,10 @@ To edit a Rust signature, select the function and press `p`, or use Tab to selec
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
 same way. The editor uses the same granted `set` action as an approved agent plan. A trait method inherits its
 visibility, so its visibility row is read-only. Expand `actions → set visibility` in its property viewer to see
-`enabled` set to `false`. On a free function the same action is enabled. To turn it off for just that function, edit its
-`enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and agent offer
-only enabled actions.
+`enabled` set to `false`. The same action is enabled on a free function and on the static `EAST_LADDER`. On either node,
+select `visibility` in the property viewer and press `e` to change the modifier. To turn it off for the selected node,
+edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and
+agent offer only enabled actions.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
 source name. You can also press `p` on the parameter and edit its `name` property. Both use `set name` to update the

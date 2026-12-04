@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Contents, Field, NodeGroups, Projection, Row, property};
+use ardent_core::tags::TagDefinitions;
+
+use super::{Contents, Field, NodeGroups, Projection, Row, actions, property};
 use crate::Document;
-use crate::instance_actions::{InspectorAction, InstanceActions};
+use crate::instance_actions::InstanceActions;
 
 impl<'a> Projection<'a, '_> {
     pub(super) fn sections(&mut self, node: usize) {
@@ -63,7 +65,13 @@ impl<'a> Projection<'a, '_> {
                 list_index += 1;
             }
             let declares_actions = group.is_some_and(|g| g.declares_actions);
-            if let Some(field) = action_list(tag, tag == type_tag, declares_actions, &offers) {
+            if let Some(field) = action_list(
+                tag,
+                tag == type_tag,
+                declares_actions,
+                &offers,
+                &doc.tag_definitions,
+            ) {
                 self.field(list_index, &[], field, None, &mut Vec::new());
                 list_index += 1;
             }
@@ -137,6 +145,7 @@ fn action_list(
     is_type: bool,
     declared: bool,
     offers: &InstanceActions<'_>,
+    definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
         InstanceActions::Loading if is_type && declared => ("Loading…".into(), Contents::Scalar),
@@ -145,7 +154,7 @@ fn action_list(
             let fields: Vec<_> = actions
                 .iter()
                 .filter(|action| action.owner == tag)
-                .map(action_field)
+                .map(|action| actions::instance(action, definitions))
                 .collect();
             if fields.is_empty() && !declared {
                 return None;
@@ -172,52 +181,21 @@ fn action_list(
     ))
 }
 
-fn action_field(action: &InspectorAction) -> Field {
-    let mut fields = vec![(
-        "enabled".into(),
-        property("enabled", action.enabled.to_string()),
-        Some("action.enabled".into()),
-        if action.can_change_enabled {
-            Contents::ActionEnabled(action.key.clone())
-        } else {
-            Contents::Scalar
-        },
-    )];
-    if !action.supported && action.can_change_enabled {
-        fields.push((
-            "availability".into(),
-            property(
-                "availability",
-                "Clearing the override leaves this action unavailable on this node.".into(),
-            ),
-            None,
-            Contents::Scalar,
-        ));
-    }
-    fields.extend(action.arguments.iter().map(|arg| {
-        (
-            arg.clone(),
-            property("", arg.clone()),
-            None,
-            Contents::Scalar,
-        )
-    }));
-    (
-        format!("{} on {}", action.key, action.node_path),
-        property("", action.label.clone()),
-        None,
-        Contents::Fields(fields),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instance_actions::{InspectorAction, Signature};
+    use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
     #[test]
     fn actual_action_signatures_fold_under_their_contributing_tag() {
         let actions = [
             InspectorAction {
+                declaration: Some(ActionDeclaration {
+                    verb: ActionVerb::Set,
+                    target: "rust.fn.return-type".into(),
+                    granted_by: vec!["rust.fn".into()],
+                }),
                 owner: "rust.fn".into(),
                 key: "set rust.fn.return-type".into(),
                 node_path: "example.rs/#reset".into(),
@@ -225,9 +203,32 @@ mod tests {
                 supported: true,
                 can_change_enabled: true,
                 label: "set return-type".into(),
-                arguments: vec!["value (required text): type".into()],
+                signature: Signature {
+                    arguments: vec!["value (required text): type".into()],
+                    ..Signature::default()
+                },
             },
             InspectorAction {
+                declaration: Some(ActionDeclaration {
+                    verb: ActionVerb::Set,
+                    target: "rust.vis-item.visibility".into(),
+                    granted_by: vec!["rust.vis-item".into(), "project-grant".into()],
+                }),
+                owner: "rust.vis-item".into(),
+                key: "set rust.vis-item.visibility".into(),
+                node_path: "example.rs/#reset".into(),
+                enabled: false,
+                supported: false,
+                can_change_enabled: false,
+                label: "set visibility".into(),
+                signature: Signature::default(),
+            },
+            InspectorAction {
+                declaration: Some(ActionDeclaration {
+                    verb: ActionVerb::Create,
+                    target: "comment".into(),
+                    granted_by: vec!["review".into()],
+                }),
                 owner: "review".into(),
                 key: "create comment".into(),
                 node_path: "example.rs/#reset".into(),
@@ -235,7 +236,7 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "create comment".into(),
-                arguments: vec!["text (required text)".into()],
+                signature: Signature::default(),
             },
         ];
         let offers = InstanceActions::Ready(&actions);
@@ -245,9 +246,11 @@ mod tests {
                 _ => None,
             }
         }
+        let definitions = TagDefinitions::default();
         for action in &actions {
             let (_, summary, _, contents) =
-                action_list(&action.owner, true, true, &offers).expect("offered action");
+                action_list(&action.owner, true, true, &offers, &definitions)
+                    .expect("offered action");
             assert_eq!(summary.value, action.label);
             let list = fields(&contents).expect("expandable actions");
             assert_eq!(list.len(), 1);
@@ -259,11 +262,33 @@ mod tests {
                 matches!(arguments[0].3, Contents::ActionEnabled(_)),
                 action.can_change_enabled
             );
-            assert_eq!(arguments[1].1.value, action.arguments[0]);
+            let grant = action.declaration.as_ref().expect("grant");
+            assert_eq!(arguments[1].1.value, grant.target);
+            assert_eq!(arguments[2].1.name, "granted-by");
+            assert_eq!(arguments[2].1.value, grant.granted_by.join(", "));
+            assert_eq!(arguments[3].1.name, "arguments");
+            if action.supported {
+                assert_eq!(arguments[3].1.value, "value (required text): type");
+            } else {
+                let (_, _, _, catalog) = actions::declared(grant, &definitions, None);
+                let catalog = fields(&catalog).expect("catalog signature");
+                assert_eq!(arguments[3].1.value, catalog[3].1.value);
+                if grant.verb == ActionVerb::Set {
+                    assert_eq!(arguments[3].1.value, "value (required text)");
+                    assert!(
+                        matches!(&arguments[1].3, Contents::Declaration(target) if target == &grant.target)
+                    );
+                }
+            }
         }
-        let (_, empty, _, contents) =
-            action_list("rust.fn", true, true, &InstanceActions::Ready(&[]))
-                .expect("declared but no offers");
+        let (_, empty, _, contents) = action_list(
+            "rust.fn",
+            true,
+            true,
+            &InstanceActions::Ready(&[]),
+            &definitions,
+        )
+        .expect("declared but no offers");
         assert!(empty.value.is_empty());
         assert!(matches!(contents, Contents::Scalar));
     }

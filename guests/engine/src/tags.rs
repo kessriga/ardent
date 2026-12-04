@@ -6,7 +6,7 @@ pub use exports::ardent::format::node_tags::{
 pub fn declaration(name: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
     Declaration {
         name: name.into(),
-        bases: vec!["root".into()],
+        tags: Vec::new(),
         members: members
             .iter()
             .map(|(name, kind, inline)| Member {

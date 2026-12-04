@@ -122,6 +122,43 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
 }
 
 #[test]
+fn edits_the_visibility_inherited_by_the_gauge_static() -> TestResult {
+    let project = Project::new()?;
+    let file = "gauge.rs";
+    let source = include_str!("../../../../examples/rust/gauge.rs");
+    project.write(file, source)?;
+    let target = "gauge.rs#mod gauge/static EAST_LADDER";
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", target])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert!(
+        String::from_utf8(list.stdout)?.contains(&format!("set visibility <value> on {target}"))
+    );
+    let changed = action(&["run", target, "set", "visibility", "pub(crate)"])?;
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    assert_eq!(String::from_utf8(changed.stdout)?.trim(), target);
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        source.replace("pub static EAST_LADDER", "pub(crate) static EAST_LADDER")
+    );
+    Ok(())
+}
+
+#[test]
 fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
     let project = Project::new()?;
     let file = "src/example.rs";

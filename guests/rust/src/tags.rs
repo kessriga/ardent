@@ -16,16 +16,22 @@ impl Guest for Component {
         let visibility = ("visibility", ValueType::Text, true);
         let ty = ("declared-type", ValueType::Text, true);
         let bound = ("bound", ValueType::Text, true);
-        let mut declarations = Vec::new();
-        declarations.push(tags::declaration(
-            "fn",
-            &[visibility, ("return-type", ValueType::Text, true)],
-        ));
-        for kind in ["mod", "struct", "union", "enum", "trait"] {
-            declarations.push(tags::declaration(kind, &[visibility]));
-        }
-        for kind in ["field", "static", "const", "type"] {
-            declarations.push(tags::declaration(kind, &[visibility, ty]));
+        let mut declarations = vec![tags::declaration("vis-item", &[visibility])];
+        for (kind, members) in [
+            ("fn", &[("return-type", ValueType::Text, true)][..]),
+            ("mod", &[]),
+            ("struct", &[]),
+            ("union", &[]),
+            ("enum", &[]),
+            ("trait", &[]),
+            ("field", &[ty]),
+            ("static", &[ty]),
+            ("const", &[ty]),
+            ("type", &[ty]),
+        ] {
+            let mut item = tags::declaration(kind, members);
+            item.tags = vec!["vis-item".into()];
+            declarations.push(item);
         }
         for kind in [
             "impl",
@@ -43,7 +49,7 @@ impl Guest for Component {
         for name in ["inherent-impl", "trait-impl"] {
             declarations.push(Declaration {
                 name: name.into(),
-                bases: vec!["impl".into()],
+                tags: vec!["impl".into()],
                 members: Vec::new(),
             });
         }
@@ -74,7 +80,14 @@ impl Guest for Component {
                     }
                     let fields = values
                         .into_iter()
-                        .map(|p| tags::field(kind, &p.name, Value::Text(p.value)))
+                        .map(|p| {
+                            let declaring_tag = if p.name == "visibility" {
+                                "vis-item"
+                            } else {
+                                kind
+                            };
+                            tags::field(declaring_tag, &p.name, Value::Text(p.value))
+                        })
                         .chain(
                             name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
                         )
@@ -100,6 +113,10 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         use ardent_format_guest::tag_descriptions::description;
         let mut descriptions: Vec<_> = [
             ("file", "A Rust source file."),
+            (
+                "vis-item",
+                "A declaration that can carry a visibility modifier.",
+            ),
             ("fn", "A function definition or signature."),
             ("mod", "A module declaration."),
             ("struct", "A structure declaration."),

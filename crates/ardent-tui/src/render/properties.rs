@@ -109,7 +109,9 @@ pub(super) fn draw(
     } else {
         body
     };
-    let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
+    let inset = u16::from(body.width > 1);
+    let content = Rect::new(body.x, body.y, body.width - inset, body.height);
+    let (mut list, mut paging) = modal_errors(frame, content, error, cursor.error_scroll);
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
         && list.height > 2
@@ -550,6 +552,7 @@ mod tests {
             }
             assert!(!browser.typing());
             let footer = snapshot(&browser, 110, 30).0.join("\n");
+            assert!(footer.contains("│> "), "{footer}");
             assert!(!footer.contains("q/Esc close"));
             key(&mut browser, Char('?'));
             let footer = snapshot(&browser, 110, 30).0.join("\n");

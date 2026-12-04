@@ -18,7 +18,7 @@ const GREEN: Color = Color::Rgb(0, 255, 0);
 fn document(review: Rgb) -> Document {
     let mut doc = scanned_document("markdown", "notes.md", String::new(), &[]);
     doc.tag_definitions = Config::from_yaml(&format!(
-        "schema: 1\ntag-definitions:\n  urgent: {{base: [tag], color: '#ff0000'}}\n  review: {{base: [urgent], color: '{review}', children: [review]}}\n  issue: {{base: [tag], color: '#00ff00', properties: {{priority: integer}}}}"
+        "schema: 1\ntag-definitions:\n  urgent: {{color: '#ff0000'}}\n  review: {{tags: [urgent], color: '{review}', children: [review]}}\n  issue: {{color: '#00ff00', properties: {{priority: integer}}}}"
     ))
     .expect("valid tag definitions")
     .tag_definitions;
@@ -123,7 +123,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
     assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
-    assert_eq!(value_colors(&definition, "base: ", "urgent"), vec![RED; 6]);
+    assert_eq!(value_colors(&definition, "tags: ", "#urgent"), vec![RED; 7]);
     assert_eq!(
         value_colors(&definition, "children: ", "review"),
         vec![Color::DarkGray; 6]
@@ -151,7 +151,8 @@ fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
         .iter()
         .position(|line| line.contains("┄ #issue ┄"))
         .expect("issue divider");
-    assert!(lines[issue + 1].contains("> ⚬ priority: 7"), "{lines:?}");
+    assert!(lines[issue].contains("┄ │"), "{}", lines[issue]);
+    assert!(lines[issue + 1].contains("│> ⚬ priority: 7"), "{lines:?}");
     assert!(lines.iter().skip(issue + 1).all(|line| !line.contains("┄")));
     browser.key(Char('p'), 5, false, &load);
     let title = modal(&browser, 100)?;

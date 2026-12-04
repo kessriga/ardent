@@ -97,7 +97,6 @@ mod tests {
     const CONFIG: &str = r##"schema: 1
 tag-definitions:
   review:
-    base: [tag]
     color: "#4477aa"
     children: [note, reminder]
     properties: {priority: number}

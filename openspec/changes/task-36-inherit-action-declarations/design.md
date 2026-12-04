@@ -1,0 +1,24 @@
+## Context
+
+A grant identifies the operation, its target declaration and the tags that granted it. Plugin discovery adds the
+arguments and constraints available at a particular source revision. A plugin can withhold an operation on a node even
+though the node inherits its declaration.
+
+## Decisions
+
+- Build the property viewer’s action fields from the inherited declaration. Overlay the node’s enabled value and any
+  arguments or constraints from discovery. The picker and executor continue to consult the applicable grants.
+- Declare both the visibility property and its set action on `rust.vis-item`. Let each eligible Rust kind inherit it.
+  The Rust component checks where each declaration occurs before offering the edit and returns the byte change.
+- Remove `base` from project YAML and the plugin interface. Read the ordered `tags` list as additional contributors and
+  derive the structural relationship from the kind of entity. Reject an unknown project field and invalid prototype
+  references.
+- Show a tag definition’s type and its contributing tags through the common property viewer. Keep the granting tag
+  visible when drilling into a concrete instance.
+- Leave one cell of padding at the right of the property viewer body. The outline shows the inline rows themselves when
+  opened and uses the full label width in either state.
+
+## Risks
+
+Changing the declaring owner changes the qualified identity used by project configuration. A saved per-node restriction
+must continue to restrict that node. A definition-wide display override on the shared prototype affects every inheritor.

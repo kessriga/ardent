@@ -10,14 +10,13 @@ schema: 1
 formats: {demo: {}}
 tag-definitions:
   review:
-    base: [tag]
     color: "#4477aa"
     children: [note]
     properties: {score: number, done: boolean}
     child-defaults:
       note: {root.description: Review note, review.score: 1.25, review.done: false}
   urgent:
-    base: [review]
+    tags: [review]
     color: "#ff0000"
     child-defaults: {note: {root.description: Urgent note}}
 tag-extensions:
@@ -29,7 +28,6 @@ fn formats() -> BTreeMap<String, FormatTag> {
     [(
         "demo.fn".into(),
         FormatTag {
-            base: vec!["root".into()],
             children: vec!["params".into()],
             ..Default::default()
         },
@@ -51,7 +49,7 @@ schema: 1
 formats: {demo: {}}
 tag-definitions:
   review:
-    base: [tag, demo.fn]
+    tags: [demo.fn]
     color: "#4477aa"
     children: [note]
 "##;
@@ -65,7 +63,6 @@ tag-definitions:
     formats.insert(
         "demo.args".into(),
         FormatTag {
-            base: vec!["root".into()],
             show_when_empty: Some(false),
             ..Default::default()
         },
@@ -109,11 +106,14 @@ fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Bo
     let mut formats = formats();
     formats.get_mut("demo.fn").ok_or("missing fn")?.child_types =
         BTreeMap::from([("params".into(), "demo.args".into())]);
-    for (tag, base) in [("demo.group", "root"), ("demo.args", "demo.group")] {
+    for (tag, tags) in [
+        ("demo.group", vec![]),
+        ("demo.args", vec!["demo.group".into()]),
+    ] {
         formats.insert(
             tag.into(),
             FormatTag {
-                base: vec![base.into()],
+                tags,
                 allow_custom_properties: true,
                 ..Default::default()
             },

@@ -126,8 +126,6 @@ impl Selection {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
-        self.definitions
-            .extend_format_metadata(self.plugin.tag_definitions().map_err(io::Error::other)?);
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));

@@ -99,7 +99,8 @@ interface node-tags {
 
     record declaration {
         name: string,
-        bases: list<string>,
+        /// Additional local tags whose declarations this tag inherits, in display order.
+        tags: list<string>,
         members: list<member>,
     }
 

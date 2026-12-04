@@ -106,7 +106,7 @@ fn permitted_signatures(
     bytes: &[u8],
     index: usize,
     type_tag: &str,
-    definitions: &mut TagDefinitions,
+    definitions: &TagDefinitions,
     assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
 ) -> io::Result<Vec<CreateSignature>> {
     let mut signatures = plugin
@@ -115,7 +115,6 @@ fn permitted_signatures(
     if signatures.is_empty() {
         return Ok(signatures);
     }
-    definitions.extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
     let mut grants = definitions
         .create_grants(type_tag, &[])
         .map_err(io::Error::other)?;
@@ -194,6 +193,17 @@ impl Project {
         self.select_locked(parent, revision, planning, lock)
     }
 
+    fn select_for_inspection(
+        &self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Selection> {
+        let lock = super::edit_lock(&self.root.join(ARDENT_DIR), active)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        self.select_locked(node, Some(revision), None, lock)
+    }
+
     fn select_locked(
         &self,
         parent: &str,
@@ -217,6 +227,7 @@ impl Project {
         }
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
+        definitions.extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
         let signatures = match index {
             Some(index) => {
                 let node = &outline.nodes[index];
@@ -225,7 +236,7 @@ impl Project {
                     &bytes,
                     index,
                     &node.type_tag,
-                    &mut definitions,
+                    &definitions,
                     |definitions| {
                         views::discovered_tags(&dir, &file, &outline, node, &bytes, definitions)
                     },
@@ -233,7 +244,7 @@ impl Project {
             }
             None => Vec::new(),
         };
-        let disabled_actions = views::disabled_actions(&dir, &file, &outline)?;
+        let disabled_actions = views::disabled_actions(&dir, &file, &outline, &definitions)?;
         Ok(Selection {
             disabled_actions,
             lock,
@@ -276,7 +287,7 @@ impl Project {
         views::save_action_enabled(
             &dir,
             &selected.file,
-            &selected.outline,
+            (&selected.outline, &selected.definitions),
             &selected.outline.nodes[index],
             &target.field,
             enabled,
@@ -351,12 +362,25 @@ impl Project {
 }
 
 impl SourceActions for Project {
-    fn available(&mut self, node: &str, revision: &str) -> io::Result<AvailableActions> {
-        self.available_actions(node, Some(revision), None)
+    fn available(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<AvailableActions> {
+        Ok(self
+            .select_for_inspection(node, revision, active)?
+            .collect_offers(self, node, None)?
+            .0)
     }
 
-    fn inspect_actions(&mut self, node: &str, revision: &str) -> io::Result<InspectedActions> {
-        let mut selection = self.select(node, Some(revision), None)?;
+    fn inspect_actions(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<InspectedActions> {
+        let mut selection = self.select_for_inspection(node, revision, active)?;
         let disabled = std::mem::take(&mut selection.disabled_actions);
         let (supported, _) = selection.collect_offers(self, node, None)?;
         Ok(InspectedActions {

@@ -1,9 +1,16 @@
+use std::ops::Range;
+
 use ardent_format_guest::properties::{self, Property};
 use tree_sitter::Node;
 
 pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     let mut result = Vec::new();
-    if let Some(value) = visibility(kind, node).and_then(|v| v.utf8_text(source).ok()) {
+    if let Some(range) = visibility_range(kind, node)
+        && !range.is_empty()
+        && let Some(value) = source
+            .get(range)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    {
         result.push(properties::inline("visibility", value));
     }
 
@@ -45,7 +52,7 @@ pub(super) fn declared_type<'tree>(kind: &str, node: Node<'tree>) -> Option<Node
     }
 }
 
-pub(super) fn function_allows_visibility(node: Node<'_>) -> bool {
+fn allows_associated_visibility(node: Node<'_>) -> bool {
     !node
         .parent()
         .and_then(|parent| parent.parent())
@@ -55,7 +62,8 @@ pub(super) fn function_allows_visibility(node: Node<'_>) -> bool {
         })
 }
 
-fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+pub(super) fn visibility_range(kind: &str, node: Node<'_>) -> Option<Range<usize>> {
+    let insertion = node.start_byte()..node.start_byte();
     let owner = node.parent().and_then(|parent| parent.parent());
     match kind {
         "field" => {
@@ -63,21 +71,30 @@ fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
                 return None;
             }
             if node.kind() != "field_declaration" {
-                let mut previous = node.prev_sibling();
-                while previous.is_some_and(|sibling| sibling.is_extra()) {
-                    previous = previous.and_then(|sibling| sibling.prev_sibling());
-                }
-                return previous.filter(|sibling| sibling.kind() == "visibility_modifier");
+                return Some(
+                    tuple_field_modifier(node).map_or(insertion, |modifier| modifier.byte_range()),
+                );
             }
         }
         "fn" | "type" | "const" => {
-            if !function_allows_visibility(node) {
+            if !allows_associated_visibility(node) {
                 return None;
             }
         }
         "mod" | "struct" | "union" | "enum" | "trait" | "static" => {}
         _ => return None,
     }
-    node.named_children(&mut node.walk())
-        .find(|child| child.kind() == "visibility_modifier")
+    Some(
+        node.named_children(&mut node.walk())
+            .find(|child| child.kind() == "visibility_modifier")
+            .map_or(insertion, |modifier| modifier.byte_range()),
+    )
+}
+
+pub(super) fn tuple_field_modifier(node: Node<'_>) -> Option<Node<'_>> {
+    let mut previous = node.prev_sibling();
+    while previous.is_some_and(|sibling| sibling.is_extra()) {
+        previous = previous.and_then(|sibling| sibling.prev_sibling());
+    }
+    previous.filter(|sibling| sibling.kind() == "visibility_modifier")
 }

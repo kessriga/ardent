@@ -185,7 +185,7 @@ fn required_children<'a>(
     budget: &mut usize,
 ) -> Result<BTreeMap<&'a str, Option<&'a str>>, RuntimeError> {
     let mut names = BTreeMap::new();
-    registry.visit_bases(tag, budget, |owner, budget| {
+    registry.visit_tags(tag, budget, |owner, budget| {
         if let Some(layout) = layouts.get(owner) {
             for child in &layout.declaration.children {
                 spend(budget, size_of::<(&str, Option<&str>)>())?;
@@ -234,10 +234,10 @@ mod tests {
         }
     }
 
-    fn declaration(name: &str, base: &str) -> Declaration {
+    fn declaration(name: &str, tags: &[&str]) -> Declaration {
         Declaration {
             name: name.into(),
-            bases: vec![base.into()],
+            tags: tags.iter().map(|name| (*name).into()).collect(),
             members: Vec::new(),
         }
     }
@@ -252,10 +252,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_child_type_declarations_before_scanning() -> Result<(), RuntimeError> {
-        let declarations = [
-            declaration("section", "root"),
-            declaration("paragraph", "root"),
-        ];
+        let declarations = [declaration("section", &[]), declaration("paragraph", &[])];
         let registry = Registry::new(&declarations)?;
         for child_types in [
             vec![typed_child("missing", "body", "paragraph")],
@@ -285,10 +282,10 @@ mod tests {
     {
         let tags = Tags {
             declarations: vec![
-                declaration("section", "root"),
-                declaration("review", "section"),
-                declaration("paragraph", "root"),
-                declaration("intro", "paragraph"),
+                declaration("section", &[]),
+                declaration("review", &["section"]),
+                declaration("paragraph", &[]),
+                declaration("intro", &["paragraph"]),
             ],
             ..Tags::default()
         };
@@ -313,11 +310,11 @@ mod tests {
     }
 
     #[test]
-    fn checks_direct_children_of_the_refined_type_and_its_bases() -> Result<(), RuntimeError> {
+    fn checks_direct_children_of_the_refined_type_and_its_tags() -> Result<(), RuntimeError> {
         let tags = Tags {
             declarations: vec![
-                declaration("section", "root"),
-                declaration("review", "section"),
+                declaration("section", &[]),
+                declaration("review", &["section"]),
             ],
             types: BTreeMap::from([(1, "review".into())]),
             ..Tags::default()

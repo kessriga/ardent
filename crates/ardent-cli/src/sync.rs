@@ -354,7 +354,7 @@ fn run_with_lock(
         }
         _ => None,
     }
-    .filter(|id| report.tag_definitions.tag_bases(id).is_none());
+    .filter(|id| !report.tag_definitions.contains_tag(id));
     tag_definitions::resolve(
         &mut report.tag_definitions,
         edited_format_tag,

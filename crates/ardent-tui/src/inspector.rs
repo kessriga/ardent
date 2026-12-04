@@ -353,19 +353,22 @@ mod tests {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
             doc.tag_definitions = Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  urgent: {base: [tag], color: '#ff0000'}\n  review: {base: [tag], color: '#123456', description: Read this, children: [notes], properties: {reviewer: string}}",
+                "schema: 1\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review: {color: '#123456', description: Read this, children: [notes], properties: {reviewer: string}}",
             ).expect("review tag").tag_definitions;
             doc.tag_definitions.extend_format_metadata(
-                [(
-                    "rust.fn".into(),
-                    FormatTag {
-                        base: vec!["root".into()],
-                        children: ["generic-params", "params", "where", "body"]
-                            .map(String::from)
-                            .into(),
-                        ..FormatTag::default()
-                    },
-                )]
+                [
+                    ("rust.vis-item".into(), FormatTag::default()),
+                    (
+                        "rust.fn".into(),
+                        FormatTag {
+                            tags: vec!["rust.vis-item".into()],
+                            children: ["generic-params", "params", "where", "body"]
+                                .map(String::from)
+                                .into(),
+                            ..FormatTag::default()
+                        },
+                    ),
+                ]
                 .into(),
             );
             let rows = Arc::make_mut(&mut doc.properties)
@@ -416,6 +419,8 @@ mod tests {
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
+            "type: tag",
+            "tags: #rust.vis-item",
             "allow-custom-children: false",
             "allow-custom-properties: false",
             "children: generic-params, params, where, body",
@@ -423,12 +428,21 @@ mod tests {
         ] {
             assert!(definition.contains(text), "{definition}");
         }
-        // The tag's type is itself a tag, and opening that same definition twice must terminate.
+        // Following type references terminates at the root.
         press(&mut browser, Char('g'));
-        let cycle = screen(&browser);
-        assert!(cycle.contains("#tag properties"), "{cycle}");
+        let tag = screen(&browser);
+        assert!(
+            tag.contains("#tag properties") && tag.contains("type: root"),
+            "{tag}"
+        );
         press(&mut browser, Char('g'));
-        assert_eq!(screen(&browser), cycle);
+        let root = screen(&browser);
+        assert!(root.contains("#root properties"), "{root}");
+        assert!(!root.contains("type: "), "{root}");
+        press(&mut browser, Char('g'));
+        assert_eq!(screen(&browser), root);
+        press(&mut browser, Esc);
+        assert_eq!(screen(&browser), tag);
         press(&mut browser, Esc);
         press(&mut browser, Char('p'));
         assert!(screen(&browser).contains("┌─⁘root.type properties─"));
@@ -502,16 +516,8 @@ mod tests {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
             if available.get() {
-                doc.tag_definitions.extend_format_metadata(
-                    [(
-                        "rust.fn".into(),
-                        FormatTag {
-                            base: vec!["root".into()],
-                            ..FormatTag::default()
-                        },
-                    )]
-                    .into(),
-                );
+                doc.tag_definitions
+                    .extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
             }
             Arc::make_mut(&mut doc.properties).insert(
                 1,

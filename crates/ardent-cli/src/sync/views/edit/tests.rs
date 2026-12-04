@@ -49,7 +49,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(
         dir.join("config.yaml"),
-        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    base: [tag, markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    tags: [markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
     )?;
     let mut conflicting = ViewFile::from_yaml(TAGS)?;
     conflicting.entries[0]

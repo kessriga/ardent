@@ -33,11 +33,12 @@ fn set_offers(browser: &mut Browser, supported: bool) {
     page.inspected_actions.entries.insert(
         0,
         vec![InspectorAction {
+            declaration: None,
             owner: node.type_tag.clone(),
             key: "set sample.fn.visibility".into(),
             node_path: node.path.clone(),
             label: "set visibility".into(),
-            arguments: Vec::new(),
+            signature: Signature::default(),
             enabled: supported,
             supported,
             can_change_enabled: supported,

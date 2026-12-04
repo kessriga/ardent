@@ -4,10 +4,9 @@ use std::collections::BTreeSet;
 
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{
-    self, ActionDeclaration, ActionVerb, ChildDefaultField, TagDefinitions, TagMetadata,
-};
+use ardent_core::tags::{self, ChildDefaultField, TagDefinitions, TagMetadata};
 
+mod actions;
 mod colors;
 mod sections;
 mod values;
@@ -577,7 +576,7 @@ impl<'a> Projection<'a, '_> {
         let fields = match &mut row.contents {
             Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Tag(id, None)
-                if !ancestors.contains(id) && doc.tag_definitions.tag_bases(id).is_some() =>
+                if !ancestors.contains(id) && doc.tag_definitions.contains_tag(id) =>
             {
                 if open {
                     if let Some(metadata) = doc.tag_definitions.inspect_tag(id) {
@@ -714,12 +713,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             contents,
         ));
     };
-    add(
-        "type",
-        "tag".into(),
-        Some("root.type"),
-        Contents::Tag("tag".into(), None),
-    );
+    if let Some(type_tag) = meta.type_tag {
+        add(
+            "type",
+            type_tag.clone(),
+            Some("root.type"),
+            Contents::Tag(type_tag, None),
+        );
+    }
     if let Some(description) = meta.description.or_else(|| {
         definitions
             .declaration_edit(owner, DeclarationField::TagDescription)
@@ -733,10 +734,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         );
     }
     add(
-        "base",
-        meta.bases.join(", "),
-        None,
-        Contents::List(Items::Tags(None), meta.bases),
+        "tags",
+        meta.tags
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some("root.tags"),
+        Contents::List(Items::Tags(None), meta.tags),
     );
     if let Some(color) = meta.color {
         add(
@@ -780,8 +785,8 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     );
     let actions: Vec<_> = meta
         .actions
-        .into_iter()
-        .map(|action| action_field(action, definitions))
+        .iter()
+        .map(|action| actions::declared(action, definitions, None))
         .collect();
     let summary = actions
         .iter()
@@ -809,75 +814,6 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Contents::Scalar,
     );
     fields
-}
-
-fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Field {
-    let (label, target_name, target_contents) = match action.verb {
-        ActionVerb::Set => {
-            let name = action.target.rsplit('.').next().unwrap_or(&action.target);
-            (
-                format!("set {name}"),
-                "property",
-                Contents::Declaration(action.target.clone()),
-            )
-        }
-        ActionVerb::EditContents => (
-            "edit-contents".into(),
-            "type",
-            Contents::Tag(action.target.clone(), None),
-        ),
-        ActionVerb::Create => (
-            format!("create {}", action.target),
-            "child-type",
-            Contents::Tag(action.target.clone(), None),
-        ),
-    };
-    let mut fields = vec![
-        (
-            "enabled".into(),
-            property("enabled", true.to_string()),
-            Some("action.enabled".into()),
-            Contents::Scalar,
-        ),
-        (
-            target_name.into(),
-            property(target_name, action.target.clone()),
-            (action.verb == ActionVerb::Set).then(|| action.target.clone()),
-            target_contents,
-        ),
-        (
-            "granted-by".into(),
-            property("granted-by", action.granted_by.join(", ")),
-            None,
-            Contents::List(Items::Tags(None), action.granted_by),
-        ),
-    ];
-    let arguments = match action.verb {
-        ActionVerb::Set | ActionVerb::EditContents => "value (required text)",
-        ActionVerb::Create => "child type, then arguments supplied for the selected node",
-    };
-    fields.push((
-        "arguments".into(),
-        property("arguments", arguments.into()),
-        None,
-        Contents::Scalar,
-    ));
-    if action.verb == ActionVerb::EditContents
-        && let Some(edit) = definitions.edit_action(&action.target)
-    {
-        fields.push((
-            "editor".into(),
-            property("editor", edit.editor.as_str().into()),
-            None,
-            Contents::Scalar,
-        ));
-    }
-    (
-        format!("{target_name}/{}", action.target),
-        property("", label),
-        None,
-        Contents::Fields(fields),
-    )
 }
 
 #[cfg(test)]

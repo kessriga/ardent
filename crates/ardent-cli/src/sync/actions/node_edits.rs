@@ -34,8 +34,6 @@ impl Selection {
         {
             return Ok(None);
         }
-        self.definitions
-            .extend_format_metadata(self.plugin.tag_definitions().map_err(io::Error::other)?);
         let Some(declaration) = self.definitions.edit_action(&node.type_tag) else {
             return Ok(None);
         };

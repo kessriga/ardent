@@ -14,15 +14,30 @@ use super::display::{self, review_text};
 use crate::render::{self, Paging};
 
 pub(super) struct ActionList {
-    entries: Vec<InspectorAction>,
+    entries: Vec<Entry>,
     expanded: BTreeSet<usize>,
     selected: usize,
+}
+
+struct Entry {
+    label: String,
+    arguments: Vec<String>,
 }
 
 impl ActionList {
     pub(super) fn new(target: &str, actions: AvailableActions) -> Self {
         Self {
-            entries: InspectorAction::explain(target, actions),
+            entries: InspectorAction::explain(target, actions)
+                .into_iter()
+                .map(|action| Entry {
+                    label: action.label,
+                    arguments: action
+                        .signature
+                        .lines()
+                        .map(|line| line.into_owned())
+                        .collect(),
+                })
+                .collect(),
             expanded: BTreeSet::new(),
             selected: 0,
         }

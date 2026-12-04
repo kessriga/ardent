@@ -1,11 +1,11 @@
 ---
 id: TASK-36
 title: Host an agent in Ardent with project reads and permitted source actions
-status: Done
+status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 10:42'
+updated_date: '2026-12-04 12:29'
 labels: []
 milestone: m-4
 dependencies: []
@@ -79,7 +79,7 @@ write. The session must work even when local command execution is unavailable.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [x] #1 Record the passing full just check run authorized by the maintainer after the last fix when the AGENTS.md
+- [ ] #1 Record the passing full just check run authorized by the maintainer after the last fix when the AGENTS.md
       verification gate requires Cargo. For prose or planning changes only, the documentation checks passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
@@ -165,6 +165,11 @@ its property declaration. Verify all three against the packaged browser.
 
 Show effective properties, children and actions on each concrete node grouped by contribution. Expose root.name on nodes
 and declarations and route parameter renaming through set name.
+
+Share action declaration fields between a tag and its instances, with dynamic arguments and enabled state resolved on
+the selected node. Give Rust visibility-bearing declarations a common vis-item prototype and contextual source edits.
+Expose tag prototype relationships and inset the property editor content. Verify on fn observe and EAST_LADDER, then run
+the project gates.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -233,6 +238,9 @@ keyboard editor use the same inline filter.
 The packaged Rust terminal test edits the params default from the function tag and reopens the project. Core and browser
 tests cover typed project members, explicit child overrides and unrelated parents. Render tests inspect the border color
 during navigation and editing.
+
+The property viewer leaves one cell on the right; outline labels omit the inline-property triangles. All 258 fast checks
+passed on this revision. The full gate is reserved for task finalization.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

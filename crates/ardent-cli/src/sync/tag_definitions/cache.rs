@@ -24,13 +24,13 @@ pub(super) fn declarations(
     let path = format!("cache/verified/tags/{}.yaml", plugin.name);
     if let Ok(bytes) = source::read_relative(dir, Path::new(&path))
         && let Ok(text) = std::str::from_utf8(&bytes)
-        && let Ok(record) = yaml::read::<Record>(text, 4)
+        && let Ok(record) = yaml::read::<Record>(text, 5)
         && record.component_hash == plugin.format_hash
     {
         return Ok(record.declarations);
     }
     let record = Record {
-        schema: 4,
+        schema: 5,
         component_hash: plugin.format_hash.clone(),
         declarations: plugin.tag_definitions()?,
     };

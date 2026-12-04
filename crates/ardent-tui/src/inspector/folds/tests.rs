@@ -32,18 +32,18 @@ fn function_document(show_where: bool) -> Document {
         String::new(),
         &[scanned("fn", "outer", children)],
     );
-    let schema = |bases: &[&str], children: &[&str]| FormatTag {
-        base: bases.iter().copied().map(String::from).collect(),
+    let schema = |prototypes: &[&str], children: &[&str]| FormatTag {
+        tags: prototypes.iter().copied().map(String::from).collect(),
         children: children.iter().copied().map(String::from).collect(),
         ..FormatTag::default()
     };
     doc.tag_definitions.extend_format_metadata(
         [
-            ("rust.base".into(), schema(&["root"], &["where"])),
+            ("rust.base".into(), schema(&[], &["where"])),
             ("rust.fn".into(), schema(&["rust.base"], &["helper"])),
-            ("rust.where".into(), schema(&["root"], &[])),
-            ("layout".into(), schema(&["tag"], &["note"])),
-            ("review".into(), schema(&["tag"], &["helper"])),
+            ("rust.where".into(), schema(&[], &[])),
+            ("layout".into(), schema(&[], &["note"])),
+            ("review".into(), schema(&[], &["helper"])),
         ]
         .into(),
     );
@@ -254,7 +254,7 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
     use ardent_core::properties::EditKind;
     let document = |order: [&str; 2]| {
         let mut doc = function_document(false);
-        doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {base: [tag], color: '#dddddd', properties: {priority: integer}}\n  urgent: {base: [issue], color: '#ff0000'}\n  review: {base: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
+        doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {color: '#dddddd', properties: {priority: integer}}\n  urgent: {tags: [issue], color: '#ff0000'}\n  review: {tags: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
         doc.tags
             .insert(1, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
         let properties = Arc::make_mut(&mut doc.properties)
@@ -405,7 +405,6 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
     let document = |order: [&str; 2]| {
         let mut doc = function_document(false);
         let shared = FormatTag {
-            base: vec!["tag".into()],
             properties: [(
                 "priority".into(),
                 MemberDefinition::Type(ValueType::Integer),
@@ -415,7 +414,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
             ..FormatTag::default()
         };
         let inheritor = FormatTag {
-            base: vec!["shared".into()],
+            tags: vec!["shared".into()],
             ..FormatTag::default()
         };
         doc.tag_definitions.extend_format_metadata(
@@ -500,16 +499,8 @@ fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Resu
         page.navigate_property(Action::Unfold);
     }
     let mut doc = function_document(false);
-    doc.tag_definitions.extend_format_metadata(
-        [(
-            "layout".into(),
-            FormatTag {
-                base: vec!["tag".into()],
-                ..FormatTag::default()
-            },
-        )]
-        .into(),
-    );
+    doc.tag_definitions
+        .extend_format_metadata([("layout".into(), FormatTag::default())].into());
     let mut refreshed = Page::new(doc)?;
     refreshed.restore(page);
     let cursor = refreshed.cursor.as_ref().expect("selected tag");
@@ -535,13 +526,14 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
 
     let mut doc = function_document(false);
     doc.tag_definitions = Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  helper: {base: [tag], color: '#123456', children: ['🍎, note', helper]}",
-    ).map_err(io::Error::other)?.tag_definitions;
+        "schema: 1\ntag-definitions:\n  helper: {color: '#123456', children: ['🍎, note', helper]}",
+    )
+    .map_err(io::Error::other)?
+    .tag_definitions;
     doc.tag_definitions.extend_format_metadata(
         [(
             "rust.fn".into(),
             FormatTag {
-                base: vec!["root".into()],
                 children: vec!["where".into(), "helper".into()],
                 ..Default::default()
             },

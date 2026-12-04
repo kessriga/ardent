@@ -441,7 +441,7 @@ fn annotated(/*keep*/) { /*keep*/ }
         r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {base: [tag], color: "#0000ff"}
+  review: {color: "#0000ff"}
 computed:
   rust:
     'sample.rs#fn unit':
@@ -535,14 +535,15 @@ fn parent_tag_defaults_fill_matching_child_properties_before_instance_overrides(
         r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {base: [tag], color: "#4477aa", properties: {priority: {value-type: integer, inline: true}}}
-  extra: {base: [tag], color: "#777777", children: [params]}
+  review: {color: "#4477aa", properties: {priority: {value-type: integer, inline: true}}}
+  extra: {color: "#777777", children: [params]}
 tag-extensions:
   rust.fn:
     child-defaults:
       params: {root.description: inputs, root.show-when-empty: true, review.priority: 0}
 "##,
-    )?.tag_definitions;
+    )?
+    .tag_definitions;
     let original = load(root, path, &mut plugins, |_| {})?;
     let check = |doc: &Document, name: &str, shown: bool, description: &str| {
         let index = doc

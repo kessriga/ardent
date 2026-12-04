@@ -278,10 +278,13 @@ fn load(
         bytes,
     };
     properties::attach_unset(&mut document, path, &tag_rows.writable_entries);
-    if let Err(error) =
-        sync::views::disabled_actions(&root.join(ARDENT_DIR), path, &document.outline).and_then(
-            |disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled),
-        )
+    if let Err(error) = sync::views::disabled_actions(
+        &root.join(ARDENT_DIR),
+        path,
+        &document.outline,
+        &document.tag_definitions,
+    )
+    .and_then(|disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled))
     {
         document
             .diagnostics

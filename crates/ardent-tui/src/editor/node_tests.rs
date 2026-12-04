@@ -36,7 +36,6 @@ fn document(name: &str) -> Document {
         ],
     );
     let schema = |action| FormatTag {
-        base: vec!["root".into()],
         edit_action: action,
         ..FormatTag::default()
     };

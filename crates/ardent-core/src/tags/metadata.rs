@@ -24,7 +24,7 @@ pub struct ShowWhenEmpty<'a> {
     pub source: DeclarationSource,
 }
 
-/// A source action granted by the inspected tag or its bases.
+/// A source action granted by the inspected tag or its contributing tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionDeclaration {
     pub verb: ActionVerb,
@@ -35,7 +35,10 @@ pub struct ActionDeclaration {
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
-    pub bases: Vec<String>,
+    /// The structural type of the definition itself. The root has no type.
+    pub type_tag: Option<String>,
+    /// Additional prototypes declared on this definition, in contribution order.
+    pub tags: Vec<String>,
     pub description: Option<String>,
     pub color: Option<Rgb>,
     pub allow_custom_children: bool,
@@ -44,7 +47,7 @@ pub struct TagMetadata {
     pub edit_action: Option<NodeEditDeclaration>,
     pub children: Vec<String>,
     pub actions: Vec<ActionDeclaration>,
-    /// Qualified property declarations in base-first order.
+    /// Qualified property declarations in inheritance order.
     pub properties: Vec<String>,
 }
 
@@ -70,22 +73,22 @@ impl TagDefinitions {
         Some((0..displayed_owner.len(), color))
     }
 
-    /// Include the opened component's declarations alongside the project's resolved format bases.
+    /// Include the opened component's declarations alongside those already resolved for the project.
     pub fn extend_format_metadata(&mut self, formats: BTreeMap<String, FormatTag>) {
-        self.deferred_bases.retain(|id| !formats.contains_key(id));
+        self.deferred_tags.retain(|id| !formats.contains_key(id));
         self.formats.extend(formats);
     }
 
     /// Reuse the resolved format declarations when comparing project config revisions during a save.
     pub fn use_format_metadata(&mut self, resolved: &Self) {
         self.formats.clone_from(&resolved.formats);
-        self.deferred_bases.clone_from(&resolved.deferred_bases);
+        self.deferred_tags.clone_from(&resolved.deferred_tags);
     }
 
-    /// Primary source edit from the node type and its format bases. Per-node discovery verifies applicability.
+    /// Primary source edit from the node type and its contributing tags. Per-node discovery verifies applicability.
     pub fn edit_action(&self, type_tag: &str) -> Option<NodeEditDeclaration> {
         let mut action = None;
-        self.visit_bases(std::iter::once(type_tag), |id| {
+        self.visit_prototypes(std::iter::once(type_tag), |id| {
             if let Some(declaration) = self.formats.get(id).and_then(|tag| tag.edit_action) {
                 action = Some(declaration);
             }
@@ -130,7 +133,7 @@ impl TagDefinitions {
             owner: ROOT,
             source: DeclarationSource::Core,
         });
-        let _ = self.visit_bases(std::iter::once(type_tag), |id| {
+        let _ = self.visit_prototypes(std::iter::once(type_tag), |id| {
             if let Some(value) = local(id) {
                 effective = value;
             }
@@ -161,11 +164,19 @@ impl TagDefinitions {
     }
 
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {
-        let bases = self.tag_bases(id)?.into_iter().map(String::from).collect();
+        let type_tag = match id {
+            ROOT => None,
+            TAG => Some(ROOT.into()),
+            _ => Some(TAG.into()),
+        };
+        let tags = self
+            .declaration(id)
+            .map(|(tags, _)| tags.to_vec())
+            .unwrap_or_default();
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
         let mut actions = IndexMap::new();
-        self.visit_bases(std::iter::once(id), |owner| {
+        self.visit_prototypes(std::iter::once(id), |owner| {
             let builtins: &[&str] = match owner {
                 ROOT => &[
                     "root.type",
@@ -216,7 +227,8 @@ impl TagDefinitions {
             })
             .unwrap_or_default();
         Some(TagMetadata {
-            bases,
+            type_tag,
+            tags,
             description: self.tag_description(id).map(String::from),
             color: self.custom.get(id).map(|tag| tag.color),
             allow_custom_children,

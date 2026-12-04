@@ -20,11 +20,8 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
 
 pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
     match id {
-        ROOT => Some((&[], "The common base of all tags.")),
-        TAG => Some((
-            &[ROOT],
-            "The base of custom tags that can be assigned to nodes.",
-        )),
+        ROOT => Some((&[], "The common prototype for all nodes.")),
+        TAG => Some((&[ROOT], "Describes a tag definition.")),
         ACTION => Some((&[ROOT], "Describes an action on a node.")),
         PROPERTY => Some((&[ROOT], "Describes a property declaration.")),
         _ => None,
@@ -38,7 +35,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         "root.type" => ("Tag", "The tag that defines this entity's type."),
         "root.tags" => (
             "List<Tag>",
-            "Additional custom tags assigned to this entity.",
+            "Additional tags that contribute properties, children, and actions to this entity.",
         ),
         "root.show-when-empty" => (
             "Boolean",

@@ -130,17 +130,19 @@ Export the optional `source-tags` world to declare typed properties and refine a
 name as a namespace. A scanner reporting `item` under the name `markdown` supplies the default type `markdown.item`. The
 host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.
 
-Return local tag names, base lists and member definitions from `declarations`. Use `root` as the base of a tag without a
-format-defined parent. Each member has a local name, a value type and an inline display preference. Return per-node
-groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
-its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
-Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
+Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
+format tags that contribute properties, children or actions. Use an empty list for a tag with no contributors. The host
+supplies `root` and `tag`. For example, Rust gives `fn` the tag `vis-item`, which declares `visibility` and grants
+`set visibility`. Each member has a local name, a value type and an inline display preference. Return per-node groups
+from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and its
+individual field values. Identify each field by its declaring tag and local name, even when the group inherits it. Each
+field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
 
-List bases and members in the order readers should see them. Ardent visits bases in order, displays each shared ancestor
-once, then displays the tag's own members in declaration order. The optional `source-tag-descriptions` world adds help
-text to the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a
-local member name to describe that property. Each tag or member can have one description.
+List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
+then displays the tag’s own members in declaration order. The optional `source-tag-descriptions` world adds help text to
+the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a local
+member name to describe that property. Each tag or member can have one description.
 
 Export `source-tag-layouts` to publish required direct child names. Each `layouts` entry names a tag from your
 `source-tags` declarations or the host-supplied `file` tag and lists its required children. A node of that type,

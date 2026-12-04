@@ -139,11 +139,11 @@ impl Dialog {
     fn explain(&mut self, actions: Actions) {
         let target = self.request.node_path.clone();
         let revision = self.request.revision.clone();
-        self.work(false, "Loading available actions…", move |_| {
+        self.work(false, "Loading available actions…", move |feedback| {
             let mut host = actions
                 .lock()
                 .map_err(|_| io::Error::other("Source actions unavailable"))?;
-            let available = host.available(&target, &revision)?;
+            let available = host.available(&target, &revision, &|| feedback.active())?;
             Ok(Stage::Available(ActionList::new(&target, available)))
         });
         if self.worker.is_some() {

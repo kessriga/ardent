@@ -128,7 +128,7 @@ impl TagDefinitions {
         owners: impl DoubleEndedIterator<Item = &'a str>,
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
         let mut defaults = BTreeMap::<String, Fields>::new();
-        self.visit_bases(owners, |owner| {
+        self.visit_prototypes(owners, |owner| {
             for section in self.declared_child_defaults(owner) {
                 for (child, fields) in section {
                     defaults.entry(child.clone()).or_default().extend(
@@ -142,7 +142,7 @@ impl TagDefinitions {
         Ok(defaults)
     }
 
-    /// The property defaults for a concrete parent's children, resolved base first and then in tag assignment order.
+    /// The property defaults for a concrete parent's children, resolved from inherited to local and then in tag assignment order.
     pub fn effective_child_defaults(
         &self,
         parent_type: &str,
@@ -170,7 +170,7 @@ impl TagDefinitions {
 
     fn declared_child_type<'a>(&'a self, owner: &'a str, child: &str) -> Option<&'a str> {
         let mut type_tag = None;
-        self.visit_bases(std::iter::once(owner), |id| {
+        self.visit_prototypes(std::iter::once(owner), |id| {
             if self.declared_children(id).any(|name| name == child) {
                 let declared = self
                     .formats

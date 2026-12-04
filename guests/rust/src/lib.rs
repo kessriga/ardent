@@ -23,12 +23,25 @@ fn plugin() -> Result<QueryEngine, PluginError> {
     )
     .map(|engine| {
         engine
-            .with_leading_annotation(signature_annotation)
+            .with_leading_annotation(leading_annotation)
             .with_declared_children(functions::child_positions)
     })
 }
 
-fn signature_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
+fn leading_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
+    if kind == "field" && node.parent()?.kind() == "ordered_field_declaration_list" {
+        // The visibility modifier is a sibling of the type and can be separated from it by comments.
+        let mut first = properties::tuple_field_modifier(node)?;
+        while let Some(previous) = first.prev_sibling() {
+            if previous.kind() != "attribute_item"
+                && previous.child_by_field_name("outer").is_none()
+            {
+                break;
+            }
+            first = previous;
+        }
+        return Some(first);
+    }
     if !matches!(kind, "generic" | "parameter") {
         return None;
     }
@@ -825,6 +838,88 @@ fn action<T>() where T: Clone, {}";
         let text = "struct Id(#[serde(skip)] pub u64);\n";
         let field = range("src/id.rs", text, "src/id.rs#struct Id/field.1")?;
         assert_eq!(field, offset(text, "#[serde")?..offset(text, ");")?);
+        Ok(())
+    }
+
+    #[test]
+    fn visibility_edits_cover_the_visible_declarations_and_stay_inside_their_nodes() -> TestResult {
+        use guest::editable_properties::Guest as _;
+        use guest::property_actions::Guest as _;
+
+        let text = concat!(
+            "const EAST_LADDER: usize = 1; pub static X: u32 = 0; type Number = u32; mod inner {} ",
+            "struct S { _name: u8 } struct Tuple(#[cfg(test)] pub /* keep */ u8, &'static str, pub /*keep*/ [u8; 2]); ",
+            "union U { a: u32 } enum E { A { a: u8 }, B(u8) } ",
+            "trait T { fn f(); type A; const N: usize; } ",
+            "impl T for S { fn f() {} type A = u8; const N: usize = 1; } ",
+            "impl S { fn inherent() {} }"
+        );
+        let outline = outline("a.rs", text)?;
+        let discovered = Component::discover(text.as_bytes().to_vec())?;
+        let mut supported = Vec::new();
+        for (index, node) in outline.nodes.iter().skip(1).enumerate() {
+            let index = u32::try_from(index)?;
+            let edits = Component::edits(text.as_bytes().to_vec(), index)?;
+            let visibility = edits.iter().find(|edit| edit.property == "visibility");
+            assert_eq!(
+                visibility.is_some(),
+                discovered.iter().any(|group| group.node == index
+                    && group
+                        .properties
+                        .iter()
+                        .any(|key| key == "rust.vis-item.visibility")),
+                "{}",
+                node.path
+            );
+            if let Some(edit) = visibility {
+                assert_eq!(edit.target_type, "rust.vis-item");
+                assert!(
+                    node.range.start <= edit.start as usize && edit.end as usize <= node.range.end,
+                    "{}",
+                    node.path
+                );
+                let replacement = Component::prepare(
+                    text.as_bytes().to_vec(),
+                    index,
+                    "visibility".into(),
+                    "pub(crate)".into(),
+                )?;
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.splice(
+                    replacement.start as usize..replacement.end as usize,
+                    replacement.bytes,
+                );
+                let groups = <Component as guest::tags::Guest>::values(bytes)?;
+                let fields = &groups
+                    .iter()
+                    .find(|group| group.node == index)
+                    .ok_or("missing values")?
+                    .fields;
+                assert!(fields.iter().any(|field| field.owner == "vis-item" && field.name == "visibility" &&
+                    matches!(&field.data, guest::tags::Value::Text(value) if value == "pub(crate)")), "{}", node.path);
+                supported.push(node.path.as_str());
+            }
+        }
+        assert_eq!(
+            supported,
+            [
+                "a.rs#const EAST_LADDER",
+                "a.rs#static X",
+                "a.rs#type Number",
+                "a.rs#mod inner",
+                "a.rs#struct S",
+                "a.rs#struct S/_name",
+                "a.rs#struct Tuple",
+                "a.rs#struct Tuple/field.1",
+                "a.rs#struct Tuple/field.2",
+                "a.rs#struct Tuple/field.3",
+                "a.rs#union U",
+                "a.rs#union U/a",
+                "a.rs#enum E",
+                "a.rs#trait T",
+                "a.rs#impl S/fn inherent",
+            ]
+        );
         Ok(())
     }
 

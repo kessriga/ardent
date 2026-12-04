@@ -20,7 +20,7 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(outline.nodes[3].type_tag, "rust.trait-impl");
     let definitions = rust.tag_definitions()?;
     let ty = &definitions[&parent.type_tag];
-    assert_eq!(ty.base, ["rust.impl"]);
+    assert_eq!(ty.tags, ["rust.impl"]);
     assert_eq!(ty.actions[0].child_type(), "rust.fn");
     let signature = rust
         .create_signatures(source, 2)?
@@ -56,9 +56,11 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
     let mut source = b"impl A { fn reset() {} }".to_vec();
     let tags = rust.tag_definitions()?;
+    assert_eq!(tags["rust.fn"].tags, ["rust.vis-item"]);
+    assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.return-type"]);
     assert_eq!(
-        tags["rust.fn"].set_properties,
-        ["rust.fn.visibility", "rust.fn.return-type"]
+        tags["rust.vis-item"].set_properties,
+        ["rust.vis-item.visibility"]
     );
     assert_eq!(
         tags["rust.parameter"].set_properties,

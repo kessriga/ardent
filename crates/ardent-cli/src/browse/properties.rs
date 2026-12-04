@@ -263,7 +263,6 @@ tag-extensions:
   property: {show-when-empty: false}
 tag-definitions:
   review:
-    base: [tag]
     color: '#888888'
     properties:
       note: string

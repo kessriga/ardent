@@ -48,7 +48,7 @@ pub(super) fn validate(
             if let Err(error) = assignment(definitions, index.node_type(node), &entry.fields) {
                 candidate.valid = false;
                 // Sync already reports the missing package or failed scan that prevents validation.
-                if matches!(error, AssignmentError::UnavailableBase(_)) {
+                if matches!(error, AssignmentError::UnavailableTag(_)) {
                     continue;
                 }
                 let message = format!("{}: {}: {error}", path.display(), entry.anchor.link.path);

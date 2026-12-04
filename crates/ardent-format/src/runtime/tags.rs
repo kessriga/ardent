@@ -155,8 +155,6 @@ impl Runtime {
         let mut types = BTreeMap::from([(
             format!("{format}.file"),
             FormatTag {
-                base: vec!["root".into()],
-                properties: Default::default(),
                 description: descriptions.tag("file"),
                 ..FormatTag::default()
             },
@@ -170,21 +168,15 @@ impl Runtime {
                     (member.name, definition)
                 })
                 .collect();
-            let base = decl
-                .bases
+            let tags = decl
+                .tags
                 .into_iter()
-                .map(|base| {
-                    if base == "root" {
-                        base
-                    } else {
-                        format!("{format}.{base}")
-                    }
-                })
+                .map(|tag| format!("{format}.{tag}"))
                 .collect();
             types.insert(
                 format!("{format}.{}", decl.name),
                 FormatTag {
-                    base,
+                    tags,
                     properties,
                     description: descriptions.tag(&decl.name),
                     ..FormatTag::default()
@@ -254,7 +246,7 @@ type Members<'a> = BTreeMap<&'a str, (ValueType, bool)>;
 
 struct Registry<'a> {
     members: BTreeMap<&'a str, Members<'a>>,
-    bases: BTreeMap<&'a str, Vec<&'a str>>,
+    contributors: BTreeMap<&'a str, Vec<&'a str>>,
     ordered_members: BTreeMap<&'a str, &'a [Member]>,
 }
 
@@ -269,7 +261,7 @@ impl<'a> Registry<'a> {
     fn new(declarations: &'a [Declaration]) -> Result<Self, RuntimeError> {
         let mut registry = Self {
             members: BTreeMap::new(),
-            bases: BTreeMap::new(),
+            contributors: BTreeMap::new(),
             ordered_members: BTreeMap::new(),
         };
         let mut remaining = BTreeMap::new();
@@ -297,29 +289,30 @@ impl<'a> Registry<'a> {
                     ));
                 }
             }
-            let bases: BTreeSet<_> = decl.bases.iter().map(String::as_str).collect();
-            if bases.is_empty() || bases.len() != decl.bases.len() {
-                return Err(RuntimeError::Invalid("empty or duplicate format tag base"));
+            let tags: BTreeSet<_> = decl.tags.iter().map(String::as_str).collect();
+            if tags.len() != decl.tags.len() {
+                return Err(RuntimeError::Invalid("duplicate contributing format tag"));
             }
-            for &base in &bases {
-                children.entry(base).or_default().push(name);
+            for tag in &tags {
+                children.entry(*tag).or_default().push(name);
             }
-            remaining.insert(name, bases.len());
+            remaining.insert(name, tags.len());
             registry.members.insert(name, members);
             registry
-                .bases
-                .insert(name, decl.bases.iter().map(String::as_str).collect());
+                .contributors
+                .insert(name, decl.tags.iter().map(String::as_str).collect());
             registry.ordered_members.insert(name, &decl.members);
         }
         if let Entry::Vacant(slot) = registry.members.entry("file") {
             slot.insert(Members::new());
-            registry.bases.insert("file", vec!["root"]);
-            children.entry("root").or_default().push("file");
-            remaining.insert("file", 1);
+            remaining.insert("file", 0);
         }
-        let mut ready = vec!["root"];
-        while let Some(base) = ready.pop() {
-            for child in children.remove(base).unwrap_or_default() {
+        let mut ready: Vec<_> = remaining
+            .iter()
+            .filter_map(|(&name, &count)| (count == 0).then_some(name))
+            .collect();
+        while let Some(tag) = ready.pop() {
+            for child in children.remove(tag).unwrap_or_default() {
                 if let Some(count) = remaining.get_mut(child) {
                     *count -= 1;
                     if *count == 0 {
@@ -330,7 +323,7 @@ impl<'a> Registry<'a> {
         }
         if remaining.values().any(|count| *count > 0) {
             return Err(RuntimeError::Invalid(
-                "unknown base or cycle in format tag declarations",
+                "unknown contributor or cycle in format tag declarations",
             ));
         }
         Ok(registry)
@@ -366,7 +359,7 @@ impl<'a> Registry<'a> {
         budget: &mut usize,
     ) -> Result<Vec<String>, RuntimeError> {
         let mut keys = Vec::new();
-        self.visit_bases(tag, budget, |owner, budget| {
+        self.visit_tags(tag, budget, |owner, budget| {
             for member in self
                 .ordered_members
                 .get(owner)
@@ -384,7 +377,7 @@ impl<'a> Registry<'a> {
         Ok(keys)
     }
 
-    fn visit_bases(
+    fn visit_tags(
         &self,
         tag: &str,
         budget: &mut usize,
@@ -392,14 +385,14 @@ impl<'a> Registry<'a> {
     ) -> Result<(), RuntimeError> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![(tag, false)];
-        while let Some((owner, bases_visited)) = pending.pop() {
+        while let Some((owner, contributors_visited)) = pending.pop() {
             spend(budget, 1)?;
-            if bases_visited {
+            if contributors_visited {
                 visit(owner, budget)?;
             } else if seen.insert(owner) {
                 pending.push((owner, true));
-                if let Some(bases) = self.bases.get(owner) {
-                    pending.extend(bases.iter().rev().map(|base| (*base, false)));
+                if let Some(tags) = self.contributors.get(owner) {
+                    pending.extend(tags.iter().rev().map(|tag| (*tag, false)));
                 }
             }
         }
@@ -407,6 +400,9 @@ impl<'a> Registry<'a> {
     }
 
     fn includes(&self, tag: &str, owner: &str, work: &mut usize) -> Result<bool, RuntimeError> {
+        if owner == "root" {
+            return Ok(true);
+        }
         let mut pending = vec![tag];
         let mut seen = BTreeSet::new();
         while let Some(current) = pending.pop() {
@@ -415,9 +411,9 @@ impl<'a> Registry<'a> {
                 return Ok(true);
             }
             if seen.insert(current)
-                && let Some(bases) = self.bases.get(current)
+                && let Some(tags) = self.contributors.get(current)
             {
-                pending.extend(bases.iter().copied());
+                pending.extend(tags.iter().copied());
             }
         }
         Ok(false)
@@ -502,10 +498,10 @@ mod tests {
     use ardent_core::tags::{MemberDefinition, ValueType as CoreType};
     use exports::ardent::format::node_tags::Field;
 
-    fn decl(name: &str, bases: &[&str], member: bool) -> Declaration {
+    fn decl(name: &str, tags: &[&str], member: bool) -> Declaration {
         Declaration {
             name: name.into(),
-            bases: bases.iter().copied().map(String::from).collect(),
+            tags: tags.iter().copied().map(String::from).collect(),
             members: if member {
                 vec![Member {
                     name: "priority".into(),
@@ -533,9 +529,9 @@ mod tests {
     #[test]
     fn validates_owner_value_type_and_node_index() -> Result<(), RuntimeError> {
         let declarations = [
-            decl("issue", &["root"], true),
+            decl("issue", &[], true),
             decl("review", &["issue"], false),
-            decl("other", &["root"], true),
+            decl("other", &[], true),
         ];
         let tags = validate(&declarations, vec![group(0, "issue", Value::Integer(3))], 2)?;
         assert_eq!(tags.owners[&(1, 0)], "issue");
@@ -547,13 +543,16 @@ mod tests {
         ] {
             assert!(validate(&declarations, vec![bad], 2).is_err());
         }
-        let cycle = [decl("a", &["b"], false), decl("b", &["root", "a"], false)];
+        let cycle = [decl("a", &["b"], false), decl("b", &["a"], false)];
         assert!(Registry::new(&cycle).is_err());
+        for invalid in [&["root"][..], &["tag"], &["missing"], &["file", "file"]] {
+            assert!(Registry::new(&[decl("issue", invalid, false)]).is_err());
+        }
         Ok(())
     }
 
     #[test]
-    fn member_order_follows_base_and_member_declaration_order() -> Result<(), RuntimeError> {
+    fn member_order_follows_tags_and_member_declaration_order() -> Result<(), RuntimeError> {
         let mut right = decl("right", &["shared"], true);
         right.members.insert(
             0,
@@ -566,7 +565,7 @@ mod tests {
         let declarations = [
             decl("local", &["right", "left"], true),
             decl("left", &["shared"], true),
-            decl("shared", &["root"], true),
+            decl("shared", &[], true),
             right,
         ];
         let registry = Registry::new(&declarations)?;
@@ -653,7 +652,7 @@ mod tests {
         let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
         assert_eq!(
             rows.members[&1],
-            ["rust.fn.visibility", "rust.fn.return-type"]
+            ["rust.vis-item.visibility", "rust.fn.return-type"]
         );
         assert_eq!(rows.declarations, [((1, 0), "root.name".to_owned())].into());
         assert_eq!(rows.properties[&1][0].value, "private");
@@ -667,7 +666,7 @@ mod tests {
             assert_eq!(schema[&format!("rust.{part}")].show_when_empty, Some(false));
         }
         let predicate = &schema["rust.where-predicate"];
-        assert_eq!(predicate.base, ["root"]);
+        assert!(predicate.tags.is_empty());
         assert!(predicate.properties.is_empty());
         assert_eq!(
             predicate.description.as_deref(),
@@ -679,7 +678,7 @@ mod tests {
         assert!(!schema["rust.fn"].allow_custom_children);
         assert!(!schema["rust.fn"].allow_custom_properties);
         assert_eq!(
-            schema["rust.fn"].properties["visibility"],
+            schema["rust.vis-item"].properties["visibility"],
             MemberDefinition::Detailed {
                 kind: CoreType::String,
                 inline: true,
@@ -687,7 +686,7 @@ mod tests {
                 description: Some("The visibility modifier written on the declaration.".into()),
             }
         );
-        assert_eq!(schema["rust.file"].base, ["root"]);
+        assert!(schema["rust.file"].tags.is_empty());
         assert_eq!(
             schema["rust.fn"].description.as_deref(),
             Some("A function definition or signature.")

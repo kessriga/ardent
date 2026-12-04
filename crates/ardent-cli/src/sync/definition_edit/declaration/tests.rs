@@ -9,7 +9,6 @@ schema: 1
 formats: {rust: {}}
 tag-definitions:
   review:
-    base: [tag]
     color: '#888888'
     properties:
       score: 'integer' # scale of 1 to 5
@@ -90,7 +89,7 @@ fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() ->
 fn shared_declarations_can_be_edited_from_either_side() -> io::Result<()> {
     for alias in ["*decl", "{<<: *decl}"] {
         let original = format!(
-            "schema: 1\ntag-definitions:\n  review:\n    base: [tag]\n    color: '#888888'\n    properties:\n      a: &decl {{type: integer, inline: false}}\n      b: {alias}\n"
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#888888'\n    properties:\n      a: &decl {{type: integer, inline: false}}\n      b: {alias}\n"
         );
         for (selected, other) in [("review.a", "review.b"), ("review.b", "review.a")] {
             let target = target("tag-definitions", selected);
@@ -215,7 +214,6 @@ fn creates_the_first_extension_for_a_format_type_using_its_actual_default() -> i
         [(
             "rust.params".into(),
             FormatTag {
-                base: vec!["root".into()],
                 show_when_empty: Some(false),
                 ..Default::default()
             },
@@ -265,7 +263,6 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
     use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
     use std::collections::BTreeMap;
     let native = |names: &[&str]| FormatTag {
-        base: vec!["root".into()],
         properties: names
             .iter()
             .map(|name| (name.to_string(), MemberDefinition::Type(ValueType::String)))

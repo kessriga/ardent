@@ -51,7 +51,7 @@ pub(super) fn format(
     let walk = if let Some(active) = planning {
         let scope = config
             .tag_definitions
-            .format_bases()
+            .referenced_format_tags()
             .is_empty()
             .then_some(file);
         patterns.readable_walk(root, scope, active)?

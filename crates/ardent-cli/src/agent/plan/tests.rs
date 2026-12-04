@@ -168,7 +168,7 @@ fn navigates_a_tag_child_without_offering_it_a_source_edit() -> io::Result<()> {
     }
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {base: [tag], color: '#0000ff', children: [review], properties: {reviewer: {value-type: string}}}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {color: '#0000ff', children: [review], properties: {reviewer: {value-type: string}}}\n",
     )?;
     let project = Project::new(dir.path());
     let bytes = fs::read(dir.path().join(file))?;

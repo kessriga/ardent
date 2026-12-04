@@ -454,39 +454,7 @@ fn outline_line(
                 .map(|(name, color)| Span::styled(format!(" #{}", printable(name)), rgb(color))),
         );
     }
-    if open
-        .properties(index)
-        .iter()
-        .enumerate()
-        .any(|(row, property)| {
-            open.document.edits.contains_key(&(index, row))
-                && open.shows_inline(index, row, property)
-        })
-    {
-        let marker = if open.tree.properties_open(index) {
-            " ▲"
-        } else {
-            " ▼"
-        };
-        append_inline_edit_marker(&mut line, width, marker);
-    }
     line
-}
-
-fn append_inline_edit_marker(line: &mut Line<'_>, width: usize, marker: &'static str) {
-    // Reserve the selection prefix and the space before the arrow even when the label is clipped.
-    let mut remaining = width.saturating_sub(4);
-    for (index, span) in line.spans.iter_mut().enumerate() {
-        let cells = span.width();
-        if cells > remaining {
-            let end = prefix(&span.content, remaining).len();
-            span.content.to_mut().truncate(end);
-            line.spans.truncate(index + 1);
-            break;
-        }
-        remaining -= cells;
-    }
-    line.spans.push(Span::styled(marker, Color::DarkGray));
 }
 
 fn property_line(
@@ -869,12 +837,10 @@ mod tests {
         terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
-        assert!(!line(0).contains(['#', '▼']));
+        assert!(!line(0).contains('#'));
         let selected = line(1);
         assert!(selected.starts_with('>'));
-        assert!(selected.trim_end().ends_with("computed #urgent #review ▼"));
-        let arrow = selected.find('▼').expect("inline edit marker") as u16;
-        assert_eq!(buffer[(arrow, 1)].fg, Color::DarkGray);
+        assert!(selected.trim_end().ends_with("computed #urgent #review"));
         for (text, color) in [
             ("computed", Color::Rgb(1, 2, 3)),
             ("#urgent", Color::Rgb(255, 0, 0)),
@@ -889,45 +855,25 @@ mod tests {
     }
 
     #[test]
-    fn outline_marks_only_writable_inline_rows_even_when_a_long_label_is_clipped()
-    -> std::io::Result<()> {
+    fn opening_inline_properties_preserves_the_outline_label() -> std::io::Result<()> {
         use crate::tests::editing_document;
-        use std::sync::Arc;
 
         let mut document = editing_document("Friday")?;
         document.names.insert(1, "ab界界界".into());
         let mut page = Page::new(document)?;
-        let theme = Theme::default();
-        let line = outline_line(&page, 1, None, 11, &theme);
-        assert!(line.to_string().ends_with("ab ▼"));
-        assert!(line.width() <= 9);
-
         page.tree.navigate(Action::Right);
-        page.tree.navigate(Action::ToggleProperties);
-        let (_, editable) = page
-            .property_rows(1, PropertyList::Inline)
-            .find(|(row, _)| page.document.edits.contains_key(&(1, *row)))
-            .expect("Tab reveals the marked field");
-        assert_eq!(editable.name, "deadline");
-        assert!(
-            outline_line(&page, 1, None, 11, &theme)
-                .to_string()
-                .ends_with("ab ▲")
-        );
+        let theme = Theme::default();
+        let label = outline_line(&page, 1, None, 16, &theme).to_string();
+        assert!(label.ends_with("ab界界界"));
         page.tree.navigate(Action::ToggleProperties);
         assert!(
-            outline_line(&page, 1, None, 11, &theme)
-                .to_string()
-                .ends_with("ab ▼")
+            page.property_rows(1, PropertyList::Inline)
+                .any(|(_, p)| p.name == "deadline")
         );
+        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
         page.tree.navigate(Action::ToggleProperties);
-
-        Arc::make_mut(&mut page.document.properties)
-            .get_mut(&1)
-            .expect("node properties")[2]
-            .inline = false;
-        let line = outline_line(&page, 1, None, 11, &theme);
-        assert!(!line.to_string().contains(['▼', '▲']));
+        assert_eq!(page.property_rows(1, PropertyList::Inline).count(), 0);
+        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
         Ok(())
     }
 

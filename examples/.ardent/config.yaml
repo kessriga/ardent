@@ -8,17 +8,16 @@ exclude: []
 tag-definitions:
   issue:
     description: "Work that needs a decision or a fix."
-    base: [tag]
     color: "#888888"
     properties:
       priority: {value-type: integer, inline: true, description: "Priority of the issue."}
   urgent:
     description: "Work that needs prompt attention."
-    base: [issue]
+    tags: [issue]
     color: "#ff0000"
   review:
     description: "Work waiting for a review."
-    base: [issue]
+    tags: [issue]
     color: "#0000ff"
     children: [review]
     properties:

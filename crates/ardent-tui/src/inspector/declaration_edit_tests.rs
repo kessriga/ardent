@@ -17,7 +17,7 @@ use crate::{Browser, Document};
 fn document(visible: bool) -> io::Result<Document> {
     let mut doc = editing_document("tomorrow")?;
     doc.tag_definitions = Config::from_yaml(&format!(
-        "schema: 1\ntag-definitions:\n  review: {{base: [tag], color: '#123456', properties: {{priority: {{type: integer, inline: {visible}}}}}}}"
+        "schema: 1\ntag-definitions:\n  review: {{color: '#123456', properties: {{priority: {{type: integer, inline: {visible}}}}}}}"
     )).map_err(io::Error::other)?.tag_definitions;
     doc.tags.insert(1, vec![("review".into(), Rgb(1, 2, 3))]);
     let rows = Arc::make_mut(&mut doc.properties)
@@ -224,7 +224,7 @@ fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> 
     use std::cell::RefCell;
 
     let definitions = RefCell::new(Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  issue: {base: [tag], color: '#456789', properties: {priority: integer}}\n  review: {base: [issue], color: '#123456'}",
+        "schema: 1\ntag-definitions:\n  issue: {color: '#456789', properties: {priority: integer}}\n  review: {tags: [issue], color: '#123456'}",
     ).map_err(io::Error::other)?.tag_definitions);
     let load = |_: &str| {
         let mut doc = document(false)?;
@@ -361,7 +361,6 @@ fn edit_format_default_without_a_declaration_hint() {
         [(
             "rust.params".into(),
             FormatTag {
-                base: vec!["root".into()],
                 show_when_empty: Some(false),
                 ..Default::default()
             },
@@ -429,7 +428,6 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
     let tag_without_children = "schema: 1
 tag-definitions:
   review:
-    base: [tag]
     color: '#123456'
     properties: {priority: integer}";
     let tag = format!(

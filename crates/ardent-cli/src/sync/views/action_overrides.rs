@@ -4,16 +4,32 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::outline::{Node, Outline};
-use ardent_core::tags::{self, DISABLED_ACTIONS, TAG_VIEW};
+use ardent_core::tags::{self, DISABLED_ACTIONS, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{self, Anchor, AnchorIndex, FieldValue, Fields, Status, ViewEntry};
 
 use super::{action_tags, blocked, files, view_path};
 use crate::sync::CacheNames;
 
+/// Keep an instance restriction when the Rust format factors visibility out of its concrete tags.
+fn current_action_key<'a>(key: &'a str, type_tag: &str, definitions: &TagDefinitions) -> &'a str {
+    const VISIBILITY: &str = "rust.vis-item.visibility";
+    if let Some(property) = key.strip_prefix("set ")
+        && let Some(owner) = property.strip_suffix(".visibility")
+        && owner.starts_with("rust.")
+        && !definitions.is_format_member(owner, property)
+        && definitions.is_format_member(owner, VISIBILITY)
+        && definitions.is_format_type(type_tag, owner)
+    {
+        return "set rust.vis-item.visibility";
+    }
+    key
+}
+
 pub(crate) fn disabled_actions(
     dir: &Path,
     file: &str,
     outline: &Outline,
+    definitions: &TagDefinitions,
 ) -> io::Result<BTreeMap<String, BTreeSet<String>>> {
     let local = view_path(file, TAG_VIEW);
     let (files, mut unreadable) = files::discover_matching(
@@ -70,6 +86,16 @@ pub(crate) fn disabled_actions(
                 .extend(keys.iter().cloned());
         }
     }
+    if !result.is_empty() {
+        for node in &outline.nodes {
+            if let Some(keys) = result.get_mut(&node.path) {
+                *keys = keys
+                    .iter()
+                    .map(|key| current_action_key(key, &node.type_tag, definitions).to_owned())
+                    .collect();
+            }
+        }
+    }
     Ok(result)
 }
 
@@ -77,12 +103,13 @@ pub(crate) fn disabled_actions(
 pub(in crate::sync) fn save_action_enabled(
     dir: &Path,
     file: &str,
-    outline: &Outline,
+    source: (&Outline, &TagDefinitions),
     node: &Node,
     key: &str,
     enabled: bool,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    let (outline, definitions) = source;
     let path = view_path(file, TAG_VIEW);
     let (mut files, mut unreadable) = files::discover(dir, CacheNames::default(), &mut Vec::new())?;
     unreadable.extend(files::pending_endpoints(dir)?);
@@ -149,7 +176,7 @@ pub(in crate::sync) fn save_action_enabled(
     let mut keys: BTreeSet<_> = tags::disabled_actions(&entry.fields)
         .map_err(io::Error::other)?
         .iter()
-        .cloned()
+        .map(|key| current_action_key(key, &node.type_tag, definitions).to_owned())
         .collect();
     let changed = if enabled {
         keys.remove(key)
@@ -187,6 +214,53 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn visibility_restrictions_follow_only_an_inherited_replacement() {
+        use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+
+        let visibility = FormatTag {
+            properties: [(
+                "visibility".into(),
+                MemberDefinition::Type(ValueType::String),
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let mut definitions = TagDefinitions::default();
+        definitions.extend_format_metadata(
+            [
+                ("rust.vis-item".into(), visibility.clone()),
+                (
+                    "rust.fn".into(),
+                    FormatTag {
+                        tags: vec!["rust.vis-item".into()],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "rust.static".into(),
+                    FormatTag {
+                        tags: vec!["rust.vis-item".into()],
+                        ..Default::default()
+                    },
+                ),
+            ]
+            .into(),
+        );
+        let legacy = "set rust.static.visibility";
+        assert_eq!(
+            current_action_key(legacy, "rust.static", &definitions),
+            "set rust.vis-item.visibility"
+        );
+        assert_eq!(current_action_key(legacy, "rust.fn", &definitions), legacy);
+        definitions.extend_format_metadata([("rust.static".into(), visibility)].into());
+        assert_eq!(
+            current_action_key(legacy, "rust.static", &definitions),
+            legacy
+        );
+    }
+
+    #[test]
     fn ambiguous_settings_restrict_only_candidates_until_sync()
     -> Result<(), Box<dyn std::error::Error>> {
         let project = tempfile::tempdir()?;
@@ -222,7 +296,7 @@ mod tests {
         let path = project.path().join(view_path(file, TAG_VIEW));
         fs::create_dir_all(path.parent().ok_or("missing directory")?)?;
         fs::write(path, ardent_core::yaml::to_string(&view)?)?;
-        let keys = disabled_actions(project.path(), file, &outline)?;
+        let keys = disabled_actions(project.path(), file, &outline, &TagDefinitions::default())?;
         assert_eq!(keys.len(), 2);
         for i in [1, 2] {
             assert!(keys[&outline.nodes[i].path].contains("edit-contents"));
@@ -250,14 +324,17 @@ mod tests {
         let mut view = view::ViewFile::default();
         view.entries.push(entry);
         fs::write(&path, ardent_core::yaml::to_string(&view)?)?;
+        let schema = TagDefinitions::default();
         let set = |key, enabled, active: bool| {
-            save_action_enabled(root, file, &outline, node, key, enabled, &|| active)
+            save_action_enabled(root, file, (&outline, &schema), node, key, enabled, &|| {
+                active
+            })
         };
         set("create rust.fn", false, true)?;
         set("set root.name", false, true)?;
         assert!(set("set root.name", false, true).is_err());
         assert!(set("set root.name", true, false).is_err());
-        let keys = disabled_actions(root, file, &outline)?;
+        let keys = disabled_actions(root, file, &outline, &schema)?;
         assert_eq!(
             keys[&node.path],
             ["create rust.fn".to_owned(), "set root.name".into()].into()

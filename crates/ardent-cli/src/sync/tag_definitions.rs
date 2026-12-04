@@ -20,7 +20,7 @@ pub(super) enum Sources<'a> {
     Live(&'a Path, &'a dyn Fn() -> bool),
 }
 
-/// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
+/// Resolve referenced tags from enabled format components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
     edited_format_tag: Option<&str>,
@@ -30,7 +30,7 @@ pub(super) fn resolve(
     sources: Sources,
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut required = definitions.format_bases();
+    let mut required = definitions.referenced_format_tags();
     required.extend(edited_format_tag);
     if required.is_empty() {
         return Ok(());
@@ -94,13 +94,7 @@ pub(super) fn resolve(
             };
             for node in nodes {
                 if missing.remove(node.type_tag.as_str()) {
-                    schemas.insert(
-                        node.type_tag,
-                        FormatTag {
-                            base: vec!["root".into()],
-                            ..FormatTag::default()
-                        },
-                    );
+                    schemas.insert(node.type_tag, FormatTag::default());
                 }
             }
         }
@@ -118,12 +112,7 @@ pub(crate) fn extend_document(
     outline: &Outline,
 ) {
     for node in &outline.nodes {
-        formats
-            .entry(node.type_tag.clone())
-            .or_insert_with(|| FormatTag {
-                base: vec!["root".into()],
-                ..FormatTag::default()
-            });
+        formats.entry(node.type_tag.clone()).or_default();
     }
     definitions.extend_format_metadata(formats);
 }

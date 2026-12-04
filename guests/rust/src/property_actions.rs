@@ -41,7 +41,7 @@ impl ardent_format_guest::editable_properties::Guest for Component {
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
         [
-            ("fn", "visibility"),
+            ("vis-item", "visibility"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
             ("parameter", "root.name"),
@@ -98,10 +98,12 @@ impl Guest for Component {
         };
         // Keep compact signatures when the replacement still separates itself from the next keyword.
         let ends_in_word = text.ends_with(|ch: char| ch == '_' || !ch.is_ascii_punctuation());
-        if (insert || ends_in_word)
-            && source
-                .get(edit.end as usize)
-                .is_some_and(u8::is_ascii_alphabetic)
+        let next = source.get(edit.end as usize);
+        if (property == "visibility" && insert)
+            || (insert || ends_in_word)
+                && next.is_some_and(|byte| {
+                    byte.is_ascii_alphanumeric() || *byte == b'_' || !byte.is_ascii()
+                })
         {
             text.push(' ');
         }
@@ -129,11 +131,11 @@ fn edits(source: &[u8], owner: u32) -> Result<Vec<PropertyEdit>, String> {
 }
 
 fn edits_for_node(kind: &str, node: Node<'_>) -> Option<Result<Vec<PropertyEdit>, String>> {
-    match kind {
-        "fn" => Some(function_edits(node)),
-        "parameter" => Some(parameter_edits(node)),
-        _ => None,
+    if kind == "parameter" {
+        return Some(parameter_edits(node));
     }
+    let visibility = properties::visibility_range(kind, node);
+    (visibility.is_some() || kind == "fn").then(|| item_edits(kind, node, visibility))
 }
 
 fn parameter_edits(node: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
@@ -160,24 +162,25 @@ fn parameter_edits(node: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
     Ok(edits)
 }
 
-fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
+fn item_edits(
+    kind: &str,
+    node: Node<'_>,
+    visibility: Option<Range<usize>>,
+) -> Result<Vec<PropertyEdit>, String> {
     let mut edits = Vec::new();
-    if properties::function_allows_visibility(function) {
-        let start = function.start_byte();
-        let range = function
-            .named_children(&mut function.walk())
-            .find(|node| node.kind() == "visibility_modifier")
-            .map_or(start..start, |modifier| modifier.byte_range());
+    if let Some(range) = visibility {
         edits.push(property_edit(
-            "rust.fn",
+            "rust.vis-item",
             "visibility",
             range,
             "One written Rust visibility modifier, such as pub or pub(crate)",
         )?);
     }
-    if let Some(parameters) = function.child_by_field_name("parameters") {
+    if kind == "fn"
+        && let Some(parameters) = node.child_by_field_name("parameters")
+    {
         let end = parameters.end_byte();
-        let range = function
+        let range = node
             .child_by_field_name("return_type")
             .map_or(end..end, |ty| ty.byte_range());
         edits.push(property_edit(

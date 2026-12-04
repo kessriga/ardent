@@ -315,12 +315,14 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &["Tag definition:", "set declared-type", " › "],
     )?;
     session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
-    session.keys(b"ljl")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ actions:", "▸ set visibility")?;
+    session.keys(b"l")?;
     session.wait_screen(
         &[
             "▾ set visibility",
-            "property: rust.fn.visibility",
-            "granted-by: rust.fn",
+            "property: rust.vis-item.visibility",
+            "granted-by: rust.vis-item",
             "arguments: value",
         ],
         &[],
@@ -395,6 +397,17 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.keys(b"qq")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
+        let sidecar = root.join(".ardent/views/lib.rs/@tags.yaml");
+        let text = fs::read_to_string(&sidecar)?;
+        if after == "false" {
+            assert!(text.contains("set rust.vis-item.visibility"));
+            fs::write(
+                sidecar,
+                text.replace("set rust.vis-item.visibility", "set rust.fn.visibility"),
+            )?;
+        } else {
+            assert!(!text.contains("disabled-actions"));
+        }
     }
     assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
     Ok(())
@@ -548,8 +561,8 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         .open(root.join(".ardent/config.yaml"))?
         .write_all(
             b"tag-definitions:
-  issue: {base: [tag], color: '#888888', properties: {priority: integer}}
-  review: {base: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer}}
+  issue: {color: '#888888', properties: {priority: integer}}
+  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer}}
 ",
         )?;
     let source = include_str!("../../../examples/rust/gauge.rs");
@@ -645,14 +658,34 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.select_lower_property_row("> ▾ actions:", "▸ set visibility")?;
     reopened.keys(b"lj")?;
     reopened.wait_selected_property("⚬ enabled: false")?;
+    reopened.wait_screen(
+        &[
+            "property: rust.vis-item.visibility",
+            "granted-by: rust.vis-item",
+            "arguments: value (required text)",
+        ],
+        &[],
+    )?;
     reopened.keys(b"e")?;
     reopened.wait_screen(&["⚬ enabled: false"], &["Editing"])?;
+    reopened.keys(b"kh")?;
+    reopened.select_lower_property_row("▸ set visibility", "▸ set return-type")?;
+    reopened.keys(b"l")?;
+    reopened.wait_screen(
+        &[
+            "enabled: true",
+            "property: rust.fn.return-type",
+            "granted-by: rust.fn",
+            "arguments: value (required text)",
+        ],
+        &[],
+    )?;
     reopened.keys(b"qp")?;
     reopened.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
     reopened.keys(b"ep")?;
     reopened.wait_screen(
         &[
-            "⁘rust.fn.visibility properties",
+            "⁘rust.vis-item.visibility properties",
             "The visibility modifier written on",
             "name: visibility",
         ],
@@ -679,7 +712,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"jp")?;
     session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
     session.keys(b"p")?;
-    session.wait_for("⁘rust.fn.visibility properties")?;
+    session.wait_for("⁘rust.vis-item.visibility properties")?;
     session.keys(b"jjjj")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
     session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
@@ -687,7 +720,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"q\t")?;
     session.wait_screen(
         &["⚬ return-type:"],
-        &["⚬ visibility:", "⁘rust.fn.visibility properties"],
+        &["⚬ visibility:", "⁘rust.vis-item.visibility properties"],
     )?;
     session.keys(b"qp")?;
     session.wait_screen(
@@ -703,8 +736,8 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.wait_screen(&["#rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
     session.select_lower_property_row("> ▸ type:", "▸ properties:")?;
     session.keys(b"l")?;
-    session.select_lower_property_row("> ▾ properties:", "▸ rust.fn.visibility")?;
-    session.wait_for(">   ▸ rust.fn.visibility")?;
+    session.select_lower_property_row("> ▾ properties:", "▸ rust.vis-item.visibility")?;
+    session.wait_for(">   ▸ rust.vis-item.visibility")?;
     session.keys(b"pjjjj")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
     session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
@@ -712,7 +745,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"q")?;
     session.wait_screen(
         &["⚬ visibility:", "⚬ return-type:"],
-        &["⁘rust.fn.visibility properties"],
+        &["⁘rust.vis-item.visibility properties"],
     )?;
     assert_eq!(fs::read_to_string(path)?, source);
     session.keys(b"q")?;
@@ -729,7 +762,9 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     fs::OpenOptions::new()
         .append(true)
         .open(root.join(".ardent/config.yaml"))?
-        .write_all(b"tag-definitions:\n  review: {base: [tag], color: '#4477aa', properties: {reviewer: string}}\n")?;
+        .write_all(
+            b"tag-definitions:\n  review: {color: '#4477aa', properties: {reviewer: string}}\n",
+        )?;
     let source = "fn first() {}\nfn second() {}\n";
     let path = root.join("engine.rs");
     fs::write(&path, source)?;

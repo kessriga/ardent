@@ -174,7 +174,12 @@ pub struct Created {
 
 /// Actions available for the source revision displayed by an interactive caller.
 pub trait SourceActions {
-    fn available(&mut self, node: &str, revision: &str) -> io::Result<AvailableActions> {
+    fn available(
+        &mut self,
+        node: &str,
+        revision: &str,
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<AvailableActions> {
         Ok(AvailableActions {
             revision: revision.to_owned(),
             create: self.list(node, revision)?,
@@ -183,9 +188,14 @@ pub trait SourceActions {
         })
     }
 
-    fn inspect_actions(&mut self, node: &str, revision: &str) -> io::Result<InspectedActions> {
+    fn inspect_actions(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<InspectedActions> {
         Ok(InspectedActions {
-            supported: self.available(node, revision)?,
+            supported: self.available(node, revision, active)?,
             disabled: BTreeMap::new(),
         })
     }
