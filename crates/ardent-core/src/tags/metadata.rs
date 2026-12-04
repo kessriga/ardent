@@ -98,14 +98,14 @@ impl TagDefinitions {
                 action = Some((
                     ROOT,
                     NodeEditDeclaration {
-                        action: PrimaryAction::SetNameProperty,
+                        action: PrimaryAction::Set("root.name".into()),
                         editor: ArgumentEditor::SingleLine,
                     },
                 ));
             } else if let Some((owner, tag)) = self.formats.get_key_value(id)
-                && let Some(declaration) = tag.edit_action
+                && let Some(declaration) = &tag.edit_action
             {
-                action = Some((owner.as_str(), declaration));
+                action = Some((owner.as_str(), declaration.clone()));
             }
         })
         .ok()?;

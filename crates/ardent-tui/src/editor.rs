@@ -292,12 +292,12 @@ impl Document {
     fn node_edit_target(&self, index: usize) -> Option<EditTarget> {
         let node = self.outline.nodes.get(index)?;
         let declaration = self.tag_definitions.edit_action(&node.type_tag)?;
-        if declaration.action == PrimaryAction::SetNameProperty {
+        if let PrimaryAction::Set(property) = &declaration.action {
             return self
                 .edits
                 .range((index, 0)..=(index, usize::MAX))
                 .find(|(_, target)| {
-                    target.row_name == "root.name" && matches!(target.kind, EditKind::Source { .. })
+                    target.row_name == *property && matches!(target.kind, EditKind::Source { .. })
                 })
                 .map(|(_, target)| target.clone());
         }

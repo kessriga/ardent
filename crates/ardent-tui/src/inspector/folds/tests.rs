@@ -8,6 +8,34 @@ use ardent_core::theme::Rgb;
 use super::*;
 use crate::tests::scanned_document;
 
+#[test]
+fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
+    use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration};
+    use ardent_core::tags::{MemberDefinition, ValueType};
+
+    let mut definitions = TagDefinitions::default();
+    let tag = FormatTag {
+        properties: [("name".into(), MemberDefinition::Type(ValueType::String))]
+            .into_iter()
+            .collect(),
+        edit_action: Some(NodeEditDeclaration {
+            action: PrimaryAction::Set("sample.param.name".into()),
+            editor: ArgumentEditor::SingleLine,
+        }),
+        ..Default::default()
+    };
+    definitions.extend_format_metadata([("sample.param".into(), tag)].into());
+    let metadata = definitions
+        .inspect_tag("sample.param")
+        .expect("parameter tag");
+    let fields = tag_fields("sample.param", metadata, &definitions);
+    let (_, edit, _, _) = fields
+        .iter()
+        .find(|(id, ..)| id == "edit-action")
+        .expect("primary edit");
+    assert_eq!(edit.value, "set param.name");
+}
+
 fn scanned(kind: &str, name: &str, children: Vec<ScannedNode>) -> ScannedNode {
     ScannedNode {
         kind: kind.into(),

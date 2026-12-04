@@ -2,6 +2,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use ardent_core::actions::{NodeAction, PrimaryAction};
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
 use ardent_core::tags::{self, ChildDefaultField, TagDefinitions, TagMetadata};
@@ -750,6 +751,14 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
 }
 
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
+    let edit_label = match meta.edit_action.as_ref().map(|edit| &edit.action) {
+        Some(PrimaryAction::Set(key)) => {
+            let labels = tags::distinct_labels(&meta.properties);
+            format!("set {}", labels.get(key.as_str()).copied().unwrap_or(key))
+        }
+        Some(PrimaryAction::EditContents) => NodeAction::EditContents.as_str().into(),
+        None => String::new(),
+    };
     let mut fields = Vec::new();
     let mut add = |name: &str, value, key: Option<&str>, contents| {
         fields.push((
@@ -847,9 +856,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     add("actions", summary, None, contents);
     add(
         "edit-action",
-        meta.edit_action
-            .map_or("", |edit| edit.action.as_str())
-            .into(),
+        edit_label,
         Some("tag.edit-action"),
         Contents::Scalar,
     );

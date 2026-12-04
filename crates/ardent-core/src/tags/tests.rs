@@ -44,7 +44,7 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
-        action: PrimaryAction::SetNameProperty,
+        action: PrimaryAction::Set("root.name".into()),
         editor: ArgumentEditor::SingleLine,
     };
     let tag = FormatTag::default();
@@ -54,7 +54,7 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     )?.tag_definitions;
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
-    assert_eq!(inherited.edit_action, Some(edit));
+    assert_eq!(inherited.edit_action.as_ref(), Some(&edit));
     assert_eq!(inherited.actions.len(), 1);
     assert_eq!(inherited.actions[0].target, "root.name");
     assert_eq!(inherited.actions[0].granted_by, ["root"]);

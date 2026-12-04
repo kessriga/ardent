@@ -58,14 +58,9 @@ impl Runtime {
             None => Ok(Vec::new()),
         })?;
         for entry in declarations {
-            let tag =
-                tags.get_mut(&format!("{format}.{}", entry.tag))
-                    .ok_or(RuntimeError::Invalid(
-                        "node edit declared on an unknown tag",
-                    ))?;
             let edit = NodeEditDeclaration {
                 action: match entry.operation {
-                    GuestPrimaryAction::SetNameProperty => PrimaryAction::SetNameProperty,
+                    GuestPrimaryAction::SetNameProperty => PrimaryAction::Set("root.name".into()),
                     GuestPrimaryAction::EditContents => PrimaryAction::EditContents,
                 },
                 editor: match entry.argument_editor {
@@ -73,9 +68,7 @@ impl Runtime {
                     Editor::Multiline => ArgumentEditor::Multiline,
                 },
             };
-            if tag.edit_action.replace(edit).is_some() {
-                return Err(RuntimeError::Invalid("duplicate default node edit"));
-            }
+            install_primary_edit(tags, &format!("{format}.{}", entry.tag), edit)?;
         }
         Ok(())
     }
@@ -155,6 +148,21 @@ impl Runtime {
         }
         Ok((range, edit.bytes))
     }
+}
+
+pub(super) fn install_primary_edit(
+    tags: &mut BTreeMap<String, FormatTag>,
+    owner: &str,
+    edit: NodeEditDeclaration,
+) -> Result<(), RuntimeError> {
+    let tag = tags.get_mut(owner).ok_or(RuntimeError::Invalid(
+        "node edit declared on an unknown tag",
+    ))?;
+    if tag.edit_action.is_some() {
+        return Err(RuntimeError::Invalid("duplicate default node edit"));
+    }
+    tag.edit_action = Some(edit);
+    Ok(())
 }
 
 fn check_text(bytes: &[u8]) -> Result<(), RuntimeError> {

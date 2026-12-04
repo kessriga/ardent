@@ -106,20 +106,11 @@ impl ArgumentEditor {
 }
 
 /// A format's preferred action for the outline's edit key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(tag = "verb", content = "property", rename_all = "kebab-case")]
 pub enum PrimaryAction {
-    SetNameProperty,
+    Set(String),
     EditContents,
-}
-
-impl PrimaryAction {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SetNameProperty => "set name",
-            Self::EditContents => NodeAction::EditContents.as_str(),
-        }
-    }
 }
 
 impl From<NodeAction> for PrimaryAction {
@@ -130,7 +121,7 @@ impl From<NodeAction> for PrimaryAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct NodeEditDeclaration {
     pub action: PrimaryAction,
     pub editor: ArgumentEditor,

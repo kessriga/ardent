@@ -206,6 +206,16 @@ interface source-property-edits {
     prepare: func(source: list<u8>, owner: u32, property: string, value: string) -> result<replacement, string>;
 }
 
+/// Optional spelling of Boolean source properties as the presence or absence of one keyword.
+interface boolean-property-markers {
+    record marker { owner: string, property: string, token: string }
+    markers: func() -> list<marker>;
+}
+
+world boolean-markers {
+    export boolean-property-markers;
+}
+
 /// Optional batched discovery for an outline's property editors. An index identifies a
 /// target in the scanner result, before Ardent adds the file root or project tag children.
 interface editable-source-properties {
@@ -237,4 +247,15 @@ interface node-edits {
 
 world source-node-edits {
     export node-edits;
+}
+
+/// Prefer the named source property's set action when the reader edits an outline node.
+interface primary-property-edits {
+    /// The local tag and the qualified property declaration it inherits or owns.
+    record declaration { tag: string, property: string }
+    declarations: func() -> list<declaration>;
+}
+
+world source-primary-property-edits {
+    export primary-property-edits;
 }

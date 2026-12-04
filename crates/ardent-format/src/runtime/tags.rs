@@ -6,13 +6,15 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::tags::FormatTag;
 
-use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError};
+use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, node_edits};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-tags" });
 use exports::ardent::format::node_tags::{Declaration, Group, Member, Value, ValueType};
 
+mod boolean_markers;
 mod descriptions;
 mod layouts;
+mod primary_edits;
 
 #[derive(Default)]
 pub(super) struct Tags {
@@ -150,6 +152,7 @@ impl Runtime {
                 .call_declarations(&mut i.store)
         })?;
         let registry = Registry::new(&declarations)?;
+        let primary_edits = self.primary_property_edits(format, &registry)?;
         let descriptions = self.descriptions(&registry)?;
         let layouts = layouts::checked(self.tag_layouts()?, &registry)?;
         let mut types = BTreeMap::from([(
@@ -200,8 +203,12 @@ impl Runtime {
             tag.allow_custom_properties = layout.allow_custom_properties;
         }
         self.add_node_edits(format, &mut types)?;
+        for (tag, edit) in primary_edits {
+            node_edits::install_primary_edit(&mut types, &tag, edit)?;
+        }
         self.add_create_grants(format, &mut types)?;
         self.add_property_grants(format, &mut types)?;
+        self.add_boolean_markers(format, &mut types)?;
         Ok(types)
     }
 
@@ -524,6 +531,48 @@ mod tests {
                 data,
             }],
         }
+    }
+
+    #[test]
+    fn primary_property_must_belong_to_the_tag_and_cannot_override_its_other_primary_edit()
+    -> Result<(), RuntimeError> {
+        use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+
+        let declarations = [
+            decl("base", &[], true),
+            decl("derived", &["base"], true),
+            decl("other", &[], true),
+        ];
+        let registry = Registry::new(&declarations)?;
+        let mut budget = MAX_SOURCE_BYTES;
+        let mut select =
+            |tag, key: &str| registry.primary_property("demo", tag, key.into(), &mut budget);
+        for key in ["root.name", "demo.base.priority", "demo.derived.priority"] {
+            assert_eq!(
+                select("derived", key)?.action,
+                PrimaryAction::Set(key.into())
+            );
+        }
+        for key in ["priority", "demo.other.priority", "demo.base.missing"] {
+            assert!(select("derived", key).is_err());
+        }
+        assert!(select("absent", "root.name").is_err());
+        let mut tags = [("demo.derived".into(), FormatTag::default())].into();
+        let body = NodeEditDeclaration {
+            action: PrimaryAction::EditContents,
+            editor: ArgumentEditor::Multiline,
+        };
+        node_edits::install_primary_edit(&mut tags, "demo.derived", body.clone())?;
+        assert!(
+            node_edits::install_primary_edit(
+                &mut tags,
+                "demo.derived",
+                select("derived", "demo.base.priority")?
+            )
+            .is_err()
+        );
+        assert_eq!(tags["demo.derived"].edit_action.as_ref(), Some(&body));
+        Ok(())
     }
 
     #[test]

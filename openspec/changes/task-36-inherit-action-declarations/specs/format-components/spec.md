@@ -16,3 +16,26 @@ existing declarations and values.
 
 - **WHEN** a plugin declares a property on `vis-item` and includes `vis-item` in the tags of `static`
 - **THEN** the static inherits that same qualified property declaration
+
+## ADDED Requirements
+
+### Requirement: Select a source property as the primary node edit
+
+A format MAY select a qualified source property for a tag’s primary edit. Ardent SHALL resolve the selection through the
+effective type and enable it only when the instance can set that property. Older components MAY continue to use their
+existing primary edit declarations.
+
+#### Scenario: Use a property on an instance
+
+- **WHEN** a format selects its receiver form property and offers a source edit on a receiver
+- **THEN** the outline opens that property’s current value and saves it through the ordinary property action
+
+### Requirement: Edit a keyword-backed Boolean property
+
+A format MAY declare a single keyword for a Boolean source property. Ardent SHALL restrict that edit to inserting or
+removing the declared keyword and its separator and SHALL verify that the resulting property has the requested value.
+
+#### Scenario: Reject an unrelated source change
+
+- **WHEN** a component prepares additional source text while setting a keyword-backed Boolean
+- **THEN** Ardent rejects the edit and preserves the source

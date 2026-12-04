@@ -54,9 +54,19 @@ pub mod node_edits {
     };
 }
 
+pub mod boolean_markers {
+    wit_bindgen::generate!({ path: "../../wit", world: "boolean-markers", pub_export_macro: true });
+    pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};
+}
+
 pub mod editable_properties {
     wit_bindgen::generate!({ path: "../../wit", world: "editable-properties", pub_export_macro: true });
     pub use exports::ardent::format::editable_source_properties::{Group, Guest};
+}
+
+pub mod primary_property_edits {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-primary-property-edits", pub_export_macro: true });
+    pub use exports::ardent::format::primary_property_edits::{Declaration, Guest};
 }
 
 pub mod property_actions {

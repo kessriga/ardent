@@ -630,7 +630,7 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
 
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
-    let old = current.replacen("schema: 5", "schema: 4", 1).replace(
+    let old = current.replacen("schema: 6", "schema: 5", 1).replace(
         "allow_custom_children: false",
         "allow_custom_children: true",
     );

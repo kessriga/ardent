@@ -13,6 +13,8 @@ use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion, views};
 
+mod marker;
+
 pub(crate) struct Granted {
     owner: usize,
     pub(crate) target: usize,
@@ -27,6 +29,7 @@ impl Granted {
         after: &Outline,
         bytes: &[u8],
         inserted: Range<usize>,
+        requested: &str,
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
         if self.edit.property == "root.name" {
@@ -62,7 +65,7 @@ impl Granted {
             self.edit.range.clone(),
             after,
             bytes,
-            inserted,
+            inserted.clone(),
             &original.path,
         )?;
         let index = after
@@ -70,6 +73,33 @@ impl Granted {
             .iter()
             .position(|node| node.path == original.path && node.type_tag == original.type_tag)
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
+        if before
+            .definitions
+            .boolean_marker(&self.edit.key())
+            .is_some()
+        {
+            let edits = before
+                .plugin
+                .property_edits(bytes, self.owner)
+                .map_err(io::Error::other)?;
+            if !displaced.is_empty()
+                || !displaced_paths(after, &original.path, &inserted).is_empty()
+                || !edits.iter().any(|edit| {
+                    edit.target_type == self.edit.target_type
+                        && edit.property == self.edit.property
+                        && marker::projects_requested(
+                            &edit.range,
+                            &after.nodes[index].range,
+                            &inserted,
+                            requested,
+                        )
+                })
+            {
+                return Err(io::Error::other(
+                    "edit did not produce the requested Boolean marker on its target",
+                ));
+            }
+        }
         Ok((index, displaced))
     }
 }
@@ -348,10 +378,26 @@ impl Project {
             .map_err(io::Error::other)?;
         let current = property_value(&before, grant.target, &key)
             .or_else(|| (key == "root.name").then(|| selection.outline.nodes[grant.target].name()));
-        let original = &selection.bytes[range.clone()];
-        if (key == "root.name" && replacement != value.as_bytes())
-            || !matches_property_edit(original, current, &replacement, value.as_bytes())
-        {
+        let matches = if let Some(token) = selection.definitions.boolean_marker(&key) {
+            marker::declared_boolean(&before, &key)
+                && marker::matches_edit(
+                    &selection.bytes,
+                    range.clone(),
+                    current,
+                    &replacement,
+                    value,
+                    token,
+                )
+        } else {
+            (key != "root.name" || replacement == value.as_bytes())
+                && matches_property_edit(
+                    &selection.bytes[range.clone()],
+                    current,
+                    &replacement,
+                    value.as_bytes(),
+                )
+        };
+        if !matches {
             return Err(io::Error::other(
                 "edit would change bytes outside the property value or its delimiter",
             ));
@@ -364,14 +410,17 @@ impl Project {
             .outline(&selection.file, &candidate)
             .map_err(io::Error::other)?;
         let (index, displaced) =
-            grant.verify_candidate(&mut selection, &outline, &candidate, inserted)?;
+            grant.verify_candidate(&mut selection, &outline, &candidate, inserted, value)?;
         let rows = selection
             .plugin
             .source_properties(&candidate, &outline)
             .map_err(io::Error::other)?;
         let written = property_value(&rows, index, &key)
             .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
-        if written != Some(value) {
+        if written != Some(value)
+            || selection.definitions.boolean_marker(&key).is_some()
+                && !marker::declared_boolean(&rows, &key)
+        {
             return Err(io::Error::other(
                 "edit did not produce the requested source property",
             ));

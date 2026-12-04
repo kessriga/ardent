@@ -177,6 +177,15 @@ node. A zero-length range can identify an empty body. During preparation, return
 The host checks the range against the reviewed revision, verifies the resulting outline and publishes the change. Use
 `source-property-edits` for writable properties such as a parameter’s `declared-type`.
 
+Export `primary-property-edits` to make the outline edit key open a source property. Each declaration pairs a local tag
+with the qualified property it owns or inherits. The normal property grant, per-node offer and revision checks still
+apply. For example, Rust pairs `receiver` with `rust.receiver.receiver-form`.
+
+Export `boolean-property-markers` for a Boolean represented in source by one keyword. Identify the local owner, its
+Boolean property and the token that spells true. For example, Rust maps `parameter.binding-mutable` to `mut`. On a
+simple binding, report `true` when the marker is present and `false` when it is absent. Prepare the change at the
+keyword or its insertion point. The host checks the token, its optional separating space and the resulting Boolean.
+
 ## Host limits for format plugins
 
 A scanner receives source bytes and the WASI 0.2 clock, random and environment functions it needs for deterministic

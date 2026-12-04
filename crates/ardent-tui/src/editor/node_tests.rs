@@ -47,7 +47,7 @@ fn document(name: &str) -> Document {
             (
                 "sample.param".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: PrimaryAction::SetNameProperty,
+                    action: PrimaryAction::Set("root.name".into()),
                     editor: ArgumentEditor::SingleLine,
                 })),
             ),
@@ -106,6 +106,32 @@ fn document(name: &str) -> Document {
         },
     );
     doc
+}
+
+#[test]
+fn outline_edit_opens_only_the_declared_source_property() {
+    let mut doc = document("self");
+    let key = "sample.param.name";
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            "sample.param".into(),
+            FormatTag {
+                edit_action: Some(NodeEditDeclaration {
+                    action: PrimaryAction::Set(key.into()),
+                    editor: ArgumentEditor::SingleLine,
+                }),
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    // root.name is writable and has the same local name as the preferred property.
+    assert!(doc.node_edit_target(1).is_none());
+    let mut local_name = doc.edits[&(1, 1)].clone();
+    local_name.row_name = key.into();
+    local_name.original = "local value".into();
+    doc.edits.insert((1, 2), local_name.clone());
+    assert_eq!(doc.node_edit_target(1), Some(local_name));
 }
 
 #[test]

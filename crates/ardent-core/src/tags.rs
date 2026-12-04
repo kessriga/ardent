@@ -76,6 +76,9 @@ pub struct FormatTag {
     /// Property grants for inspection. Writers separately match the live component's offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub set_properties: Vec<String>,
+    /// Source keywords whose presence represents true on a declared Boolean property.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boolean_markers: BTreeMap<String, String>,
     /// Primary action shown in the catalog. Writers verify the grant against the live component.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_action: Option<NodeEditDeclaration>,
@@ -346,6 +349,15 @@ impl TagDefinitions {
         Ok(())
     }
 
+    pub fn boolean_marker(&self, key: &str) -> Option<&str> {
+        let (owner, property) = key.rsplit_once('.')?;
+        self.formats
+            .get(owner)?
+            .boolean_markers
+            .get(property)
+            .map(String::as_str)
+    }
+
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
         if matches!(key, "root.type" | "root.tags" | "root.name") {
             return true;
@@ -533,6 +545,7 @@ impl TagDefinitions {
         } else if let Some((owner, tag)) = self.formats.get_key_value(owner) {
             if tag
                 .edit_action
+                .as_ref()
                 .is_some_and(|decl| decl.action == PrimaryAction::EditContents)
             {
                 visit(ActionVerb::EditContents, owner);
