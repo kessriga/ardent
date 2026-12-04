@@ -194,26 +194,17 @@ impl TagDefinitions {
             .ok()?
             .remove(child)
             .unwrap_or_default();
-        let mut members = BTreeMap::new();
-        let declarations = self
-            .custom
-            .iter()
-            .map(|(id, t)| (id, &t.properties))
-            .chain(self.extensions.iter().map(|(id, t)| (id, &t.properties)));
-        for (id, properties) in declarations {
-            for (name, member) in properties.iter() {
-                members.insert(format!("{id}.{name}"), member.settings().0);
+        let mut members = self.node_members(Some(child_type), &[]).ok()?;
+        for key in values.keys() {
+            if let Some((_, declaration)) = self.project_property_source(key) {
+                members.insert(key.clone(), declaration);
             }
         }
-        let roots = [
-            ("root.description".to_owned(), ValueType::String),
-            ("root.show-when-empty".to_owned(), ValueType::Boolean),
-        ];
         Some(
-            roots
+            members
                 .into_iter()
-                .chain(members)
-                .map(|(key, kind)| {
+                .map(|(key, member)| {
+                    let kind = member.settings().0;
                     let extended = extension
                         .and_then(|t| t.child_defaults.get(child))
                         .and_then(|f| f.get(&key));

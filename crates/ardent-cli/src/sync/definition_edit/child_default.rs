@@ -172,10 +172,8 @@ tag-definitions:
         );
         let local_clear = definition_edit::edit(&updated, &numeric, "", &definitions)?;
         assert!(local_clear.contains("<<: *base"));
-        assert_eq!(
-            target(&local_clear, "reminder", "review.priority")?.original,
-            ""
-        );
+        assert!(target(&local_clear, "reminder", "review.priority").is_err());
+        assert!(definition_edit::edit(&local_clear, &numeric, "2", &definitions).is_err());
         let clear = target(&updated, "reminder", "root.show-when-empty")?;
         let cleared = definition_edit::edit(&updated, &clear, "", &definitions)?;
         let inherited = target(&cleared, "reminder", "root.show-when-empty")?;

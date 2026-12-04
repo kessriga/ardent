@@ -101,6 +101,53 @@ tag-definitions:
 }
 
 #[test]
+fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Box<dyn Error>> {
+    let project = format!(
+        "{PROJECT}  demo.group: {{properties: {{caption: string}}}}\n  demo.args: {{properties: {{count: integer}}}}"
+    );
+    let mut defs = Config::from_yaml(&project)?.tag_definitions;
+    let mut formats = formats();
+    formats.get_mut("demo.fn").ok_or("missing fn")?.child_types =
+        BTreeMap::from([("params".into(), "demo.args".into())]);
+    for (tag, base) in [("demo.group", "root"), ("demo.args", "demo.group")] {
+        formats.insert(
+            tag.into(),
+            FormatTag {
+                base: vec![base.into()],
+                allow_custom_properties: true,
+                ..Default::default()
+            },
+        );
+    }
+    defs.resolve_formats(formats, BTreeSet::new())?;
+    let fields = defs
+        .child_default_fields("demo.fn", "params")
+        .ok_or("missing params")?;
+    let keys: BTreeSet<_> = fields.iter().map(|field| field.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from([
+            "root.description",
+            "root.show-when-empty",
+            "demo.group.caption",
+            "demo.args.count"
+        ])
+    );
+    defs.set_child_default("demo.fn", "params", "demo.group.caption", "Parameters")?;
+    defs.set_child_default("review", "note", "review.score", "")?;
+    let fields = defs
+        .child_default_fields("review", "note")
+        .ok_or("missing note")?;
+    assert!(!fields.iter().any(|field| field.key == "review.score"));
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.key == "review.done" && field.value.as_deref() == Some("false"))
+    );
+    Ok(())
+}
+
+#[test]
 fn inherits_by_child_and_property_and_clears_a_local_override() -> Result<(), Box<dyn Error>> {
     let mut defs = schema()?;
     let fields = defs.effective_child_defaults("demo.fn", &["urgent".into()])?;

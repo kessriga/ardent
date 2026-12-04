@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-03 23:16'
+updated_date: '2026-12-04 07:26'
 labels: []
 milestone: m-4
 dependencies: []
@@ -30,6 +30,7 @@ references:
   - openspec/changes/archive/2026-12-04-task-36-tag-child-defaults
   - openspec/changes/archive/2026-12-04-task-36-child-visibility-titles
   - openspec/changes/archive/2026-12-04-task-36-edit-source-nodes
+  - openspec/changes/archive/2026-12-04-task-36-scope-child-properties
 type: feature
 ordinal: 36000
 ---
@@ -153,6 +154,9 @@ tags and properties in inspector titles and verify packaged navigation and savin
 Implement the approved node edit actions in this PR. Publish the primary action and its argument editor in format
 metadata, wire outline and property editing to live action discovery, verify agent approval and bounded source writes,
 then test the bundled Rust plugin and terminal workflow.
+
+Scope the named-child default list to editable members of the declared child type and defaults already configured for
+that child. Verify inheritance, clearing, and the Rust property viewer.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -236,7 +240,7 @@ properties and actions by name. Every declared property appears in the full view
 settings control which rows appear under the outline node. Projects can override the empty-row rule for one format
 property without changing the plugin or the source. Existing visible settings are accepted as input.
 
-The final just check-fast passed 244 tests. The authorized just check passed formatting, Clippy, 571 Rust tests
+The final just check-fast passed 245 tests. The authorized just check passed formatting, Clippy, 572 Rust tests
 including 37 terminal browser tests, the workspace build and 11 recipe tests. All 100 native guest tests including
 doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
 the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
@@ -255,4 +259,8 @@ The outline edit key invokes the type’s primary source action. The packaged br
 its declared type and filled an empty function body through the function’s concrete child row. The same actions are
 available to an approved agent plan. Type edits preserve independent step targets and invalidate references to replaced
 nested nodes.
+
+Named child property lists show editable defaults from the child's type and bases, plus conditional defaults already
+configured for that child. The packaged Rust browser test checked both the expanded child and its dedicated viewer in a
+project with an unrelated review property.
 <!-- SECTION:FINAL_SUMMARY:END -->

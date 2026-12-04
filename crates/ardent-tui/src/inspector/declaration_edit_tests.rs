@@ -426,9 +426,17 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
     use ardent_core::tags::ValueType;
     use std::cell::RefCell;
 
-    let tag = "schema: 1\ntag-definitions:\n  review: {base: [tag], color: '#123456', children: [params], properties: {priority: integer}}";
+    let tag_without_children = "schema: 1
+tag-definitions:
+  review:
+    base: [tag]
+    color: '#123456'
+    properties: {priority: integer}";
+    let tag = format!(
+        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2}}}}"
+    );
     let definitions = RefCell::new(
-        Config::from_yaml(tag)
+        Config::from_yaml(&tag)
             .map_err(io::Error::other)?
             .tag_definitions,
     );
@@ -458,16 +466,17 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
             .contains("┌─#review → params properties─")
     );
     assert_border(&browser, Color::Magenta);
-    select(&mut browser, "> ⚬ priority:", &load);
+    select(&mut browser, "> ⚬ priority: 2", &load);
     press(&mut browser, Char('e'));
+    press(&mut browser, Backspace);
     press(&mut browser, Char('7'));
     assert_border(&browser, Color::Magenta);
     browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
         assert_eq!(target.entry, "tag-definitions");
         assert_eq!(target.field, "review.priority");
-        assert_eq!(target.original, "");
-        assert!(matches!(&target.kind, EditKind::ChildDefault {owner, child, declaration: ValueType::Integer, local: None}
-            if owner == "review" && child == "params"));
+        assert_eq!(target.original, "2");
+        assert!(matches!(&target.kind, EditKind::ChildDefault {owner, child, declaration: ValueType::Integer, local: Some(previous)}
+            if owner == "review" && child == "params" && previous == "2"));
         definitions.borrow_mut().set_child_default("review", "params", "review.priority", text).map_err(io::Error::other)?;
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
@@ -502,7 +511,7 @@ fn edit_a_declared_child_default_and_follow_the_scope_border_through_refresh() -
     press(&mut browser, Char('e'));
     assert!(browser.typing());
     definitions.replace(
-        Config::from_yaml(&tag.replace("children: [params], ", ""))
+        Config::from_yaml(tag_without_children)
             .map_err(io::Error::other)?
             .tag_definitions,
     );

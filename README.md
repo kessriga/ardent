@@ -264,9 +264,11 @@ tag-extensions:
         root.show-when-empty: true
 ```
 
-A child can also inherit a description or a typed project property. For example, a default for `review.priority` applies
-to matching children that carry that property. Node property windows use a cyan border. Tag definitions and their child
-defaults use magenta. Property declarations use yellow. The window title identifies the subject in each case.
+The list shows editable properties from the child's type and its bases. It also shows defaults already configured for
+that child. For example, a saved `review.priority` default appears there and applies to children tagged with `review`.
+Clearing its last configured value removes the row from the list for an ordinary Rust parameter list. Node property
+windows use a cyan border. Tag definitions and their child defaults use magenta. Property declarations use yellow. The
+window title identifies the subject in each case.
 
 To hide empty inline `visibility` rows on Rust functions in this project, open `⁘rust.fn.visibility properties`, select
 `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show empty

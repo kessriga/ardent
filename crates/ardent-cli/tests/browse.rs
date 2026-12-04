@@ -499,6 +499,10 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["rust"])?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(b"tag-definitions:\n  review: {base: [tag], color: '#4477aa', properties: {reviewer: string}}\n")?;
     let source = "fn first() {}\nfn second() {}\n";
     let path = root.join("engine.rs");
     fs::write(&path, source)?;
@@ -553,10 +557,12 @@ fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
     session.keys(b"pt")?;
     session.wait_for("#rust.fn properties")?;
     session.select_lower_property_row("> ▸ type:", "▸ children:")?;
-    session.keys(b"ljp")?;
+    session.keys(b"ljl")?;
+    session.wait_screen(&["#rust.fn properties", "▾ generic-params"], &["reviewer:"])?;
+    session.keys(b"p")?;
     let child = session.wait_screen(
         &["#rust.fn → generic-params properties", "⚬ show-when-empty:"],
-        &[],
+        &["reviewer:"],
     )?;
     let field = child
         .lines()
