@@ -19,6 +19,7 @@ struct Row {
 pub(crate) struct Tree {
     rows: Vec<Row>,
     pub(crate) selected: usize,
+    revealed_parent: Option<usize>,
 }
 
 impl Tree {
@@ -63,7 +64,11 @@ impl Tree {
                 rows[parent].shown = true;
             }
         }
-        Ok(Self { rows, selected: 0 })
+        Ok(Self {
+            rows,
+            selected: 0,
+            revealed_parent: None,
+        })
     }
 
     fn shown_from(&self, mut index: usize, end: usize) -> Option<usize> {
@@ -167,6 +172,22 @@ impl Tree {
         }
     }
 
+    /// Keep a newly empty parent selectable without changing the saved visibility preference.
+    pub(crate) fn show_deletion_parent(&mut self, outline: &Outline, path: &str) {
+        let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
+            return;
+        };
+        if self.rows[index].shown {
+            return;
+        }
+        self.revealed_parent = Some(index);
+        let mut current = Some(index);
+        while let Some(node) = current {
+            self.rows[node].shown = true;
+            current = self.rows[node].parent;
+        }
+    }
+
     pub(crate) fn reveal(&mut self, outline: &Outline, path: &str) -> bool {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return false;
@@ -205,6 +226,9 @@ impl Tree {
                 self.selected = index;
             }
         }
+        if old.revealed_parent == Some(old.selected) {
+            self.show_deletion_parent(outline, selected);
+        }
         while !self.rows[self.selected].shown {
             self.selected = self.rows[self.selected].parent.unwrap_or(0);
         }
@@ -231,6 +255,29 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn deletion_reveals_its_empty_parent_while_selected() -> io::Result<()> {
+        let paths = ["a.rs", "a.rs#fn f", "a.rs#fn f/params", "a.rs#fn f/body"];
+        let outline = outline(&paths);
+        let hidden = BTreeSet::from([2]);
+        let mut tree = Tree::new(&outline, &hidden)?;
+        assert!(tree.reveal(&outline, paths[2]));
+        assert_eq!(tree.selected, 1);
+        tree.show_deletion_parent(&outline, paths[2]);
+        assert!(tree.reveal(&outline, paths[2]));
+        assert_eq!(tree.selected, 2);
+        assert!(tree.visible().any(|i| i == 2));
+        let mut refreshed = Tree::new(&outline, &hidden)?;
+        refreshed.restore(&outline, &tree, &outline);
+        assert_eq!(refreshed.selected, 2);
+        refreshed.navigate(Action::NextSibling);
+        assert_eq!(refreshed.selected, 3);
+        let mut reopened = Tree::new(&outline, &hidden)?;
+        reopened.restore(&outline, &refreshed, &outline);
+        assert!(!reopened.visible().any(|i| i == 2));
+        Ok(())
     }
 
     #[test]

@@ -40,6 +40,7 @@ enum Stage {
     Review(AgentPlan),
     LoadingActions,
     Available(ActionList),
+    ConfirmDelete,
     Refresh(String),
     Updated(String),
     Done,
@@ -136,7 +137,7 @@ impl Dialog {
         }
     }
 
-    fn explain(&mut self, actions: Actions) {
+    fn load_actions(&mut self, actions: Actions, command: Action) {
         let target = self.request.node_path.clone();
         let revision = self.request.revision.clone();
         self.work(false, "Loading available actions…", move |feedback| {
@@ -144,6 +145,13 @@ impl Dialog {
                 .lock()
                 .map_err(|_| io::Error::other("Source actions unavailable"))?;
             let available = host.available(&target, &revision, &|| feedback.active())?;
+            if command == Action::Delete {
+                return if available.delete.as_deref() == Some(&target) {
+                    Ok(Stage::ConfirmDelete)
+                } else {
+                    Err(io::Error::other("The selected subtree cannot be deleted."))
+                };
+            }
             Ok(Stage::Available(ActionList::new(&target, available)))
         });
         if self.worker.is_some() {
@@ -220,6 +228,23 @@ impl Dialog {
         });
     }
 
+    fn delete(&mut self, actions: Actions) {
+        let target = self.request.node_path.clone();
+        let revision = self.request.revision.clone();
+        self.work(true, "Deleting subtree…", move |feedback| {
+            let result = actions
+                .lock()
+                .map_err(|_| io::Error::other("Source actions unavailable"))?
+                .delete(&target, &revision)?;
+            if let Some(error) = result.refresh_error {
+                feedback.status(format!("Deleted {target}. Sync failed: {error}"));
+                return Ok(Stage::Refresh(result.node_path));
+            }
+            feedback.status(format!("Deleted {target}"));
+            Ok(Stage::Updated(result.node_path))
+        });
+    }
+
     fn poll(&mut self) -> (bool, bool) {
         let Some(worker) = &self.worker else {
             return (false, false);
@@ -279,7 +304,8 @@ impl Drop for Dialog {
 impl Browser {
     pub(super) fn open_dialog(&mut self, command: Action) {
         if let Some(dialog) = &mut self.dialog
-            && dialog.command() == command
+            && (dialog.command() == command
+                || (command == Action::Delete && dialog.kind == DialogKind::Actions))
         {
             dialog.minimized = false;
             return;
@@ -305,9 +331,9 @@ impl Browser {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
             }
-            Action::ShowActions => self.actions.clone().map(|actions| {
+            Action::ShowActions | Action::Delete => self.actions.clone().map(|actions| {
                 let mut dialog = Dialog::new(DialogKind::Actions, request);
-                dialog.explain(actions);
+                dialog.load_actions(actions, command);
                 dialog
             }),
             _ => None,
@@ -330,14 +356,18 @@ impl Browser {
                     .as_ref()
                     .is_some_and(|file| file.path == dialog.request.file)
             {
-                selected = Some(path.clone());
+                selected = Some((dialog.kind, path.clone()));
             }
         }
         if wrote && let Some(file) = self.opened.take() {
             self.reload(file, None, load);
-            if let Some(path) = selected
+            if let Some((kind, path)) = selected
                 && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
             {
+                if kind == DialogKind::Actions {
+                    page.tree
+                        .show_deletion_parent(&page.document.outline, &path);
+                }
                 page.select_created(path);
             }
         }
@@ -416,6 +446,17 @@ impl Browser {
             _ => {}
         }
         match (&mut dialog.stage, key.code) {
+            (Stage::Available(list), KeyCode::Enter) if list.delete_selected() => {
+                dialog.stage = Stage::ConfirmDelete;
+                dialog.scroll = 0;
+            }
+            (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))
+                if paging.page_height > 0 && paging.width > 0 && !paging.more =>
+            {
+                if let Some(actions) = &self.actions {
+                    dialog.delete(actions.clone());
+                }
+            }
             (Stage::Prompt | Stage::Clarify { .. }, KeyCode::Enter) => {
                 if !dialog.input.values[0].trim().is_empty()
                     && let Some(agent) = &self.agent
@@ -443,7 +484,7 @@ impl Browser {
                     });
                 }
             }
-            (Stage::Review(_), KeyCode::Char('n' | 'N'))
+            (Stage::ConfirmDelete | Stage::Review(_), KeyCode::Char('n' | 'N'))
             | (Stage::Done | Stage::Updated(_) | Stage::Available(_), KeyCode::Enter) => {
                 self.dialog = self.background_dialog.take()
             }

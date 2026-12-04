@@ -132,6 +132,11 @@ fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str)
 
 fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
     let mut actions = Vec::new();
+    if let Some(target) = available.delete {
+        actions.push(
+            json!({"verb":"delete-node","node_path":target,"parameters":[],"scope":"subtree"}),
+        );
+    }
     for signature in available.create {
         let mut parameters = vec![
             json!({"name":"child_type","type":"string","required":true,"allowed":[signature.child_type]}),

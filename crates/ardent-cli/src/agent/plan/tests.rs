@@ -341,6 +341,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
         json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
         json!({"verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
         json!({"verb":"set-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+        json!({"verb":"delete-node","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":[]}),
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
@@ -358,6 +359,64 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
         );
         assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     }
+    Ok(())
+}
+
+#[test]
+fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
+    let source = b"impl Engine {\n    fn old() {}\n}\n";
+    let (dir, project) = rust_project(source)?;
+    let target = "a.rs#impl Engine/fn old";
+    let offers = super::super::action_signatures(
+        target,
+        project.available_actions(target, None, Some(&|| true))?,
+    );
+    assert!(offers.contains(&json!({
+        "verb": "delete-node", "node_path": target, "scope": "subtree", "parameters": []
+    })));
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"delete-node","target":{"node_path":target},"arguments":[]},
+        {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","fresh"]}
+    ]}))?;
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(
+        review[0],
+        format!("delete-node {target:?} and all its descendants")
+    );
+    let file = dir.path().join("a.rs");
+    assert_eq!(fs::read(&file)?, source);
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    let current = fs::read(file)?;
+    let (outline, _) = project.agent_outline("a.rs", &current, &|| true)?;
+    assert!(!outline.nodes.iter().any(|n| n.path == target));
+    assert!(
+        outline
+            .nodes
+            .iter()
+            .any(|n| n.path == "a.rs#impl Engine/fn fresh")
+    );
+    Ok(())
+}
+
+#[test]
+fn review_rejects_excess_delete_arguments_and_reassigned_sibling_paths() -> io::Result<()> {
+    let source = b"fn twin(a: u8) {}\nfn twin(b: u8) {}\nfn twin(c: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let first = "a.rs#fn twin.1";
+    let delete = |target, arguments: Value| json!({"verb":"delete-node","target":{"node_path":target},"arguments":arguments});
+    let review = |steps| -> io::Result<Vec<String>> {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+        plan.review(&project, &mut revisions, &|| true)
+    };
+    assert!(review(json!([delete(first, json!(["extra"]))])).is_err());
+    for path in [first, "a.rs#fn twin.1/params/a", "a.rs#fn twin.2"] {
+        let error = review(json!([delete(first, json!([])), delete(path, json!([]))]))
+            .expect_err("the first deletion invalidates the reviewed path");
+        assert!(error.to_string().contains("prior action"), "{error}");
+    }
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }
 

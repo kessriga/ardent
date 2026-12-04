@@ -254,6 +254,7 @@ impl Selection {
                 revision,
                 set_property,
                 node_edits: self.node_action_offers()?,
+                delete: self.deletion()?.map(|_| path.to_owned()),
                 create: self.create_offers().cloned().collect(),
             },
             displaced,
@@ -263,6 +264,9 @@ impl Selection {
 
 impl Selection {
     pub(super) fn offered_action(&mut self, project: &Project, key: &str) -> io::Result<bool> {
+        if key == "delete-node" {
+            return Ok(self.deletion()?.is_some());
+        }
         if let Some(child) = key.strip_prefix("create-node ") {
             return Ok(self
                 .create_offers()

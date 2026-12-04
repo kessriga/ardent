@@ -16,6 +16,7 @@ use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
+mod deletion;
 mod discovery;
 mod node_edits;
 mod properties;
@@ -419,6 +420,11 @@ impl SourceActions for Project {
         Ok(self
             .edit_node_at(node, Some(revision), action, value, None)?
             .0)
+    }
+
+    fn delete(&mut self, node: &str, revision: &str) -> io::Result<Created> {
+        self.delete_at(node, Some(revision), None)
+            .map(|result| result.0)
     }
 
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {

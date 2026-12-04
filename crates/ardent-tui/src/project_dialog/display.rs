@@ -38,6 +38,9 @@ impl Dialog {
         let full_approval = "Accept this plan? [Y]es / [N]o · q close";
         let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
+            Stage::ConfirmDelete => {
+                return delete_confirmation(frame, inner, &self.request.node_path, self.scroll);
+            }
             Stage::Prompt => "Enter plan · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Esc close",
             Stage::Review(_)
@@ -56,21 +59,26 @@ impl Dialog {
                 "Executing… · q return to outline"
             }
             Stage::Waiting => "Tab return to outline · q/Esc cancel",
-            Stage::Available(_) => {
-                list_footer = browser.keymap.list_hints(&[]).join(" · ");
+            Stage::Available(list) => {
+                let mut hints = browser.keymap.list_hints(&[]);
+                if list.delete_selected() {
+                    hints.insert(0, "Enter delete-node".into());
+                }
+                list_footer = hints.join(" · ");
                 &list_footer
             }
         };
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
             .collect();
-        let max_footer = if actions && !browser.show_key_hints {
-            0
-        } else if actions {
-            inner.height.saturating_sub(1)
-        } else {
-            inner.height
-        };
+        let max_footer =
+            if actions && !browser.show_key_hints && !matches!(self.stage, Stage::Refresh(_)) {
+                0
+            } else if actions {
+                inner.height.saturating_sub(1)
+            } else {
+                inner.height
+            };
         let footer_height = footer.len().min(usize::from(max_footer)) as u16;
         let [content, choice] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(inner);
@@ -110,7 +118,7 @@ impl Dialog {
                 }
             }
             Stage::Available(list) => return list.draw(frame, content, self.scroll),
-            Stage::Prompt => {}
+            Stage::Prompt | Stage::ConfirmDelete => {}
             Stage::Clarify { question, .. } => lines.push(question.clone()),
         }
         let editing = matches!(self.stage, Stage::Prompt | Stage::Clarify { .. });
@@ -142,6 +150,29 @@ impl Dialog {
             .map(Line::from);
         render::page(frame, history, rows)
     }
+}
+
+fn delete_confirmation(frame: &mut Frame<'_>, area: Rect, path: &str, scroll: usize) -> Paging {
+    let approval = "Delete? Y/N";
+    if area.height < 2 || usize::from(area.width) < approval.len() {
+        frame.render_widget(Paragraph::new("Resize to confirm deletion"), area);
+        return Paging::default();
+    }
+    let [content, choice] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let question = format!("Delete {} and all its descendants?", review_text(path));
+    let (rows, paging) = wrapped_page(
+        &question,
+        usize::from(content.width),
+        usize::from(content.height),
+        scroll,
+    );
+    frame.render_widget(Paragraph::new(rows), content);
+    frame.render_widget(
+        Paragraph::new(if paging.more { "PgDn: more" } else { approval }),
+        choice,
+    );
+    paging
 }
 
 pub(super) fn wrapped_page(

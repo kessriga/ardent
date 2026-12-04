@@ -94,6 +94,17 @@ impl InspectorAction {
                 },
             ));
         }
+        if let Some(path) = actions.delete {
+            entries.push(Self::offer(
+                target,
+                &path,
+                "delete-node".into(),
+                Signature {
+                    bound_target: Some("scope: selected node and all its descendants".into()),
+                    ..Default::default()
+                },
+            ));
+        }
         entries
     }
 
@@ -308,6 +319,7 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
+                    ActionVerb::DeleteNode => Some("delete-node".into()),
                     ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
                     ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),
                     ActionVerb::SetContents => {

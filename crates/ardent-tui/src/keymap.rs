@@ -59,6 +59,7 @@ pub(crate) enum Action {
     FirstChild,
     ToggleProperties,
     CreateChild,
+    Delete,
     AskAgent,
     ShowProperties,
     ShowTag,
@@ -330,6 +331,7 @@ const COMMANDS: &[Command] = bindings! {
         "toggle_properties" => ToggleProperties [key(Tab)],
         "edit" => Edit [key(Char('e'))],
         "create_child" => CreateChild [key(Char('o'))],
+        "delete" => Delete [key(Char('d'))],
         "show_actions" => ShowActions [key(Char('a'))],
         "ask_agent" => AskAgent [key(Char('g'))],
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
@@ -574,17 +576,26 @@ mod tests {
     #[test]
     fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
         let map = Keymap::default();
-        for (letter, action) in [('a', ShowActions), ('o', CreateChild)] {
+        for (letter, action) in [('a', ShowActions), ('o', CreateChild), ('d', Delete)] {
             let key = KeyEvent::from(Char(letter));
             assert_eq!(map.resolve(Context::Outline, key), Some(action));
             assert_eq!(map.resolve(Context::Properties, key), None);
         }
         let mut prefs = BrowserPreferences::default();
         remap(&mut prefs, "outline", "show_actions", "x");
+        remap(&mut prefs, "outline", "delete", "D");
         let map = Keymap::new(&prefs)?;
         assert_eq!(
             map.resolve(Context::Outline, KeyEvent::from(Char('x'))),
             Some(ShowActions)
+        );
+        assert_eq!(
+            map.resolve(Context::Outline, KeyEvent::from(Char('D'))),
+            Some(Delete)
+        );
+        assert_eq!(
+            map.resolve(Context::Outline, KeyEvent::from(Char('d'))),
+            None
         );
         Ok(())
     }

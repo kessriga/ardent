@@ -72,6 +72,7 @@ pub(super) fn declared(
     instance: Option<&InspectorAction>,
 ) -> Field {
     let (label, target_name, target_contents) = match action.verb {
+        ActionVerb::DeleteNode => ("delete-node".into(), "scope", Contents::Scalar),
         ActionVerb::SetProperty => {
             let name = action.target.rsplit('.').next().unwrap_or(&action.target);
             (
@@ -136,6 +137,7 @@ fn arguments(verb: ActionVerb, instance: Option<&InspectorAction>) -> Field {
         .filter(|action| action.supported)
         .map(|action| action.signature.arguments.as_slice());
     let summary = match (verb, offered) {
+        (ActionVerb::DeleteNode, _) => "none".into(),
         (ActionVerb::CreateNode, Some([])) => "child type".into(),
         (_, Some(args)) if !args.is_empty() => args.join(", "),
         (ActionVerb::CreateNode, _) => {

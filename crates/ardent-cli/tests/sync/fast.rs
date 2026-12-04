@@ -1,5 +1,8 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "deletion.rs"]
+mod deletion;
+
 #[path = "action_writes.rs"]
 mod action_writes;
 
@@ -61,6 +64,7 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "set-property visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
     );
     let name = format!("set-property name <value> on {parent} (One Rust identifier)");
+    let delete = format!("delete-node on {parent} (this node and all its descendants)");
     assert_eq!(
         String::from_utf8(listed.stdout)?
             .lines()
@@ -68,7 +72,8 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         [
             "create-node rust.fn <name>",
             visibility.as_str(),
-            name.as_str()
+            name.as_str(),
+            delete.as_str()
         ]
     );
     let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
@@ -100,7 +105,7 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8(listed.stdout)?
             .lines()
             .collect::<Vec<_>>(),
-        [visibility, name]
+        [visibility, name, delete]
     );
     assert!(
         !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
@@ -138,14 +143,19 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     );
     assert_eq!(
         String::from_utf8(list.stdout)?.trim(),
-        "create-node rust.fn <name>"
+        format!(
+            "create-node rust.fn <name>\ndelete-node on {parent} (this node and all its descendants)"
+        )
     );
     assert!(!project.structure_path(file).exists());
     assert!(!project.structure_path("docs/spec.md").exists());
     assert_eq!(std::fs::read_to_string(project.path(stored))?, view);
     let denied = action(&["list", other])?;
     assert!(denied.status.success());
-    assert!(denied.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(denied.stdout)?.trim(),
+        format!("delete-node on {other} (this node and all its descendants)")
+    );
     for (node, trailing, expected) in [
         (other, vec!["reset"], "not permitted"),
         (parent, vec![], "name"),

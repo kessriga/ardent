@@ -30,7 +30,7 @@ tag-definitions:
     );
     for invalid in [
         "[create-node, rust.fn, reset]",
-        "[delete, rust.fn]",
+        "[delete-node, rust.fn]",
         "[create-node, fn]",
         "[set-property, visibility]",
         "[set-property, rust.visibility]",
@@ -47,7 +47,8 @@ tag-definitions:
 }
 
 #[test]
-fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>> {
+fn root_grants_name_and_deletion_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>>
+{
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
@@ -69,7 +70,10 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
     assert_eq!(inherited.edit_action.as_ref(), Some(&edit));
-    assert_eq!(inherited.actions.len(), 1);
+    assert_eq!(inherited.actions.len(), 2);
+    assert!(defs.grants_delete("demo.item")?);
+    assert_eq!(inherited.actions[1].verb, ActionVerb::DeleteNode);
+    assert_eq!(inherited.actions[1].granted_by, ["root"]);
     assert_eq!(inherited.actions[0].target, "root.name");
     assert_eq!(inherited.actions[0].granted_by, ["root"]);
     assert!(defs.grants_property("demo.item", &[], "root.name")?);
@@ -130,6 +134,11 @@ tag-definitions:
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::DeleteNode,
+                target: "subtree".into(),
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {
@@ -1071,6 +1080,11 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::DeleteNode,
+                target: "subtree".into(),
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {

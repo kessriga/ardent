@@ -16,6 +16,9 @@ fn current_action_key(key: &str, type_tag: &str, definitions: &TagDefinitions) -
     if key == "edit-contents" {
         return "set-contents".into();
     }
+    if key == "delete" {
+        return "delete-node".into();
+    }
     if let Some(child) = key.strip_prefix("create ") {
         return format!("create-node {child}");
     }
@@ -422,6 +425,12 @@ mod tests {
             ]
             .into()
         );
+        set("delete-node", false, true)?;
+        assert!(
+            disabled_actions(root, file, &outline, &schema)?[&node.path].contains("delete-node")
+        );
+        set("delete-node", true, true)?;
+        assert_eq!(disabled_actions(root, file, &outline, &schema)?, keys);
         set("set-property root.name", true, true)?;
         set("create-node rust.fn", true, true)?;
         assert_eq!(view::ViewFile::from_yaml(&fs::read_to_string(path)?)?, view);

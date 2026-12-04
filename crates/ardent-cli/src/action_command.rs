@@ -28,6 +28,9 @@ pub(crate) enum Command {
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
+    /// Remove the selected node and all its descendants.
+    #[command(alias = "delete")]
+    DeleteNode,
     /// Replace the selected node's editable contents.
     #[command(alias = "edit-contents")]
     SetContents {
@@ -78,6 +81,13 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
             }
+            if let Some(target) = actions.delete {
+                writeln!(
+                    output,
+                    "delete-node on {target} (this node and all its descendants)"
+                )
+                .map_err(|e| e.to_string())?;
+            }
             for edit in actions.node_edits {
                 writeln!(
                     output,
@@ -96,6 +106,12 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
         } => {
             let revision = revision.as_deref();
             let (changed, operation) = match action {
+                Action::DeleteNode => (
+                    project
+                        .delete_at(&node_path, revision, None)
+                        .map(|result| result.0),
+                    "Deleted subtree. Surviving parent:",
+                ),
                 Action::CreateNode {
                     child_type,
                     arguments,

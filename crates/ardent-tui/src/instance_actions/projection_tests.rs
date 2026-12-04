@@ -39,6 +39,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     doc.tags.insert(node, vec![("review".into(), Rgb(0, 0, 0))]);
     let snapshot = InspectedActions {
         supported: AvailableActions {
+            delete: Some(path.clone()),
             create: vec![CreateSignature {
                 child_type: "rust.comment".into(),
                 arguments: vec![],
@@ -78,6 +79,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         states,
         [
             ("rust.fn", "set-property name", false, false, false),
+            ("rust.fn", "delete-node", true, true, true),
             ("rust.fn", "set-property visibility", false, false, false),
             ("rust.fn", "set-property return-type", true, false, true),
             ("review", "create-node rust.comment", true, true, true),
@@ -103,6 +105,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         grants,
         [
             Some(("root.name", vec!["root"])),
+            Some(("subtree", vec!["root"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),
