@@ -12,6 +12,11 @@ the referenced step result.
 - **WHEN** a reader approves deletion of a Rust method and a later permitted step targeting that deletion's result
 - **THEN** execution deletes the method without a separate confirmation and resolves the result to the containing impl
 
+#### Scenario: Show the parent after an approved deletion
+
+- **WHEN** a hosted deletion syncs successfully in the displayed file
+- **THEN** the outline selects and reveals its surviving parent, even if a later plan step fails
+
 #### Scenario: A path is reused by another sibling
 
 - **WHEN** a plan deletes the first of three identically named sections and another step names the former first section

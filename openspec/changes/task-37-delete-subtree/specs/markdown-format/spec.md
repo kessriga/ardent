@@ -35,3 +35,8 @@ container.
 
 - **WHEN** a caller deletes the first of two headings in the same quote and their quote markers use different spacing
 - **THEN** the quote survives and the next heading retains its original line, including its marker and spacing
+
+#### Scenario: Delete a quoted list item before its peer
+
+- **WHEN** two items in a block quote use different spacing after the quote marker and the first item is deleted
+- **THEN** the surviving item's complete line retains its original marker, spacing and line ending

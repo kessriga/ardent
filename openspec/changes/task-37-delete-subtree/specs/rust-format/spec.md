@@ -23,6 +23,11 @@ by the outline and any separators needed at the deletion boundary.
 - **WHEN** a reader deletes the middle field from `struct Point { x: i32, y: i32, z: i32 }`
 - **THEN** the resulting struct contains the original first and last fields in order, separated by one comma
 
+#### Scenario: Remove the sole where predicate
+
+- **WHEN** a reader deletes the only predicate from a written function `where` clause
+- **THEN** the `where` node survives as an empty clause and any trailing predicate comma disappears
+
 ## MODIFIED Requirements
 
 ### Requirement: Refine implementation block types
@@ -78,3 +83,47 @@ by a function, constant, static, tuple struct or unit struct declared directly i
 
 - **WHEN** a caller selects `mod morning;` in a source file
 - **THEN** discovery offers no function creation and a submission leaves both files untouched
+
+### Requirement: Doc comments and attributes
+
+The Rust format plugin SHALL emit each outer attribute (`#[...]`) and each outer doc comment (`///` or `/** */`) on an
+outlined declaration as a direct child in source order, with kind `attribute` or `doc-comment`. This includes fields,
+enum variants and parameters. The declaration's range SHALL start at the first attached annotation. Blank lines and
+ordinary comments SHALL preserve attachment. Ordinary comments SHALL have no outline nodes. Inner attributes (`#![...]`)
+and inner doc comments (`//!` or `/*! */`) SHALL be children of the enclosing scope.
+
+#### Scenario: Documented struct
+
+- **WHEN** a file starts with `/// The engine.`, `#[derive(Debug)]` and `pub struct Engine;` on successive lines
+- **THEN** the struct starts at byte zero and its first two children are the doc comment and the attribute
+
+#### Scenario: Edited doc comment
+
+- **WHEN** only the doc comment of `fn run` changes
+- **THEN** the function fingerprint changes
+
+#### Scenario: Ordinary comment between a doc comment and its item
+
+- **WHEN** `/// Runs it.` and `fn run() {}` have an ordinary comment between them
+- **THEN** the function starts at the doc comment and owns it as its first child
+
+#### Scenario: Ordinary comment between an attribute and its function
+
+- **WHEN** an ordinary comment precedes `#[cfg(any())]` and another ordinary comment separates it from `fn hidden`
+- **THEN** removing the function removes the attribute and the intervening comment, preserves the preceding comment, and
+  leaves the next function's bytes intact
+
+#### Scenario: Delete one annotation
+
+- **WHEN** a reader deletes the first attribute of an indented method with an ordinary comment before its signature
+- **THEN** the method survives, its range starts at its next annotation or signature, and the comment keeps its bytes
+
+#### Scenario: Attribute on a tuple field
+
+- **WHEN** a file contains `struct Id(#[serde(skip)] pub u64);`
+- **THEN** the field starts at its attribute and contains that attribute as a child
+
+#### Scenario: Document a module from the inside
+
+- **WHEN** an inline module begins with `//! Engine.` and `#![allow(unused)]` before its first item
+- **THEN** both are direct children of the module in source order

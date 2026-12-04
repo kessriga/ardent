@@ -45,6 +45,10 @@
 - [x] 4.4 Use `create-node`, `delete-node` and `set-contents` in discovery, execution and the outline. Check existing
       instance restrictions and plugin compatibility.
 
+- [x] 4.5 Expose Rust attributes and doc comments as children and verify deletion of the annotation and its owner.
+- [x] 4.6 Preserve quoted list peer bytes and support removal of the only written Rust where predicate.
+- [x] 4.7 Select the surviving parent after a hosted deletion and start a fresh confirmation after a completed log.
+
 ## 5. Verify the integrated change
 
 - [ ] 5.1 During implementation and review, run `just check-fast` after code or input changes. At finalization verify

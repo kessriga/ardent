@@ -41,6 +41,11 @@ section behind. For both plugins, apply the rule to every written node whose rem
 Omit an offer when removal would also erase a required parent, merge survivors, or leave invalid syntax. Use the same
 eligibility checks at discovery and execution.
 
+Represent each Rust outer attribute and doc comment as a child of the declaration it annotates. An ordinary comment does
+not interrupt attachment. This revises the ordinary-comment boundary in decision-6. A declaration spans from its first
+annotation through its end, so removing it also removes intervening comments. Deleting a single annotation preserves
+those comments and the owner. Inner annotations belong to the enclosing scope.
+
 ### Verify the surviving outline in ardent-cli
 
 Use the existing project lock, tracked-file selection, revision binding and action restrictions. Recheck format

@@ -11,6 +11,8 @@ impl or a Markdown section requires knowing which bytes and descendants belong t
   that the owning format plugin can remove atomically.
 - Support deletion in both bundled format plugins. Rust functions, impls, structs, modules, Markdown sections and
   individual blocks exercise the general rule.
+- Expose Rust attributes and doc comments as outline children. Removing a declaration removes its attached annotations,
+  including when ordinary comments occur between them.
 - Identify the target and subtree scope in discovery. Ask for confirmation in the outline. Run a reader-approved agent
   step without a second prompt.
 - Use `create-node`, `delete-node` and `set-contents` as the action names in the CLI, outline and hosted agent. Preserve

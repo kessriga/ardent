@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 19:29'
+updated_date: '2026-12-04 20:08'
 labels: []
 milestone: m-4
 dependencies:
@@ -54,6 +54,11 @@ references to the user or agent.
 <!-- SECTION:PLAN:BEGIN -->
 Implement the inherited delete action for atomically removable source subtrees in both bundled format plugins. Follow
 the linked OpenSpec checklist for host validation, outline confirmation, hosted plan execution and verification.
+
+Finish PR review. Represent Rust attributes and doc comments as ordered children of their owner, with ordinary comments
+inside the owner only between its first annotation and declaration. Preserve quoted Markdown peer bytes, support
+deletion of a lone where predicate, select the surviving parent after hosted deletion, and make d target the current
+selection after a prior deletion completes. Verify through guest and CLI tests, then push the review fixes to PR 54.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -70,4 +75,10 @@ picker. After this change just check-fast passed all 280 tests.
 The outline, CLI and hosted agent now use create-node, delete-node and set-contents. The CLI accepts the earlier verbs,
 and existing grants and disabled-actions entries still apply. The plugin interface and outline shortcuts remain
 compatible. All 280 fast tests passed after the rename.
+
+PR 54 now exposes Rust attributes and doc comments as children of their owner. Deleting the owner removes intervening
+ordinary comments. Deleting an annotation preserves those comments. The review also fixed quoted Markdown list
+boundaries, deletion of a sole Rust where predicate, hosted parent selection and repeated use of d. The fast gate passed
+all 286 tests using the committed example fixtures. The local gauge example omits the method that one integration test
+opens. Guest and packaging tests and strict OpenSpec validation passed. The full just check remains for the maintainer.
 <!-- SECTION:NOTES:END -->

@@ -22,6 +22,11 @@ successful deletion and sync the outline SHALL select the surviving parent.
 - **WHEN** the selected file changes externally before the reader confirms
 - **THEN** Ardent reports a stale request and preserves the external edit
 
+#### Scenario: Delete again after minimizing a completed action
+
+- **WHEN** a reader minimizes a completed action log, selects an eligible node and presses `d`
+- **THEN** the outline opens a fresh confirmation for that node
+
 ## MODIFIED Requirements
 
 ### Requirement: Create a child through an inline draft
