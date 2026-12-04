@@ -4,6 +4,7 @@ title: Extract the property inheritance model into a reusable Rust crate
 status: To Do
 assignee: []
 created_date: '2026-12-04 10:18'
+updated_date: '2026-12-04 10:45'
 labels: []
 dependencies:
   - TASK-36
@@ -25,11 +26,10 @@ checks permissions before executing it.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A small non-Ardent example uses the crate without an outline, format plugin, terminal, or project files.
-- [ ] #2 Tests cover multiple bases, a shared ancestor reached twice, distinct same-named declarations, named-child
-      defaults, per-instance overrides, and the contributing tag for each member.
-- [ ] #3 Ardent consumes the crate for instance resolution. Existing property values, grouping, action availability and
-      stored project data retain their behavior.
+- [ ] #1 A non-Ardent example uses the crate without an outline, format plugin, terminal, or project files.
+- [ ] #2 Tests cover multiple bases, shared ancestors, and independent declarations with the same local name.
+- [ ] #3 Instances report member origins and resolve named-child defaults and local overrides.
+- [ ] #4 Ardent uses the crate and preserves property values, grouping, permissions, and stored project data.
 <!-- AC:END -->
 
 ## Definition of Done
