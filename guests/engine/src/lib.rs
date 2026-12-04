@@ -54,6 +54,11 @@ pub mod node_edits {
     };
 }
 
+pub mod deletion {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-deletion", pub_export_macro: true });
+    pub use exports::ardent::format::subtree_deletion::{Extent, Guest};
+}
+
 pub mod boolean_markers {
     wit_bindgen::generate!({ path: "../../wit", world: "boolean-markers", pub_export_macro: true });
     pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};

@@ -220,20 +220,10 @@ impl QueryEngine {
         read: impl Fn(u32, &str, Node<'_>, Option<u32>) -> Option<T>,
     ) -> Result<Vec<T>, ScanError> {
         let tree = self.parse(source)?;
-        let mut pending = self.outline(tree.root_node(), source);
-        pending.reverse();
-        let mut groups = Vec::new();
-        let mut index = 0;
-        while let Some(node) = pending.pop() {
-            if let Some(syntax) = node.syntax
-                && let Some(group) = read(index, &node.kind, syntax, node.level)
-            {
-                groups.push(group);
-            }
-            index += 1;
-            pending.extend(node.children.into_iter().rev());
-        }
-        Ok(groups)
+        Ok(preorder(self.outline(tree.root_node(), source))
+            .enumerate()
+            .filter_map(|(index, node)| read(index as u32, &node.kind, node.syntax?, node.level))
+            .collect())
     }
 
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
@@ -248,6 +238,24 @@ impl QueryEngine {
         Ok(tree)
     }
 
+    /// Locate a written node using the scanner's preorder and its full nested, annotated span.
+    pub fn removal(
+        &self,
+        source: &[u8],
+        index: u32,
+        extent: impl FnOnce(Node<'_>, Range<usize>) -> Option<Range<usize>>,
+    ) -> Result<Option<crate::deletion::Extent>, ScanError> {
+        let tree = self.parse(source)?;
+        let range = preorder(self.outline(tree.root_node(), source))
+            .nth(index as usize)
+            .filter(|node| !node.range.is_empty())
+            .and_then(|node| extent(node.syntax?, node.range));
+        Ok(range.map(|range| crate::deletion::Extent {
+            start: range.start as u32,
+            end: range.end as u32,
+        }))
+    }
+
     fn outline<'tree>(&self, root: Node<'tree>, source: &[u8]) -> Vec<Candidate<'tree>> {
         let candidates = self.query.candidates(root, source);
         nest_by_level(
@@ -256,6 +264,15 @@ impl QueryEngine {
             self.declared_children,
         )
     }
+}
+
+fn preorder(mut pending: Vec<Candidate<'_>>) -> impl Iterator<Item = Candidate<'_>> {
+    pending.reverse();
+    iter::from_fn(move || {
+        let mut node = pending.pop()?;
+        pending.extend(node.children.drain(..).rev());
+        Some(node)
+    })
 }
 
 impl CompiledQuery {

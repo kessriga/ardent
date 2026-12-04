@@ -124,6 +124,16 @@ function returns each editable node’s zero-based scanner index and the qualifi
 The browser checks those keys against effective grants before marking a row editable. Saving performs the usual
 per-target discovery and revision checks.
 
+### Subtree deletion
+
+Export the optional `source-deletion` world to support the inherited `delete-node` action. Its `removal` function
+receives the current source and a zero-based scanner index. Return the complete removal extent, or `none` for an
+unsupported node. Start from the full scan range, including annotations and section content. Extend it only over
+adjacent line padding and a required list separator. A nested section can share its final line ending with its enclosing
+list or quote. Preserve that whole LF or CRLF and any continuation prefix of the next heading so the surviving lines
+retain their original markers and indentation. The host checks these boundaries and rescans the candidate to verify that
+the parent and all unrelated nodes survive. Existing scanner components can omit this export.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format

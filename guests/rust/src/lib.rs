@@ -7,6 +7,7 @@ use guest::scanner::{Guest, Metadata, Node, ScanError};
 use tree_sitter::Node as SyntaxNode;
 
 mod actions;
+mod deletion;
 mod functions;
 mod highlight;
 mod node_edits;
