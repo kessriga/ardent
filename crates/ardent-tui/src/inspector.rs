@@ -38,6 +38,11 @@ pub(crate) enum InspectionSubject {
     Child { owner: String, child: String },
 }
 
+// Built-in action types use a private @ prefix so project tags can have the same name.
+fn declaration_label(key: &str) -> &str {
+    key.strip_prefix('@').unwrap_or(key)
+}
+
 impl InspectionSubject {
     fn source<'a>(
         &'a self,
@@ -54,7 +59,8 @@ impl InspectionSubject {
 
     pub(crate) fn title(&self) -> Cow<'_, str> {
         match self {
-            Self::Action(key) | Self::Property(key) | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Action(key) => Cow::Borrowed(key),
+            Self::Property(key) | Self::Tag(key) => Cow::Borrowed(declaration_label(key)),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }

@@ -40,6 +40,7 @@ permission on that node. An empty child requires an edit location from the plugi
 
 An action SHALL inherit the properties of `#root` through `#action`. The common action properties SHALL include
 `enabled` (Boolean), `granted-by` (tag references) and `arguments` (an ordered list of strings naming arguments). The
+type tags for `@set-property` and `@create-node` SHALL appear as `#action.set-property` and `#action.create-node`. The
 allowed lists SHALL reference qualified property declarations and child type tags respectively.
 
 #### Scenario: Inspect inherited and local grants on a Rust function

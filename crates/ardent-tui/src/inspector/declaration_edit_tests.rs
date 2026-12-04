@@ -169,6 +169,27 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
     let screen = snapshot(&browser, 90, 32).0.join("\n");
     assert!(screen.contains("┌─@set-property properties─"), "{screen}");
     assert!(screen.contains("name: set-property"), "{screen}");
+    assert!(screen.contains("type: #action.set-property"), "{screen}");
+    browser.key(Char('t'), 5, false, &load);
+    let tag = snapshot(&browser, 90, 32).0.join("\n");
+    assert!(tag.contains("┌─#action.set-property properties─"), "{tag}");
+    assert!(tag.contains("name: action.set-property"), "{tag}");
+    select(&mut browser, "> ▸ properties:", &load);
+    browser.key(Right, 5, false, &load);
+    select(
+        &mut browser,
+        ">   ▸ action.set-property.allowed-properties",
+        &load,
+    );
+    browser.key(Char('p'), 5, false, &load);
+    let property = snapshot(&browser, 90, 32).0.join("\n");
+    assert!(
+        property.contains("┌─⁘action.set-property.allowed-properties properties─"),
+        "{property}"
+    );
+    for _ in 0..2 {
+        browser.key(Esc, 5, false, &load);
+    }
     browser.key(Esc, 5, false, &load);
     assert_border(&browser, Color::LightBlue);
 }

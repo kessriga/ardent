@@ -5,7 +5,7 @@ use std::ops::Range;
 use ardent_core::tags::TagDefinitions;
 use ardent_core::theme::Rgb;
 
-use super::{Contents, Items, Row};
+use super::{Contents, Items, Row, declaration_label};
 use crate::Document;
 
 type ColorRange = (Range<usize>, Rgb);
@@ -63,8 +63,9 @@ impl Row<'_> {
                     ", ",
                     "",
                     keys.iter().map(|key| {
-                        let owner = definitions.property_owner_color(key, key);
-                        (key.as_str(), owner.map(|(range, color)| (range.end, color)))
+                        let label = declaration_label(key);
+                        let owner = definitions.property_owner_color(key, label);
+                        (label, owner.map(|(range, color)| (range.end, color)))
                     }),
                 );
             }

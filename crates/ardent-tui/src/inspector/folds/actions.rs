@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use ardent_core::actions::DELETE_NODE_DESCRIPTION;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
-use super::{Contents, Field, Items, property};
+use super::{Contents, Field, Items, declaration_label, property};
 use crate::instance_actions::{self, InspectorAction};
 
 struct Grant<'a> {
@@ -264,7 +264,7 @@ fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<
     vec![
         (
             "type".into(),
-            property("type", type_tag.into()),
+            property("type", declaration_label(type_tag).into()),
             Some("root.type".into()),
             Contents::Tag(type_tag.into(), None),
         ),

@@ -272,7 +272,8 @@ The list shows editable properties from the child's type and its contributing ta
 configured for that child. For example, a saved `review.priority` default appears there and applies to children tagged
 with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
 Node property windows have cyan borders. Tag definitions and their child defaults have light blue borders. Property
-declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property`.
+declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property` and
+`type: #action.set-property`.
 
 To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
 select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show

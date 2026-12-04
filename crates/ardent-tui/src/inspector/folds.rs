@@ -11,7 +11,7 @@ mod actions;
 mod colors;
 mod sections;
 mod values;
-use super::InspectionRows;
+use super::{InspectionRows, declaration_label};
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::Action;
 use crate::{Document, Page};
@@ -60,7 +60,7 @@ pub(crate) enum Items {
 
 impl Items {
     fn field(&self, id: &str) -> Field {
-        let (name, declaration, contents) = match self {
+        let (label, declaration, contents) = match self {
             Self::Tags(owner) => {
                 return (
                     id.into(),
@@ -69,10 +69,14 @@ impl Items {
                     Contents::Tag(id.into(), *owner),
                 );
             }
-            Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
-            Self::Children(owner) => ("", None, Contents::DeclaredChild(owner.clone(), id.into())),
+            Self::Properties => (
+                declaration_label(id),
+                Some(id.into()),
+                Contents::Declaration(id.into()),
+            ),
+            Self::Children(owner) => (id, None, Contents::DeclaredChild(owner.clone(), id.into())),
         };
-        (id.into(), property(name, id.into()), declaration, contents)
+        (id.into(), property("", label.into()), declaration, contents)
     }
 }
 
@@ -872,7 +876,11 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     );
     add(
         "properties",
-        meta.properties.join(", "),
+        meta.properties
+            .iter()
+            .map(|key| declaration_label(key))
+            .collect::<Vec<_>>()
+            .join(", "),
         None,
         Contents::List(Items::Properties, meta.properties),
     );
@@ -896,7 +904,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     );
     add(
         "name",
-        owner.to_owned(),
+        declaration_label(owner).into(),
         Some("root.name"),
         Contents::Scalar,
     );
