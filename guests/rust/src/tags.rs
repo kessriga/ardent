@@ -124,6 +124,10 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         for tag in Self::declarations() {
             for member in tag.members {
                 let text = match member.name.as_str() {
+                    "visibility" if tag.name == "fn" => {
+                        "Trait methods inherit visibility in both declarations and implementations. \
+                         Free functions and inherent methods can set it."
+                    }
                     "visibility" => "The visibility modifier written on the declaration.",
                     "return-type" => "The return type written on the function.",
                     "declared-type" => "The type written in the source.",

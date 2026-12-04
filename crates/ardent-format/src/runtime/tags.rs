@@ -675,7 +675,11 @@ mod tests {
                 kind: CoreType::String,
                 inline: true,
                 show_when_empty: None,
-                description: Some("The visibility modifier written on the declaration.".into()),
+                description: Some(
+                    "Trait methods inherit visibility in both declarations and implementations. \
+                     Free functions and inherent methods can set it."
+                        .into()
+                ),
             }
         );
         assert_eq!(schema["rust.file"].base, ["root"]);
