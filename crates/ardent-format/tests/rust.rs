@@ -64,7 +64,10 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         tags["rust.parameter"].set_properties,
-        ["rust.parameter.declared-type"]
+        [
+            "rust.parameter.declared-type",
+            "rust.parameter.binding-mutable"
+        ]
     );
     let edits = rust.property_edits(&source, 2)?;
     let edit = edits
@@ -86,6 +89,16 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let mut rust = common::plugin("rust")?;
     let tags = rust.tag_definitions()?;
     assert!(tags["rust.parameter"].edit_action.is_none());
+    let receiver = &tags["rust.receiver"];
+    assert_eq!(receiver.tags, ["rust.parameter"]);
+    assert_eq!(receiver.set_properties, ["rust.receiver.receiver-form"]);
+    assert_eq!(
+        receiver.edit_action,
+        Some(NodeEditDeclaration {
+            action: PrimaryAction::Set("rust.receiver.receiver-form".into()),
+            editor: ArgumentEditor::SingleLine,
+        })
+    );
     assert_eq!(
         tags["rust.body"].edit_action,
         Some(NodeEditDeclaration {
@@ -148,7 +161,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.type_tag == "rust.parameter")
+        .filter(|(_, n)| n.kind == "parameter")
     {
         let editable_name = editable
             .get(&index)
@@ -195,6 +208,53 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn receiver_form_and_binding_marker_preserve_the_parameter_paths() -> Result<(), Box<dyn Error>> {
+    let source = b"impl A { fn f<'a>(#[keep] &self, mut /* keep */ arg: u32) {} }";
+    let mut rust = common::plugin("rust")?;
+    let tags = rust.tag_definitions()?;
+    assert_eq!(
+        tags["rust.parameter"]
+            .boolean_markers
+            .get("binding-mutable")
+            .map(String::as_str),
+        Some("mut")
+    );
+    let before = rust.outline("a.rs", source)?;
+    let index = before
+        .nodes
+        .iter()
+        .position(|node| node.type_tag == "rust.receiver")
+        .ok_or("missing receiver")?;
+    let binding = index + 1;
+    let (range, value) =
+        rust.prepare_property(source, index, "receiver-form", "self: Box<Self>")?;
+    let mut after = source.to_vec();
+    after.splice(range, value);
+    let (range, value) = rust.prepare_property(&after, binding, "binding-mutable", "false")?;
+    after.splice(range, value);
+    assert_eq!(
+        after,
+        b"impl A { fn f<'a>(#[keep] self: Box<Self>, /* keep */ arg: u32) {} }"
+    );
+    let outline = rust.outline("a.rs", &after)?;
+    assert_eq!(outline.nodes[index].type_tag, "rust.receiver");
+    assert_eq!(outline.nodes[index].path, before.nodes[index].path);
+    assert_eq!(outline.nodes[binding].path, before.nodes[binding].path);
+    let properties = rust.source_properties(&after, &outline)?.properties;
+    assert!(
+        properties[&index]
+            .iter()
+            .any(|row| row.name == "receiver-form" && row.value == "self: Box<Self>")
+    );
+    assert!(
+        properties[&binding]
+            .iter()
+            .any(|row| row.name == "binding-mutable" && row.value == "false")
+    );
     Ok(())
 }
 

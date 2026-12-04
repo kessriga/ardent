@@ -1,8 +1,8 @@
 # Rust format plugin
 
 A Rust function has four named parts in source order. Expand `generic-params` for one `rust.generic` node per type,
-lifetime or const parameter. Expand `params` for one `rust.parameter` node per input, including a method's receiver. The
-function's `return-type` property shows the type written after `->`.
+lifetime or const parameter. Expand `params` for one node per input. A method’s receiver has type `rust.receiver`, which
+inherits from `rust.parameter`. The function's `return-type` property shows the type written after `->`.
 
 Expand `where` for one `rust.where-predicate` node per constraint, in source order. For example,
 `where T: Read + Send, U: Write` has two children. Select either to preview its source. A local item declared inside a
@@ -36,6 +36,15 @@ trait declaration or a trait implementation inherit their visibility.
 Set `return-type` on the function to insert or replace its written return type. For example, `set return-type u32` on
 `fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the function body. Both actions are available by
 default.
+
+## Edit a parameter
+
+Select `self` and press `e` to edit the receiver as written, for example `&mut self`, `&'a self` or `self: Box<Self>`.
+The `set receiver-form` action preserves the node path and the rest of the method.
+
+For a simple parameter such as `buffer: &mut Vec<u8>`, set `binding-mutable` to `true` to obtain
+`mut buffer: &mut Vec<u8>`. Set it to `false` to remove the binding’s `mut`. Use `declared-type` to change the borrowed
+type. Receivers and destructuring patterns have no binding toggle.
 
 ## Parser limitation
 

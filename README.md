@@ -513,7 +513,12 @@ its written identifier. The trait declaration, callers and other references keep
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
 source name. You can also press `p` on the parameter and edit its `name` property. Both use `set name` to update the
 declaration. References in the body keep their spelling. To change the type, press `p` on the parameter, select
-`declared-type` and press `e`. Receivers such as `self` and patterns such as `(x, y)` have no single-name edit.
+`declared-type` and press `e`. To allow reassignment of the parameter, set `binding-mutable` to `true`. For example,
+`buffer: &mut Vec<u8>` becomes `mut buffer: &mut Vec<u8>`. The reference type keeps its spelling.
+
+On a method, select `params → self` and press `e`. Enter a receiver such as `self`, `&self`, `&mut self`, `&'a self` or
+`self: Box<Self>`. The outline keeps `self` selected. In the property viewer the same edit appears as `receiver-form`.
+An agent can propose `set receiver-form` or `set binding-mutable` on the corresponding parameter.
 
 In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
 hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`

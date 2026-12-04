@@ -7,6 +7,16 @@ use tree_sitter::Node;
 
 use super::{Component, ENGINE};
 
+impl ardent_format_guest::primary_property_edits::Guest for Component {
+    fn declarations() -> Vec<ardent_format_guest::primary_property_edits::Declaration> {
+        use ardent_format_guest::primary_property_edits::Declaration;
+        vec![Declaration {
+            tag: "receiver".into(),
+            property: "rust.receiver.receiver-form".into(),
+        }]
+    }
+}
+
 impl Guest for Component {
     fn declarations() -> Vec<Declaration> {
         vec![Declaration {

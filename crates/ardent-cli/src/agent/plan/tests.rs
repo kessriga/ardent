@@ -355,3 +355,23 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     }
     Ok(())
 }
+
+#[test]
+fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io::Result<()> {
+    let source = b"impl Gauge { fn read(&self, out: &mut Vec<u8>) {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"set","target":{"node_path":"a.rs#impl Gauge/fn read/params/self"},"arguments":["receiver-form","&mut self"]},
+        {"verb":"set","target":{"node_path":"a.rs#impl Gauge/fn read/params/out"},"arguments":["binding-mutable","true"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);
+    let path = dir.path().join("a.rs");
+    assert_eq!(fs::read(&path)?, source);
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read(path)?,
+        b"impl Gauge { fn read(&mut self, mut out: &mut Vec<u8>) {} }\n"
+    );
+    Ok(())
+}

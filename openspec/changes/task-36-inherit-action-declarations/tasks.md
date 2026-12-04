@@ -11,6 +11,8 @@
 - [x] 2.3 Expose the same contextual grants under the expanded type and assigned tags.
 - [x] 2.4 Inherit the primary name edit from root and publish writable ranges for named Rust declarations.
 - [x] 2.5 Preserve the original candidates of an ambiguous action restriction until confirmation.
+- [x] 2.6 Set the written receiver form as its primary property and toggle a simple binding’s mutability through the
+      shared action host.
 
 ## 3. Verify
 

@@ -72,10 +72,10 @@ actions for inspection, including the target, granting tags and required argumen
 
 ### Requirement: Edit a source node’s name or contents
 
-The default primary edit SHALL be the single-line `set name` action inherited from `#root`. A format MAY override the
-primary edit with `edit-contents` and select a single-line or multiline editor. Discovery SHALL require an effective
-grant and an edit offered for the concrete node. The host SHALL apply only the requested text at the granted range in
-the reviewed revision, preserve unrelated nodes and return the resulting node path.
+The default primary edit SHALL be the single-line `set name` action inherited from `#root`. A format MAY choose a
+granted source property as its primary edit, or choose `edit-contents` with a single-line or multiline editor. Discovery
+SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the requested text
+at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a Rust parameter name or type
 
@@ -97,3 +97,10 @@ the reviewed revision, preserve unrelated nodes and return the resulting node pa
 - **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same set
   action
 - **THEN** the host updates the identifier and returns the resulting node path
+
+#### Scenario: Edit the receiver through the outline or an approved plan
+
+- **WHEN** a reader presses the outline edit key on an editable Rust receiver
+- **THEN** the editor opens its current `receiver-form`, and saving applies the same revision-bound set action that an
+  approved agent plan uses
+- **AND** disabling that action on the instance also disables its outline shortcut

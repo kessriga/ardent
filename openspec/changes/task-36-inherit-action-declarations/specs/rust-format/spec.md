@@ -47,3 +47,23 @@ structural children, tuple field types, receivers and destructuring patterns SHA
 - **WHEN** a reader or an approved agent sets the name of `fn observe` inside `impl Observe for Gauge` to `measure`
 - **THEN** the result path identifies `fn measure`, and the trait declaration and call sites retain their spelling
 - **AND** the inherited visibility action stays disabled on the method
+
+### Requirement: Edit the method receiver and simple parameter bindings
+
+The Rust format SHALL give a written method receiver the type `rust.receiver` derived from `rust.parameter`. It SHALL
+expose the receiver’s written form as `receiver-form` and select its set action as the primary edit. On simple parameter
+bindings the plugin SHALL expose the Boolean `binding-mutable`. Receivers and destructuring patterns SHALL have no
+binding mutability edit.
+
+#### Scenario: Change a method receiver
+
+- **WHEN** a reader or agent changes `&self` to `&'a mut self` and then to `self: Box<Self>`
+- **THEN** each edit returns the same node path ending in `params/self` and preserves the other parameters, the body and
+  attributes outside the receiver form
+- **AND** the explicitly typed receiver also exposes its written `declared-type`
+
+#### Scenario: Change a binding independently of its reference type
+
+- **WHEN** a reader or agent sets `binding-mutable` to true on `buffer: &mut Vec<u8>`
+- **THEN** the parameter becomes `mut buffer: &mut Vec<u8>`
+- **AND** setting it to false restores `buffer: &mut Vec<u8>`

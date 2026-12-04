@@ -10,6 +10,7 @@ mod actions;
 mod functions;
 mod highlight;
 mod node_edits;
+mod parameters;
 mod properties;
 mod property_actions;
 mod tags;
@@ -117,9 +118,13 @@ guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 #[cfg(target_arch = "wasm32")]
 guest::tag_child_types::export!(Component with_types_in guest::tag_child_types);
 #[cfg(target_arch = "wasm32")]
+guest::primary_property_edits::export!(Component with_types_in guest::primary_property_edits);
+#[cfg(target_arch = "wasm32")]
 guest::node_edits::export!(Component with_types_in guest::node_edits);
 #[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
+#[cfg(target_arch = "wasm32")]
+guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);
 #[cfg(target_arch = "wasm32")]
@@ -265,15 +270,32 @@ mod tests {
                 (
                     "self",
                     "self: Box<Self>",
-                    vec![("declared-type", "Box<Self>", true)]
+                    vec![
+                        ("declared-type", "Box<Self>", true),
+                        ("receiver-form", "self: Box<Self>", true)
+                    ]
                 ),
-                ("key", "key: &'a T", vec![("declared-type", "&'a T", true)]),
+                (
+                    "key",
+                    "key: &'a T",
+                    vec![
+                        ("declared-type", "&'a T", true),
+                        ("binding-mutable", "false", true)
+                    ]
+                ),
                 (
                     "cb",
                     "cb: fn(i32) -> i32",
-                    vec![("declared-type", "fn(i32) -> i32", true)]
+                    vec![
+                        ("declared-type", "fn(i32) -> i32", true),
+                        ("binding-mutable", "false", true)
+                    ]
                 ),
-                ("self", "&mut self", vec![]),
+                (
+                    "self",
+                    "&mut self",
+                    vec![("receiver-form", "&mut self", true)]
+                ),
             ]
         );
         Ok(())

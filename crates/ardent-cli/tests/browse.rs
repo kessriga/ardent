@@ -550,6 +550,47 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
 }
 
 #[test]
+fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties() -> io::Result<()>
+{
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("gauge.rs");
+    fs::write(
+        &path,
+        "impl Gauge { fn observe(&self, buffer: &mut Vec<u8>) {} }\n",
+    )?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("gauge.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jljljlje")?;
+    session.wait_for("Editing")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"&mut self\r")?;
+    session.wait_until("change the form of self", |_| {
+        fs::read_to_string(&path)
+            .is_ok_and(|s| s == "impl Gauge { fn observe(&mut self, buffer: &mut Vec<u8>) {} }\n")
+    })?;
+    session.wait_screen(&["self"], &["Editing", "Saving…"])?;
+    session.keys(b"p")?;
+    session.wait_screen(&["self properties", "receiver-form: &mut self"], &[])?;
+    session.keys(b"qjp")?;
+    session.wait_for("buffer properties")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ binding-mutable: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(&["⚬ binding-mutable: true"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "impl Gauge { fn observe(&mut self, mut buffer: &mut Vec<u8>) {} }\n"
+    );
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<()> {
     use ardent_core::view::{FieldValue, ViewFile};
 

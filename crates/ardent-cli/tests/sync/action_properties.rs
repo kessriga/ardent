@@ -415,3 +415,83 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
     }
     Ok(())
 }
+
+#[test]
+fn edit_a_receiver_and_a_binding_through_their_property_actions() -> TestResult {
+    let project = Project::new()?;
+    let file = "gauge.rs";
+    let args = "gauge.rs#impl Gauge/fn observe/params";
+    let receiver = format!("{args}/self");
+    let binding = format!("{args}/buffer");
+    let source = |receiver: &str, binding: &str| {
+        format!(
+            "impl Gauge {{ fn observe<'a>(#[cfg(test)] {receiver}, {binding}: &mut Vec<u8>) {{ self.log(buffer); }} }}\n"
+        )
+    };
+    project.write(file, &source("&self", "buffer"))?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let offers = action(&["list", &receiver])?;
+    assert!(
+        offers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offers.stderr)
+    );
+    let offers = String::from_utf8(offers.stdout)?;
+    assert!(offers.contains(&format!("set receiver-form <value> on {receiver}")));
+    assert!(!offers.contains("set name") && !offers.contains("set binding-mutable"));
+    let set = |path: &str, property: &str, value: &str| -> TestResult {
+        let saved = action(&["run", path, "set", property, value])?;
+        assert!(
+            saved.status.success(),
+            "{}",
+            String::from_utf8_lossy(&saved.stderr)
+        );
+        assert_eq!(String::from_utf8(saved.stdout)?.trim(), path);
+        Ok(())
+    };
+    for form in [
+        "self",
+        "mut self",
+        "&mut self",
+        "&'a mut self",
+        "self: Box<[Self; { fn inside() {} 1 }]>",
+        "self: Box<Self>",
+    ] {
+        set(&receiver, "receiver-form", form)?;
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            source(form, "buffer")
+        );
+    }
+    for (enabled, spelling) in [("true", "mut buffer"), ("false", "buffer")] {
+        set(&binding, "binding-mutable", enabled)?;
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            source("self: Box<Self>", spelling)
+        );
+    }
+    for (path, property, invalid) in [
+        (&receiver, "receiver-form", "&self, other: u8"),
+        (&receiver, "name", "this"),
+        (&receiver, "binding-mutable", "true"),
+        (&binding, "binding-mutable", "mut"),
+        (&binding, "receiver-form", "self"),
+    ] {
+        assert!(
+            !action(&["run", path, "set", property, invalid])?
+                .status
+                .success()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        source("self: Box<Self>", "buffer")
+    );
+    Ok(())
+}

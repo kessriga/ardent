@@ -1,6 +1,6 @@
 use ardent_format_guest::tags::{self, Declaration, Group, Guest, Value, ValueType};
 
-use super::{Component, ENGINE, properties};
+use super::{Component, ENGINE, parameters, properties};
 use tree_sitter::Node;
 
 pub(super) fn impl_type(node: Node<'_>) -> &'static str {
@@ -54,9 +54,16 @@ impl Guest for Component {
             });
         }
         declarations.extend([
-            tags::declaration("parameter", &[ty]),
+            tags::declaration(
+                "parameter",
+                &[ty, ("binding-mutable", ValueType::Boolean, true)],
+            ),
             tags::declaration("generic", &[ty, bound]),
         ]);
+        let mut receiver =
+            tags::declaration("receiver", &[("receiver-form", ValueType::Text, true)]);
+        receiver.tags.push("parameter".into());
+        declarations.push(receiver);
         declarations
     }
 
@@ -74,12 +81,17 @@ impl Guest for Component {
                     let fields = values
                         .into_iter()
                         .map(|p| {
-                            let declaring_tag = if p.name == "visibility" {
-                                "vis-item"
-                            } else {
-                                kind
+                            let declaring_tag = match p.name.as_str() {
+                                "visibility" => "vis-item",
+                                "receiver-form" => "receiver",
+                                _ => kind,
                             };
-                            tags::field(declaring_tag, &p.name, Value::Text(p.value))
+                            let value = if p.name == "binding-mutable" {
+                                Value::Boolean(p.value == "true")
+                            } else {
+                                Value::Text(p.value)
+                            };
+                            tags::field(declaring_tag, &p.name, value)
                         })
                         .chain(
                             name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
@@ -89,6 +101,8 @@ impl Guest for Component {
                         node: index,
                         tag: if kind == "impl" {
                             impl_type(syntax)
+                        } else if kind == "parameter" && parameters::is_receiver(syntax) {
+                            "receiver"
                         } else {
                             kind
                         }
@@ -127,6 +141,7 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ("extern", "An external block."),
             ("variant", "An enumeration variant."),
             ("parameter", "An input to a function."),
+            ("receiver", "The self parameter of a method."),
             (
                 "generic-params",
                 "The generic parameter list of a function.",
@@ -149,6 +164,8 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
                     "visibility" => "The visibility modifier written on the declaration.",
                     "return-type" => "The return type written on the function.",
                     "declared-type" => "The type written in the source.",
+                    "binding-mutable" => "Whether the parameter binding is declared mutable.",
+                    "receiver-form" => "The receiver as written in the method signature.",
                     "bound" => "The bounds written on the generic parameter.",
                     _ => continue,
                 };

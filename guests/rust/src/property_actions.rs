@@ -1,10 +1,21 @@
 use std::ops::Range;
 
 use ardent_format_guest::property_actions::{Grant, Guest, PropertyEdit, Replacement};
-use syn::{Lifetime, Type, Visibility};
+use syn::{Lifetime, Receiver, Type, Visibility};
 use tree_sitter::Node;
 
-use super::{Component, ENGINE, actions, properties};
+use super::{Component, ENGINE, actions, parameters, properties};
+
+impl ardent_format_guest::boolean_markers::Guest for Component {
+    fn markers() -> Vec<ardent_format_guest::boolean_markers::Marker> {
+        use ardent_format_guest::boolean_markers::Marker;
+        vec![Marker {
+            owner: "parameter".into(),
+            property: "binding-mutable".into(),
+            token: "mut".into(),
+        }]
+    }
+}
 
 impl ardent_format_guest::editable_properties::Guest for Component {
     fn discover(
@@ -44,6 +55,8 @@ impl Guest for Component {
             ("vis-item", "visibility"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
+            ("parameter", "binding-mutable"),
+            ("receiver", "receiver-form"),
         ]
         .into_iter()
         .map(|(owner, property)| Grant {
@@ -76,6 +89,19 @@ impl Guest for Component {
             return Err(edit.constraint);
         }
         let insert = edit.start == edit.end;
+        if property == "binding-mutable" {
+            let bytes = match value.as_str() {
+                "true" if insert => b"mut ".to_vec(),
+                "true" => source[edit.start as usize..edit.end as usize].to_vec(),
+                "false" => Vec::new(),
+                _ => return Err(edit.constraint),
+            };
+            return Ok(Replacement {
+                start: edit.start,
+                end: edit.end,
+                bytes,
+            });
+        }
         let mut text = match property.as_str() {
             "visibility"
                 if syn::parse_str::<Visibility>(&value).is_ok_and(|v| {
@@ -105,6 +131,7 @@ impl Guest for Component {
                 }
                 value
             }
+            "receiver-form" if syn::parse_str::<Receiver>(&value).is_ok() => value,
             "declared-type" if syn::parse_str::<Type>(&value).is_ok() => value,
             _ => return Err(edit.constraint),
         };
@@ -158,7 +185,7 @@ fn edits_for_node(
     if !matches!(kind, "fn" | "parameter") && visibility.is_none() && name.is_none() {
         return None;
     }
-    Some(item_edits(kind, node, visibility, name))
+    Some(item_edits(kind, node, visibility, name, source))
 }
 
 fn item_edits(
@@ -166,6 +193,7 @@ fn item_edits(
     node: Node<'_>,
     visibility: Option<Range<usize>>,
     name: Option<Node<'_>>,
+    source: &[u8],
 ) -> Result<Vec<PropertyEdit>, String> {
     let mut edits = Vec::new();
     if let Some(range) = visibility {
@@ -199,6 +227,23 @@ fn item_edits(
             ty.byte_range(),
             "One Rust type, such as u32 or Result<u32, E>",
         )?);
+    }
+    if kind == "parameter" {
+        if parameters::is_receiver(node) {
+            edits.push(property_edit(
+                "rust.receiver",
+                "receiver-form",
+                node.byte_range(),
+                "One Rust receiver, such as self, &mut self or self: Box<Self>",
+            )?);
+        } else if let Some((_, range)) = parameters::binding_mutability(node, source) {
+            edits.push(property_edit(
+                "rust.parameter",
+                "binding-mutable",
+                range,
+                "true or false",
+            )?);
+        }
     }
     if let Some(name) = name {
         let constraint = match (kind, name.kind()) {
@@ -240,6 +285,79 @@ mod tests {
         let edit = Component::prepare(bytes.clone(), 0, property.into(), value.into())?;
         bytes.splice(edit.start as usize..edit.end as usize, edit.bytes);
         String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    fn set_parameter(source: &str, key: &str, value: &str) -> Result<String, String> {
+        use ardent_format_guest::editable_properties::Guest as _;
+        let mut bytes = source.as_bytes().to_vec();
+        let groups = Component::discover(bytes.clone())?;
+        let mut matches = groups
+            .iter()
+            .filter(|group| group.properties.iter().any(|property| property == key));
+        let owner = matches.next().ok_or("missing property")?.node;
+        assert!(matches.next().is_none());
+        let property = key.rsplit('.').next().ok_or("missing property name")?;
+        let replacement = Component::prepare(bytes.clone(), owner, property.into(), value.into())?;
+        bytes.splice(
+            replacement.start as usize..replacement.end as usize,
+            replacement.bytes,
+        );
+        String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn receiver_form_edits_only_the_written_receiver() -> Result<(), String> {
+        let key = "rust.receiver.receiver-form";
+        for (old, value) in [
+            ("self", "mut self"),
+            ("&self", "&'a mut self"),
+            ("&'a /* read */ mut self", "self: Box<Self>"),
+            ("mut self: Box<Self>", "&self"),
+            ("self: Box<Self>", "self /* keep */ : Pin<&mut Self>"),
+        ] {
+            let source =
+                format!("impl A {{ fn f<'a>(#[attr] {old} /* trailing */, extra: usize) {{}} }}");
+            assert_eq!(
+                set_parameter(&source, key, value)?,
+                source.replacen(old, value, 1)
+            );
+        }
+        let source = "trait A { fn f(self); }";
+        for invalid in [
+            "x: Box<Self>",
+            "self, extra: usize",
+            "self) {} fn injected(self",
+            "&mut",
+        ] {
+            assert!(set_parameter(source, key, invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn toggling_binding_mutability_preserves_comments_and_patterns() -> Result<(), String> {
+        let key = "rust.parameter.binding-mutable";
+        for (original, value, expected) in [
+            ("x: u8", "true", "mut x: u8"),
+            ("mut x: u8", "false", "x: u8"),
+            ("mut /* keep */ x: u8", "false", "/* keep */ x: u8"),
+            ("mut/* keep */x: u8", "true", "mut/* keep */x: u8"),
+            ("mut	 x: u8", "false", "	 x: u8"),
+            ("#[keep] x: u8", "false", "#[keep] x: u8"),
+        ] {
+            let source = format!("fn f({original}) {{}}");
+            assert_eq!(
+                set_parameter(&source, key, value)?,
+                format!("fn f({expected}) {{}}")
+            );
+        }
+        let patterns = "fn f(&mut self, self_: u8, (a, b): (u8, u8), ref mut c: u8, _: u8) {}";
+        assert_eq!(
+            set_parameter(patterns, key, "true")?,
+            patterns.replace("self_:", "mut self_:")
+        );
+        assert!(set_parameter(patterns, key, "yes").is_err());
+        Ok(())
     }
 
     #[test]

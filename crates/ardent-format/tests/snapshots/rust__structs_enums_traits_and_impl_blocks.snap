@@ -127,7 +127,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#trait Scan/fn scan/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 440..445
   fingerprint: bbc6cff39d3a4de6
 - path: types.rs#trait Scan/fn scan/where
@@ -163,7 +163,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#trait Scan/fn limit/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 478..483
   fingerprint: bbc6cff39d3a4de6
 - path: types.rs#trait Scan/fn limit/where
@@ -259,7 +259,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl Scan for Entry/fn scan/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 704..709
   fingerprint: bbc6cff39d3a4de6
 - path: types.rs#impl Scan for Entry/fn scan/where
@@ -343,7 +343,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl fmt::Display for Entry/fn fmt/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 908..913
   fingerprint: bbc6cff39d3a4de6
 - path: types.rs#impl fmt::Display for Entry/fn fmt/params/f

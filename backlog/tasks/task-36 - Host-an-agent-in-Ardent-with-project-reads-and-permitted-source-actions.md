@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 13:19'
+updated_date: '2026-12-04 14:05'
 labels: []
 milestone: m-4
 dependencies: []
@@ -174,6 +174,10 @@ the project gates.
 Preserve per-node restrictions across unconfirmed sync, recheck source eligibility for every hosted write, follow
 chained action results during plan review, and match inherited edit-contents metadata to its effective declaration.
 Cover all four review cases and run the fast gate.
+
+Add a Rust receiver subtype and source-backed receiver-form and binding-mutable properties. Let the outline edit key
+target the receiver property. Verify real plugin edits through the reader and agent action paths, including stable node
+paths, typed receivers and independent reference mutability.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -255,6 +259,10 @@ The property viewer shows contextual actions beneath the expanded type and assig
 name action. Named Rust declarations expose a writable range, including trait implementation methods, while fixed
 structural children retain their names. Sync stores the original candidate paths for disabled actions until an ambiguous
 anchor is confirmed.
+
+A live terminal session changed &self to &mut self with the outline edit key and toggled binding-mutable on a &mut
+Vec<u8> parameter in the property viewer. Both edits kept the receiver path and reference type. All 264 fast tests
+passed, including the packaged receiver and binding action round trip. The full gate remains pending task finalization.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

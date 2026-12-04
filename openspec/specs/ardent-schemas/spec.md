@@ -316,7 +316,7 @@ nodes:
   - path: src/engine.rs#impl Engine/fn run/params/self
     label: self
     kind: parameter
-    type: rust.parameter
+    type: rust.receiver
     range: 76..81
     fingerprint: bbc6cff39d3a4de6
   - path: src/engine.rs#impl Engine/fn run/where
@@ -352,7 +352,7 @@ nodes:
   - path: src/engine.rs#impl Engine/fn reset/params/self
     label: self
     kind: parameter
-    type: rust.parameter
+    type: rust.receiver
     range: 139..148
     fingerprint: 15df0aa17af27a7f
   - path: src/engine.rs#impl Engine/fn reset/where

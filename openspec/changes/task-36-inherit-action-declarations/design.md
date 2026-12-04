@@ -17,6 +17,10 @@ though the node inherits its declaration.
   visible when drilling into a concrete instance. Resolve expanded type and assigned-tag actions for that instance.
 - Declare `set root.name` on `#root` as the default single-line edit. Rust supplies writable name ranges for named
   declarations and selects a multiline contents editor for a body.
+- Allow a format to choose a granted source property as a type’s primary edit. The Rust receiver uses `receiver-form`;
+  ordinary parameters inherit the root name edit.
+- Record a Boolean property’s keyword in the format declaration. The host checks both the exact marker bytes and the
+  Boolean the plugin reads after the change.
 - Save the original candidate paths on an ambiguous `@tags` entry that carries action restrictions. An exact match on
   any of those paths preserves the restriction across later fingerprint changes. Confirmation releases the other paths.
 - Leave one cell of padding at the right of the property viewer body. The outline shows the inline rows themselves when

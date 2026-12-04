@@ -3,6 +3,8 @@ use std::ops::Range;
 use ardent_format_guest::properties::{self, Property};
 use tree_sitter::Node;
 
+use super::parameters;
+
 pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     let mut result = Vec::new();
     if let Some(range) = visibility_range(kind, node)
@@ -24,6 +26,18 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     if let Some(value) = declared_type(kind, node).and_then(|ty| ty.utf8_text(source).ok()) {
         result.push(properties::inline("declared-type", value));
     }
+    if kind == "parameter" {
+        if parameters::is_receiver(node) {
+            if let Ok(value) = node.utf8_text(source) {
+                result.push(properties::inline("receiver-form", value));
+            }
+        } else if let Some((mutable, _)) = parameters::binding_mutability(node, source) {
+            result.push(properties::inline(
+                "binding-mutable",
+                if mutable { "true" } else { "false" },
+            ));
+        }
+    }
     if kind == "generic"
         && let Some(bounds) = node.child_by_field_name("bounds")
         && let Ok(text) = bounds.utf8_text(source)
@@ -36,6 +50,9 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
 
 pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
     match kind {
+        "parameter" if node.kind() == "self_parameter" => node
+            .named_children(&mut node.walk())
+            .find(|child| child.kind() == "self"),
         "parameter" => node.child_by_field_name("pattern"),
         "field" if node.kind() != "field_declaration" => None,
         "fn" | "mod" | "struct" | "union" | "enum" | "trait" | "field" | "static" | "const"
