@@ -299,8 +299,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
             "fn reset properties",
             "children:",
             "actions:",
-            "set-property visibility",
-            "set-property return-type",
+            "delete-node",
         ],
         &["Loading…"],
     )?;
@@ -308,8 +307,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "#rust.fn properties",
-            "set-property visibility",
-            "set-property return-type",
+            "▸ actions:",
             "│ jk move · hl fold · p property · t tag · q/Esc close",
         ],
         &["Tag definition:", "set-property declared-type", " › "],
@@ -344,7 +342,8 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     )?;
     session.keys(b"?")?;
     session.wait_screen(&["▸ set-property visibility"], &["q/Esc close"])?;
-    session.keys(b"jl")?;
+    session.select_lower_property_row("> ▸", "▸ set-property return-type")?;
+    session.keys(b"l")?;
     session.wait_screen(
         &["▾ set-property return-type", "value (required text)"],
         &[],
@@ -374,11 +373,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.open_selected_file()?;
         session.keys(b"jp")?;
         session.wait_screen(
-            &[
-                "fn first properties",
-                "▸ actions:",
-                "set-property visibility",
-            ],
+            &["fn first properties", "▸ actions:", "delete-node"],
             &["Loading…"],
         )?;
         session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
@@ -643,7 +638,11 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("gauge.rs")?;
         session.open_selected_file()?;
-        session.keys(b"jljjjjjljjjp")?;
+        session.keys(b"jjl")?;
+        session.wait_for("impl Observe for Gauge")?;
+        session.keys(b"jjjjjl")?;
+        session.wait_for("fn observe")?;
+        session.keys(b"jjjp")?;
         session.wait_screen(
             &[
                 "fn observe properties",
@@ -700,13 +699,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         &[],
     )?;
     let view = reopened.wait_screen(
-        &[
-            "▸ actions:",
-            "set-property visibility",
-            "set-property return-type",
-            "▸ children:",
-            "┄ #review",
-        ],
+        &["▸ actions:", "delete-node", "▸ children:", "┄ #review"],
         &["┄ #root", "Loading…"],
     )?;
     let sections = view
