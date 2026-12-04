@@ -842,6 +842,73 @@ fn action<T>() where T: Clone, {}";
     }
 
     #[test]
+    fn name_edits_cover_only_written_declarations_and_preserve_their_fingerprints() -> TestResult {
+        use guest::editable_properties::Guest as _;
+        use guest::property_actions::Guest as _;
+
+        let text = concat!(
+            "mod garden { struct Gauge { level: u8 } struct Tuple(crate::Gauge); union U { bits: u8 } ",
+            "enum E { Green } type Count = u32; static STEP: u8 = 0; const EAST: u8 = 1; ",
+            "macro_rules! read { () => {} } trait Observe { fn observe(&self); } ",
+            "impl Observe for Gauge { fn observe(&self) {} } ",
+            "fn reset<'a, T, const N: usize>(value: &'a T, (a, b): (u8, u8)) {} ",
+            "const _: () = (); extern \"C\" { fn call(args: ...); } }"
+        );
+        let before = outline("a.rs", text)?;
+        let discovered = Component::discover(text.as_bytes().to_vec())?;
+        let mut names = Vec::new();
+        for (index, node) in before.nodes.iter().skip(1).enumerate() {
+            let index = u32::try_from(index)?;
+            let edits = Component::edits(text.as_bytes().to_vec(), index)?;
+            let name = edits.iter().find(|edit| edit.property == "root.name");
+            let in_catalog = discovered.iter().any(|group| {
+                group.node == index && group.properties.iter().any(|key| key == "root.name")
+            });
+            assert_eq!(name.is_some(), in_catalog, "{}", node.path);
+            let Some(name) = name else { continue };
+            let old = &text[name.start as usize..name.end as usize];
+            names.push(old);
+            let (new, invalid) = if old.starts_with('\'') {
+                ("'next", "next")
+            } else {
+                ("r#match", "'next")
+            };
+            assert!(
+                Component::prepare(
+                    text.as_bytes().to_vec(),
+                    index,
+                    "root.name".into(),
+                    invalid.into()
+                )
+                .is_err()
+            );
+            let replacement = Component::prepare(
+                text.as_bytes().to_vec(),
+                index,
+                "root.name".into(),
+                new.into(),
+            )?;
+            assert_eq!((replacement.start, replacement.end), (name.start, name.end));
+            assert_eq!(replacement.bytes, new.as_bytes());
+            let mut changed = text.to_owned();
+            changed.replace_range(name.start as usize..name.end as usize, new);
+            let after = outline("a.rs", &changed)?;
+            let updated = &after.nodes[index as usize + 1];
+            assert_eq!(updated.fingerprint, node.fingerprint, "{}", node.path);
+            assert!(updated.label.ends_with(new), "{}", updated.path);
+        }
+        assert_eq!(
+            names,
+            [
+                "garden", "Gauge", "level", "Tuple", "U", "bits", "E", "Green", "Count", "STEP",
+                "EAST", "read", "Observe", "observe", "observe", "reset", "'a", "T", "N", "value",
+                "call", "args"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn visibility_edits_cover_the_visible_declarations_and_stay_inside_their_nodes() -> TestResult {
         use guest::editable_properties::Guest as _;
         use guest::property_actions::Guest as _;

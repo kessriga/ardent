@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use ardent_format_guest::property_actions::{Grant, Guest, PropertyEdit, Replacement};
-use syn::{Type, Visibility};
+use syn::{Lifetime, Type, Visibility};
 use tree_sitter::Node;
 
 use super::{Component, ENGINE, actions, properties};
@@ -16,7 +16,7 @@ impl ardent_format_guest::editable_properties::Guest for Component {
                 .as_ref()
                 .map_err(ToString::to_string)?
                 .collect(&source, |node, kind, syntax, _| {
-                    edits_for_node(kind, syntax).map(|result| {
+                    edits_for_node(kind, syntax, &source).map(|result| {
                         let edits = result?;
                         let properties = edits
                             .into_iter()
@@ -44,7 +44,6 @@ impl Guest for Component {
             ("vis-item", "visibility"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
-            ("parameter", "root.name"),
         ]
         .into_iter()
         .map(|(owner, property)| Grant {
@@ -92,7 +91,20 @@ impl Guest for Component {
                     value
                 }
             }
-            "root.name" if actions::valid_identifier(&value) => value,
+            "root.name" => {
+                let valid = if source.get(edit.start as usize) == Some(&b'\'') {
+                    value.strip_prefix('\'').is_some_and(|spelling| {
+                        actions::valid_identifier(spelling)
+                            && syn::parse_str::<Lifetime>(&value).is_ok()
+                    })
+                } else {
+                    actions::valid_identifier(&value)
+                };
+                if !valid {
+                    return Err(edit.constraint);
+                }
+                value
+            }
             "declared-type" if syn::parse_str::<Type>(&value).is_ok() => value,
             _ => return Err(edit.constraint),
         };
@@ -122,7 +134,7 @@ fn edits(source: &[u8], owner: u32) -> Result<Vec<PropertyEdit>, String> {
             .map_err(ToString::to_string)?
             .collect(source, |index, kind, syntax, _| {
                 (owner == index)
-                    .then(|| edits_for_node(kind, syntax))
+                    .then(|| edits_for_node(kind, syntax, source))
                     .flatten()
             })
             .map_err(|error| error.to_string())?;
@@ -130,42 +142,30 @@ fn edits(source: &[u8], owner: u32) -> Result<Vec<PropertyEdit>, String> {
     })
 }
 
-fn edits_for_node(kind: &str, node: Node<'_>) -> Option<Result<Vec<PropertyEdit>, String>> {
-    if kind == "parameter" {
-        return Some(parameter_edits(node));
-    }
+fn edits_for_node(
+    kind: &str,
+    node: Node<'_>,
+    source: &[u8],
+) -> Option<Result<Vec<PropertyEdit>, String>> {
     let visibility = properties::visibility_range(kind, node);
-    (visibility.is_some() || kind == "fn").then(|| item_edits(kind, node, visibility))
-}
-
-fn parameter_edits(node: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
-    let mut edits = Vec::new();
-    if let Some(ty) = properties::declared_type("parameter", node) {
-        edits.push(property_edit(
-            "rust.parameter",
-            "declared-type",
-            ty.byte_range(),
-            "One Rust type, such as u32 or Result<u32, E>",
-        )?);
+    let name = properties::name(kind, node).filter(|name| {
+        source.get(name.byte_range()) != Some(b"_")
+            && matches!(
+                name.kind(),
+                "identifier" | "type_identifier" | "field_identifier" | "lifetime"
+            )
+    });
+    if !matches!(kind, "fn" | "parameter") && visibility.is_none() && name.is_none() {
+        return None;
     }
-    if node.kind() == "parameter"
-        && let Some(pattern) = node.child_by_field_name("pattern")
-        && pattern.kind() == "identifier"
-    {
-        edits.push(property_edit(
-            "rust.parameter",
-            "root.name",
-            pattern.byte_range(),
-            "One Rust parameter identifier",
-        )?);
-    }
-    Ok(edits)
+    Some(item_edits(kind, node, visibility, name))
 }
 
 fn item_edits(
     kind: &str,
     node: Node<'_>,
     visibility: Option<Range<usize>>,
+    name: Option<Node<'_>>,
 ) -> Result<Vec<PropertyEdit>, String> {
     let mut edits = Vec::new();
     if let Some(range) = visibility {
@@ -188,6 +188,29 @@ fn item_edits(
             "return-type",
             range,
             "One Rust type, such as u32 or Result<u32, E>",
+        )?);
+    }
+    if kind == "parameter"
+        && let Some(ty) = properties::declared_type(kind, node)
+    {
+        edits.push(property_edit(
+            "rust.parameter",
+            "declared-type",
+            ty.byte_range(),
+            "One Rust type, such as u32 or Result<u32, E>",
+        )?);
+    }
+    if let Some(name) = name {
+        let constraint = match (kind, name.kind()) {
+            (_, "lifetime") => "One Rust lifetime parameter, such as 'a",
+            ("parameter", _) => "One Rust parameter identifier",
+            _ => "One Rust identifier",
+        };
+        edits.push(property_edit(
+            &format!("rust.{kind}"),
+            "root.name",
+            name.byte_range(),
+            constraint,
         )?);
     }
     Ok(edits)

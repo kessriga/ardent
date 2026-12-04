@@ -14,7 +14,11 @@ though the node inherits its declaration.
   derive the structural relationship from the kind of entity. Reject an unknown project field and invalid prototype
   references.
 - Show a tag definition’s type and its contributing tags through the common property viewer. Keep the granting tag
-  visible when drilling into a concrete instance.
+  visible when drilling into a concrete instance. Resolve expanded type and assigned-tag actions for that instance.
+- Declare `set root.name` on `#root` as the default single-line edit. Rust supplies writable name ranges for named
+  declarations and selects a multiline contents editor for a body.
+- Save the original candidate paths on an ambiguous `@tags` entry that carries action restrictions. An exact match on
+  any of those paths preserves the restriction across later fingerprint changes. Confirmation releases the other paths.
 - Leave one cell of padding at the right of the property viewer body. The outline shows the inline rows themselves when
   opened and uses the full label width in either state.
 

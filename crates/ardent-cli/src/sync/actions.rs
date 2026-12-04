@@ -227,7 +227,8 @@ impl Project {
         }
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
-        definitions.extend_format_metadata(plugin.tag_definitions().map_err(io::Error::other)?);
+        let formats = plugin.tag_definitions().map_err(io::Error::other)?;
+        super::tag_definitions::extend_document(&mut definitions, formats, &outline);
         let signatures = match index {
             Some(index) => {
                 let node = &outline.nodes[index];

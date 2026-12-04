@@ -64,7 +64,7 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         tags["rust.parameter"].set_properties,
-        ["rust.parameter.declared-type", "root.name"]
+        ["rust.parameter.declared-type"]
     );
     let edits = rust.property_edits(&source, 2)?;
     let edit = edits
@@ -85,13 +85,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let source = b"trait T { fn f(&self, (x, y): (i8, u8)); fn g(&self, mut value: u32) {} fn h(self: Box<Self>, u32, _: i16); }";
     let mut rust = common::plugin("rust")?;
     let tags = rust.tag_definitions()?;
-    assert_eq!(
-        tags["rust.parameter"].edit_action,
-        Some(NodeEditDeclaration {
-            action: PrimaryAction::SetNameProperty,
-            editor: ArgumentEditor::SingleLine
-        })
-    );
+    assert!(tags["rust.parameter"].edit_action.is_none());
     assert_eq!(
         tags["rust.body"].edit_action,
         Some(NodeEditDeclaration {
@@ -103,6 +97,20 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let editable = rust
         .editable_properties(source, &outline)?
         .ok_or("missing property registry")?;
+    for (index, node) in outline.nodes.iter().enumerate().filter(|(_, node)| {
+        matches!(
+            node.kind.as_str(),
+            "params" | "generic-params" | "where" | "body"
+        )
+    }) {
+        assert!(
+            !editable
+                .get(&index)
+                .is_some_and(|keys| keys.iter().any(|key| key == "root.name")),
+            "fixed child {} offers a name edit",
+            node.path
+        );
+    }
     let edits = rust.node_edits(source)?;
     assert_eq!(edits.len(), 1);
     for (index, edit) in edits {
@@ -114,6 +122,27 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         assert_eq!(range, edit.range);
         assert_eq!(replacement, value.as_bytes());
     }
+    let method = b"impl Observe for Gauge { fn observe(&self) { self.observe(); } }";
+    let before = rust.outline("a.rs", method)?;
+    let index = before
+        .nodes
+        .iter()
+        .position(|node| node.label == "fn observe")
+        .ok_or("missing trait method")?;
+    let (range, bytes) = rust.prepare_property(method, index, "root.name", "record")?;
+    assert_eq!(&method[range.clone()], b"observe");
+    let mut renamed = method.to_vec();
+    renamed.splice(range, bytes);
+    assert_eq!(
+        renamed,
+        b"impl Observe for Gauge { fn record(&self) { self.observe(); } }"
+    );
+    let after = rust.outline("a.rs", &renamed)?;
+    assert_eq!(
+        after.nodes[index].fingerprint,
+        before.nodes[index].fingerprint
+    );
+    assert_eq!(after.nodes[index].label, "fn record");
     let properties = rust.source_properties(source, &outline)?;
     for (index, _) in outline
         .nodes

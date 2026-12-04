@@ -6,7 +6,7 @@ use std::ops::Range;
 use indexmap::{IndexMap, IndexSet};
 
 use super::{ACTION, ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
-use crate::actions::NodeEditDeclaration;
+use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +94,15 @@ impl TagDefinitions {
     pub fn edit_action_source(&self, type_tag: &str) -> Option<(&str, NodeEditDeclaration)> {
         let mut action = None;
         self.visit_prototypes(std::iter::once(type_tag), |id| {
-            if let Some((owner, tag)) = self.formats.get_key_value(id)
+            if id == ROOT {
+                action = Some((
+                    ROOT,
+                    NodeEditDeclaration {
+                        action: PrimaryAction::SetNameProperty,
+                        editor: ArgumentEditor::SingleLine,
+                    },
+                ));
+            } else if let Some((owner, tag)) = self.formats.get_key_value(id)
                 && let Some(declaration) = tag.edit_action
             {
                 action = Some((owner.as_str(), declaration));

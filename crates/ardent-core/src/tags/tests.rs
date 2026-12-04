@@ -40,18 +40,14 @@ tag-definitions:
 }
 
 #[test]
-fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>> {
+fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>> {
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
         action: PrimaryAction::SetNameProperty,
         editor: ArgumentEditor::SingleLine,
     };
-    let tag = FormatTag {
-        edit_action: Some(edit),
-
-        ..Default::default()
-    };
+    let tag = FormatTag::default();
     let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
     let mut defs = Config::from_yaml(
         "schema: 1\nformats: {demo: {}}\ntag-definitions: {entry: {tags: [demo.item], color: '#123456'}}",
@@ -59,7 +55,10 @@ fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
     assert_eq!(inherited.edit_action, Some(edit));
-    assert!(inherited.actions.iter().all(|a| a.target != "root.name"));
+    assert_eq!(inherited.actions.len(), 1);
+    assert_eq!(inherited.actions[0].target, "root.name");
+    assert_eq!(inherited.actions[0].granted_by, ["root"]);
+    assert!(defs.grants_property("demo.item", &[], "root.name")?);
     defs.extend_format_metadata(
         [(
             "demo.item".into(),
@@ -75,8 +74,8 @@ fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>
         .expect("derived tag with a live grant");
     assert!(live.actions.iter().any(|a| a.verb == ActionVerb::Set
         && a.target == "root.name"
-        && a.granted_by == ["demo.item"]));
-    assert_eq!(defs.edit_action("root"), None);
+        && a.granted_by == ["root", "demo.item"]));
+    assert_eq!(defs.edit_action_source("root"), Some(("root", edit)));
     Ok(())
 }
 
@@ -108,6 +107,11 @@ tag-definitions:
     assert_eq!(
         inspected.actions,
         [
+            ActionDeclaration {
+                verb: ActionVerb::Set,
+                target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
             ActionDeclaration {
                 verb: ActionVerb::Set,
                 target: "example.item.name".into(),
@@ -1043,11 +1047,18 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
     let review = definitions.inspect_tag("review").ok_or("missing review")?;
     assert_eq!(
         review.actions,
-        [ActionDeclaration {
-            verb: ActionVerb::Set,
-            target: "rust.vis-item.visibility".into(),
-            granted_by: vec!["rust.vis-item".into()],
-        }]
+        [
+            ActionDeclaration {
+                verb: ActionVerb::Set,
+                target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::Set,
+                target: "rust.vis-item.visibility".into(),
+                granted_by: vec!["rust.vis-item".into()],
+            }
+        ]
     );
     Ok(())
 }

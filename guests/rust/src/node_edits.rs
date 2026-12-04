@@ -9,18 +9,11 @@ use super::{Component, ENGINE};
 
 impl Guest for Component {
     fn declarations() -> Vec<Declaration> {
-        vec![
-            Declaration {
-                tag: "parameter".into(),
-                operation: PrimaryAction::SetNameProperty,
-                argument_editor: Editor::SingleLine,
-            },
-            Declaration {
-                tag: "body".into(),
-                operation: PrimaryAction::EditContents,
-                argument_editor: Editor::Multiline,
-            },
-        ]
+        vec![Declaration {
+            tag: "body".into(),
+            operation: PrimaryAction::EditContents,
+            argument_editor: Editor::Multiline,
+        }]
     }
 
     fn discover(source: Vec<u8>) -> Result<Vec<Edit>, String> {

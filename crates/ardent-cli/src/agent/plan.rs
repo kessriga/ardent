@@ -113,7 +113,7 @@ impl Step {
         if let ReviewedNode::Created { child_type } = target {
             let allowed = *child_type == "rust.fn"
                 && matches!(self.verb, Verb::Set)
-                && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "visibility" | "return-type"));
+                && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "name" | "visibility" | "return-type"));
             if !allowed {
                 return Err(io::Error::other(format!(
                     "Invalid reference to step {step}: unavailable action for this step result"

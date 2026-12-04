@@ -482,8 +482,9 @@ step fails, the modal identifies the completed edits.
 
 Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
 type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
-the function's properties, children and inherited actions. Expand `children` to see its parameters and body. The
-`#review` section contains both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
+the function's properties, children and inherited actions. Expanding its `type: rust.fn` row also shows those actions
+with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
+both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
 `set visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the tags
@@ -502,7 +503,12 @@ visibility, so its visibility row is read-only. Expand `actions → set visibili
 `enabled` set to `false`. The same action is enabled on a free function and on the static `EAST_LADDER`. On either node,
 select `visibility` in the property viewer and press `e` to change the modifier. To turn it off for the selected node,
 edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and
-agent offer only enabled actions.
+agent offer only enabled actions. If sync finds several possible destinations for a moved node, its restrictions apply
+to the original candidates until you confirm the anchor.
+
+The `set name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to change
+its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children such as
+`params` and `body` have no writable name.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
 source name. You can also press `p` on the parameter and edit its `name` property. Both use `set name` to update the

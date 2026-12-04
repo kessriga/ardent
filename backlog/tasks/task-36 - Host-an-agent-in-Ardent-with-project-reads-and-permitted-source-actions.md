@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 12:49'
+updated_date: '2026-12-04 13:19'
 labels: []
 milestone: m-4
 dependencies: []
@@ -250,6 +250,11 @@ Fixed the four review findings. The property viewer keeps inherited contents-edi
 preserves an action restriction across candidate nodes after sync. Hosted writes recheck project eligibility, and plan
 review carries a created node through later set results. All 259 fast checks passed; the two new hosted-planner
 regression tests belong to the finalization suite.
+
+The property viewer shows contextual actions beneath the expanded type and assigned tags. Root grants the primary set
+name action. Named Rust declarations expose a writable range, including trait implementation methods, while fixed
+structural children retain their names. Sync stores the original candidate paths for disabled actions until an ambiguous
+anchor is confirmed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

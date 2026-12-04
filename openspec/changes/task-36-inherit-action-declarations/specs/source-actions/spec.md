@@ -63,3 +63,37 @@ actions for inspection, including the target, granting tags and required argumen
 - **THEN** the action appears disabled on the method and cannot set visibility through any caller
 - **AND** the declaration still identifies `rust.vis-item.visibility`, its required value and `rust.vis-item` under
   `granted-by`
+
+#### Scenario: Preserve disabled actions through an ambiguous move
+
+- **WHEN** a node with a disabled action moves and sync finds several possible destinations
+- **THEN** the original candidates keep that restriction across later source edits, further syncs and cache removal
+- **AND** after confirmation the chosen node keeps the restriction and the other candidates recover their actions
+
+### Requirement: Edit a source node’s name or contents
+
+The default primary edit SHALL be the single-line `set name` action inherited from `#root`. A format MAY override the
+primary edit with `edit-contents` and select a single-line or multiline editor. Discovery SHALL require an effective
+grant and an edit offered for the concrete node. The host SHALL apply only the requested text at the granted range in
+the reviewed revision, preserve unrelated nodes and return the resulting node path.
+
+#### Scenario: Change a Rust parameter name or type
+
+- **WHEN** a function contains `mut count: u32`
+- **THEN** its parameter offers `set name` and `set declared-type`
+- **AND** changing the name affects only its declaration, including when the function body refers to the old spelling
+- **AND** a receiver or destructuring pattern offers no single-identifier name edit
+
+#### Scenario: Replace a written body
+
+- **WHEN** a reader or approved agent submits text for a written function body, including `{}`
+- **THEN** the Rust plugin identifies the range between the braces and the host preserves the braces and surrounding
+  source
+- **AND** the written body may gain or lose nested nodes
+- **AND** a bodyless signature offers no body edit
+
+#### Scenario: Change a parameter name from its property
+
+- **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same set
+  action
+- **THEN** the host updates the identifier and returns the resulting node path

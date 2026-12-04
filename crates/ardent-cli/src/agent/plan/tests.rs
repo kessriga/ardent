@@ -23,7 +23,8 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     let (dir, project) = rust_project(source)?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
         {"verb":"set","target":{"step":1},"arguments":["return-type","u32"]},
-        {"verb":"set","target":{"step":2},"arguments":["visibility","pub"]}
+        {"verb":"set","target":{"step":2},"arguments":["name","clear"]},
+        {"verb":"set","target":{"step":3},"arguments":["visibility","pub"]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let review = plan.review(&project, &mut revisions, &|| true)?;
@@ -32,7 +33,7 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     plan.execute(&project, revisions, &|| true, &|_| {})?;
     assert_eq!(
         fs::read_to_string(dir.path().join("a.rs"))?,
-        "impl Engine {\n    pub fn reset() -> u32 {}\n}\n"
+        "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
     );
     Ok(())
 }

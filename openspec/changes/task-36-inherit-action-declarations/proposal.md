@@ -10,7 +10,9 @@ method inherited. Rust statics expose a visibility modifier but lack the action 
 Show the declared action fields on a node alongside its contextual availability. Give Rust declarations that support a
 visibility modifier a common prototype. Show the type and contributing tags of a tag definition in its property viewer.
 Inset the property editor content one column on the right. Remove the open and closed inline-property triangles from
-outline labels.
+outline labels. Show the selected node’s actions when the reader expands its type or an assigned tag. Give `#root` the
+primary `set name` action and let Rust offer it for named declarations. Preserve the original candidate paths when a
+node with disabled actions moves ambiguously.
 
 **Breaking change.** Project and plugin declarations use `tags` for additional prototypes. The structural ancestor is
 implicit. Remove a standalone `base: [tag]` from project YAML and change `base: [issue]` to `tags: [issue]`. Format

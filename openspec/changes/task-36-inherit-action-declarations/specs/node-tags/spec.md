@@ -23,7 +23,8 @@ plugin type tags SHALL have no color value.
 
 Nodes, tags and property declarations SHALL expose `root.name` as a string. A format MAY supply the intrinsic source
 name. The fallback name SHALL omit any sibling position added by the outline. A computed display name SHALL remain
-independently addressable.
+independently addressable. `#root` SHALL grant `set root.name` as the default single-line primary edit. A node SHALL
+inherit the grant even when its plugin supplies no writable name range.
 
 #### Scenario: Inspect the name of a method and a declaration
 

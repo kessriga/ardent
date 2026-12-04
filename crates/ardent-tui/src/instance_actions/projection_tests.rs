@@ -77,6 +77,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     assert_eq!(
         states,
         [
+            ("rust.fn", "set name", false, false, false),
             ("rust.fn", "set visibility", false, false, false),
             ("rust.fn", "set return-type", true, false, true),
             ("review", "create rust.comment", true, true, true),
@@ -101,6 +102,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     assert_eq!(
         grants,
         [
+            Some(("root.name", vec!["root"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),
@@ -163,7 +165,10 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
                 BTreeMap::new()
             },
         };
-        let actions = describe_instance(&doc, node, snapshot);
+        let actions: Vec<_> = describe_instance(&doc, node, snapshot)
+            .into_iter()
+            .filter(|row| row.key == "edit-contents")
+            .collect();
         assert_eq!(actions.len(), 3);
         for (row, target) in actions
             .iter()

@@ -8,6 +8,9 @@
 - [x] 2.1 Update the project and plugin declaration formats, readers, examples and bundled components.
 - [x] 2.2 Show the tag type and its additional prototypes in the property viewer. Pad the viewer on the right and remove
       inline-property triangles.
+- [x] 2.3 Expose the same contextual grants under the expanded type and assigned tags.
+- [x] 2.4 Inherit the primary name edit from root and publish writable ranges for named Rust declarations.
+- [x] 2.5 Preserve the original candidates of an ambiguous action restriction until confirmation.
 
 ## 3. Verify
 

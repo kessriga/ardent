@@ -66,15 +66,8 @@ impl Guest for Component {
             engine
                 .collect(&source, |index, kind, syntax, _| {
                     let values = properties::read(kind, syntax, &source);
-                    let name = match kind {
-                        "parameter" => syntax.child_by_field_name("pattern"),
-                        "fn" | "mod" | "struct" | "union" | "enum" | "trait" | "field"
-                        | "static" | "const" | "type" | "variant" | "generic" | "macro" => {
-                            syntax.child_by_field_name("name")
-                        }
-                        _ => None,
-                    }
-                    .and_then(|node| node.utf8_text(&source).ok());
+                    let name = properties::name(kind, syntax)
+                        .and_then(|node| node.utf8_text(&source).ok());
                     if values.is_empty() && name.is_none() && kind != "impl" {
                         return None;
                     }

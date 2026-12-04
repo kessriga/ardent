@@ -524,7 +524,9 @@ impl TagDefinitions {
     }
 
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
-        if let Some(tag) = self.custom.get(owner) {
+        if owner == ROOT {
+            visit(ActionVerb::Set, "root.name");
+        } else if let Some(tag) = self.custom.get(owner) {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
             }

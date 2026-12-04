@@ -60,11 +60,12 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
     let visibility = format!(
         "set visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
     );
+    let name = format!("set name <value> on {parent} (One Rust identifier)");
     assert_eq!(
         String::from_utf8(listed.stdout)?
             .lines()
             .collect::<Vec<_>>(),
-        ["create rust.fn <name>", visibility.as_str()]
+        ["create rust.fn <name>", visibility.as_str(), name.as_str()]
     );
     let clash = action(&["run", parent, "create", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
@@ -91,7 +92,12 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    assert_eq!(String::from_utf8(listed.stdout)?.trim(), visibility);
+    assert_eq!(
+        String::from_utf8(listed.stdout)?
+            .lines()
+            .collect::<Vec<_>>(),
+        [visibility, name]
+    );
     assert!(
         !action(&["run", parent, "create", "rust.fn", "calibrate"])?
             .status
@@ -864,5 +870,48 @@ fn computed_formulas_stop_at_their_budget_and_remain_independent() -> TestResult
     ));
     assert_eq!(nested.evaluate(small)?, "3");
     assert_eq!(count.evaluate(small)?, "2");
+    Ok(())
+}
+
+#[test]
+fn rename_a_trait_impl_method_without_changing_other_occurrences() -> TestResult {
+    let project = Project::new()?;
+    let source = "trait Observe { fn observe(&self); }\nimpl Observe for Gauge { fn observe(&self) { self.observe(); } }\n";
+    project.write("gauge.rs", source)?;
+    let method = "gauge.rs#impl Observe for Gauge/fn observe";
+    let action = |args: &[&str]| {
+        super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", method])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let offers = String::from_utf8(list.stdout)?;
+    assert!(offers.contains(&format!("set name <value> on {method} (")));
+    assert!(!offers.contains("set visibility"));
+    for slot in ["params", "body"] {
+        let rejected = action(&["run", &format!("{method}/{slot}"), "set", "name", "changed"])?;
+        assert!(!rejected.status.success());
+    }
+    let renamed = action(&["run", method, "set", "name", "measure"])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(renamed.stdout)?.trim(),
+        "gauge.rs#impl Observe for Gauge/fn measure"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.path("gauge.rs"))?,
+        source.replace("Gauge { fn observe", "Gauge { fn measure")
+    );
     Ok(())
 }

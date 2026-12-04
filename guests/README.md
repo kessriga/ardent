@@ -166,13 +166,16 @@ The host checks references, inheritance, types and indices before accepting a re
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
 
-Export `source-node-edits` to offer a primary edit on a format type. Each declaration names the local tag, its operation
-(`set-name-property` or `edit-contents`) and the argument editor (`single-line` or `multiline`). For a name, export the
-ordinary property edit for `root.name` through `source-property-edits`. Ardent presents it as `set name`. For content
-edits, return the scanner index and the exact byte range to edit for each applicable node. A zero-length range can
-identify an empty body. During preparation, return the requested text at that same range. The host checks the range
-against the reviewed revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for
-writable properties such as a parameter’s `declared-type`.
+Every format type inherits `set name` as its default primary edit from `root`. For a node with a written name, expose
+`root.name` through `source-property-edits` and return the exact range of the name in the declaration. Leave the edit
+out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
+editor. For example, Rust can change the name in `fn observe` while keeping the function body and its references intact.
+
+Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies `edit-contents`
+with the `multiline` editor. For content edits, return the scanner index and the exact byte range for each applicable
+node. A zero-length range can identify an empty body. During preparation, return the requested text at that same range.
+The host checks the range against the reviewed revision, verifies the resulting outline and publishes the change. Use
+`source-property-edits` for writable properties such as a parameter’s `declared-type`.
 
 ## Host limits for format plugins
 

@@ -34,6 +34,16 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     result
 }
 
+pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+    match kind {
+        "parameter" => node.child_by_field_name("pattern"),
+        "field" if node.kind() != "field_declaration" => None,
+        "fn" | "mod" | "struct" | "union" | "enum" | "trait" | "field" | "static" | "const"
+        | "type" | "variant" | "generic" | "macro" => node.child_by_field_name("name"),
+        _ => None,
+    }
+}
+
 pub(super) fn declared_type<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
     match kind {
         "field" if node.kind() != "field_declaration" => Some(node),

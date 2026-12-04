@@ -282,9 +282,9 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
 }
 
 #[test]
-fn edit_action_is_an_inspectable_tag_property_even_when_empty() {
+fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
     let load = |_: &str| Ok(document("x"));
-    for (node, expected) in [(0, ""), (1, "set name")] {
+    for node in 0..=1 {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         if node == 1 {
@@ -293,19 +293,19 @@ fn edit_action_is_an_inspectable_tag_property_even_when_empty() {
         for key in [Char('p'), Char('t')] {
             browser.key(key, 6, false, &load);
         }
-        let selected = format!("> ⚬ edit-action: {expected}");
+        let selected = "> ⚬ edit-action: set name";
         for _ in 0..15 {
             if snapshot(&browser, 100, 40)
                 .0
                 .iter()
-                .any(|row| row.contains(&selected))
+                .any(|row| row.contains(selected))
             {
                 break;
             }
             browser.key(Down, 6, false, &load);
         }
         let rows = snapshot(&browser, 100, 40).0.join("\n");
-        assert!(rows.contains(&selected), "{rows}");
+        assert!(rows.contains(selected), "{rows}");
         browser.key(Char('p'), 6, false, &load);
         let rows = snapshot(&browser, 100, 40).0.join("\n");
         assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");
