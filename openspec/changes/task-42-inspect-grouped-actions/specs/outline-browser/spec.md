@@ -108,8 +108,8 @@ children under `children`. A matching child SHALL give access to its own type, p
 
 Property viewers SHALL use cyan borders for concrete nodes, light blue for tag definitions, yellow for property
 declarations and magenta for actions. A child-default editor SHALL use the tag-definition color. During an edit the
-color SHALL reflect the definition being edited. Action names in the list and viewer SHALL start with `@`, including
-summaries, titles, name properties and `edit-action` values.
+color SHALL reflect the definition being edited. The action list and property viewer SHALL prefix action references and
+titles with `@`. An action’s `name` property SHALL show its plain name.
 
 #### Scenario: Navigate between editing scopes
 
@@ -119,7 +119,7 @@ summaries, titles, name properties and `edit-action` values.
 #### Scenario: Follow an action from a tag
 
 - **WHEN** a reader inspects `@set-property` in a tag’s action list
-- **THEN** the action has a magenta border and the title `@set-property properties`
+- **THEN** the action has a magenta border and the title `@set-property properties` and shows `name: set-property`
 - **AND** going back restores the tag’s light blue border
 
 ## ADDED Requirements

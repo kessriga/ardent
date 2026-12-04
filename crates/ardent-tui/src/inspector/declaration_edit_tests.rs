@@ -168,7 +168,7 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
     assert_border(&browser, Color::Magenta);
     let screen = snapshot(&browser, 90, 32).0.join("\n");
     assert!(screen.contains("┌─@set-property properties─"), "{screen}");
-    assert!(screen.contains("name: @set-property"), "{screen}");
+    assert!(screen.contains("name: set-property"), "{screen}");
     browser.key(Esc, 5, false, &load);
     assert_border(&browser, Color::LightBlue);
 }

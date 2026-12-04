@@ -344,7 +344,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(
         &[
             "@set-property properties",
-            "name: @set-property",
+            "name: set-property",
             "allowed-properties:",
             "arguments: property, value",
         ],

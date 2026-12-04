@@ -268,7 +268,7 @@ fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<
             Some("root.type".into()),
             Contents::Tag(type_tag.into(), None),
         ),
-        scalar("name", &format!("@{name}"), Some("root.name")),
+        scalar("name", name, Some("root.name")),
         (
             "tags".into(),
             property("tags", String::new()),
