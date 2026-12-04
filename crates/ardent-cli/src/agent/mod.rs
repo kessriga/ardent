@@ -91,9 +91,12 @@ impl HostedAgent for Project {
         let revisions = tools.revisions;
         let project = self.clone();
         AgentPlan::new(descriptions, move |feedback| {
-            plan.execute(&project, revisions, &|| feedback.active(), &|message| {
-                feedback.status(message)
-            })
+            plan.execute(
+                &project,
+                revisions,
+                &|| feedback.active(),
+                &|message, parent| feedback.report(message, parent),
+            )
         })
         .map(AgentReply::Plan)
     }

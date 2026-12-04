@@ -30,7 +30,7 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     let review = plan.review(&project, &mut revisions, &|| true)?;
     assert!(review[2].ends_with("on the result of step 2"));
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read_to_string(dir.path().join("a.rs"))?,
         "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
@@ -216,7 +216,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     assert_eq!(summary.len(), 5);
     assert_eq!(fs::read(&file)?, source);
     assert!(
-        plan.execute(&project, revisions, &|| false, &|_| {})
+        plan.execute(&project, revisions, &|| false, &|_, _| {})
             .is_err()
     );
     assert_eq!(fs::read(&file)?, source);
@@ -229,7 +229,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let mut revisions = reviews();
     let plan = serde_json::from_value::<Plan>(steps)?;
     plan.review(&project, &mut revisions, &|| true)?;
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read_to_string(&file)?,
         format!("pub fn sample(fresh: u32) -> u32 {{{body}}}\n")
@@ -321,7 +321,10 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             function.path, function.fingerprint,
         ),
     )?;
-    assert!(plan.execute(&project, observed, &|| true, &|_| {}).is_err());
+    assert!(
+        plan.execute(&project, observed, &|| true, &|_, _| {})
+            .is_err()
+    );
     let mut current = BTreeMap::from([("a.rs".into(), revision)]);
     assert!(
         serde_json::from_value::<Plan>(request)?
@@ -351,7 +354,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     fs::create_dir(dir.path().join(".gitignore"))?;
     for (plan, revisions) in plans {
         let error = plan
-            .execute(&project, revisions, &|| true, &|_| {})
+            .execute(&project, revisions, &|| true, &|_, _| {})
             .expect_err("unreadable ignore rules");
         assert!(
             error.to_string().contains("rejected after 0 completed"),
@@ -386,7 +389,14 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
     );
     let file = dir.path().join("a.rs");
     assert_eq!(fs::read(&file)?, source);
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    let parents = std::cell::RefCell::new(Vec::new());
+    plan.execute(&project, revisions, &|| true, &|_, parent| {
+        parents.borrow_mut().push(parent.map(str::to_owned));
+    })?;
+    assert_eq!(
+        parents.into_inner(),
+        [Some("a.rs#impl Engine".into()), None]
+    );
     let current = fs::read(file)?;
     let (outline, _) = project.agent_outline("a.rs", &current, &|| true)?;
     assert!(!outline.nodes.iter().any(|n| n.path == target));
@@ -432,7 +442,7 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
     assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);
     let path = dir.path().join("a.rs");
     assert_eq!(fs::read(&path)?, source);
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read(path)?,
         b"impl Gauge { fn read(&mut self, mut out: &mut Vec<u8>) {} }\n"

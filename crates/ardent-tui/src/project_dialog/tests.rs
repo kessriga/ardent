@@ -17,13 +17,17 @@ fn press(browser: &mut Browser, key: KeyCode) {
 }
 
 fn finish(browser: &mut Browser) {
+    finish_with(browser, &load);
+}
+
+fn finish_with(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Document>) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while browser
         .dialog
         .as_ref()
         .is_some_and(|dialog| dialog.worker.is_some())
     {
-        browser.poll_dialog(&load);
+        browser.poll_dialog(load);
         assert!(Instant::now() < deadline, "worker did not finish");
         thread::yield_now();
     }
@@ -226,6 +230,59 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     assert_eq!(writes.load(Ordering::SeqCst), 2);
 }
 
+#[test]
+fn hosted_delete_selects_the_parent_after_sync_retry_or_a_later_failure() -> io::Result<()> {
+    for (retry, later_failure) in [(false, false), (true, false), (false, true)] {
+        let mut browser = Browser::new(files(None));
+        browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+        browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
+        browser.enter(&load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('g'));
+        let parent = if retry {
+            "notes.md#fn reset"
+        } else {
+            "notes.md"
+        };
+        browser.dialog.as_mut().expect("agent").stage = Stage::Review(AgentPlan::new(
+            vec!["delete-node on the selected node and its descendants".into()],
+            move |feedback| {
+                if retry {
+                    return Err(io::Error::other(CommittedAgentEdit {
+                        step: 1,
+                        node_path: parent.into(),
+                        error: "busy".into(),
+                    }));
+                }
+                feedback.report("Step 1 completed".into(), Some(parent));
+                if later_failure {
+                    return Err(io::Error::other("Step 2 rejected"));
+                }
+                Ok(())
+            },
+        )?);
+        press(&mut browser, Char('y'));
+        let reload = |file: &str| {
+            let mut doc = load(file)?;
+            if retry {
+                doc.outline.nodes[1].path = parent.into();
+                doc.hidden_empty_nodes.insert(1);
+            }
+            Ok(doc)
+        };
+        finish_with(&mut browser, &reload);
+        if retry {
+            press(&mut browser, Enter);
+            finish_with(&mut browser, &reload);
+        }
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            return Err(io::Error::other("expected an open outline"));
+        };
+        assert_eq!(page.document.outline.nodes[page.tree.selected].path, parent);
+    }
+    Ok(())
+}
+
 struct Deletion {
     current_revision: String,
     deleted: Vec<String>,
@@ -348,6 +405,49 @@ fn delete_requires_confirmation_of_the_reviewed_subtree_and_selects_its_parent()
         page.document.outline.nodes[page.tree.selected].path,
         "notes.md"
     );
+    Ok(())
+}
+
+#[test]
+fn delete_shortcut_restores_pending_work_then_targets_the_current_selection() -> io::Result<()> {
+    let doc = load("notes.md")?;
+    let target = doc.outline.nodes[1].path.clone();
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Deletion {
+        current_revision: doc.action_revision,
+        deleted: Vec::new(),
+    })));
+    browser.enter(&load);
+    press(&mut browser, Char('a'));
+    finish(&mut browser);
+    let (release, waiting) = mpsc::channel();
+    browser
+        .dialog
+        .as_mut()
+        .expect("actions")
+        .work(true, "Deleting", move |_| {
+            waiting
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(io::Error::other)?;
+            Ok(Stage::Updated("notes.md".into()))
+        });
+    press(&mut browser, Char('q'));
+    press(&mut browser, Char('d'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("pending deletion").stage,
+        Stage::Waiting
+    ));
+    press(&mut browser, Char('q'));
+    release.send(()).map_err(io::Error::other)?;
+    finish(&mut browser);
+    press(&mut browser, Down);
+    press(&mut browser, Char('d'));
+    finish(&mut browser);
+    let dialog = browser.dialog.as_ref().expect("new confirmation");
+    assert!(matches!(dialog.stage, Stage::ConfirmDelete));
+    assert_eq!(dialog.request.node_path, target);
+    press(&mut browser, Esc);
+    assert!(browser.dialog.is_none());
     Ok(())
 }
 

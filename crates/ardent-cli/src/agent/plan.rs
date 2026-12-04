@@ -242,7 +242,7 @@ impl Plan {
         project: &Project,
         mut revisions: BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
-        status: &dyn Fn(String),
+        report: &dyn Fn(String, Option<&str>),
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
@@ -306,7 +306,10 @@ impl Plan {
                     error,
                 }));
             }
-            status(format!("Step {number} completed: {}", changed.node_path));
+            report(
+                format!("Step {number} completed: {}", changed.node_path),
+                matches!(action.verb, Verb::DeleteNode).then_some(changed.node_path.as_str()),
+            );
             revisions.insert(actions::source_file(&target), new_revision);
             rewritten.record(index, action.verb, &target, displaced);
             results.push(changed.node_path);

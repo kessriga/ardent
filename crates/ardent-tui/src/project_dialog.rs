@@ -25,7 +25,7 @@ use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
 struct Worker {
-    status: mpsc::Receiver<String>,
+    status: mpsc::Receiver<agent::Progress>,
     result: JoinHandle<io::Result<Stage>>,
     writing: bool,
 }
@@ -245,14 +245,22 @@ impl Dialog {
         });
     }
 
-    fn poll(&mut self) -> (bool, bool) {
+    fn poll(&mut self, selections: &mut Vec<String>) -> (bool, bool) {
         let Some(worker) = &self.worker else {
             return (false, false);
         };
         let before = self.log.len();
-        self.log.extend(worker.status.try_iter());
-        if !worker.result.is_finished() {
-            return (before != self.log.len(), false);
+        let finished = worker.result.is_finished();
+        let initial_selections = selections.len();
+        for update in worker.status.try_iter() {
+            self.log.push(update.message);
+            selections.extend(update.surviving_parent);
+        }
+        if !finished {
+            return (
+                before != self.log.len(),
+                selections.len() != initial_selections,
+            );
         }
         let Some(worker) = self.worker.take() else {
             return (false, false);
@@ -261,7 +269,6 @@ impl Dialog {
             .result
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Project worker stopped")));
-        self.log.extend(worker.status.try_iter());
         self.scroll = 0;
         self.stage = match result {
             Ok(next) => next,
@@ -303,11 +310,29 @@ impl Drop for Dialog {
 
 impl Browser {
     pub(super) fn open_dialog(&mut self, command: Action) {
-        if let Some(dialog) = &mut self.dialog
-            && (dialog.command() == command
-                || (command == Action::Delete && dialog.kind == DialogKind::Actions))
+        let restore = if command == Action::Delete {
+            Action::ShowActions
+        } else {
+            command
+        };
+        if self
+            .background_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.command() == restore)
         {
-            dialog.minimized = false;
+            std::mem::swap(&mut self.dialog, &mut self.background_dialog);
+        }
+        if let Some(dialog) = &mut self.dialog
+            && dialog.command() == restore
+        {
+            if command == Action::Delete && matches!(dialog.stage, Stage::Done | Stage::Updated(_))
+            {
+                if let Some(next) = self.new_dialog(command) {
+                    self.dialog = Some(next);
+                }
+            } else {
+                dialog.minimized = false;
+            }
             return;
         }
         if let Some(next) = self.new_dialog(command) {
@@ -344,30 +369,28 @@ impl Browser {
         self.cancelled_dialogs.0.retain(|job| !job.is_finished());
         let mut changed = false;
         let mut wrote = false;
-        let mut selected = None;
+        let mut selections = Vec::new();
         for dialog in self.background_dialog.iter_mut().chain(&mut self.dialog) {
-            let (updated, written) = dialog.poll();
+            let (updated, written) = dialog.poll(&mut selections);
             changed |= updated;
             wrote |= written;
-            if written
-                && let Stage::Updated(path) = &dialog.stage
-                && self
-                    .opened
-                    .as_ref()
-                    .is_some_and(|file| file.path == dialog.request.file)
-            {
-                selected = Some((dialog.kind, path.clone()));
+            if written && let Stage::Updated(path) = &dialog.stage {
+                selections.push(path.clone());
             }
         }
         if wrote && let Some(file) = self.opened.take() {
             self.reload(file, None, load);
-            if let Some((kind, path)) = selected
-                && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
+            if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
+                && let Some(path) = selections.into_iter().rev().find(|path| {
+                    page.document
+                        .outline
+                        .nodes
+                        .iter()
+                        .any(|node| node.path == *path)
+                })
             {
-                if kind == DialogKind::Actions {
-                    page.tree
-                        .show_deletion_parent(&page.document.outline, &path);
-                }
+                page.tree
+                    .show_deletion_parent(&page.document.outline, &path);
                 page.select_created(path);
             }
         }
