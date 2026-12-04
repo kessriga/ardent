@@ -554,10 +554,11 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     )?;
     session.keys(b"qjjje")?;
     session.wait_for("─ edit-contents ")?;
-    session.keys(b"\x1b\r    let copy = sum;\x1b\r\r")?;
+    session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
-        fs::read_to_string(&path)
-            .is_ok_and(|s| s == "fn reset(mut sum: u64) {\n    let copy = sum;\n}\n")
+        fs::read_to_string(&path).is_ok_and(|s| {
+            s == "fn reset(mut sum: u64) {\n    let copy = sum;\n    let _ = copy;\n}\n"
+        })
     })?;
     session.wait_screen(
         &["body"],

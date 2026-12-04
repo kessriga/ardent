@@ -15,6 +15,7 @@ use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
+mod body;
 mod create;
 mod editor;
 mod explorer;
@@ -130,6 +131,7 @@ struct Page {
     create: Option<Box<create::Draft>>,
     saved_selection: Option<SavedSelection>,
     reading: render::source::ReadingCursor,
+    body_preview: Option<body::BodyText>,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
 }
@@ -146,6 +148,7 @@ impl Page {
             saved_selection: None,
             scroll: 0,
             reading: Default::default(),
+            body_preview: None,
         })
     }
 
@@ -192,20 +195,9 @@ impl Page {
             &previous.tree,
             &previous.document.outline,
         );
+        self.restore_reading(&mut previous);
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
-        let indent = self.preview_indent();
-        // A node can move within the file while the same wrapped passage remains on screen.
-        if node.path == old.path
-            && indent == previous.preview_indent()
-            && let Some(text) = self.document.bytes.get(node.range.clone())
-            && Some(text) == previous.document.bytes.get(old.range.clone())
-        {
-            self.scroll = previous.scroll;
-            self.reading = std::mem::take(&mut previous.reading);
-        } else {
-            self.reading = render::source::ReadingCursor::with_indent(indent);
-        }
         if node.path == old.path {
             self.create = previous.create.take();
             self.restore_cursor(&mut previous);

@@ -20,6 +20,7 @@ use ardent_core::properties::{
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::body::BodyText;
 use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
@@ -100,19 +101,25 @@ pub(super) struct Draft {
     pub caret: usize,
     mode: Mode,
     target: EditTarget,
+    body: Option<BodyText>,
     editor: ArgumentEditor,
     lifetime: Arc<()>,
     pending: Option<Receiver<io::Result<Option<String>>>>,
 }
 
 impl Draft {
-    fn new(target: &EditTarget, preset: PropertyEditor) -> Self {
+    fn new(target: &EditTarget, preset: PropertyEditor, body: Option<BodyText>) -> Self {
+        let text = body
+            .as_ref()
+            .map_or(target.original.as_str(), BodyText::text)
+            .to_owned();
         let (mode, caret) = match preset {
-            PropertyEditor::Standard => (Mode::Standard, target.original.len()),
+            PropertyEditor::Standard => (Mode::Standard, text.len()),
             PropertyEditor::Vim => (Mode::Normal(None), 0),
         };
         Self {
-            text: target.original.clone(),
+            text,
+            body,
             caret,
             mode,
             target: target.clone(),
@@ -123,6 +130,13 @@ impl Draft {
             },
             lifetime: Arc::new(()),
             pending: None,
+        }
+    }
+
+    fn source_value(&self) -> Cow<'_, str> {
+        match &self.body {
+            Some(body) => Cow::Owned(body.to_source(&self.text)),
+            None => Cow::Borrowed(&self.text),
         }
     }
 
@@ -267,9 +281,13 @@ impl Draft {
                 self.text.replace_range(self.caret..self.next(), "");
                 self.repair_caret();
             }
-            KeyCode::Char(c)
-                if !c.is_control() || (c == '\n' && self.multiline_name().is_some()) =>
-            {
+            KeyCode::Char('\n') if self.multiline_name().is_some() => {
+                let newline = self.body.as_ref().map_or("\n", BodyText::preferred_newline);
+                self.text.insert_str(self.caret, newline);
+                self.caret += newline.len();
+                self.repair_caret();
+            }
+            KeyCode::Char(c) if !c.is_control() => {
                 self.text.insert(self.caret, c);
                 self.caret += c.len_utf8();
                 self.repair_caret();
@@ -764,9 +782,21 @@ impl Browser {
             let Some(target) = page.document.node_edit_target(node) else {
                 return false;
             };
+            let body = match &target.kind {
+                EditKind::NodeSource {
+                    editor: ArgumentEditor::Multiline,
+                    ..
+                } => page.document.body_text(node).filter(|body| {
+                    page.document
+                        .node_edits
+                        .get(&node)
+                        .is_some_and(|edit| edit.range == body.interior())
+                }),
+                _ => None,
+            };
             page.cursor = Some(PropertyCursor {
                 list: PropertyList::Node,
-                draft: Some(Draft::new(&target, self.property_editor)),
+                draft: Some(Draft::new(&target, self.property_editor, body)),
                 ..PropertyCursor::default()
             });
             return true;
@@ -782,7 +812,11 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
-                    match submit(&draft.target, &draft.text, Arc::downgrade(&draft.lifetime)) {
+                    match submit(
+                        &draft.target,
+                        &draft.source_value(),
+                        Arc::downgrade(&draft.lifetime),
+                    ) {
                         Ok(pending) => {
                             draft.pending = Some(pending);
                             cursor.error = None;
@@ -825,7 +859,7 @@ impl Browser {
                 KeyCode::Char('e') => {
                     cursor.draft = page
                         .row_target(&cursor)
-                        .map(|target| Draft::new(&target, self.property_editor));
+                        .map(|target| Draft::new(&target, self.property_editor, None));
                 }
                 KeyCode::Esc => return true,
                 _ => {}

@@ -337,3 +337,71 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");
     }
 }
+
+#[test]
+fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
+    let source = "    fn read() {\r\n        first();\r\n    }";
+    let start = source.find('{').expect("opening brace");
+    let edit = start + 1..source.len() - 1;
+    let load = |_: &str| {
+        let mut doc = scanned_document(
+            "rust",
+            "lib.rs",
+            source.into(),
+            &[ScannedNode {
+                kind: "body".into(),
+                label: "body".into(),
+                declared_name: true,
+                range: start..source.len(),
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        );
+        doc.tag_definitions.extend_format_metadata(
+            [(
+                "rust.body".into(),
+                FormatTag {
+                    edit_action: Some(NodeEditDeclaration {
+                        action: PrimaryAction::EditContents,
+                        editor: ArgumentEditor::Multiline,
+                    }),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        );
+        doc.node_edits.insert(
+            1,
+            NodeEditRange {
+                action: NodeAction::EditContents,
+                range: edit.clone(),
+            },
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = ardent_core::config::PropertyEditor::Standard;
+    browser.enter(&load);
+    browser.key(Down, 6, false, &load);
+    browser.key(Char('e'), 6, false, &load);
+    let draft = browser
+        .property_cursor()
+        .and_then(|c| c.draft.as_ref())
+        .expect("body draft");
+    assert_eq!(draft.text, "first();");
+    assert_eq!(draft.caret, draft.text.len());
+    browser.handle_key(
+        KeyEvent::new(Enter, KeyModifiers::ALT),
+        &Paging::default(),
+        &load,
+        |_, _, _| Err(io::Error::other("unexpected save")),
+    );
+    for c in "second();".chars() {
+        browser.key(Char(c), 6, false, &load);
+    }
+    assert!(browser.edit_key(Enter, |target, text, _| {
+        assert_eq!(target.original, &source[edit]);
+        assert_eq!(text, "\r\n        first();\r\n        second();\r\n    ");
+        Ok(mpsc::channel().1)
+    }));
+}

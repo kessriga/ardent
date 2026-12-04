@@ -15,6 +15,7 @@ fn draft(value: &str) -> Draft {
     Draft::new(
         document.edits.values().next().expect("writable row"),
         PropertyEditor::Vim,
+        None,
     )
 }
 

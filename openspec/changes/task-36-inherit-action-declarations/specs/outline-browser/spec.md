@@ -174,3 +174,19 @@ preview scroll and child expansion.
 - **WHEN** a reader opens or closes the inline properties on a node
 - **THEN** the node label and its tag suffixes keep their available width and appearance in both states
 - **AND** the visible property rows show which lists are open
+
+## ADDED Requirements
+
+### Requirement: Present Rust function bodies at their own indentation
+
+When the reader selects a written Rust function body, the source pane and its multiline editor SHALL show the statements
+between its outer braces at body-relative indentation. Nested blocks SHALL retain their relative indentation. Saving
+SHALL restore the surrounding layout and preserve source outside the body. Saving an unchanged draft SHALL preserve its
+exact source bytes. The presentation SHALL preserve significant whitespace inside multiline string literals.
+
+#### Scenario: Edit a method inside an indented implementation
+
+- **WHEN** a reader selects a method’s body and opens its editor
+- **THEN** the first top-level statement starts at the left margin, and an empty body opens as empty text
+- **AND** a statement added at the left margin is saved at the method body’s indentation in the file
+- **AND** selecting the enclosing method still shows its declaration and braces

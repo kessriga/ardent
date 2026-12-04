@@ -13,9 +13,21 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 
 use super::{Paging, page};
-use crate::Page;
+use crate::body::BodyText;
+use crate::{Document, Page};
 pub(crate) use cursor::{Motion, ReadingCursor};
 pub(super) use rows::{RowIndex, styled_rows, visible_rows};
+
+impl Document {
+    /// The body shown in the source pane and the body editor, including when edits are disabled.
+    pub(crate) fn body_text(&self, index: usize) -> Option<BodyText> {
+        let node = self.outline.nodes.get(index)?;
+        if node.type_tag != "rust.body" || node.range.len() < 2 {
+            return None;
+        }
+        BodyText::from_source(&self.bytes, node.range.start + 1..node.range.end - 1)
+    }
+}
 
 impl Page {
     pub(crate) fn preview_indent(&self) -> usize {
@@ -24,7 +36,7 @@ impl Page {
         let Some(range) = node.source_range() else {
             return 0;
         };
-        if range.is_empty() || range == (0..bytes.len()) {
+        if self.body_preview.is_some() || range.is_empty() || range == (0..bytes.len()) {
             return 0;
         }
         let Some(passage) = bytes.get(range.clone()) else {
@@ -37,8 +49,32 @@ impl Page {
         leading_indent(before.rsplit(|&b| b == b'\n').next().unwrap_or_default())
     }
 
+    pub(crate) fn restore_reading(&mut self, previous: &mut Self) {
+        self.reset_reading();
+        let node = &self.document.outline.nodes[self.tree.selected];
+        let old = &previous.document.outline.nodes[previous.tree.selected];
+        if node.path != old.path || self.preview_indent() != previous.preview_indent() {
+            return;
+        }
+        // A node can move in the file while its displayed passage and cursor position stay the same.
+        let same_text = match (&self.body_preview, &previous.body_preview) {
+            (Some(now), Some(old)) => now.text() == old.text(),
+            (None, None) => self
+                .document
+                .bytes
+                .get(node.range.clone())
+                .is_some_and(|text| Some(text) == previous.document.bytes.get(old.range.clone())),
+            _ => false,
+        };
+        if same_text {
+            self.scroll = previous.scroll;
+            self.reading = std::mem::take(&mut previous.reading);
+        }
+    }
+
     pub(crate) fn reset_reading(&mut self) {
         self.scroll = 0;
+        self.body_preview = self.document.body_text(self.tree.selected);
         self.reading = ReadingCursor::with_indent(self.preview_indent());
     }
 }
@@ -64,11 +100,18 @@ fn leading_indent(line: &[u8]) -> usize {
         .count()
 }
 
+fn passage_text<'a>(bytes: &'a [u8], body: Option<&'a BodyText>) -> Cow<'a, str> {
+    match body {
+        Some(body) => Cow::Borrowed(body.text()),
+        None => String::from_utf8_lossy(bytes),
+    }
+}
+
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
     let node = &open.document.outline.nodes[open.tree.selected];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
-        open.reading
-            .seek_row(&String::from_utf8_lossy(bytes), width, open.scroll);
+        let text = passage_text(bytes, open.body_preview.as_ref());
+        open.reading.seek_row(&text, width, open.scroll);
     }
 }
 
@@ -78,13 +121,9 @@ pub(crate) fn navigate(open: &mut Page, width: usize, height: usize, motion: Mot
     }
     let node = &open.document.outline.nodes[open.tree.selected];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
-        open.reading.step(
-            &String::from_utf8_lossy(bytes),
-            width,
-            height,
-            &mut open.scroll,
-            motion,
-        );
+        let text = passage_text(bytes, open.body_preview.as_ref());
+        open.reading
+            .step(&text, width, height, &mut open.scroll, motion);
     }
 }
 
@@ -106,7 +145,8 @@ pub(super) fn draw(
             std::iter::once(Line::from("Invalid source range")),
         );
     };
-    let text = String::from_utf8_lossy(bytes);
+    let body = open.body_preview.as_ref();
+    let text = passage_text(bytes, body);
     let spans = &open.document.highlights;
     let first = spans.partition_point(|span| span.range.end <= node.range.start);
     let lossy_bytes = if matches!(text, Cow::Owned(_)) {
@@ -114,7 +154,7 @@ pub(super) fn draw(
     } else {
         &[]
     };
-    let mut style_at = source_style(lossy_bytes, node.range.start, &spans[first..], theme);
+    let mut style_at = source_style(lossy_bytes, node.range.start, body, &spans[first..], theme);
     let width = usize::from(area.width);
     let height = usize::from(area.height);
     let mut scroll = open.scroll;
@@ -141,6 +181,7 @@ pub(super) fn draw(
 fn source_style<'a>(
     lossy_bytes: &'a [u8],
     start: usize,
+    body: Option<&'a BodyText>,
     mut spans: &'a [Highlight],
     theme: &'a Theme,
 ) -> impl FnMut(usize) -> Style + 'a {
@@ -160,7 +201,13 @@ fn source_style<'a>(
         while let Some((_, growth)) = replacements.next_if(|(end, _)| *end <= decoded) {
             extra += growth;
         }
-        let offset = start + (decoded - extra);
+        let offset = match body {
+            Some(body) => match body.source_offset(decoded) {
+                Some(offset) => offset,
+                None => return Style::default(),
+            },
+            None => start + (decoded - extra),
+        };
         if spans.first().is_some_and(|span| span.range.end <= offset) {
             spans = &spans[spans.partition_point(|span| span.range.end <= offset)..];
         }
@@ -219,37 +266,48 @@ mod tests {
     }
 
     #[test]
-    fn body_preview_aligns_braces_keeps_nested_indent_and_styles_original_bytes()
+    fn body_preview_hides_braces_and_maps_highlighting_and_motion_through_indented_crlf_lines()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::keymap::Action;
         use crate::tests::scanned_document;
         use ardent_core::outline::ScannedNode;
 
-        let text = "#[inline]\n\tfn f() {\r\n\t    call();\r\n\t\r\nraw\r\n\t}";
-        let brace = text.find('{').expect("body");
-        let call = text.find("call").expect("token");
-        let function = ScannedNode {
-            kind: "fn".into(),
-            declared_name: false,
-            label: "f".into(),
-            range: 0..text.len(),
-            label_ranges: vec![],
-            children: vec![ScannedNode {
-                kind: "body".into(),
-                declared_name: true,
-                label: "body".into(),
-                range: brace..text.len(),
+        let text =
+            "#[inline]\n\tfn f() {\r\n\t    call();\r\n\t        café();\r\n\t    done();\r\n\t}";
+        let load = |text: &str| {
+            let brace = text.find('{').expect("body");
+            let call = text.find("call").expect("token");
+            let cafe = text.find("café").expect("token");
+            let function = ScannedNode {
+                kind: "fn".into(),
+                declared_name: false,
+                label: "f".into(),
+                range: 0..text.len(),
                 label_ranges: vec![],
-                children: vec![],
-            }],
+                children: vec![ScannedNode {
+                    kind: "body".into(),
+                    declared_name: true,
+                    label: "body".into(),
+                    range: brace..text.len(),
+                    label_ranges: vec![],
+                    children: vec![],
+                }],
+            };
+            let mut document = scanned_document("rust", "f.rs", text.into(), &[function]);
+            document.highlights = [
+                Highlight {
+                    range: call..call + 4,
+                    category: Category::Keyword,
+                },
+                Highlight {
+                    range: cafe..cafe + "café".len(),
+                    category: Category::Code,
+                },
+            ]
+            .into();
+            Page::new(document)
         };
-        let mut document = scanned_document("rust", "f.rs", text.into(), &[function]);
-        document.highlights = [Highlight {
-            range: call..call + 4,
-            category: Category::Keyword,
-        }]
-        .into();
-        let mut open = Page::new(document)?;
+        let mut open = load(text)?;
         let mut terminal = Terminal::new(TestBackend::new(16, 6))?;
         terminal.draw(|frame| {
             draw(frame, frame.area(), &open, &Theme::default(), false);
@@ -266,20 +324,44 @@ mod tests {
             draw(frame, frame.area(), &open, &Theme::default(), true);
         })?;
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(0, 0)].symbol(), "{");
-        assert_eq!(buffer[(0, 4)].symbol(), "}");
+        assert_eq!(
+            (buffer[(0, 0)].symbol(), buffer[(0, 0)].fg),
+            ("c", Color::Magenta)
+        );
         assert_eq!(buffer[(4, 1)].symbol(), "c");
-        assert_eq!(buffer[(4, 1)].fg, Color::Magenta);
-        assert_eq!(buffer[(0, 3)].symbol(), "r");
+        assert_eq!(
+            (buffer[(7, 1)].symbol(), buffer[(7, 1)].fg),
+            ("é", Color::Green)
+        );
+        assert_eq!(buffer[(0, 2)].symbol(), "d");
+        assert_eq!(buffer[(0, 3)].symbol(), " ");
 
-        // Moving left at the closing brace must keep the cursor on that brace.
-        navigate(&mut open, 16, 5, Motion::PageDown);
-        navigate(&mut open, 16, 5, Motion::Left);
+        terminal.backend_mut().resize(16, 2);
+        navigate(&mut open, 16, 2, Motion::PageDown);
+        navigate(&mut open, 16, 2, Motion::Left);
         terminal.draw(|frame| {
             draw(frame, frame.area(), &open, &Theme::default(), true);
         })?;
         let cursor = terminal.backend_mut().get_cursor_position()?;
-        assert_eq!((cursor.x, cursor.y), (0, 4));
+        assert_eq!((cursor.x, cursor.y), (0, 1));
+        assert_eq!(terminal.backend().buffer()[cursor].symbol(), "d");
+        remember_top(&mut open, 16);
+        navigate(&mut open, 16, 2, Motion::Right);
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &open, &Theme::default(), true);
+        })?;
+        let cursor = terminal.backend_mut().get_cursor_position()?;
+        assert_eq!((cursor.x, cursor.y), (1, 0));
+        assert_eq!(terminal.backend().buffer()[(4, 0)].fg, Color::Green);
+
+        let mut refreshed = load(&format!("// moved function\n{text}"))?;
+        refreshed.restore(open);
+        terminal.draw(|frame| {
+            draw(frame, frame.area(), &refreshed, &Theme::default(), true);
+        })?;
+        let cursor = terminal.backend_mut().get_cursor_position()?;
+        assert_eq!((cursor.x, cursor.y), (1, 0));
+        assert_eq!(terminal.backend().buffer()[(7, 0)].fg, Color::Green);
         Ok(())
     }
 

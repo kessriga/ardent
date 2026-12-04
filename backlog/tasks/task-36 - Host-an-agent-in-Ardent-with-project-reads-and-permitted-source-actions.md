@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 14:05'
+updated_date: '2026-12-04 14:43'
 labels: []
 milestone: m-4
 dependencies: []
@@ -178,6 +178,10 @@ Cover all four review cases and run the fast gate.
 Add a Rust receiver subtype and source-backed receiver-form and binding-mutable properties. Let the outline edit key
 target the receiver property. Verify real plugin edits through the reader and agent action paths, including stable node
 paths, typed receivers and independent reference mutability.
+
+Rename the property action across CLI, agent plans and the inspector. Preserve existing project grants and disabled
+actions. Show Rust function bodies relative to their enclosing indentation in the editor and source pane, and restore
+source formatting when saving. Verify nested blocks, literal text and byte-preserving round trips.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -263,6 +267,12 @@ anchor is confirmed.
 A live terminal session changed &self to &mut self with the outline edit key and toggled binding-mutable on a &mut
 Vec<u8> parameter in the property viewer. Both edits kept the receiver path and reference type. All 264 fast tests
 passed, including the packaged receiver and binding action round trip. The full gate remains pending task finalization.
+
+Property actions now use set-property in the CLI, hosted agent and inspectors. Project grants and disabled-action
+entries written with the old spelling remain effective. The Rust body editor and source pane share body-relative text,
+with original line endings and multiline literal content preserved. A live terminal verified nested indentation, a
+byte-identical no-op save and restored indentation after an edit. All 271 fast tests passed in the task worktree. The
+full gate remains pending task finalization.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

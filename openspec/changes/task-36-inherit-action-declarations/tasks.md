@@ -15,6 +15,7 @@
       shared action host.
 - [x] 2.7 Rename the public property action to `set-property` and recognize existing project grants and stored
       restrictions.
+- [x] 2.8 Present and edit a Rust function body at its own indentation, with its framing braces omitted.
 
 ## 3. Verify
 

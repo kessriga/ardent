@@ -19,6 +19,9 @@ a simple parameter, let the reader or agent toggle its binding’s mutability in
 implicit. Remove a standalone `base: [tag]` from project YAML and change `base: [issue]` to `tags: [issue]`. Format
 components that export tag declarations need rebuilding against the updated interface.
 
+The CLI, inspector and hosted plans use the verb `set-property`. The source pane and multiline editor show Rust function
+bodies without enclosing braces or their surrounding indentation.
+
 ## Capabilities
 
 ### Modified Capabilities

@@ -1,5 +1,45 @@
 ## MODIFIED Requirements
 
+### Requirement: Selectable function signature children
+
+Every function definition or signature SHALL contribute four named direct children in source order: `generic-params`,
+`params`, `where`, and `body`. Signature children SHALL preview their written syntax, including delimiters. The body
+preview SHALL show the contents between the outer braces at body-relative indentation. Omitted parts SHALL have an empty
+preview. The `rust.fn` definition SHALL set both extension permissions to false.
+
+#### Scenario: Inspect a generic function
+
+- **WHEN** the reader expands `pub fn find<T: Lookup>(key: &str) -> Option<T> { todo!() }`
+- **THEN** `generic-params/T` previews `T: Lookup` and shows its bound, and `params/key` previews `key: &str` and shows
+  its declared type
+- **AND** the function shows `return-type: Option<T>` and has no return child
+- **AND** `body` previews `todo!()`, and the function retains its visibility and type
+
+#### Scenario: Explicit unit return
+
+- **WHEN** a trait declares `fn first() -> ();` and `fn second();`
+- **THEN** the first function shows `return-type: ()` and the second has no return-type value
+- **AND** each has an empty `body` child
+
+#### Scenario: Empty function
+
+- **WHEN** the reader opens an untagged `fn ping() {}`
+- **THEN** its only direct children are `generic-params`, `params`, `where`, and `body`
+- **AND** their previews are respectively empty, `()`, empty and empty
+
+#### Scenario: An item in a where clause
+
+- **WHEN** the function is `fn f() where [(); { const N: usize = 1; N }]: Sized {}`
+- **THEN** its `where` child contains one predicate and selecting the predicate previews
+  `[(); { const N: usize = 1; N }]: Sized`
+- **AND** the `const N` node is a direct child of that predicate
+- **AND** its `body` has an empty preview
+
+#### Scenario: A declaration inside a return type
+
+- **WHEN** a function's return type contains an array length with a local constant `M`
+- **THEN** the function shows the full written type and contains a selectable `const M` node directly beneath it
+
 ### Requirement: Set function visibility and return type
 
 The Rust format plugin SHALL declare the visibility property and its `set-property` action on `rust.vis-item`.

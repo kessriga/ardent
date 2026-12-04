@@ -523,7 +523,9 @@ An agent can propose `set-property receiver-form` or `set-property binding-mutab
 In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
 hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
 property to true. Close the viewer, select the newly visible `body` in the outline and press `e`. Alt+Enter inserts a
-newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
+newline in the standard editor or Vim Insert mode. The source pane and editor show the body between the outer braces.
+Start top-level statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s
+indentation in the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
 agent sees the same `set-property name`, `set-property declared-type` and `edit-contents` actions for applicable nodes.

@@ -27,6 +27,10 @@ though the node inherits its declaration.
 - Leave one cell of padding at the right of the property viewer body. The outline shows the inline rows themselves when
   opened and uses the full label width in either state.
 
+- Keep the original editable source range for revision checks. Project the Rust body into the same text for the source
+  pane and the draft, map syntax highlights to file offsets, and restore the file layout on submit. Direct
+  `edit-contents` calls continue to accept source text verbatim.
+
 ## Risks
 
 Changing the declaring owner changes the qualified identity used by project configuration. A saved per-node restriction

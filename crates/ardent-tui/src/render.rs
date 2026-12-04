@@ -683,7 +683,7 @@ mod tests {
             browser.key(key, 4, false, &load);
             let (rows, _) = snapshot(&browser, 90, 24);
             assert_eq!(
-                rows.iter().any(|row| row.contains("{ work(); }")),
+                rows.iter().any(|row| row.contains("work();")),
                 has_source,
                 "{rows:?}"
             );
