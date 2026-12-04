@@ -25,6 +25,34 @@ fn current_action_key<'a>(key: &'a str, type_tag: &str, definitions: &TagDefinit
     key
 }
 
+/// Capture the original matches while sync still has their shared fingerprint and every source outline.
+pub(super) fn record_candidates(
+    index: &AnchorIndex<'_>,
+    original: &ViewEntry,
+    entry: &mut ViewEntry,
+    complete: bool,
+) {
+    if !entry.fields.contains_key(DISABLED_ACTIONS) {
+        entry.disabled_action_candidates.clear();
+        return;
+    }
+    if original.anchor.link.status == Status::Confirmed {
+        entry.disabled_action_candidates.clear();
+    }
+    let link = &entry.anchor.link;
+    if complete
+        && entry.disabled_action_candidates.is_empty()
+        && link.status == Status::Unconfirmed
+        && link.was.as_deref().is_some_and(|was| was != link.path)
+    {
+        entry.disabled_action_candidates = index
+            .matching_paths(&original.anchor.link.fingerprint)
+            .map(str::to_owned)
+            .collect();
+        entry.disabled_action_candidates.insert(link.path.clone());
+    }
+}
+
 pub(crate) fn disabled_actions(
     dir: &Path,
     file: &str,
@@ -53,6 +81,22 @@ pub(crate) fn disabled_actions(
                 continue;
             }
             let index = index.get_or_insert_with(|| AnchorIndex::new([(file, outline)]));
+            if !entry.disabled_action_candidates.is_empty() {
+                let paths = std::iter::once(&entry.anchor.link.path).chain(
+                    entry
+                        .disabled_action_candidates
+                        .iter()
+                        .filter(|_| entry.anchor.link.status != Status::Confirmed),
+                );
+                let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
+                for path in paths.filter(|path| index.node_type(path).is_some()) {
+                    result
+                        .entry(path.clone())
+                        .or_default()
+                        .extend(keys.iter().cloned());
+                }
+                continue;
+            }
             let mut link = entry.anchor.link.clone();
             if index.resolve(&mut link).is_none() {
                 continue;
@@ -174,6 +218,7 @@ pub(in crate::sync) fn save_action_enabled(
         id: fresh,
         created: Some(view::creation_time()),
         fields: Fields::default(),
+        disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     };
     let entry = existing.map_or(&mut new_entry, |i| &mut view.entries[i]);
@@ -291,6 +336,7 @@ mod tests {
             anchor,
             id: None,
             created: None,
+            disabled_action_candidates: Default::default(),
             refs: vec![],
             fields: Fields::from([(
                 DISABLED_ACTIONS.into(),
@@ -323,6 +369,7 @@ mod tests {
             created: None,
             anchor: Anchor::for_node(node),
             fields: Fields::from([("root.description".into(), FieldValue::Text("keep".into()))]),
+            disabled_action_candidates: Default::default(),
             refs: vec![],
         };
         let mut view = view::ViewFile::default();

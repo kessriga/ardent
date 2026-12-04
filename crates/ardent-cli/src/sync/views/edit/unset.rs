@@ -62,6 +62,7 @@ pub(super) fn save(
             created: Some(view::creation_time()),
             anchor: Anchor::for_node(item),
             fields: Fields::default(),
+            disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });
     }

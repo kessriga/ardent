@@ -334,23 +334,84 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
     project.write(file, &renamed)?;
     project.write("other.rs", "impl Engine { fn third(n: u32) {} }\n")?;
     project.sync()?.assert_success();
-    let stored =
-        ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
-    assert_eq!(
-        stored.entries[0].anchor.link.status,
-        ardent_core::view::Status::Unconfirmed
-    );
-    for candidate in [
+    let read_entry = || -> Result<_, Box<dyn std::error::Error>> {
+        let view =
+            ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+        Ok(view
+            .entries
+            .into_iter()
+            .next()
+            .expect("pending restriction"))
+    };
+    let candidates = [
         "engine.rs#impl Engine/fn first",
         "engine.rs#impl Engine/fn second",
         "other.rs#impl Engine/fn third",
-    ] {
+    ];
+    let entry = read_entry()?;
+    assert_eq!(
+        entry.anchor.link.status,
+        ardent_core::view::Status::Unconfirmed
+    );
+    assert_eq!(
+        entry
+            .disabled_action_candidates
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        candidates
+    );
+
+    let edited = renamed
+        .replace("first(n: u32)", "first(n: u8)")
+        .replace("second(n: u32)", "second(n: u16)");
+    project.write(file, &edited)?;
+    let other = "impl Engine { fn third(n: u64) {} fn later(n: u32) {} }\n";
+    project.write("other.rs", other)?;
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    let offered = |candidate: &str| -> Result<bool, Box<dyn std::error::Error>> {
+        let listed = action(&["list", candidate])?;
+        assert!(
+            listed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+        Ok(String::from_utf8(listed.stdout)?.contains("set visibility <value>"))
+    };
+    for candidate in candidates {
+        assert!(
+            !offered(candidate)?,
+            "{candidate} regained its disabled action"
+        );
+    }
+    assert!(offered("other.rs#impl Engine/fn later")?);
+    project.sync()?.assert_success();
+    project.sync()?.assert_success();
+    assert_eq!(
+        read_entry()?.disabled_action_candidates,
+        entry.disabled_action_candidates
+    );
+    for candidate in candidates {
         let rejected = action(&["run", candidate, "set", "visibility", "pub"])?;
         assert!(
             !rejected.status.success(),
             "{candidate} regained its disabled action"
         );
     }
-    assert_eq!(fs::read_to_string(project.path(file))?, renamed);
+    assert_eq!(fs::read_to_string(project.path(file))?, edited);
+    assert_eq!(fs::read_to_string(project.path("other.rs"))?, other);
+
+    let mut view =
+        ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+    let link = &mut view.entries[0].anchor.link;
+    link.status = ardent_core::view::Status::Confirmed;
+    link.was = None;
+    let confirmed = link.path.clone();
+    project.write(sidecar, &ardent_core::yaml::to_string(&view)?)?;
+    project.sync()?.assert_success();
+    assert!(read_entry()?.disabled_action_candidates.is_empty());
+    for candidate in candidates {
+        assert_eq!(offered(candidate)?, candidate != confirmed);
+    }
     Ok(())
 }

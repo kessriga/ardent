@@ -83,3 +83,17 @@ custom properties.
 - **THEN** empty `rust.vis-item.visibility` rows are hidden inline after reopening the project and remain accessible in
   the full viewer
 - **AND** the plugin still owns the property, and source values, other properties and action grants are preserved
+
+## ADDED Requirements
+
+### Requirement: Record candidates for an ambiguous action restriction
+
+A stored `@tags` entry with disabled actions SHALL retain its original candidate node paths in
+`disabled-action-candidates` when a complete sync resolves a move provisionally. The field SHALL contain unique paths in
+sorted order and SHALL be omitted when empty. Sync SHALL clear it after confirmation.
+
+#### Scenario: Change a candidate’s source before confirming a move
+
+- **WHEN** a subsequent sync changes the provisional anchor’s fingerprint
+- **THEN** the entry retains its original candidate paths across sync and cache removal
+- **AND** a later node at a different path with the original fingerprint does not inherit the saved restriction
