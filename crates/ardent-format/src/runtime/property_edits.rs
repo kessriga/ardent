@@ -74,8 +74,8 @@ impl Runtime {
                     .ok_or(RuntimeError::Invalid("invalid editable property node"))?;
                 let mut keys = BTreeSet::new();
                 if !entry.properties.iter().all(|key| {
-                    key.split('.').count() == 3
-                        && key.split('.').all(tags::segment)
+                    (key == "root.name"
+                        || (key.split('.').count() == 3 && key.split('.').all(tags::segment)))
                         && keys.insert(key)
                 }) || rows.insert(index, entry.properties).is_some()
                 {
@@ -106,13 +106,17 @@ impl Runtime {
             let tag = tags
                 .get_mut(&owner)
                 .ok_or(RuntimeError::Invalid("unknown tag in set grant"))?;
-            if !tag.properties.contains_key(&grant.property) {
+            if grant.property != "root.name" && !tag.properties.contains_key(&grant.property) {
                 return Err(RuntimeError::Invalid(
                     "set grant names an undeclared source property",
                 ));
             }
-            let key = format!("{owner}.{}", grant.property);
-            if !seen.insert(key.clone()) {
+            let key = if grant.property == "root.name" {
+                grant.property
+            } else {
+                format!("{owner}.{}", grant.property)
+            };
+            if !seen.insert((owner, key.clone())) {
                 return Err(RuntimeError::Invalid("duplicate source property grant"));
             }
             tag.set_properties.push(key);
@@ -162,7 +166,7 @@ impl Runtime {
                 .strip_prefix(format)
                 .and_then(|suffix| suffix.strip_prefix('.'))
                 .is_some_and(tags::segment)
-                || !tags::segment(&edit.property)
+                || !(edit.property == "root.name" || tags::segment(&edit.property))
                 || !names.insert(edit.property.clone())
                 || edit.constraint.is_empty()
             {

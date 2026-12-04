@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange};
+use ardent_core::actions::{
+    ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange, PrimaryAction,
+};
 use ardent_core::tags::FormatTag;
 
 use super::{
@@ -9,12 +11,11 @@ use super::{
 };
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-node-edits" });
-use exports::ardent::format::node_edits::{Action, Editor};
+use exports::ardent::format::node_edits::{Action, Editor, PrimaryAction as GuestPrimaryAction};
 
 impl From<Action> for NodeAction {
     fn from(action: Action) -> Self {
         match action {
-            Action::SetName => Self::SetName,
             Action::EditContents => Self::EditContents,
         }
     }
@@ -23,7 +24,6 @@ impl From<Action> for NodeAction {
 impl From<NodeAction> for Action {
     fn from(action: NodeAction) -> Self {
         match action {
-            NodeAction::SetName => Self::SetName,
             NodeAction::EditContents => Self::EditContents,
         }
     }
@@ -64,7 +64,10 @@ impl Runtime {
                         "node edit declared on an unknown tag",
                     ))?;
             let edit = NodeEditDeclaration {
-                action: entry.operation.into(),
+                action: match entry.operation {
+                    GuestPrimaryAction::SetNameProperty => PrimaryAction::SetNameProperty,
+                    GuestPrimaryAction::EditContents => PrimaryAction::EditContents,
+                },
                 editor: match entry.argument_editor {
                     Editor::SingleLine => ArgumentEditor::SingleLine,
                     Editor::Multiline => ArgumentEditor::Multiline,

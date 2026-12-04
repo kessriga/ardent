@@ -81,7 +81,7 @@ pub(in crate::sync) fn discovered_tags(
     Ok(tags)
 }
 
-fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
+pub(super) fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
     let file = tag_file.parent()?.strip_prefix("views").ok()?;
     let bytes = read_regular(dir.parent()?, file).ok()?;
     let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");

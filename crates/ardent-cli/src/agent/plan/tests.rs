@@ -186,7 +186,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let (dir, project) = rust_project(source)?;
     let file = dir.path().join("a.rs");
     let original = "a.rs#fn sample/params/old";
-    let rename = json!({"verb":"set-name","target":{"node_path":original},"arguments":["fresh"]});
+    let rename = json!({"verb":"set","target":{"node_path":original},"arguments":["name","fresh"]});
     let body = "\n    fn nested() {}\n";
     let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
     let set_type = json!({"verb":"set","target":{"step":1},"arguments":["declared-type","u32"]});
@@ -258,8 +258,8 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     let change_type =
         json!({"verb":"set","target":{"node_path":outer},"arguments":["declared-type","u32"]});
     let rename =
-        |path| json!({"verb":"set-name","target":{"node_path":path},"arguments":["renamed"]});
-    let use_result = json!({"verb":"set-name","target":{"step":1},"arguments":["again"]});
+        |path| json!({"verb":"set","target":{"node_path":path},"arguments":["name","renamed"]});
+    let use_result = json!({"verb":"set","target":{"step":1},"arguments":["name","again"]});
     let review = |steps| -> io::Result<Vec<String>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
@@ -281,6 +281,40 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
             json!({"verb":"set","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
         assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
     }
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> io::Result<()> {
+    let source = b"fn reset() {}\n";
+    let (dir, project) = rust_project(source)?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let function = outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "rust.fn")
+        .ok_or_else(|| io::Error::other("missing fixture function"))?;
+    let request = json!({"steps":[{"verb":"set","target":{"node_path":function.path},"arguments":["visibility","pub"]}]});
+    let plan = serde_json::from_value::<Plan>(request.clone())?;
+    let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
+    plan.review(&project, &mut observed, &|| true)?;
+    let sidecar = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&sidecar)?;
+    fs::write(
+        sidecar.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['set rust.fn.visibility']}}\n",
+            function.path, function.fingerprint,
+        ),
+    )?;
+    assert!(plan.execute(&project, observed, &|| true, &|_| {}).is_err());
+    let mut current = BTreeMap::from([("a.rs".into(), revision)]);
+    assert!(
+        serde_json::from_value::<Plan>(request)?
+            .review(&project, &mut current, &|| true)
+            .is_err()
+    );
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }

@@ -479,6 +479,11 @@ approval question, resize it before accepting. Press `y` to accept or `n`, `q` o
 syncs each approved step. Pressing `q` during execution returns to the outline while the edit finishes. Press `g` to see
 its outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
 
+Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
+type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
+the function's properties, children and inherited actions. Expand `children` to see its parameters and body. The
+`#review` section contains both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
+
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
 `set visibility`, to see the qualified property `rust.fn.visibility`, its required value argument and the tags listed
 under `granted-by`. Inherited actions also name their granting tags. The same function tag grants `set return-type`.
@@ -490,12 +495,15 @@ to close the list. To change the shortcut, bind `outline.show_actions` in your k
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
 same way. The editor uses the same granted `set` action as an approved agent plan. A trait method inherits its
-visibility, so its visibility row is read-only. Press `p` on `visibility` to read this rule in its declaration.
+visibility, so its visibility row is read-only. Expand `actions → set visibility` in its property viewer to see
+`enabled` set to `false`. On a free function the same action is enabled. To turn it off for just that function, edit its
+`enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and agent offer
+only enabled actions.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
-source name. Changing it updates the declaration. References in the body keep their spelling. To change the type, press
-`p` on the parameter, select `declared-type` and press `e`. Receivers such as `self` and patterns such as `(x, y)` have
-no single-name edit.
+source name. You can also press `p` on the parameter and edit its `name` property. Both use `set name` to update the
+declaration. References in the body keep their spelling. To change the type, press `p` on the parameter, select
+`declared-type` and press `e`. Receivers such as `self` and patterns such as `(x, y)` have no single-name edit.
 
 In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
 hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
@@ -503,7 +511,7 @@ property to true. Close the viewer, select the newly visible `body` in the outli
 newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-name`, `set declared-type` and `edit-contents` actions for applicable nodes.
+agent sees the same `set name`, `set declared-type` and `edit-contents` actions for applicable nodes.
 
 ### Show progress beside a heading
 
@@ -512,7 +520,7 @@ Only the evening **East ladder** has a count. In a text editor, check “Copy th
 save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
 `### East ladder`.
 
-Select that heading and press `p` to open its property list. Move to `name` and press `e` again to edit
+Select that heading and press `p` to open its property list. Move to `@computed.name` and press `e` to edit
 `$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
 centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
 current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.

@@ -169,7 +169,7 @@ mod tests {
         assert!(scanner.node_edits(b"sample")?.is_empty());
         assert!(
             scanner
-                .prepare_node_edit(b"sample", 1, NodeAction::SetName, "name")
+                .prepare_node_edit(b"sample", 1, NodeAction::EditContents, "name")
                 .is_err()
         );
         assert!(

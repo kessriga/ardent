@@ -11,13 +11,67 @@ use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEd
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Project, Selection, refresh_after_edit, source_insertion, views};
+use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion, views};
 
 pub(crate) struct Granted {
     owner: usize,
     pub(crate) target: usize,
     pub(crate) edit: PropertyEdit,
     ambiguous_target: bool,
+}
+
+impl Granted {
+    fn verify_candidate(
+        &self,
+        before: &mut Selection,
+        after: &Outline,
+        bytes: &[u8],
+        inserted: Range<usize>,
+    ) -> io::Result<(usize, BTreeSet<String>)> {
+        let original = &before.outline.nodes[self.target];
+        if self.edit.property == "root.name" {
+            let projected = before
+                .plugin
+                .property_edits(bytes, self.owner)
+                .map_err(io::Error::other)?;
+            if !projected.iter().any(|edit| {
+                edit.target_type == self.edit.target_type
+                    && edit.property == self.edit.property
+                    && edit.range == inserted
+            }) {
+                return Err(io::Error::other(
+                    "name edit did not produce the requested name span",
+                ));
+            }
+            node_edits::verify_structure(
+                &before.outline,
+                self.target,
+                self.edit.range.clone(),
+                after,
+                inserted,
+                node_edits::StructureChange::Name,
+            )?;
+            return Ok((
+                self.target,
+                changed_paths(&before.outline, &original.path, &self.edit),
+            ));
+        }
+        let displaced = check_structure(
+            &before.outline,
+            &before.bytes,
+            self.edit.range.clone(),
+            after,
+            bytes,
+            inserted,
+            &original.path,
+        )?;
+        let index = after
+            .nodes
+            .iter()
+            .position(|node| node.path == original.path && node.type_tag == original.type_tag)
+            .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
+        Ok((index, displaced))
+    }
 }
 
 /// Resolve the component's edits against the owner's relevant direct children and their current grants.
@@ -30,9 +84,10 @@ pub(crate) fn owner_grants<'a>(
 ) -> io::Result<Vec<Granted>> {
     let mut grants = Vec::new();
     for edit in edits {
-        let key = format!("{}.{}", edit.target_type, edit.property);
+        let key = edit.key();
         let mut matched = candidates.clone().filter(|(_, node)| {
-            definitions.is_format_member(&node.type_tag, &key)
+            (key != "root.name" || definitions.is_format_type(&node.type_tag, &edit.target_type))
+                && definitions.is_format_member(&node.type_tag, &key)
                 && node.range.start <= edit.range.start
                 && edit.range.end <= node.range.end
         });
@@ -62,7 +117,7 @@ pub(crate) fn owner_grants<'a>(
 pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
     let mut locals = std::collections::BTreeSet::new();
     grants.iter().all(|grant| {
-        !grant.ambiguous_target && locals.insert((grant.target, grant.edit.property.as_str()))
+        !grant.ambiguous_target && locals.insert((grant.target, grant.edit.local_name()))
     })
 }
 
@@ -106,6 +161,13 @@ impl Selection {
         if !unambiguous(&grants) {
             return Err(io::Error::other("ambiguous property edit"));
         }
+        grants.retain(|grant| {
+            let path = &nodes[grant.target].path;
+            !self
+                .disabled_actions
+                .get(path)
+                .is_some_and(|disabled| disabled.contains(&format!("set {}", grant.edit.key())))
+        });
         Ok(grants)
     }
 }
@@ -137,27 +199,35 @@ impl Project {
         active: Option<&dyn Fn() -> bool>,
         property: Option<&str>,
     ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
-        let mut selection = self.select(path, revision, active)?;
-        let revision = super::action_revision(
-            &selection.plugin,
-            &structure::content_hash(&selection.bytes),
-        );
-        let grants = selection.property_grants(self)?;
+        self.select(path, revision, active)?
+            .collect_offers(self, path, property)
+    }
+}
+
+impl Selection {
+    pub(super) fn collect_offers(
+        &mut self,
+        project: &Project,
+        path: &str,
+        property: Option<&str>,
+    ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
+        let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
+        let grants = self.property_grants(project)?;
         let displaced = property
             .and_then(|name| {
                 grants
                     .iter()
-                    .find(|g| Some(g.target) == selection.index && g.edit.property == name)
+                    .find(|g| Some(g.target) == self.index && g.edit.local_name() == name)
             })
-            .map(|grant| displaced_paths(&selection.outline, path, &grant.edit.range))
+            .map(|grant| changed_paths(&self.outline, path, &grant.edit))
             .unwrap_or_default();
-        let set = selection.property_actions(grants);
+        let set = self.property_actions(grants);
         Ok((
             AvailableActions {
                 revision,
                 set,
-                node_edits: selection.node_action_offers()?,
-                create: selection.signatures,
+                node_edits: self.node_action_offers()?,
+                create: self.create_offers().cloned().collect(),
             },
             displaced,
         ))
@@ -165,12 +235,31 @@ impl Project {
 }
 
 impl Selection {
+    pub(super) fn offered_action(&mut self, project: &Project, key: &str) -> io::Result<bool> {
+        if let Some(child) = key.strip_prefix("create ") {
+            return Ok(self
+                .create_offers()
+                .any(|action| action.child_type == child));
+        }
+        if let Some(declaration) = key.strip_prefix("set ") {
+            return Ok(self
+                .property_grants(project)?
+                .iter()
+                .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
+        }
+        Ok(self
+            .node_action_offers()?
+            .iter()
+            .any(|offer| offer.action.as_str() == key))
+    }
+
     fn property_actions(&self, grants: Vec<Granted>) -> Vec<PropertyAction> {
         grants
             .into_iter()
             .map(|g| PropertyAction {
                 node_path: self.outline.nodes[g.target].path.clone(),
-                property: g.edit.property,
+                declaration: g.edit.key(),
+                property: g.edit.local_name().to_owned(),
                 constraint: g.edit.constraint,
             })
             .collect()
@@ -231,11 +320,11 @@ impl Project {
         let grant = selection
             .property_grants(self)?
             .into_iter()
-            .find(|g| Some(g.target) == selection.index && g.edit.property == property)
+            .find(|g| Some(g.target) == selection.index && g.edit.local_name() == property)
             .ok_or_else(|| {
                 io::Error::other(format!("set {property} is not permitted on {path}"))
             })?;
-        let key = format!("{}.{property}", grant.edit.target_type);
+        let key = grant.edit.key();
         if draft.is_some_and(|(saved, _)| saved != key) {
             return Err(io::Error::other(
                 "The property declaration changed. Reopen it before editing.",
@@ -243,7 +332,7 @@ impl Project {
         }
         let (range, replacement) = selection
             .plugin
-            .prepare_property(&selection.bytes, grant.owner, property, value)
+            .prepare_property(&selection.bytes, grant.owner, &grant.edit.property, value)
             .map_err(io::Error::other)?;
         if range != grant.edit.range
             || selection.bytes.get(range.clone()).is_none()
@@ -258,9 +347,12 @@ impl Project {
             .plugin
             .source_properties(&selection.bytes, &selection.outline)
             .map_err(io::Error::other)?;
-        let current = property_value(&before, grant.target, &key);
+        let current = property_value(&before, grant.target, &key)
+            .or_else(|| (key == "root.name").then(|| selection.outline.nodes[grant.target].name()));
         let original = &selection.bytes[range.clone()];
-        if !matches_property_edit(original, current, &replacement, value.as_bytes()) {
+        if (key == "root.name" && replacement != value.as_bytes())
+            || !matches_property_edit(original, current, &replacement, value.as_bytes())
+        {
             return Err(io::Error::other(
                 "edit would change bytes outside the property value or its delimiter",
             ));
@@ -272,27 +364,15 @@ impl Project {
             .plugin
             .outline(&selection.file, &candidate)
             .map_err(io::Error::other)?;
-        let displaced = check_structure(
-            &selection.outline,
-            &selection.bytes,
-            range,
-            &outline,
-            &candidate,
-            inserted,
-            path,
-        )?;
-        let index = outline
-            .nodes
-            .iter()
-            .position(|n| {
-                n.path == path && n.type_tag == selection.outline.nodes[grant.target].type_tag
-            })
-            .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
+        let (index, displaced) =
+            grant.verify_candidate(&mut selection, &outline, &candidate, inserted)?;
         let rows = selection
             .plugin
             .source_properties(&candidate, &outline)
             .map_err(io::Error::other)?;
-        if property_value(&rows, index, &key) != Some(value) {
+        let written = property_value(&rows, index, &key)
+            .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
+        if written != Some(value) {
             return Err(io::Error::other(
                 "edit did not produce the requested source property",
             ));
@@ -306,7 +386,7 @@ impl Project {
             .map(|e| e.to_string());
         Ok((
             Created {
-                node_path: path.to_owned(),
+                node_path: outline.nodes[index].path.clone(),
                 refresh_error,
             },
             super::action_revision(&selection.plugin, &structure::content_hash(&candidate)),
@@ -341,6 +421,23 @@ fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&
                 .is_some_and(|s| s == key)
         })
         .map(|(_, property)| property.value.as_str())
+}
+
+fn changed_paths(outline: &Outline, path: &str, edit: &PropertyEdit) -> BTreeSet<String> {
+    if edit.property == "root.name" {
+        return outline
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.path == path
+                    || n.path
+                        .strip_prefix(path)
+                        .is_some_and(|s| s.starts_with('/'))
+            })
+            .map(|n| n.path.clone())
+            .collect();
+    }
+    displaced_paths(outline, path, &edit.range)
 }
 
 // A type may contain outlined declarations, such as a function inside a const expression.

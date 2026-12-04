@@ -10,6 +10,7 @@ pub(super) fn draw(
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
+    can_edit_action: bool,
 ) -> Rect {
     if body.height <= 3 || body.width == 0 {
         return body;
@@ -23,10 +24,14 @@ pub(super) fn draw(
     } else if cursor.row_error().is_some() {
         vec!["q/Esc close".into()]
     } else {
-        keymap.list_hints(&[
+        let mut actions = vec![
             (Action::ShowProperties, "property"),
             (Action::ShowTag, "tag"),
-        ])
+        ];
+        if can_edit_action {
+            actions.push((Action::Edit, "edit"));
+        }
+        keymap.list_hints(&actions)
     };
     super::super::pane_hints::footer(frame, body, hints, 3)
 }

@@ -7,7 +7,7 @@ use ardent_core::properties::{DeclarationField, EditKind, Property};
 use ardent_core::theme::Rgb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
@@ -94,11 +94,18 @@ pub(super) fn draw(
         if inspection.is_some() {
             row.declaration_edit_target(&open.document, node).is_some()
         } else {
-            row.edit_target(&open.document).is_some()
+            row.edit_target(&open.document).is_some() || row.can_edit_action_enabled()
         }
     };
     let body = if browser.show_key_hints {
-        controls::draw(frame, body, cursor, &browser.keymap)
+        controls::draw(
+            frame,
+            body,
+            cursor,
+            &browser.keymap,
+            rows.get(selected)
+                .is_some_and(|row| row.can_edit_action_enabled()),
+        )
     } else {
         body
     };
@@ -121,46 +128,76 @@ pub(super) fn draw(
         }
     }
     let height = usize::from(list.height);
-    let start = (selected + 1).saturating_sub(height);
+    // A divider occupies screen space without becoming a selectable property row.
+    let items = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, row)| {
+            row.section
+                .as_deref()
+                .map(DisplayRow::Section)
+                .into_iter()
+                .chain([DisplayRow::Property(index)])
+        })
+        .collect::<Vec<_>>();
+    let selected_line = items
+        .iter()
+        .position(|line| matches!(line, DisplayRow::Property(i) if *i == selected))
+        .unwrap_or_default();
+    let start = (selected_line + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
-        let items = rows
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(height)
-            .map(|(index, row)| {
-                let property = &row.property;
-                let prefix = row.prefix(folds);
-                let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only = !writable(index);
-                let value_tags = if draft.is_none() {
-                    row.value_tag_colors(&open.document)
-                } else {
-                    Vec::new()
-                };
-                let style = PropertyStyle::new(
-                    read_only,
-                    &prefix,
-                    property,
-                    row.name_tag_color(&open.document.tag_definitions),
-                    value_tags,
-                );
-                let width = usize::from(list.width);
-                if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary()
-                {
-                    let (text, page) =
-                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
-                    paging = page;
-                    text
-                } else {
-                    Text::from(property_line(&prefix, property, &style, draft, width))
+        let items = items.into_iter().skip(start).take(height).map(|item| {
+            let index = match item {
+                DisplayRow::Section(label) => {
+                    let rule = "┄".repeat(usize::from(list.width));
+                    return Text::from(Line::styled(
+                        format!("┄ {} {rule}", printable(label)),
+                        Style::default().fg(Color::DarkGray),
+                    ));
                 }
+                DisplayRow::Property(index) => index,
+            };
+            let row = &rows[index];
+            let property = &row.property;
+            let prefix = row.prefix(folds);
+            let draft = cursor.draft.as_ref().filter(|draft| {
+                index == selected
+                    && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                        || row.can_edit_action_enabled())
             });
-        selected_list(frame, list, items, selected.saturating_sub(start));
+            let read_only = !writable(index);
+            let value_tags = if draft.is_none() {
+                row.value_tag_colors(&open.document)
+            } else {
+                Vec::new()
+            };
+            let style = PropertyStyle::new(
+                read_only,
+                &prefix,
+                property,
+                row.name_tag_color(&open.document.tag_definitions),
+                value_tags,
+            );
+            let width = usize::from(list.width);
+            if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
+                let (text, page) =
+                    value.page(&prefix, property, &style, width.saturating_sub(2), height);
+                paging = page;
+                text
+            } else {
+                Text::from(property_line(&prefix, property, &style, draft, width))
+            }
+        });
+        selected_list(frame, list, items, selected_line.saturating_sub(start));
     }
     paging
+}
+
+enum DisplayRow<'a> {
+    Section(&'a str),
+    Property(usize),
 }
 
 #[derive(Default)]
@@ -472,9 +509,15 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('p'), Down] {
+        for key in [Down, Char('p'), Down, Down] {
             browser.key(key, 0, false, &load);
         }
+        assert!(
+            snapshot(&browser, 70, 18)
+                .0
+                .join("\n")
+                .contains("> ⚬ checked: false")
+        );
         collision.set(true);
         browser.refresh(files(None), &load);
         let screen = snapshot(&browser, 70, 18).0.join("\n");

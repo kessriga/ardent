@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 08:56'
+updated_date: '2026-12-04 10:42'
 labels: []
 milestone: m-4
 dependencies: []
@@ -32,6 +32,7 @@ references:
   - openspec/changes/archive/2026-12-04-task-36-edit-source-nodes
   - openspec/changes/archive/2026-12-04-task-36-scope-child-properties
   - openspec/changes/archive/2026-12-04-task-36-edit-instance-properties
+  - openspec/changes/archive/2026-12-04-task-36-instance-members
 type: feature
 ordinal: 36000
 ---
@@ -161,6 +162,9 @@ that child. Verify inheritance, clearing, and the Rust property viewer.
 
 Keep node actions in the outline, support editing absent instance property values, and explain Rust method visibility in
 its property declaration. Verify all three against the packaged browser.
+
+Show effective properties, children and actions on each concrete node grouped by contribution. Expose root.name on nodes
+and declarations and route parameter renaming through set name.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -244,8 +248,8 @@ properties and actions by name. Every declared property appears in the full view
 settings control which rows appear under the outline node. Projects can override the empty-row rule for one format
 property without changing the plugin or the source. Existing visible settings are accepted as input.
 
-The final just check-fast passed 247 tests. The authorized just check passed formatting, Clippy, 576 Rust tests
-including 38 terminal browser tests, the workspace build and 11 recipe tests. All 100 native guest tests including
+The final just check-fast passed 253 tests. The authorized just check passed formatting, Clippy, 586 Rust tests
+including 39 terminal browser tests, the workspace build and 11 recipe tests. All 100 native guest tests including
 doctests, two packaging tests and strict validation of 14 active OpenSpec specs passed. The bundled Rust wasm matched
 the freshly staged package byte for byte. TASK-39 tracks prepared workspace edits and dependent previews.
 
@@ -268,7 +272,13 @@ configured for that child. The packaged Rust browser test checked both the expan
 project with an unrelated review property.
 
 The property viewer edits instance values, including a first description on an untagged node and each empty priority on
-the tagged observe method. The terminal tests reopened all three fields, inspected the visibility rule for trait methods
-and edited body contents only from the outline. The storage regression verified first-entry creation and rejected stale,
-invalid and cancelled edits.
+the tagged observe method. The terminal tests reopened all three fields, inspected the visibility declaration on a trait
+method and edited body contents only from the outline. The storage regression verified first-entry creation and rejected
+stale, invalid and cancelled edits.
+
+The instance property viewer groups inherited properties, concrete children and actions by source. Action entries expose
+a Boolean enabled value. A trait implementation shows set visibility disabled. Readers can disable and re-enable a
+supported action on a single node. A packaged terminal test reopened the setting and confirmed the sibling kept its
+action. Disabling an action after plan review also stops execution on unchanged source. Nodes and property declarations
+inherit root.name. Both parameter rename entry points use the same set action and follow the resulting node path.
 <!-- SECTION:FINAL_SUMMARY:END -->

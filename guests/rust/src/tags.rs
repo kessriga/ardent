@@ -60,12 +60,24 @@ impl Guest for Component {
             engine
                 .collect(&source, |index, kind, syntax, _| {
                     let values = properties::read(kind, syntax, &source);
-                    if values.is_empty() && kind != "impl" {
+                    let name = match kind {
+                        "parameter" => syntax.child_by_field_name("pattern"),
+                        "fn" | "mod" | "struct" | "union" | "enum" | "trait" | "field"
+                        | "static" | "const" | "type" | "variant" | "generic" | "macro" => {
+                            syntax.child_by_field_name("name")
+                        }
+                        _ => None,
+                    }
+                    .and_then(|node| node.utf8_text(&source).ok());
+                    if values.is_empty() && name.is_none() && kind != "impl" {
                         return None;
                     }
                     let fields = values
                         .into_iter()
                         .map(|p| tags::field(kind, &p.name, Value::Text(p.value)))
+                        .chain(
+                            name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
+                        )
                         .collect();
                     Some(Group {
                         node: index,
@@ -124,10 +136,6 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         for tag in Self::declarations() {
             for member in tag.members {
                 let text = match member.name.as_str() {
-                    "visibility" if tag.name == "fn" => {
-                        "Trait methods inherit visibility in both declarations and implementations. \
-                         Free functions and inherent methods can set it."
-                    }
                     "visibility" => "The visibility modifier written on the declaration.",
                     "return-type" => "The return type written on the function.",
                     "declared-type" => "The type written in the source.",

@@ -93,7 +93,7 @@ impl Runtime {
                 .members_for_nodes(format, tags.types.iter().map(|(&i, tag)| (i, tag.as_str())))?,
         };
         for (&node, rows) in &mut tags.rows {
-            let mut names = BTreeSet::new();
+            let mut names = BTreeSet::from(["name"]);
             let mut repeated = BTreeSet::new();
             for key in members.get(&node).into_iter().flatten() {
                 if let Some((_, name)) = key.rsplit_once('.')
@@ -107,7 +107,11 @@ impl Runtime {
                     .owners
                     .get_mut(&(node, index))
                     .ok_or(RuntimeError::Invalid("source value missing owner"))?;
-                *owner = format!("{format}.{owner}.{}", row.name);
+                *owner = if owner == "root" {
+                    format!("root.{}", row.name)
+                } else {
+                    format!("{format}.{owner}.{}", row.name)
+                };
                 if repeated.contains(row.name.as_str()) {
                     row.name.clone_from(owner);
                 }
@@ -466,12 +470,16 @@ fn validate(
                     "source value belongs to an unrelated tag",
                 ));
             }
-            let (kind, inline) = registry
-                .members
-                .get(field.owner.as_str())
-                .and_then(|members| members.get(field.name.as_str()))
-                .copied()
-                .ok_or(RuntimeError::Invalid("source value has no declaration"))?;
+            let (kind, inline) = if field.owner == "root" && field.name == "name" {
+                (ValueType::Text, false)
+            } else {
+                registry
+                    .members
+                    .get(field.owner.as_str())
+                    .and_then(|members| members.get(field.name.as_str()))
+                    .copied()
+                    .ok_or(RuntimeError::Invalid("source value has no declaration"))?
+            };
             if !used.insert((field.owner.clone(), field.name.clone())) {
                 return Err(RuntimeError::Invalid("duplicate source property value"));
             }
@@ -647,7 +655,8 @@ mod tests {
             rows.members[&1],
             ["rust.fn.visibility", "rust.fn.return-type"]
         );
-        assert!(rows.properties.is_empty());
+        assert_eq!(rows.declarations, [((1, 0), "root.name".to_owned())].into());
+        assert_eq!(rows.properties[&1][0].value, "private");
         let schema = runtime.tag_definitions("rust")?;
         assert_eq!(
             schema["rust.fn"].children,
@@ -675,11 +684,7 @@ mod tests {
                 kind: CoreType::String,
                 inline: true,
                 show_when_empty: None,
-                description: Some(
-                    "Trait methods inherit visibility in both declarations and implementations. \
-                     Free functions and inherent methods can set it."
-                        .into()
-                ),
+                description: Some("The visibility modifier written on the declaration.".into()),
             }
         );
         assert_eq!(schema["rust.file"].base, ["root"]);

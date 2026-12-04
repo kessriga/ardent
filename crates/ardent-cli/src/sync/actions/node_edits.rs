@@ -27,12 +27,19 @@ impl Selection {
         else {
             return Ok(None);
         };
+        if self
+            .disabled_actions
+            .get(&node.path)
+            .is_some_and(|disabled| disabled.contains(edit.action.as_str()))
+        {
+            return Ok(None);
+        }
         self.definitions
             .extend_format_metadata(self.plugin.tag_definitions().map_err(io::Error::other)?);
         let Some(declaration) = self.definitions.edit_action(&node.type_tag) else {
             return Ok(None);
         };
-        if edit.action != declaration.action || !contains(&node.range, &edit.range) {
+        if declaration.action != edit.action.into() || !contains(&node.range, &edit.range) {
             return Err(io::Error::other(
                 "source edit differs from the node's declaration or range",
             ));
@@ -44,9 +51,9 @@ impl Selection {
         Ok(self
             .node_edit()?
             .into_iter()
-            .map(|(index, decl, _)| NodeActionOffer {
+            .map(|(index, decl, edit)| NodeActionOffer {
                 node_path: self.outline.nodes[index].path.clone(),
-                action: decl.action,
+                action: edit.action,
                 editor: decl.editor,
             })
             .collect())
@@ -93,7 +100,7 @@ impl Project {
     ) -> io::Result<(Created, String)> {
         let (index, declaration, edit) = selection
             .node_edit()?
-            .filter(|(_, decl, _)| decl.action == action)
+            .filter(|(_, decl, _)| decl.action == action.into())
             .ok_or_else(|| {
                 io::Error::other(format!(
                     "{} is unavailable on the selected node",
@@ -142,7 +149,7 @@ impl Project {
             range,
             &after,
             added.clone(),
-            action,
+            StructureChange::Contents,
         )?;
         let post = selection
             .plugin
@@ -175,13 +182,19 @@ fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
-fn verify_structure<'a>(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StructureChange {
+    Name,
+    Contents,
+}
+
+pub(super) fn verify_structure<'a>(
     before: &Outline,
     index: usize,
     removed: Range<usize>,
     after: &'a Outline,
     added: Range<usize>,
-    action: NodeAction,
+    change: StructureChange,
 ) -> io::Result<&'a Node> {
     let bad = || io::Error::other("node edit changed another outline node or lost its target");
     let original = &before.nodes[index];
@@ -191,8 +204,8 @@ fn verify_structure<'a>(
         || original.range.start != target.range.start
         || original.range.end - removed.len() + added.len() != target.range.end
         || outline::parent_path(&original.path) != outline::parent_path(&target.path)
-        || (action == NodeAction::EditContents && original.path != target.path)
-        || (action == NodeAction::SetName && original.fingerprint != target.fingerprint)
+        || (change == StructureChange::Contents && original.path != target.path)
+        || (change == StructureChange::Name && original.fingerprint != target.fingerprint)
     {
         return Err(bad());
     }
@@ -204,7 +217,7 @@ fn verify_structure<'a>(
     // Each surviving descendant of a renamed node must keep its relative path.
     // A contents edit can replace any descendants wholly inside its advertised text.
     let outside = |node: &Node, prefix: &str, span: &Range<usize>| {
-        action != NodeAction::EditContents
+        change != StructureChange::Contents
             || !node.path.starts_with(prefix)
             || !contains(span, &node.range)
     };

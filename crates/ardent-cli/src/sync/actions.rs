@@ -1,14 +1,17 @@
 //! Discover and submit source edits against a freshly verified project snapshot.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
 
 use ardent_core::actions::{
-    AvailableActions, CreateSignature, Created, NodeAction, PropertyAction, SourceActions,
+    AvailableActions, CreateSignature, Created, InspectedActions, NodeAction, PropertyAction,
+    SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
+use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
@@ -28,7 +31,19 @@ struct Selection {
     index: Option<usize>,
     plugin: FormatPlugin,
     signatures: Vec<CreateSignature>,
+    disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
+}
+
+impl Selection {
+    fn create_offers(&self) -> impl Iterator<Item = &CreateSignature> {
+        let disabled = self
+            .index
+            .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
+        self.signatures.iter().filter(move |signature| {
+            disabled.is_none_or(|keys| !keys.contains(&format!("create {}", signature.child_type)))
+        })
+    }
 }
 
 fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
@@ -218,7 +233,9 @@ impl Project {
             }
             None => Vec::new(),
         };
+        let disabled_actions = views::disabled_actions(&dir, &file, &outline)?;
         Ok(Selection {
+            disabled_actions,
             lock,
             file,
             bytes,
@@ -230,12 +247,53 @@ impl Project {
         })
     }
 
+    pub(crate) fn set_action_enabled(
+        &self,
+        target: &EditTarget,
+        revision: &str,
+        value: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let enabled = value
+            .parse::<bool>()
+            .map_err(|_| io::Error::other("enabled must be true or false"))?;
+        let original = target.original.parse::<bool>().map_err(io::Error::other)?;
+        let dir = self.root.join(ARDENT_DIR);
+        let lock = super::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let mut selected = self.select_locked(&target.node, Some(revision), None, lock)?;
+        let index = selected
+            .index
+            .ok_or_else(|| io::Error::other("The action's target no longer exists."))?;
+        let currently_enabled = selected.offered_action(self, &target.field)?;
+        if original != currently_enabled {
+            return Err(io::Error::other(
+                "Action settings changed. Inspect the action again.",
+            ));
+        }
+        if enabled == original {
+            return Ok(());
+        }
+        views::save_action_enabled(
+            &dir,
+            &selected.file,
+            &selected.outline,
+            &selected.outline.nodes[index],
+            &target.field,
+            enabled,
+            active,
+        )
+    }
+
     pub(crate) fn discover(
         &self,
         parent: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<CreateSignature>> {
-        Ok(self.select(parent, revision, None)?.signatures)
+        Ok(self
+            .select(parent, revision, None)?
+            .create_offers()
+            .cloned()
+            .collect())
     }
 
     pub(crate) fn execute(
@@ -260,8 +318,7 @@ impl Project {
             .index
             .filter(|_| {
                 selection
-                    .signatures
-                    .iter()
+                    .create_offers()
                     .any(|s| s.child_type == child_type)
             })
             .ok_or_else(|| {
@@ -296,6 +353,16 @@ impl Project {
 impl SourceActions for Project {
     fn available(&mut self, node: &str, revision: &str) -> io::Result<AvailableActions> {
         self.available_actions(node, Some(revision), None)
+    }
+
+    fn inspect_actions(&mut self, node: &str, revision: &str) -> io::Result<InspectedActions> {
+        let mut selection = self.select(node, Some(revision), None)?;
+        let disabled = std::mem::take(&mut selection.disabled_actions);
+        let (supported, _) = selection.collect_offers(self, node, None)?;
+        Ok(InspectedActions {
+            supported,
+            disabled,
+        })
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {

@@ -30,11 +30,21 @@ pub(crate) fn save_edit_with_result(
     active: &dyn Fn() -> bool,
 ) -> io::Result<Option<String>> {
     match &target.kind {
+        EditKind::ActionEnabled { revision } => {
+            project.set_action_enabled(target, revision, value, active)?;
+            return Ok(None);
+        }
         EditKind::Source { revision } => {
             let changed = project.set_source_field(target, revision, value, active)?;
             return match changed.refresh_error {
+                Some(error) if changed.node_path != target.node => {
+                    Err(io::Error::other(NodeSourceSyncFailure {
+                        node_path: changed.node_path,
+                        error,
+                    }))
+                }
                 Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
-                None => Ok(None),
+                None => Ok((changed.node_path != target.node).then_some(changed.node_path)),
             };
         }
         EditKind::NodeSource { .. } => {

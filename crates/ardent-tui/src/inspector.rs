@@ -117,6 +117,10 @@ fn metadata(
                     .to_string(),
             ),
         ),
+        (
+            "name",
+            Some(owner.rsplit('.').next().unwrap_or(owner).to_owned()),
+        ),
     ]
     .into_iter()
     .filter_map(|(name, value)| {
@@ -132,6 +136,7 @@ fn metadata(
 fn metadata_key(name: &str) -> Option<&'static str> {
     match name {
         "type" => Some("root.type"),
+        "name" => Some("root.name"),
         "value-type" => Some("property.value-type"),
         "inline" => Some("property.inline"),
         "show-when-empty" => Some("root.show-when-empty"),

@@ -63,6 +63,7 @@ impl Row<'_> {
             | Contents::DeclaredChild(..)
             | Contents::Definition(..)
             | Contents::Fields(_)
+            | Contents::ActionEnabled(_)
             | Contents::Scalar => None,
         };
         single

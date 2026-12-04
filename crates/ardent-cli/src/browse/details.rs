@@ -121,6 +121,7 @@ impl DocumentPlugins {
         &mut self,
         document: &mut Document,
         stamp: &Stamp,
+        disabled: &BTreeMap<String, BTreeSet<String>>,
     ) -> io::Result<()> {
         let Some(cached) = self.cached.as_mut().filter(|cached| {
             cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
@@ -135,7 +136,7 @@ impl DocumentPlugins {
             return Ok(());
         };
         let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
-            super::source_edits::attach(document, plugin, editable)
+            super::source_edits::attach(document, plugin, editable, disabled)
         });
         let ranges = match &mut cached.node_edits {
             Some(ranges) => ranges,
@@ -156,12 +157,18 @@ impl DocumentPlugins {
                 let Some(edit) = ranges.get(&index) else {
                     continue;
                 };
+                if disabled
+                    .get(&node.path)
+                    .is_some_and(|actions| actions.contains(edit.action.as_str()))
+                {
+                    continue;
+                }
                 if edit.range.start >= node.range.start
                     && edit.range.end <= node.range.end
                     && document
                         .tag_definitions
                         .edit_action(&node.type_tag)
-                        .is_some_and(|decl| decl.action == edit.action)
+                        .is_some_and(|decl| decl.action == edit.action.into())
                 {
                     document.node_edits.insert(display, edit.clone());
                 }
@@ -226,7 +233,7 @@ impl DocumentPlugins {
             }
         }
         let mut edit_error = None;
-        if cached.editable.is_none() && !cached.members.is_empty() {
+        if cached.editable.is_none() && cached.properties.is_some() {
             match plugin.editable_properties(bytes, outline) {
                 Ok(Some(index)) => cached.editable = Some(EditableProperties::Batch(index)),
                 Ok(None) => cached.editable = Some(EditableProperties::PerOwner(BTreeMap::new())),

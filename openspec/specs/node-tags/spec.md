@@ -125,8 +125,8 @@ how the browser displays an empty node.
 
 A node's type, additional tags and their bases SHALL contribute action grants. A create grant names one child type. A
 set grant names one property on its declaring type. Ardent SHALL offer a granted action once when the active format
-plugin supports it for the target. An empty child SHALL support an action only when the plugin can identify its source
-edit location.
+plugin supports it for the target and it is enabled on that instance. An empty child SHALL support an action only when
+the plugin can identify its source edit location.
 
 #### Scenario: Two tags grant the same action
 
@@ -168,3 +168,15 @@ members.
 - **WHEN** a function supplies `root.show-when-empty: true` for `params` and one empty parameter list has an explicit
   false
 - **THEN** the browser hides that list and shows the other empty parameter lists under matching functions
+
+### Requirement: Inherit an intrinsic name
+
+Nodes, tags and property declarations SHALL expose `root.name` as a string. A format MAY supply the intrinsic source
+name. The fallback name SHALL omit any sibling position added by the outline. A computed display name SHALL remain
+independently addressable.
+
+#### Scenario: Inspect the name of a method and a declaration
+
+- **WHEN** the reader inspects the Rust method displayed as `fn observe`
+- **THEN** its name is `observe`
+- **AND** inspecting the `rust.fn.visibility` property declaration shows its name as `visibility`

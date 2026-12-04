@@ -96,11 +96,17 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
         format!("{label} [{checked}/{total}]")
     );
     let properties = &document.properties[&index];
-    assert!(
-        properties
-            .iter()
-            .any(|p| p.name == "name" && p.value == document.names[&index])
-    );
+    for (name, value) in [
+        ("root.name", label),
+        ("@computed.name", document.names[&index].as_str()),
+    ] {
+        assert!(
+            properties
+                .iter()
+                .any(|p| p.name == name && p.value == value),
+            "{name}"
+        );
+    }
     for (name, value) in [
         ("checked_count", checked),
         ("task_count", total),

@@ -54,6 +54,9 @@ pub enum EditKind {
     Source {
         revision: String,
     },
+    ActionEnabled {
+        revision: String,
+    },
     NodeSource {
         revision: String,
         action: NodeAction,

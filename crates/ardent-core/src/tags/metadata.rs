@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{ACTION, ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
 use crate::actions::NodeEditDeclaration;
 use crate::theme::Rgb;
 
@@ -172,6 +172,7 @@ impl TagDefinitions {
                     "root.tags",
                     "root.description",
                     "root.show-when-empty",
+                    "root.name",
                 ],
                 TAG => &[
                     "tag.color",
@@ -179,6 +180,7 @@ impl TagDefinitions {
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
+                ACTION => &["action.enabled"],
                 PROPERTY => &["property.value-type", "property.inline"],
                 _ => &[],
             };

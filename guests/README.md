@@ -165,11 +165,12 @@ receive a text projection of each typed value. Two source declarations with the 
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
 
 Export `source-node-edits` to offer a primary edit on a format type. Each declaration names the local tag, its operation
-(`set-name` or `edit-contents`) and the argument editor (`single-line` or `multiline`). On discovery, return the scanner
-index and the exact byte range to edit for each applicable node. A zero-length range can identify an empty body. During
-preparation, return the requested text at that same range. The host checks the range against the reviewed revision,
-verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties such as a
-parameter’s `declared-type`.
+(`set-name-property` or `edit-contents`) and the argument editor (`single-line` or `multiline`). For a name, export the
+ordinary property edit for `root.name` through `source-property-edits`. Ardent presents it as `set name`. For content
+edits, return the scanner index and the exact byte range to edit for each applicable node. A zero-length range can
+identify an empty body. During preparation, return the requested text at that same range. The host checks the range
+against the reviewed revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for
+writable properties such as a parameter’s `declared-type`.
 
 ## Host limits for format plugins
 

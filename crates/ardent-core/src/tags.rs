@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::actions::{CreateGrant, NodeAction, NodeEditDeclaration};
+use crate::actions::{CreateGrant, NodeEditDeclaration, PrimaryAction};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields};
@@ -28,9 +28,33 @@ pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetad
 mod tests;
 
 pub const TAG_VIEW: &str = "@tags";
+pub const DISABLED_ACTIONS: &str = "disabled-actions";
+
+/// Qualified action identities explicitly disabled on one instance.
+pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
+    let Some(value) = fields.get(DISABLED_ACTIONS) else {
+        return Ok(&[]);
+    };
+    if let FieldValue::Texts(keys) = value
+        && keys.iter().all(|key| {
+            key == "edit-contents"
+                || key.split_once(' ').is_some_and(|(verb, name)| {
+                    matches!(verb, "set" | "create")
+                        && name.contains('.')
+                        && name.split('.').all(valid_property_name)
+                })
+        })
+    {
+        return Ok(keys);
+    }
+    Err(AssignmentError::Invalid(
+        "disabled-actions must list qualified actions such as set rust.fn.visibility".into(),
+    ))
+}
 const ROOT: &str = "root";
 const TAG: &str = "tag";
 const PROPERTY: &str = "property";
+const ACTION: &str = "action";
 const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
@@ -74,8 +98,6 @@ pub struct FormatTag {
 pub enum ActionVerb {
     Create,
     Set,
-    #[serde(skip)]
-    SetName,
     #[serde(skip)]
     EditContents,
 }
@@ -293,19 +315,20 @@ impl TagDefinitions {
     }
 
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
-        if matches!(key, "root.type" | "root.tags") {
+        if matches!(key, "root.type" | "root.tags" | "root.name") {
             return true;
         }
         let Some((owner, name)) = key.rsplit_once('.') else {
             return false;
         };
-        if !self
-            .formats
+        self.formats
             .get(owner)
             .is_some_and(|tag| tag.properties.contains_key(name))
-        {
-            return false;
-        }
+            && self.is_format_type(type_tag, owner)
+    }
+
+    /// Whether a scanned node’s type is the declared format type or a descendant of it.
+    pub fn is_format_type(&self, type_tag: &str, owner: &str) -> bool {
         let mut pending = vec![type_tag];
         let mut seen = BTreeSet::new();
         while let Some(id) = pending.pop() {
@@ -373,8 +396,8 @@ impl TagDefinitions {
         let formats: BTreeSet<_> = formats.map(String::as_str).collect();
         self.validate_extensions(&formats)?;
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
-        children.insert(ROOT, vec![TAG, PROPERTY]);
-        let mut remaining = BTreeMap::from([(TAG, 1), (PROPERTY, 1)]);
+        children.insert(ROOT, vec![TAG, PROPERTY, ACTION]);
+        let mut remaining = BTreeMap::from([(TAG, 1), (PROPERTY, 1), (ACTION, 1)]);
         let mut ready = BTreeSet::from([ROOT]);
         for (id, tag) in &self.custom {
             if builtins::tag(id).is_some()
@@ -399,9 +422,10 @@ impl TagDefinitions {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::Set
-                        if !target.rsplit_once('.').is_some_and(|(owner, property)| {
-                            is_format_reference(owner, &formats) && format_segment(property)
-                        }) =>
+                        if target != "root.name"
+                            && !target.rsplit_once('.').is_some_and(|(owner, property)| {
+                                is_format_reference(owner, &formats) && format_segment(property)
+                            }) =>
                     {
                         return Err(format!("{id}: invalid set property {target:?}"));
                     }
@@ -432,7 +456,7 @@ impl TagDefinitions {
                 if let Some(count) = remaining.get_mut(id) {
                     *count -= 1;
                     if *count == 0 {
-                        if id != PROPERTY && !custom.contains(id) {
+                        if builtins::tag(id).is_none() && !custom.contains(id) {
                             return Err(format!("{id}: custom tags must inherit from #tag"));
                         }
                         ready.insert(id);
@@ -477,12 +501,11 @@ impl TagDefinitions {
                 visit(*verb, target);
             }
         } else if let Some((owner, tag)) = self.formats.get_key_value(owner) {
-            if let Some(declaration) = tag.edit_action {
-                let verb = match declaration.action {
-                    NodeAction::SetName => ActionVerb::SetName,
-                    NodeAction::EditContents => ActionVerb::EditContents,
-                };
-                visit(verb, owner);
+            if tag
+                .edit_action
+                .is_some_and(|decl| decl.action == PrimaryAction::EditContents)
+            {
+                visit(ActionVerb::EditContents, owner);
             }
             for grant in &tag.actions {
                 visit(ActionVerb::Create, grant.child_type());
@@ -638,6 +661,7 @@ impl TagDefinitions {
                 "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
             )));
         }
+        disabled_actions(fields)?;
         let ids = match fields.get("tags") {
             Some(FieldValue::Texts(ids)) => ids.as_slice(),
             None => &[],
@@ -659,16 +683,15 @@ impl TagDefinitions {
             }
         }
         let declarations = self.node_members(type_tag, ids)?;
-        if let Some(key) = fields
-            .keys()
-            .find(|key| key.as_str() != "tags" && !declarations.contains_key(*key))
-        {
+        if let Some(key) = fields.keys().find(|key| {
+            !matches!(key.as_str(), "tags" | DISABLED_ACTIONS) && !declarations.contains_key(*key)
+        }) {
             return Err(AssignmentError::Invalid(format!(
                 "undeclared or read-only property {key:?}"
             )));
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
-        label_keys.extend(["root.type".to_string(), "root.tags".to_string()]);
+        label_keys.extend(["root.type", "root.tags", "root.name"].map(String::from));
         let labels = distinct_labels(&label_keys);
         for (key, declaration) in &declarations {
             let Some(value) = fields.get(key) else {

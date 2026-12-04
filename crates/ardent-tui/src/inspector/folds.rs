@@ -9,6 +9,7 @@ use ardent_core::tags::{
 };
 
 mod colors;
+mod sections;
 mod values;
 use super::InspectionRows;
 use crate::editor::{PropertyCursor, PropertyList};
@@ -24,6 +25,7 @@ pub(crate) struct Folds {
 
 pub(crate) struct Row<'a> {
     pub property: Cow<'a, Property>,
+    pub section: Option<String>,
     pub root: usize,
     pub path: Vec<String>,
     pub declaration: Option<String>,
@@ -33,6 +35,7 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
+    ActionEnabled(String),
     Fields(Vec<Field>),
     Definition(String, DeclarationField),
     DeclaredChild(String, String),
@@ -92,6 +95,7 @@ impl<'a> Row<'a> {
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
         Self {
+            section: None,
             property: Cow::Borrowed(field),
             root,
             path,
@@ -119,6 +123,28 @@ impl Row<'_> {
 
     pub fn edit_target<'d>(&self, doc: &'d Document) -> Option<&'d EditTarget> {
         doc.edits.get(&self.node_property?)
+    }
+
+    pub(crate) fn can_edit_action_enabled(&self) -> bool {
+        matches!(self.contents, Contents::ActionEnabled(_))
+    }
+
+    pub(crate) fn action_enabled_target(&self, doc: &Document, node: usize) -> Option<EditTarget> {
+        let Contents::ActionEnabled(key) = &self.contents else {
+            return None;
+        };
+        Some(EditTarget {
+            kind: EditKind::ActionEnabled {
+                revision: doc.action_revision.clone(),
+            },
+            file: doc.outline.nodes.first()?.label.clone(),
+            node: doc.outline.nodes.get(node)?.path.clone(),
+            plugin: String::new(),
+            entry: String::new(),
+            field: key.clone(),
+            row_name: "action.enabled".into(),
+            original: self.property.value.clone(),
+        })
     }
 
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
@@ -177,6 +203,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::ActionEnabled(_)
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
                 | Contents::TagLeaf(..)
@@ -210,9 +237,19 @@ impl Row<'_> {
 }
 
 impl Folds {
+    pub(crate) fn instance_action_selected(&self) -> bool {
+        self.selected
+            .first()
+            .is_some_and(|key| key.starts_with("@actions/"))
+    }
+
     pub fn position(&self, rows: &[Row<'_>], root: usize) -> usize {
         rows.iter()
             .rposition(|r| r.root == root && self.selected.starts_with(&r.path))
+            .or_else(|| {
+                rows.iter()
+                    .rposition(|r| self.selected.starts_with(&r.path))
+            })
             .or_else(|| rows.iter().position(|r| r.root == root))
             .unwrap_or_default()
     }
@@ -267,6 +304,7 @@ impl Page {
                 for (root, field) in metadata.iter().enumerate() {
                     let key = super::metadata_key(&field.name);
                     let row = Row {
+                        section: None,
                         property: Cow::Borrowed(field),
                         root,
                         path: vec![key.unwrap_or(&field.name).into()],
@@ -295,7 +333,7 @@ impl Page {
                     }
                 }
             }
-            None if list == PropertyList::Modal => projection.node(self.tree.selected, None, &[]),
+            None if list == PropertyList::Modal => projection.sections(self.tree.selected),
             None => {
                 for (root, (index, field)) in
                     self.property_rows(self.tree.selected, list).enumerate()
@@ -377,10 +415,23 @@ impl Page {
                 .tree
                 .direct_children(parent)
                 .find(|&index| nodes[index].path == child_path)?;
-            let groups = NodeGroups::new(self, parent);
-            let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
-            outer_root.get_or_insert(root);
-            path.push("children".into());
+            if parent == self.tree.selected
+                && cursor
+                    .folds
+                    .selected
+                    .first()
+                    .is_some_and(|key| key.starts_with("@children/"))
+            {
+                let rows = self.fold_rows(PropertyList::Modal, None, &Folds::default());
+                let section = rows.iter().find(|r| matches!(&r.contents, Contents::Children(indices) if indices.contains(&child)))?;
+                outer_root = Some(section.root);
+                path.clone_from(&section.path);
+            } else {
+                let groups = NodeGroups::new(self, parent);
+                let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
+                outer_root.get_or_insert(root);
+                path.push("children".into());
+            }
             path.push(child_path.to_owned());
             parent = child;
         }
@@ -448,6 +499,7 @@ impl<'a> Projection<'a, '_> {
             Row {
                 root,
                 path,
+                section: None,
                 property: Cow::Owned(field),
                 declaration,
                 contents,
@@ -750,6 +802,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("tag.edit-action"),
         Contents::Scalar,
     );
+    add(
+        "name",
+        owner.to_owned(),
+        Some("root.name"),
+        Contents::Scalar,
+    );
     fields
 }
 
@@ -763,13 +821,8 @@ fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Fiel
                 Contents::Declaration(action.target.clone()),
             )
         }
-        ActionVerb::SetName | ActionVerb::EditContents => (
-            if action.verb == ActionVerb::SetName {
-                "set-name"
-            } else {
-                "edit-contents"
-            }
-            .into(),
+        ActionVerb::EditContents => (
+            "edit-contents".into(),
             "type",
             Contents::Tag(action.target.clone(), None),
         ),
@@ -780,6 +833,12 @@ fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Fiel
         ),
     };
     let mut fields = vec![
+        (
+            "enabled".into(),
+            property("enabled", true.to_string()),
+            Some("action.enabled".into()),
+            Contents::Scalar,
+        ),
         (
             target_name.into(),
             property(target_name, action.target.clone()),
@@ -794,7 +853,7 @@ fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Fiel
         ),
     ];
     let arguments = match action.verb {
-        ActionVerb::Set | ActionVerb::SetName | ActionVerb::EditContents => "value (required text)",
+        ActionVerb::Set | ActionVerb::EditContents => "value (required text)",
         ActionVerb::Create => "child type, then arguments supplied for the selected node",
     };
     fields.push((
@@ -803,7 +862,7 @@ fn action_field(action: ActionDeclaration, definitions: &TagDefinitions) -> Fiel
         None,
         Contents::Scalar,
     ));
-    if matches!(action.verb, ActionVerb::SetName | ActionVerb::EditContents)
+    if action.verb == ActionVerb::EditContents
         && let Some(edit) = definitions.edit_action(&action.target)
     {
         fields.push((

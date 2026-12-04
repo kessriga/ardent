@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
-use ardent_core::actions::ArgumentEditor;
+use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
     EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
@@ -279,19 +279,37 @@ impl Draft {
     }
 }
 
+impl PropertyCursor {
+    pub(super) fn saving_name(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.target.row_name == "root.name"
+                && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
+        })
+    }
+}
+
 impl Document {
     fn node_edit_target(&self, index: usize) -> Option<EditTarget> {
         let node = self.outline.nodes.get(index)?;
-        let range = self.node_edits.get(&index)?;
         let declaration = self.tag_definitions.edit_action(&node.type_tag)?;
-        if declaration.action != range.action {
+        if declaration.action == PrimaryAction::SetNameProperty {
+            return self
+                .edits
+                .range((index, 0)..=(index, usize::MAX))
+                .find(|(_, target)| {
+                    target.row_name == "root.name" && matches!(target.kind, EditKind::Source { .. })
+                })
+                .map(|(_, target)| target.clone());
+        }
+        let range = self.node_edits.get(&index)?;
+        if declaration.action != range.action.into() {
             return None;
         }
         let name = range.action.as_str();
         Some(EditTarget {
             kind: EditKind::NodeSource {
                 revision: self.action_revision.clone(),
-                action: declaration.action,
+                action: range.action,
                 editor: declaration.editor,
             },
             file: self.outline.nodes.first()?.label.clone(),
@@ -326,6 +344,14 @@ impl Page {
                 .declaration_edit_target(&self.document, self.tree.selected)
                 .map(Cow::Owned);
         }
+        if cursor.list == PropertyList::Modal {
+            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+            let row = rows.get(cursor.folds.position(&rows, cursor.row))?;
+            return row
+                .action_enabled_target(&self.document, self.tree.selected)
+                .map(Cow::Owned)
+                .or_else(|| row.edit_target(&self.document).map(Cow::Borrowed));
+        }
         let position = self.selected_node_property(cursor)?;
         self.document.edits.get(&position).map(Cow::Borrowed)
     }
@@ -358,11 +384,40 @@ impl Page {
             .then_some(row)
     }
 
+    pub(super) fn select_saved_property(&mut self, list: PropertyList, key: &str) {
+        let node = self.tree.selected;
+        if list == PropertyList::Inline && !self.tree.properties_open(node) {
+            self.tree.navigate(Action::ToggleProperties);
+        }
+        let row = self.property_rows(node, list).position(|(index, _)| {
+            self.document
+                .declarations
+                .get(&(node, index))
+                .is_some_and(|id| id == key)
+        });
+        let mut cursor = PropertyCursor {
+            list,
+            ..PropertyCursor::default()
+        };
+        if let Some(row) = row {
+            self.select_node_property(&mut cursor, row);
+        } else {
+            cursor.field_unavailable();
+        }
+        self.cursor = Some(cursor);
+    }
+
     pub(super) fn restore_cursor(&mut self, previous: &mut Page) {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
-        if cursor.list == PropertyList::Node {
+        if cursor.list == PropertyList::Node || cursor.saving_name() {
+            self.cursor = Some(cursor);
+            return;
+        }
+        // A new document obtains instance offers asynchronously. Keep the concrete action path until they arrive.
+        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+            cursor.value = PropertyValue::default();
             self.cursor = Some(cursor);
             return;
         }
@@ -461,6 +516,33 @@ impl Page {
             cursor.draft = None;
             cursor.error = Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
+        }
+        self.cursor = Some(cursor);
+    }
+
+    pub(crate) fn restore_instance_action_cursor(&mut self) {
+        let Some(mut cursor) = self.cursor.take() else {
+            return;
+        };
+        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+            if let Some(draft) = cursor.draft.as_ref()
+                && matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                && !draft.saving()
+                && self.row_target(&cursor).as_deref() != Some(&draft.target)
+            {
+                cursor.field_unavailable();
+            }
+            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+            if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
+                cursor.row = selected.root;
+                cursor.folds.selected.clone_from(&selected.path);
+                cursor
+                    .value
+                    .refresh_text(&selected.prefix(&cursor.folds), &selected.property);
+            }
+            if !cursor.inspections.is_empty() {
+                self.restore_inspections(&mut cursor);
+            }
         }
         self.cursor = Some(cursor);
     }
@@ -616,11 +698,15 @@ impl Browser {
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
-            let saved_path = result.ok().flatten();
+            let saved = result.ok().flatten().map(|node| super::SavedSelection {
+                node,
+                property: (cursor.list != PropertyList::Node)
+                    .then(|| (cursor.list, draft.target.row_name.clone())),
+            });
             cursor.draft = None;
             cursor.error = None;
-            if cursor.list == PropertyList::Node {
-                page.created_path = saved_path;
+            if cursor.list == PropertyList::Node || saved.is_some() {
+                page.saved_selection = saved;
                 page.cursor = None;
             }
             if let Some(opened) = self.opened.take() {

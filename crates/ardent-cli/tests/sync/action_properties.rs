@@ -143,13 +143,13 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         String::from_utf8_lossy(&list.stderr)
     );
     let listing = String::from_utf8(list.stdout)?;
-    assert!(listing.contains("set-name <value>"));
-    assert!(listing.contains("single-line"));
+    assert!(listing.contains("set name <value>"));
+    assert!(listing.contains("parameter identifier"));
     let revision = listing
         .lines()
         .find_map(|s| s.strip_prefix("revision "))
         .expect("revision");
-    let conflict = action(&["run", parameter, "set-name", "kept"])?;
+    let conflict = action(&["run", parameter, "set", "name", "kept"])?;
     assert!(!conflict.status.success());
     assert_eq!(fs::read_to_string(project.path(file))?, initial);
     let renamed = action(&[
@@ -157,7 +157,8 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         "--revision",
         revision,
         parameter,
-        "set-name",
+        "set",
+        "name",
         "new_name",
     ])?;
     assert!(
@@ -203,5 +204,85 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         fs::read_to_string(project.path(file))?,
         initial.replace("old:", "new_name:")
     );
+    Ok(())
+}
+
+#[test]
+fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fmt::Write;
+
+    let project = Project::new()?;
+    let file = "engine.rs";
+    let source = "impl Engine { fn reset(n: u32) {} fn stop() {} }\n";
+    project.write(file, source)?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure(file)?)?;
+    let mut tag_view = String::from("schema: 1\nentries:\n");
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "engine.rs#impl Engine",
+            "create rust.fn",
+            &["create", "rust.fn", "unexpected"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset",
+            "set rust.fn.visibility",
+            &["set", "visibility", "pub"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset/params/n",
+            "set root.name",
+            &["set", "name", "unexpected"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset/body",
+            "edit-contents",
+            &["edit-contents", "42"],
+        ),
+    ];
+    for &(path, key, _) in cases {
+        let node = structure
+            .outline
+            .nodes
+            .iter()
+            .find(|node| node.path == path)
+            .expect("fixture node");
+        writeln!(
+            tag_view,
+            "  - anchor: {{path: '{path}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['{key}']}}",
+            node.fingerprint
+        )?;
+    }
+    project.write(".ardent/views/engine.rs/@tags.yaml", &tag_view)?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    for &(path, _, args) in cases {
+        let listed = action(&["list", path])?;
+        assert!(
+            listed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+        let offered = String::from_utf8(listed.stdout)?;
+        let verb = args[..args.len() - 1].join(" ");
+        assert!(
+            !offered.lines().any(|offer| offer.starts_with(&verb)),
+            "{offered}"
+        );
+        let mut run = vec!["run", path];
+        run.extend_from_slice(args);
+        let rejected = action(&run)?;
+        assert!(!rejected.status.success(), "{path} allowed {args:?}");
+    }
+    let sibling = action(&["list", "engine.rs#impl Engine/fn stop"])?;
+    assert!(sibling.status.success());
+    assert!(String::from_utf8(sibling.stdout)?.contains("set visibility <value>"));
+    assert_eq!(fs::read_to_string(project.path(file))?, source);
     Ok(())
 }

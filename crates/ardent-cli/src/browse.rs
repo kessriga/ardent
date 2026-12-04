@@ -278,7 +278,11 @@ fn load(
         bytes,
     };
     properties::attach_unset(&mut document, path, &tag_rows.writable_entries);
-    if let Err(error) = plugins.source_edit_targets(&mut document, &structure.stamp) {
+    if let Err(error) =
+        sync::views::disabled_actions(&root.join(ARDENT_DIR), path, &document.outline).and_then(
+            |disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled),
+        )
+    {
         document
             .diagnostics
             .push(format!("Source property edits unavailable: {error}"));
@@ -359,8 +363,10 @@ mod tests {
             assert_eq!(properties[2].name, "description");
             assert_eq!(properties[3].name, "show-when-empty");
             assert_eq!(properties[3].value, "true");
-            assert_eq!(properties[4].name, "checked");
-            properties[4].value.clone()
+            assert_eq!(properties[4].name, "name");
+            assert_eq!(properties[4].value, document.outline.nodes[index].name());
+            assert_eq!(properties[5].name, "checked");
+            properties[5].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
         let checkbox_tag = first
@@ -390,6 +396,7 @@ mod tests {
                     "tags",
                     "description",
                     "show-when-empty",
+                    "name",
                 ])
             })
         };

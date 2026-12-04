@@ -1,0 +1,299 @@
+//! Effective action signatures for the document revision displayed in the property viewer.
+
+#[cfg(test)]
+mod projection_tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::sync::{Arc, Mutex, Weak};
+use std::thread::{self, JoinHandle};
+
+use ardent_core::actions::{AvailableActions, InspectedActions, SourceActions};
+use ardent_core::tags::ActionVerb;
+
+use crate::{Browser, Document, Page, PropertyList, Screen};
+
+pub(crate) struct InspectorAction {
+    pub(crate) key: String,
+    pub(crate) node_path: String,
+    pub(crate) enabled: bool,
+    pub(crate) can_change_enabled: bool,
+    pub(crate) supported: bool,
+    pub(crate) owner: String,
+    pub(crate) label: String,
+    pub(crate) arguments: Vec<String>,
+}
+
+impl InspectorAction {
+    pub(crate) fn explain(target: &str, actions: AvailableActions) -> Vec<Self> {
+        let mut entries = Vec::new();
+        for action in actions.create {
+            let mut arguments = vec![format!("child_type (required text): {}", action.child_type)];
+            for arg in action.arguments {
+                let required = if arg.required { "required" } else { "optional" };
+                let constraint = arg.constraint.map(|c| format!(": {c}")).unwrap_or_default();
+                arguments.push(format!("{} ({required} text){constraint}", arg.name));
+            }
+            entries.push(Self::offer(
+                target,
+                target,
+                format!("create {}", action.child_type),
+                arguments,
+            ));
+        }
+        for action in actions.set {
+            entries.push(Self::offer(
+                target,
+                &action.node_path,
+                format!("set {}", action.declaration),
+                vec![
+                    format!("property (required text): {}", action.property),
+                    format!("value (required text): {}", action.constraint),
+                ],
+            ));
+        }
+        for action in actions.node_edits {
+            entries.push(Self::offer(
+                target,
+                &action.node_path,
+                action.action.as_str().into(),
+                vec![
+                    "value (required text)".into(),
+                    format!("editor: {}", action.editor.as_str()),
+                ],
+            ));
+        }
+        entries
+    }
+
+    fn offer(target: &str, path: &str, key: String, arguments: Vec<String>) -> Self {
+        let mut label = action_name(&key);
+        if path != target {
+            let relative = path
+                .strip_prefix(target)
+                .filter(|suffix| suffix.starts_with(['/', '#']))
+                .unwrap_or(path);
+            label.push_str(" on ");
+            label.push_str(relative);
+        }
+        Self {
+            key,
+            label,
+            arguments,
+            enabled: true,
+            supported: true,
+            can_change_enabled: path == target,
+            owner: String::new(),
+            node_path: path.into(),
+        }
+    }
+
+    fn unavailable(path: &str, key: String, overridden: bool) -> Self {
+        Self {
+            label: action_name(&key),
+            key,
+            arguments: Vec::new(),
+            supported: false,
+            enabled: false,
+            can_change_enabled: overridden,
+            owner: String::new(),
+            node_path: path.into(),
+        }
+    }
+}
+
+fn action_name(key: &str) -> String {
+    key.strip_prefix("set ")
+        .and_then(|property| property.rsplit_once('.'))
+        .map_or_else(|| key.to_owned(), |(_, local)| format!("set {local}"))
+}
+
+pub(crate) enum InstanceActions<'a> {
+    Loading,
+    Failed(&'a str),
+    Ready(&'a [InspectorAction]),
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    entries: BTreeMap<usize, Vec<InspectorAction>>,
+    failure: Option<(usize, String)>,
+    lifetime: Arc<()>,
+}
+
+impl Page {
+    pub(crate) fn instance_actions(&self, node: usize) -> InstanceActions<'_> {
+        let cache = &self.inspected_actions;
+        if let Some(actions) = cache.entries.get(&node) {
+            return InstanceActions::Ready(actions);
+        }
+        match &cache.failure {
+            Some((failed, error)) if *failed == node => InstanceActions::Failed(error),
+            _ => InstanceActions::Loading,
+        }
+    }
+}
+
+fn describe_instance(
+    doc: &Document,
+    node: usize,
+    snapshot: InspectedActions,
+) -> Vec<InspectorAction> {
+    let selected = &doc.outline.nodes[node];
+    let path = &selected.path;
+    let mut own = BTreeMap::new();
+    let mut descendants = Vec::new();
+    for mut action in InspectorAction::explain(path, snapshot.supported) {
+        action.owner.clone_from(&selected.type_tag);
+        action.enabled = snapshot
+            .disabled
+            .get(&action.node_path)
+            .is_none_or(|keys| !keys.contains(&action.key));
+        if action.node_path == *path {
+            own.insert(action.key.clone(), action);
+        } else if action.enabled {
+            descendants.push(action);
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    let disabled = snapshot.disabled.get(path);
+    let mut add = |owner: &str, key: String| {
+        if seen.insert(key.clone()) {
+            let mut action = own.remove(&key).unwrap_or_else(|| {
+                let overridden = disabled.is_some_and(|keys| keys.contains(&key));
+                InspectorAction::unavailable(path, key, overridden)
+            });
+            action.owner = owner.to_owned();
+            rows.push(action);
+        }
+    };
+    for tag in std::iter::once(&selected.type_tag).chain(
+        doc.tags
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(tag, _)| tag),
+    ) {
+        if let Some(metadata) = doc.tag_definitions.inspect_tag(tag) {
+            for grant in metadata.actions {
+                let key = match grant.verb {
+                    ActionVerb::Set => format!("set {}", grant.target),
+                    ActionVerb::Create => format!("create {}", grant.target),
+                    ActionVerb::EditContents => "edit-contents".to_owned(),
+                };
+                add(tag, key);
+            }
+        }
+    }
+    for key in disabled.into_iter().flatten() {
+        add(&selected.type_tag, key.clone());
+    }
+    rows.extend(own.into_values());
+    rows.extend(descendants);
+    rows
+}
+
+pub(super) struct Discovery {
+    node: usize,
+    page: Weak<()>,
+    result: JoinHandle<io::Result<InspectedActions>>,
+}
+
+impl Discovery {
+    fn start(page: &Page, host: Arc<Mutex<dyn SourceActions + Send>>) -> io::Result<Self> {
+        let node = page.tree.selected;
+        let path = page.document.outline.nodes[node].path.clone();
+        let revision = page.document.action_revision.clone();
+        let result = thread::Builder::new()
+            .name("inspect-actions".into())
+            .spawn(move || {
+                host.lock()
+                    .map_err(|_| io::Error::other("Source actions unavailable"))?
+                    .inspect_actions(&path, &revision)
+            })?;
+        Ok(Self {
+            node,
+            page: Arc::downgrade(&page.inspected_actions.lifetime),
+            result,
+        })
+    }
+
+    fn finish(self, page: &mut Page) -> bool {
+        if !self
+            .page
+            .ptr_eq(&Arc::downgrade(&page.inspected_actions.lifetime))
+        {
+            return false;
+        }
+        let result = self
+            .result
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("Action discovery stopped")));
+        match result {
+            Ok(available) => {
+                let actions = describe_instance(&page.document, self.node, available);
+                page.inspected_actions.entries.insert(self.node, actions);
+            }
+            Err(error) => page.inspected_actions.failure = Some((self.node, error.to_string())),
+        }
+        if self.node == page.tree.selected {
+            page.restore_instance_action_cursor();
+        }
+        true
+    }
+}
+
+impl Browser {
+    pub(super) fn poll_instance_actions(&mut self) -> bool {
+        let visible = self.property_cursor().is_some_and(|cursor| {
+            cursor.list == PropertyList::Modal
+                && (cursor.inspections.is_empty() || cursor.folds.instance_action_selected())
+        });
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
+            return false;
+        };
+        if let Some(worker) = self
+            .inspector_worker
+            .take_if(|job| job.result.is_finished())
+            && worker.finish(page)
+        {
+            return true;
+        }
+        if !visible {
+            page.inspected_actions.failure = None;
+            return false;
+        }
+        let node = page.tree.selected;
+        if self.inspector_worker.is_some()
+            || !matches!(page.instance_actions(node), InstanceActions::Loading)
+        {
+            return false;
+        }
+        let Some(host) = self.actions.clone() else {
+            let snapshot = InspectedActions {
+                supported: AvailableActions::default(),
+                disabled: BTreeMap::new(),
+            };
+            let actions = describe_instance(&page.document, node, snapshot);
+            page.inspected_actions.entries.insert(node, actions);
+            page.restore_instance_action_cursor();
+            return true;
+        };
+        match Discovery::start(page, host) {
+            Ok(worker) => {
+                self.inspector_worker = Some(worker);
+                false
+            }
+            Err(error) => {
+                page.inspected_actions.failure = Some((node, error.to_string()));
+                page.restore_instance_action_cursor();
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod editor_tests;

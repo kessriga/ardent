@@ -1,5 +1,8 @@
 //! Read-only action signatures for the selected outline node.
 
+use std::collections::BTreeSet;
+
+use crate::instance_actions::InspectorAction;
 use crate::keymap::Action;
 use ardent_core::actions::AvailableActions;
 use ratatui::Frame;
@@ -10,78 +13,24 @@ use ratatui::widgets::Paragraph;
 use super::display::{self, review_text};
 use crate::render::{self, Paging};
 
-struct Entry {
-    label: String,
-    arguments: Vec<String>,
-    expanded: bool,
-}
-
 pub(super) struct ActionList {
-    entries: Vec<Entry>,
+    entries: Vec<InspectorAction>,
+    expanded: BTreeSet<usize>,
     selected: usize,
-}
-
-fn action_label(mut label: String, target: &str, path: &str) -> String {
-    if path != target {
-        let path = path
-            .strip_prefix(target)
-            .filter(|suffix| suffix.starts_with(['/', '#']))
-            .unwrap_or(path);
-        label.push_str(" on ");
-        label.push_str(path);
-    }
-    label
 }
 
 impl ActionList {
     pub(super) fn new(target: &str, actions: AvailableActions) -> Self {
-        let mut entries = Vec::new();
-        for action in actions.create {
-            let mut arguments = vec![format!("child_type (required text): {}", action.child_type)];
-            for arg in action.arguments {
-                let required = if arg.required { "required" } else { "optional" };
-                let constraint = arg.constraint.map(|c| format!(": {c}")).unwrap_or_default();
-                arguments.push(format!("{} ({required} text){constraint}", arg.name));
-            }
-            entries.push(Entry {
-                label: format!("create {}", action.child_type),
-                arguments,
-                expanded: false,
-            });
-        }
-        for action in actions.set {
-            entries.push(Entry {
-                label: action_label(
-                    format!("set {}", action.property),
-                    target,
-                    &action.node_path,
-                ),
-                arguments: vec![
-                    format!("property (required text): {}", action.property),
-                    format!("value (required text): {}", action.constraint),
-                ],
-                expanded: false,
-            });
-        }
-        for action in actions.node_edits {
-            entries.push(Entry {
-                label: action_label(action.action.as_str().into(), target, &action.node_path),
-                arguments: vec![
-                    "value (required text)".into(),
-                    format!("editor: {}", action.editor.as_str()),
-                ],
-                expanded: false,
-            });
-        }
         Self {
+            entries: InspectorAction::explain(target, actions),
+            expanded: BTreeSet::new(),
             selected: 0,
-            entries,
         }
     }
 
     fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.entries.iter().enumerate().flat_map(|(index, entry)| {
-            let last = if entry.expanded {
+            let last = if self.expanded.contains(&index) {
                 entry.arguments.len()
             } else {
                 0
@@ -98,14 +47,12 @@ impl ActionList {
                 self.selected = (self.selected + 1).min(self.rows().count().saturating_sub(1));
             }
             (Action::Unfold, Some((index, 0))) => {
-                if self.entries[index].expanded {
+                if !self.expanded.insert(index) {
                     self.selected += 1;
-                } else {
-                    self.entries[index].expanded = true;
                 }
             }
             (Action::Fold, Some((index, 0))) => {
-                self.entries[index].expanded = false;
+                self.expanded.remove(&index);
             }
             (Action::Fold, Some((_, field))) => self.selected -= field,
             _ => {}
@@ -124,7 +71,11 @@ impl ActionList {
         let labels = self.rows().map(|(index, field)| {
             let entry = &self.entries[index];
             if field == 0 {
-                let bullet = if entry.expanded { '▾' } else { '▸' };
+                let bullet = if self.expanded.contains(&index) {
+                    '▾'
+                } else {
+                    '▸'
+                };
                 format!("{bullet} {}", review_text(&entry.label))
             } else {
                 format!("  ⚬ {}", review_text(&entry.arguments[field - 1]))
@@ -201,6 +152,7 @@ mod tests {
             ]
             .map(|path| PropertyAction {
                 node_path: path.into(),
+                declaration: "rust.fn.visibility".into(),
                 property: "visibility".into(),
                 constraint: String::new(),
             })
@@ -258,6 +210,7 @@ mod tests {
             set: (0..20)
                 .map(|index| PropertyAction {
                     node_path: target.into(),
+                    declaration: format!("demo.field-{index}"),
                     property: format!("field-{index}"),
                     constraint: format!("{}END\u{202e}", "x".repeat(90)),
                 })

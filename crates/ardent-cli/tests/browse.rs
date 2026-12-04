@@ -100,11 +100,21 @@ impl Session {
         })
     }
 
+    fn wait_selected_property(&mut self, field: &str) -> io::Result<String> {
+        self.wait_until(&format!("select {field}"), |screen| {
+            screen
+                .contents()
+                .lines()
+                .any(|line| line.contains("> ") && line.contains(field))
+        })
+    }
+
     fn select_lower_property_row(&mut self, selected: &str, target: &str) -> io::Result<()> {
         let view = self.wait_screen(&[selected, target], &[])?;
         let steps = view
             .lines()
             .skip_while(|line| !line.contains(selected))
+            .filter(|line| !line.contains("┄"))
             .position(|line| line.contains(target))
             .ok_or_else(|| {
                 io::Error::other(format!(
@@ -283,7 +293,18 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     )?;
     session.keys(b"q")?;
     session.wait_screen(&["hjkl move · Tab properties"], &["engine.rs properties"])?;
-    session.keys(b"\x0bjpt")?; // Ctrl+k returns to Outline before inspecting the tag.
+    session.keys(b"\x0bjp")?; // Ctrl+k returns to Outline before inspecting the function.
+    session.wait_screen(
+        &[
+            "fn reset properties",
+            "children:",
+            "actions:",
+            "set visibility",
+            "set return-type",
+        ],
+        &["Loading…"],
+    )?;
+    session.keys(b"t")?;
     session.wait_screen(
         &[
             "#rust.fn properties",
@@ -335,6 +356,51 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
 }
 
 #[test]
+fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn first() {}\nfn second() {}\n";
+    fs::write(root.join("lib.rs"), source)?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("lib.rs")?;
+        session.open_selected_file()?;
+        session.keys(b"jp")?;
+        session.wait_screen(
+            &["fn first properties", "▸ actions:", "set visibility"],
+            &["Loading…"],
+        )?;
+        session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("> ▾ actions:", "▸ set visibility")?;
+        session.keys(b"lj")?;
+        Ok(session)
+    };
+
+    for (before, after) in [("true", "false"), ("false", "true")] {
+        let mut session = open()?;
+        session.wait_selected_property(&format!("⚬ enabled: {before}"))?;
+        session.keys(b"e")?;
+        session.keys(&vec![0x7f; before.len()])?;
+        session.keys(format!("{after}\r").as_bytes())?;
+        session.wait_screen(&[&format!("⚬ enabled: {after}")], &["Editing", "Saving…"])?;
+        session.keys(b"qa")?;
+        if after == "false" {
+            session.wait_screen(&["▸ set return-type"], &["set visibility"])?;
+            session.keys(b"qja")?;
+        }
+        session.wait_screen(&["▸ set visibility"], &["Loading…"])?;
+        session.keys(b"qq")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+    }
+    assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
+    Ok(())
+}
+
+#[test]
 fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -376,7 +442,7 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
         &["fn reset properties", "> ▸ type: rust.fn", "⚬ return-type:"],
         &[],
     )?;
-    session.keys(b"jjjjj")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ return-type:")?;
     session.wait_for("> ⚬ return-type:")?;
     session.keys(b"eu32\r")?;
     session.wait_screen(&["> ⚬ return-type: u32"], &["Editing", "Saving…"])?;
@@ -410,7 +476,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"jljlj")?;
     session.wait_for("count")?;
     session.keys(b"a")?;
-    session.wait_screen(&["Actions:", "set-name", "set declared-type"], &[])?;
+    session.wait_screen(&["Actions:", "set name", "set declared-type"], &[])?;
     session.keys(b"qe")?;
     session.keys(&[0x7f; 5])?;
     session.keys(b"total\r")?;
@@ -418,14 +484,26 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         fs::read_to_string(&path).is_ok_and(|s| s == "fn reset(mut total: u32) {}\n")
     })?;
     session.wait_screen(&["total"], &["Saving…", "Editing"])?;
-    session.keys(b"\t")?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ name: total")?;
+    session.keys(b"e")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"sum\r")?;
+    session.wait_screen(
+        &["sum properties", "> ⚬ name: sum"],
+        &["Saving…", "Editing"],
+    )?;
+    assert_eq!(fs::read_to_string(&path)?, "fn reset(mut sum: u32) {}\n");
+    session.keys(b"q\t")?;
     session.wait_for("⚬ declared-type: u32")?;
     session.keys(b"e\x7f\x7f64\r")?;
     session.wait_screen(&["⚬ declared-type: u64"], &["Editing", "Saving…"])?;
-    session.keys(b"qkkpl")?;
+    session.keys(b"qkkp")?;
     session.wait_for("fn reset properties")?;
-    session.select_lower_property_row("> ▾ type:", "▸ children:")?;
-    session.keys(b"ljjjjel")?;
+    session.select_lower_property_row("> ▸ type:", "▸ children:")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ children:", "▸ body")?;
+    session.keys(b"el")?;
     session.wait_screen(
         &["fn reset properties", "type: rust.body"],
         &["─ edit-contents "],
@@ -443,10 +521,10 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     )?;
     session.keys(b"qjjje")?;
     session.wait_for("─ edit-contents ")?;
-    session.keys(b"\x1b\r    let copy = total;\x1b\r\r")?;
+    session.keys(b"\x1b\r    let copy = sum;\x1b\r\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path)
-            .is_ok_and(|s| s == "fn reset(mut total: u64) {\n    let copy = total;\n}\n")
+            .is_ok_and(|s| s == "fn reset(mut sum: u64) {\n    let copy = sum;\n}\n")
     })?;
     session.wait_screen(
         &["body"],
@@ -494,6 +572,9 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         session.wait_screen(
             &[
                 "fn observe properties",
+                "⚬ name: observe",
+                "┄ #rust.fn",
+                "┄ #review",
                 "reviewer: Ada",
                 "issue.priority:",
                 "review.priority:",
@@ -543,12 +624,37 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         ],
         &[],
     )?;
+    let view = reopened.wait_screen(
+        &[
+            "▸ actions:",
+            "set visibility",
+            "set return-type",
+            "▸ children:",
+            "┄ #review",
+        ],
+        &["┄ #root", "Loading…"],
+    )?;
+    let sections = view
+        .lines()
+        .filter(|line| line.contains("┄"))
+        .collect::<Vec<_>>();
+    assert_eq!(sections.len(), 2);
+    assert!(sections[0].contains("#rust.fn") && sections[1].contains("#review"));
+    reopened.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+    reopened.keys(b"l")?;
+    reopened.select_lower_property_row("> ▾ actions:", "▸ set visibility")?;
+    reopened.keys(b"lj")?;
+    reopened.wait_selected_property("⚬ enabled: false")?;
+    reopened.keys(b"e")?;
+    reopened.wait_screen(&["⚬ enabled: false"], &["Editing"])?;
+    reopened.keys(b"qp")?;
     reopened.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
     reopened.keys(b"ep")?;
     reopened.wait_screen(
         &[
             "⁘rust.fn.visibility properties",
-            "Trait methods inherit visibility",
+            "The visibility modifier written on",
+            "name: visibility",
         ],
         &["Editing"],
     )?;
@@ -570,7 +676,9 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
-    session.keys(b"jpjjjjp")?;
+    session.keys(b"jp")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
+    session.keys(b"p")?;
     session.wait_for("⁘rust.fn.visibility properties")?;
     session.keys(b"jjjj")?;
     session.wait_for("> ⚬ show-when-empty: true")?;

@@ -72,6 +72,7 @@ pub(super) fn finish(
             "root.tags",
             "root.description",
             "root.show-when-empty",
+            "root.name",
         ] {
             include(key);
         }
@@ -144,7 +145,11 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), key.clone());
             rows.push(Property {
                 name: key.clone(),
-                value: defaults.value(node, key).unwrap_or_default().to_owned(),
+                value: if key == "root.name" {
+                    item.name().to_owned()
+                } else {
+                    defaults.value(node, key).unwrap_or_default().to_owned()
+                },
                 inline: definition.inline,
             });
         }
@@ -331,6 +336,7 @@ tag-definitions:
                 ("tags", ""),
                 ("description", ""),
                 ("show-when-empty", "true"),
+                ("name", "test.txt"),
                 ("note", ""),
                 ("hint", ""),
                 ("missing", ""),

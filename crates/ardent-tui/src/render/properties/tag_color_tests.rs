@@ -136,9 +136,24 @@ fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
     let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Down, Down, Down, Char('p')] {
+    for key in [Char('p'), Down, Down, Down, Down] {
         browser.key(key, 5, false, &load);
     }
+    let body = modal(&browser, 100)?;
+    let lines: Vec<String> = (0..body.area.height)
+        .map(|y| {
+            (0..body.area.width)
+                .map(|x| body[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    let issue = lines
+        .iter()
+        .position(|line| line.contains("┄ #issue ┄"))
+        .expect("issue divider");
+    assert!(lines[issue + 1].contains("> ⚬ priority: 7"), "{lines:?}");
+    assert!(lines.iter().skip(issue + 1).all(|line| !line.contains("┄")));
+    browser.key(Char('p'), 5, false, &load);
     let title = modal(&browser, 100)?;
     assert_eq!(value_colors(&title, "┌─", "⁘issue"), vec![GREEN; 6]);
     assert_eq!(

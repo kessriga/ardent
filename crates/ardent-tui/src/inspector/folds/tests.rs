@@ -177,6 +177,27 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
 }
 
 #[test]
+fn direct_children_keep_concrete_paths_and_values_on_refresh() -> io::Result<()> {
+    let mut page = Page::new(function_document(false))?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    select(&mut page, "children", "where, helper.1, helper.2");
+    page.navigate_property(Action::Unfold);
+    select(&mut page, "", "where");
+    page.navigate_property(Action::Unfold);
+    select(&mut page, "show-when-empty", "false");
+    let mut refreshed = Page::new(function_document(true))?;
+    refreshed.restore(page);
+    let cursor = refreshed.cursor.as_ref().expect("viewer");
+    let visible = rows(&refreshed);
+    let selected = &visible[cursor.folds.position(&visible, cursor.row)];
+    assert_eq!(selected.path[0], "@children/rust.fn");
+    assert_eq!(selected.node_property, Some((2, 2)));
+    assert_eq!(selected.property.value, "true");
+    Ok(())
+}
+
+#[test]
 fn repeated_children_keep_their_own_rows_without_tag_definition_metadata() -> io::Result<()> {
     let mut page = function_view(false)?;
     assert!(!rows(&page).iter().any(|r| matches!(
@@ -281,9 +302,25 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
             "tags",
             "show-when-empty",
             "visibility",
+            "children",
             "issue.priority",
             "review.priority",
             "deadline"
+        ]
+    );
+    assert_eq!(
+        rows(&page)
+            .iter()
+            .filter_map(|row| row
+                .section
+                .as_deref()
+                .map(|section| (section, row.property.name.as_str())))
+            .collect::<Vec<_>>(),
+        [
+            ("#rust.fn", "visibility"),
+            ("#urgent", "issue.priority"),
+            ("#review", "review.priority"),
+            ("Computed", "deadline")
         ]
     );
     page.navigate_property(Action::Unfold);

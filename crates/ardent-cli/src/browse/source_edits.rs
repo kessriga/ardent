@@ -14,6 +14,7 @@ pub(super) fn attach(
     doc: &mut Document,
     plugin: &mut FormatPlugin,
     supported: &mut EditableProperties,
+    disabled: &BTreeMap<String, BTreeSet<String>>,
 ) -> io::Result<()> {
     let source_indices: BTreeMap<_, _> = doc
         .outline
@@ -42,6 +43,13 @@ pub(super) fn attach(
     }
     let mut rows = BTreeMap::<usize, Vec<(usize, &String)>>::new();
     for (&(node, row), key) in &doc.declarations {
+        let path = &doc.outline.nodes[node].path;
+        if disabled
+            .get(path)
+            .is_some_and(|keys| keys.contains(&format!("set {key}")))
+        {
+            continue;
+        }
         if !doc.edits.contains_key(&(node, row)) && permitted(doc, node, key)? {
             rows.entry(node).or_default().push((row, key));
         }
@@ -174,7 +182,7 @@ fn fallback_keys(
     Ok(grants
         .into_iter()
         .filter(|g| g.target == node)
-        .map(|g| format!("{}.{}", g.edit.target_type, g.edit.property))
+        .map(|g| g.edit.key())
         .collect())
 }
 
@@ -294,7 +302,12 @@ mod tests {
         doc.edits
             .retain(|_, edit| !matches!(edit.kind, EditKind::Source { .. }));
         let mut per_owner = EditableProperties::PerOwner(BTreeMap::new());
-        attach(&mut doc, &mut plugins.formats[0], &mut per_owner)?;
+        attach(
+            &mut doc,
+            &mut plugins.formats[0],
+            &mut per_owner,
+            &BTreeMap::new(),
+        )?;
         assert_eq!(doc.edits, batched);
         let edit = |doc: &Document, label: &str, field: &str| {
             doc.edits

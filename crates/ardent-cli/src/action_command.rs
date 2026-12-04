@@ -28,11 +28,6 @@ pub(crate) enum Command {
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
-    /// Replace the selected node's name.
-    SetName {
-        #[arg(allow_hyphen_values = true)]
-        value: String,
-    },
     /// Replace the selected node's editable contents.
     EditContents {
         #[arg(allow_hyphen_values = true)]
@@ -109,12 +104,6 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 Action::Set { property, value } => (
                     project
                         .set_at(&node_path, revision, &property, &value)
-                        .map(|r| r.0),
-                    "Updated",
-                ),
-                Action::SetName { value } => (
-                    project
-                        .edit_node_at(&node_path, revision, NodeAction::SetName, &value)
                         .map(|r| r.0),
                     "Updated",
                 ),

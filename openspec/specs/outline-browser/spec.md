@@ -1050,8 +1050,8 @@ and clear the confirmation at expiry even without further input. Errors and acti
 
 The inline and modal property editors SHALL issue the same revision-checked `set` action as the agent when the selected
 source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return type or
-visibility on a Rust function. An inapplicable source property SHALL remain read-only. The declaration of
-`rust.fn.visibility` SHALL explain which kinds of Rust functions can set their own visibility.
+visibility on a Rust function. An inapplicable source property SHALL remain read-only. The description of
+`rust.fn.visibility` SHALL identify the visibility modifier written on the declaration.
 
 #### Scenario: Set a hidden return child
 
@@ -1077,9 +1077,9 @@ visibility on a Rust function. An inapplicable source property SHALL remain read
 
 #### Scenario: Understand trait visibility
 
-- **WHEN** the reader opens the visibility declaration from a method in a trait implementation
-- **THEN** the description explains that methods in trait declarations and implementations inherit visibility
-- **AND** free functions and inherent methods can set it
+- **WHEN** a reader inspects a method in a trait implementation
+- **THEN** its visibility property is present and its inherited `set visibility` action has `enabled` set to false
+- **AND** the type's action grants still include `set visibility`
 
 ### Requirement: Edit defaults on a child in the tag catalog
 
@@ -1161,3 +1161,23 @@ defaults SHALL include defaults inherited through the parent tag. Unrelated proj
 - **WHEN** a reader clears a locally configured conditional default
 - **THEN** the row shows the inherited value if one exists
 - **AND** the row disappears if the child type does not declare the property and no inherited value exists
+
+### Requirement: Inspect properties by contributor
+
+The instance property viewer SHALL show root values first and group other rows by contributor. Each subsequent group
+SHALL begin with a labelled dotted divider. Dividers SHALL be outside keyboard selection. The viewer SHALL show the
+concrete children and inherited actions of the selected node, including disabled ones, as expandable lists where entries
+exist.
+
+#### Scenario: Inspect a reviewed Rust function
+
+- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **THEN** its root name and type precede the divider for `#rust.fn`, followed by the divider for `#review`
+- **AND** the review group includes both `issue.priority` and `review.priority`
+- **AND** the first and last groups have no outside divider
+
+#### Scenario: Inspect the method’s available actions
+
+- **WHEN** the reader expands the trait method’s actions
+- **THEN** the list shows `set return-type` enabled and `set visibility` disabled
+- **AND** expanding its children reveals the actual parameter list and body

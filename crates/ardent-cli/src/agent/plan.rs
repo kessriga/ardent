@@ -27,14 +27,12 @@ struct Step {
 enum Verb {
     Create,
     Set,
-    SetName,
     EditContents,
 }
 
 impl Verb {
     fn node_edit(self) -> Option<NodeAction> {
         match self {
-            Self::SetName => Some(NodeAction::SetName),
             Self::EditContents => Some(NodeAction::EditContents),
             _ => None,
         }
@@ -43,7 +41,7 @@ impl Verb {
 
 enum Displaced {
     Property(BTreeSet<String>),
-    Node(NodeAction, String),
+    Contents(String),
 }
 
 #[derive(Default)]
@@ -51,9 +49,8 @@ struct ChangedTargets(Vec<(usize, Displaced)>);
 
 impl ChangedTargets {
     fn record(&mut self, index: usize, verb: Verb, path: &str, properties: BTreeSet<String>) {
-        if let Some(action) = verb.node_edit() {
-            self.0
-                .push((index, Displaced::Node(action, path.to_owned())));
+        if matches!(verb, Verb::EditContents) {
+            self.0.push((index, Displaced::Contents(path.to_owned())));
         } else if !properties.is_empty() {
             self.0.push((index, Displaced::Property(properties)));
         }
@@ -66,11 +63,8 @@ impl ChangedTargets {
             .take_while(|(step, _)| *step >= since)
             .any(|(_, changed)| match changed {
                 Displaced::Property(paths) => paths.contains(path),
-                Displaced::Node(action, target) => {
-                    (*action == NodeAction::SetName && path == target)
-                        || std::iter::successors(outline::parent_path(path), |p| {
-                            outline::parent_path(p)
-                        })
+                Displaced::Contents(target) => {
+                    std::iter::successors(outline::parent_path(path), |p| outline::parent_path(p))
                         .any(|p| p == target)
                 }
             })
@@ -136,7 +130,7 @@ impl Step {
                 .set
                 .iter()
                 .any(|p| p.node_path == path && p.property == *first),
-            Verb::SetName | Verb::EditContents => {
+            Verb::EditContents => {
                 let offer = available
                     .node_edits
                     .iter()
@@ -162,7 +156,6 @@ impl Step {
         match self.verb {
             Verb::Create => "create",
             Verb::Set => "set",
-            Verb::SetName => NodeAction::SetName.as_str(),
             Verb::EditContents => NodeAction::EditContents.as_str(),
         }
     }
@@ -272,9 +265,6 @@ impl Plan {
                         displaced = paths;
                         (changed, revision)
                     }),
-                (Verb::SetName, [value]) => {
-                    project.edit_node_at(&target, Some(revision), NodeAction::SetName, value)
-                }
                 (Verb::EditContents, [value]) => {
                     project.edit_node_at(&target, Some(revision), NodeAction::EditContents, value)
                 }

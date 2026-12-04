@@ -3,7 +3,9 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use KeyCode::{Char, Down, Enter, Right};
-use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange};
+use ardent_core::actions::{
+    ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange, PrimaryAction,
+};
 use ardent_core::outline::ScannedNode;
 use ardent_core::properties::{EditKind, Property};
 use ardent_core::tags::FormatTag;
@@ -46,26 +48,19 @@ fn document(name: &str) -> Document {
             (
                 "sample.param".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: NodeAction::SetName,
+                    action: PrimaryAction::SetNameProperty,
                     editor: ArgumentEditor::SingleLine,
                 })),
             ),
             (
                 "sample.block".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: NodeAction::EditContents,
+                    action: PrimaryAction::EditContents,
                     editor: ArgumentEditor::Multiline,
                 })),
             ),
         ]
         .into(),
-    );
-    doc.node_edits.insert(
-        1,
-        NodeEditRange {
-            action: NodeAction::SetName,
-            range: 0..name.len(),
-        },
     );
     doc.node_edits.insert(
         2,
@@ -86,51 +81,85 @@ fn document(name: &str) -> Document {
         );
         doc.declarations.insert((node, 0), "root.type".into());
     }
+    let properties = Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("parameter properties");
+    let row = properties.len();
+    properties.push(Property {
+        name: "name".into(),
+        value: name.into(),
+        inline: false,
+    });
+    doc.declarations.insert((1, row), "root.name".into());
+    doc.edits.insert(
+        (1, row),
+        ardent_core::properties::EditTarget {
+            kind: EditKind::Source {
+                revision: doc.action_revision.clone(),
+            },
+            file: "src/#test.txt".into(),
+            node: doc.outline.nodes[1].path.clone(),
+            plugin: "sample".into(),
+            entry: String::new(),
+            field: "name".into(),
+            row_name: "root.name".into(),
+            original: name.into(),
+        },
+    );
     doc
 }
 
 #[test]
-fn edit_node_name_uses_the_exported_range_and_follows_the_saved_path() {
-    let name = RefCell::new("x".to_owned());
-    let load = |_: &str| Ok(document(&name.borrow()));
-    let mut browser = Browser::new(files(None));
-    browser.enter(&load);
-    browser.key(Char('e'), 6, false, &load);
-    assert!(browser.property_cursor().is_none());
-    browser.key(Down, 6, false, &load);
-    browser.key(Char('e'), 6, false, &load);
-    browser.key(Char('q'), 6, false, &load);
-    let rows = snapshot(&browser, 90, 24).0.join("\n");
-    assert!(rows.contains("xq"), "{rows}");
-    browser.handle_key(
-        Enter.into(),
-        &Paging::default(),
-        &load,
-        |target, text, _| {
-            assert_eq!(target.original, "x");
-            assert_eq!(target.file, "src/#test.txt");
-            assert_eq!(target.field, "set-name");
-            assert!(matches!(
-                target.kind,
-                EditKind::NodeSource {
-                    action: NodeAction::SetName,
-                    ..
-                }
-            ));
-            assert_eq!(text, "xq");
-            text.clone_into(&mut name.borrow_mut());
-            let path = document(text).outline.nodes[1].path.clone();
-            let (tx, rx) = mpsc::channel();
-            tx.send(Ok(Some(path))).expect("save pending");
-            Ok(rx)
-        },
-    );
-    browser.refresh(files(None), &load);
-    assert!(browser.poll_save(&load));
-    assert!(browser.property_cursor().is_none());
-    assert!(
-        matches!(browser.screen(), Some(Screen::Outline(page)) if page.document.outline.nodes[page.tree.selected].label == "xq")
-    );
+fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_result() {
+    for from_properties in [false, true] {
+        let name = RefCell::new("x".to_owned());
+        let load = |_: &str| Ok(document(&name.borrow()));
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Char('e'), 6, false, &load);
+        assert!(browser.property_cursor().is_none());
+        browser.key(Down, 6, false, &load);
+        if from_properties {
+            browser.key(Char('p'), 6, false, &load);
+            browser.key(Down, 6, false, &load);
+        }
+        browser.key(Char('e'), 6, false, &load);
+        browser.key(Char('q'), 6, false, &load);
+        let rows = snapshot(&browser, 90, 24).0.join("\n");
+        assert!(rows.contains("xq"), "{rows}");
+        browser.handle_key(
+            Enter.into(),
+            &Paging::default(),
+            &load,
+            |target, text, _| {
+                assert_eq!(target.original, "x");
+                assert_eq!(target.file, "src/#test.txt");
+                assert_eq!(target.field, "name");
+                assert_eq!(target.row_name, "root.name");
+                assert!(matches!(target.kind, EditKind::Source { .. }));
+                assert_eq!(text, "xq");
+                text.clone_into(&mut name.borrow_mut());
+                let path = document(text).outline.nodes[1].path.clone();
+                let (tx, rx) = mpsc::channel();
+                tx.send(Ok(Some(path))).expect("save pending");
+                Ok(rx)
+            },
+        );
+        browser.refresh(files(None), &load);
+        assert!(browser.poll_save(&load));
+        if from_properties {
+            let view = snapshot(&browser, 90, 24).0.join("\n");
+            assert!(
+                view.contains("xq properties") && view.contains("> ⚬ name: xq"),
+                "{view}"
+            );
+        } else {
+            assert!(browser.property_cursor().is_none());
+        }
+        assert!(
+            matches!(browser.screen(), Some(Screen::Outline(page)) if page.document.outline.nodes[page.tree.selected].label == "xq")
+        );
+    }
 }
 
 #[test]
@@ -256,7 +285,7 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
 #[test]
 fn edit_action_is_an_inspectable_tag_property_even_when_empty() {
     let load = |_: &str| Ok(document("x"));
-    for (node, expected) in [(0, ""), (1, "set-name")] {
+    for (node, expected) in [(0, ""), (1, "set name")] {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         if node == 1 {
@@ -265,14 +294,19 @@ fn edit_action_is_an_inspectable_tag_property_even_when_empty() {
         for key in [Char('p'), Char('t')] {
             browser.key(key, 6, false, &load);
         }
+        let selected = format!("> ⚬ edit-action: {expected}");
         for _ in 0..15 {
+            if snapshot(&browser, 100, 40)
+                .0
+                .iter()
+                .any(|row| row.contains(&selected))
+            {
+                break;
+            }
             browser.key(Down, 6, false, &load);
         }
         let rows = snapshot(&browser, 100, 40).0.join("\n");
-        assert!(
-            rows.contains(&format!("> ⚬ edit-action: {expected}")),
-            "{rows}"
-        );
+        assert!(rows.contains(&selected), "{rows}");
         browser.key(Char('p'), 6, false, &load);
         let rows = snapshot(&browser, 100, 40).0.join("\n");
         assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");

@@ -1,5 +1,6 @@
 //! A tag grants creation of a type. Its format plugin describes the arguments for each invocation.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
@@ -46,26 +47,43 @@ pub struct PropertyEdit {
     pub constraint: String,
 }
 
+impl PropertyEdit {
+    /// The declaration key used to resolve grants and bind the display row.
+    pub fn key(&self) -> String {
+        if self.property == "root.name" {
+            return self.property.clone();
+        }
+        format!("{}.{}", self.target_type, self.property)
+    }
+
+    /// The property argument the user or agent supplies to set.
+    pub fn local_name(&self) -> &str {
+        self.property
+            .rsplit_once('.')
+            .map_or(&self.property, |(_, local)| local)
+    }
+}
+
 /// The concrete node path may designate a hidden child of the selected node.
 #[derive(Clone, Debug, Serialize)]
 pub struct PropertyAction {
     pub node_path: String,
+    /// Qualified declaration of the granted operation.
+    pub declaration: String,
     pub property: String,
     pub constraint: String,
 }
 
-/// A format's primary edit on a concrete source node.
+/// A source operation on the node itself. Properties use the ordinary set action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeAction {
-    SetName,
     EditContents,
 }
 
 impl NodeAction {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::SetName => "set-name",
             Self::EditContents => "edit-contents",
         }
     }
@@ -87,9 +105,34 @@ impl ArgumentEditor {
     }
 }
 
+/// A format's preferred action for the outline's edit key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrimaryAction {
+    SetNameProperty,
+    EditContents,
+}
+
+impl PrimaryAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SetNameProperty => "set name",
+            Self::EditContents => NodeAction::EditContents.as_str(),
+        }
+    }
+}
+
+impl From<NodeAction> for PrimaryAction {
+    fn from(action: NodeAction) -> Self {
+        match action {
+            NodeAction::EditContents => Self::EditContents,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct NodeEditDeclaration {
-    pub action: NodeAction,
+    pub action: PrimaryAction,
     pub editor: ArgumentEditor,
 }
 
@@ -108,11 +151,18 @@ pub struct NodeActionOffer {
 }
 
 /// Actions offered for the same node and source revision.
+#[derive(Default)]
 pub struct AvailableActions {
     pub revision: String,
     pub create: Vec<CreateSignature>,
     pub set: Vec<PropertyAction>,
     pub node_edits: Vec<NodeActionOffer>,
+}
+
+/// Plugin-supported grants before per-instance restrictions, from the same project snapshot.
+pub struct InspectedActions {
+    pub supported: AvailableActions,
+    pub disabled: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A write has committed even if the following sync failed.
@@ -130,6 +180,13 @@ pub trait SourceActions {
             create: self.list(node, revision)?,
             set: self.properties(node, revision)?,
             node_edits: Vec::new(),
+        })
+    }
+
+    fn inspect_actions(&mut self, node: &str, revision: &str) -> io::Result<InspectedActions> {
+        Ok(InspectedActions {
+            supported: self.available(node, revision)?,
+            disabled: BTreeMap::new(),
         })
     }
 

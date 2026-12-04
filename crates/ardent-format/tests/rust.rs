@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration};
+use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, PrimaryAction};
 use ardent_core::yaml;
 
 #[test]
@@ -62,7 +62,7 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         tags["rust.parameter"].set_properties,
-        ["rust.parameter.declared-type"]
+        ["rust.parameter.declared-type", "root.name"]
     );
     let edits = rust.property_edits(&source, 2)?;
     let edit = edits
@@ -86,14 +86,14 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     assert_eq!(
         tags["rust.parameter"].edit_action,
         Some(NodeEditDeclaration {
-            action: NodeAction::SetName,
+            action: PrimaryAction::SetNameProperty,
             editor: ArgumentEditor::SingleLine
         })
     );
     assert_eq!(
         tags["rust.body"].edit_action,
         Some(NodeEditDeclaration {
-            action: NodeAction::EditContents,
+            action: PrimaryAction::EditContents,
             editor: ArgumentEditor::Multiline
         })
     );
@@ -102,18 +102,11 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         .editable_properties(source, &outline)?
         .ok_or("missing property registry")?;
     let edits = rust.node_edits(source)?;
-    assert_eq!(edits.len(), 2);
+    assert_eq!(edits.len(), 1);
     for (index, edit) in edits {
-        let (original, value) = match edit.action {
-            NodeAction::SetName => {
-                assert_eq!(outline.nodes[index].type_tag, "rust.parameter");
-                ("value", "r#match")
-            }
-            NodeAction::EditContents => {
-                assert_eq!(outline.nodes[index].label, "body");
-                ("", "\n // braces stay in source\n")
-            }
-        };
+        assert_eq!(edit.action, NodeAction::EditContents);
+        assert_eq!(outline.nodes[index].label, "body");
+        let (original, value) = ("", "\n // braces stay in source\n");
         assert_eq!(&source[edit.range.clone()], original.as_bytes());
         let (range, replacement) = rust.prepare_node_edit(source, index, edit.action, value)?;
         assert_eq!(range, edit.range);
@@ -126,6 +119,26 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         .enumerate()
         .filter(|(_, n)| n.type_tag == "rust.parameter")
     {
+        let editable_name = editable
+            .get(&index)
+            .is_some_and(|keys| keys.iter().any(|key| key == "root.name"));
+        assert_eq!(editable_name, outline.nodes[index].label == "value");
+        if editable_name {
+            let edit = rust
+                .property_edits(source, index)?
+                .into_iter()
+                .find(|e| e.property == "root.name")
+                .ok_or("missing name range")?;
+            assert_eq!(&source[edit.range.clone()], b"value");
+            assert_eq!(
+                rust.prepare_property(source, index, "root.name", "r#match")?,
+                (edit.range, b"r#match".to_vec())
+            );
+            assert!(
+                rust.prepare_property(source, index, "root.name", "mut value")
+                    .is_err()
+            );
+        }
         let written = properties
             .properties
             .get(&index)
@@ -140,7 +153,8 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         if let Some(written) = written {
             let edit = rust
                 .property_edits(source, index)?
-                .pop()
+                .into_iter()
+                .find(|edit| edit.property == "declared-type")
                 .ok_or("missing declared-type edit")?;
             let ty = &source[edit.range.clone()];
             assert_eq!(ty, written.value.as_bytes());

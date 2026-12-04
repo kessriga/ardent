@@ -176,7 +176,10 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
     Ok(())
 }
 
-struct Properties;
+#[derive(Default)]
+struct Properties {
+    reads: usize,
+}
 
 struct FailsAfterCommit(Arc<AtomicUsize>);
 
@@ -204,7 +207,7 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     let writes = Arc::new(AtomicUsize::new(0));
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(FailsAfterCommit(writes.clone())));
-    browser.actions = Some(Arc::new(Mutex::new(Properties)));
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
     for key in [Char('g'), Char('a'), Enter] {
         press(&mut browser, key);
@@ -253,7 +256,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
         page.document.outline.nodes[page.tree.selected].path,
         "notes.md"
     );
-    browser.actions = Some(Arc::new(Mutex::new(Properties)));
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     press(&mut browser, Char('a'));
     release.send(()).expect("continue planning");
     finish(&mut browser);
@@ -292,8 +295,10 @@ impl SourceActions for Properties {
         Err(io::Error::other("unexpected create"))
     }
     fn properties(&mut self, _: &str, _: &str) -> io::Result<Vec<PropertyAction>> {
+        self.reads += 1;
         Ok(vec![PropertyAction {
             node_path: "notes.md#fn reset".into(),
+            declaration: "rust.fn.return-type".into(),
             property: "return-type".into(),
             constraint: "Rust type".into(),
         }])
@@ -302,6 +307,45 @@ impl SourceActions for Properties {
         assert_eq!(path, "notes.md#fn reset");
         Ok(())
     }
+}
+
+#[test]
+fn the_property_viewer_caches_discovery_for_the_loaded_instance() {
+    fn settle(browser: &mut Browser) {
+        let until = Instant::now() + Duration::from_secs(3);
+        browser.poll_instance_actions();
+        while browser.inspector_worker.is_some() {
+            browser.poll_instance_actions();
+            assert!(Instant::now() < until, "action discovery did not finish");
+            thread::yield_now();
+        }
+    }
+
+    let mut browser = Browser::new(files(None));
+    let host = Arc::new(Mutex::new(Properties::default()));
+    browser.actions = Some(host.clone());
+    browser.enter(&load);
+    press(&mut browser, Down);
+    settle(&mut browser);
+    assert_eq!(host.lock().expect("action host").reads, 0);
+
+    press(&mut browser, Char('p'));
+    browser.poll_instance_actions();
+    assert!(browser.inspector_worker.is_some());
+    // A project refresh can change grants even when source bytes and node paths stay identical.
+    browser.refresh(files(None), &load);
+    settle(&mut browser);
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        unreachable!()
+    };
+    assert!(
+        matches!(page.instance_actions(page.tree.selected), crate::instance_actions::InstanceActions::Ready(list) if list.len() == 1)
+    );
+    for key in [Down, Char('q'), Char('p')] {
+        press(&mut browser, key);
+        settle(&mut browser);
+    }
+    assert_eq!(host.lock().expect("action host").reads, 2);
 }
 
 struct ClarifyingAgent;
@@ -434,7 +478,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         write!(long, "{index:03} ").expect("write to string");
     }
     let mut browser = Browser::new(files(None));
-    browser.actions = Some(Arc::new(Mutex::new(Properties)));
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
     press(&mut browser, Char('a'));
     finish(&mut browser);
@@ -443,6 +487,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.request.node_path = target.into();
     let set = vec![PropertyAction {
         node_path: target.into(),
+        declaration: "rust.fn.property".into(),
         property: "property".into(),
         constraint: long.clone(),
     }];
@@ -504,7 +549,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
     use ardent_core::actions::AvailableActions;
 
     let mut browser = Browser::new(files(None));
-    browser.actions = Some(Arc::new(Mutex::new(Properties)));
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
     let path = "src/nested/really_long_directory_name/engine.rs#fn reset";
     for stage in [

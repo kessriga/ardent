@@ -1,8 +1,9 @@
-use super::{MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType};
+use super::{ACTION, MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType};
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
 pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {
     match tag {
+        ACTION => &[("action.enabled", MemberDefinition::Type(ValueType::Boolean))],
         PROPERTY => &[
             (
                 "property.value-type",
@@ -24,6 +25,7 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
             &[ROOT],
             "The base of custom tags that can be assigned to nodes.",
         )),
+        ACTION => Some((&[ROOT], "Describes an action on a node.")),
         PROPERTY => Some((&[ROOT], "Describes a property declaration.")),
         _ => None,
     }
@@ -31,6 +33,8 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
 
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
+        "action.enabled" => ("Boolean", "Whether this action can run on this node."),
+        "root.name" => ("String", "The name of this entity."),
         "root.type" => ("Tag", "The tag that defines this entity's type."),
         "root.tags" => (
             "List<Tag>",

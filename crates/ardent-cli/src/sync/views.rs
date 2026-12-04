@@ -15,6 +15,9 @@ use super::source::read_relative as read_regular;
 use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
+mod action_overrides;
+pub(crate) use action_overrides::disabled_actions;
+pub(super) use action_overrides::save_action_enabled;
 mod action_tags;
 pub(crate) mod children;
 pub(super) use action_tags::discovered_tags;

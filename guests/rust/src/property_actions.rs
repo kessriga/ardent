@@ -4,7 +4,7 @@ use ardent_format_guest::property_actions::{Grant, Guest, PropertyEdit, Replacem
 use syn::{Type, Visibility};
 use tree_sitter::Node;
 
-use super::{Component, ENGINE, properties};
+use super::{Component, ENGINE, actions, properties};
 
 impl ardent_format_guest::editable_properties::Guest for Component {
     fn discover(
@@ -20,7 +20,13 @@ impl ardent_format_guest::editable_properties::Guest for Component {
                         let edits = result?;
                         let properties = edits
                             .into_iter()
-                            .map(|edit| format!("{}.{}", edit.target_type, edit.property))
+                            .map(|edit| {
+                                if edit.property == "root.name" {
+                                    edit.property
+                                } else {
+                                    format!("{}.{}", edit.target_type, edit.property)
+                                }
+                            })
                             .collect();
                         Ok(Group { node, properties })
                     })
@@ -38,6 +44,7 @@ impl Guest for Component {
             ("fn", "visibility"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
+            ("parameter", "root.name"),
         ]
         .into_iter()
         .map(|(owner, property)| Grant {
@@ -85,6 +92,7 @@ impl Guest for Component {
                     value
                 }
             }
+            "root.name" if actions::valid_identifier(&value) => value,
             "declared-type" if syn::parse_str::<Type>(&value).is_ok() => value,
             _ => return Err(edit.constraint),
         };
@@ -123,20 +131,33 @@ fn edits(source: &[u8], owner: u32) -> Result<Vec<PropertyEdit>, String> {
 fn edits_for_node(kind: &str, node: Node<'_>) -> Option<Result<Vec<PropertyEdit>, String>> {
     match kind {
         "fn" => Some(function_edits(node)),
-        "parameter" => {
-            let ty = properties::declared_type(kind, node)?;
-            Some(
-                property_edit(
-                    "rust.parameter",
-                    "declared-type",
-                    ty.byte_range(),
-                    "One Rust type, such as u32 or Result<u32, E>",
-                )
-                .map(|edit| vec![edit]),
-            )
-        }
+        "parameter" => Some(parameter_edits(node)),
         _ => None,
     }
+}
+
+fn parameter_edits(node: Node<'_>) -> Result<Vec<PropertyEdit>, String> {
+    let mut edits = Vec::new();
+    if let Some(ty) = properties::declared_type("parameter", node) {
+        edits.push(property_edit(
+            "rust.parameter",
+            "declared-type",
+            ty.byte_range(),
+            "One Rust type, such as u32 or Result<u32, E>",
+        )?);
+    }
+    if node.kind() == "parameter"
+        && let Some(pattern) = node.child_by_field_name("pattern")
+        && pattern.kind() == "identifier"
+    {
+        edits.push(property_edit(
+            "rust.parameter",
+            "root.name",
+            pattern.byte_range(),
+            "One Rust parameter identifier",
+        )?);
+    }
+    Ok(edits)
 }
 
 fn function_edits(function: Node<'_>) -> Result<Vec<PropertyEdit>, String> {

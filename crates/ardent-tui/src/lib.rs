@@ -20,6 +20,7 @@ mod editor;
 mod explorer;
 mod input;
 mod inspector;
+mod instance_actions;
 mod keymap;
 mod project_dialog;
 mod render;
@@ -116,12 +117,18 @@ pub struct Document {
     pub bytes: Vec<u8>,
 }
 
+struct SavedSelection {
+    node: String,
+    property: Option<(PropertyList, String)>,
+}
+
 struct Page {
     document: Document,
     tree: Tree,
+    inspected_actions: instance_actions::Cache,
     cursor: Option<PropertyCursor>,
     create: Option<Box<create::Draft>>,
-    created_path: Option<String>,
+    saved_selection: Option<SavedSelection>,
     reading: render::source::ReadingCursor,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
@@ -133,9 +140,10 @@ impl Page {
         Ok(Self {
             document,
             tree,
+            inspected_actions: Default::default(),
             cursor: None,
             create: None,
-            created_path: None,
+            saved_selection: None,
             scroll: 0,
             reading: Default::default(),
         })
@@ -204,7 +212,7 @@ impl Page {
         } else if previous
             .cursor
             .as_ref()
-            .is_some_and(|c| c.list == PropertyList::Node)
+            .is_some_and(|c| c.list == PropertyList::Node || c.saving_name())
             && previous.recovering_source_edit()
         {
             self.cursor = previous.cursor.take();
@@ -218,17 +226,27 @@ impl Page {
                 ..PropertyCursor::default()
             });
         }
-        if let Some(path) = previous.created_path.take() {
-            self.select_created(path);
+        if let Some(saved) = previous.saved_selection.take() {
+            self.select_saved(saved);
         }
     }
 
     fn select_created(&mut self, path: String) {
-        if self.tree.reveal(&self.document.outline, &path) {
-            self.created_path = None;
-            self.reset_reading();
-        } else {
-            self.created_path = Some(path);
+        self.select_saved(SavedSelection {
+            node: path,
+            property: None,
+        });
+    }
+
+    fn select_saved(&mut self, saved: SavedSelection) {
+        if !self.tree.reveal(&self.document.outline, &saved.node) {
+            self.saved_selection = Some(saved);
+            return;
+        }
+        self.saved_selection = None;
+        self.reset_reading();
+        if let Some((list, key)) = saved.property {
+            self.select_saved_property(list, &key);
         }
     }
 }
@@ -332,6 +350,7 @@ struct Browser {
     background_dialog: Option<project_dialog::Dialog>,
     cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
+    inspector_worker: Option<instance_actions::Discovery>,
     refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
 }
@@ -360,6 +379,7 @@ impl Browser {
             background_dialog: None,
             cancelled_dialogs: Default::default(),
             pending_action: None,
+            inspector_worker: None,
             refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
         }

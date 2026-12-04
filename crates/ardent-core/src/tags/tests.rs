@@ -44,7 +44,7 @@ fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
-        action: NodeAction::SetName,
+        action: PrimaryAction::SetNameProperty,
         editor: ArgumentEditor::SingleLine,
     };
     let tag = FormatTag {
@@ -59,12 +59,23 @@ fn cached_edit_action_is_visible_on_a_derived_tag() -> Result<(), Box<dyn Error>
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
     assert_eq!(inherited.edit_action, Some(edit));
-    assert!(
-        inherited
-            .actions
-            .iter()
-            .any(|a| a.verb == ActionVerb::SetName && a.granted_by == ["demo.item"])
+    assert!(inherited.actions.iter().all(|a| a.target != "root.name"));
+    defs.extend_format_metadata(
+        [(
+            "demo.item".into(),
+            FormatTag {
+                set_properties: vec!["root.name".into()],
+                ..tag
+            },
+        )]
+        .into(),
     );
+    let live = defs
+        .inspect_tag("entry")
+        .expect("derived tag with a live grant");
+    assert!(live.actions.iter().any(|a| a.verb == ActionVerb::Set
+        && a.target == "root.name"
+        && a.granted_by == ["demo.item"]));
     assert_eq!(defs.edit_action("root"), None);
     Ok(())
 }
@@ -777,7 +788,8 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
             "root.type",
             "root.tags",
             "root.description",
-            "root.show-when-empty"
+            "root.show-when-empty",
+            "root.name"
         ]
     );
     Ok(())
