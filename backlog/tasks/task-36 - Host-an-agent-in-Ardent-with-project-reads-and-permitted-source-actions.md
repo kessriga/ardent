@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 12:29'
+updated_date: '2026-12-04 12:49'
 labels: []
 milestone: m-4
 dependencies: []
@@ -170,6 +170,10 @@ Share action declaration fields between a tag and its instances, with dynamic ar
 the selected node. Give Rust visibility-bearing declarations a common vis-item prototype and contextual source edits.
 Expose tag prototype relationships and inset the property editor content. Verify on fn observe and EAST_LADDER, then run
 the project gates.
+
+Preserve per-node restrictions across unconfirmed sync, recheck source eligibility for every hosted write, follow
+chained action results during plan review, and match inherited edit-contents metadata to its effective declaration.
+Cover all four review cases and run the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -241,6 +245,11 @@ during navigation and editing.
 
 The property viewer leaves one cell on the right; outline labels omit the inline-property triangles. All 258 fast checks
 passed on this revision. The full gate is reserved for task finalization.
+
+Fixed the four review findings. The property viewer keeps inherited contents-edit targets separate. An unconfirmed move
+preserves an action restriction across candidate nodes after sync. Hosted writes recheck project eligibility, and plan
+review carries a created node through later set results. All 259 fast checks passed; the two new hosted-planner
+regression tests belong to the finalization suite.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

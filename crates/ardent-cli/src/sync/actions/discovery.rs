@@ -13,7 +13,7 @@ use crate::{tracked, update, xdg};
 pub(super) fn format(
     project: &Project,
     file: &str,
-    planning: Option<&dyn Fn() -> bool>,
+    hosted: Option<&dyn Fn() -> bool>,
 ) -> io::Result<(FormatPlugin, TagDefinitions)> {
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
@@ -35,7 +35,7 @@ pub(super) fn format(
         &mut report,
         HashSet::new(),
         |name| {
-            if planning.is_some_and(|active| !active()) {
+            if hosted.is_some_and(|active| !active()) {
                 return Err("Planning cancelled".into());
             }
             if update::pending(&dir, name)? {
@@ -48,7 +48,7 @@ pub(super) fn format(
             })
         },
     );
-    let walk = if let Some(active) = planning {
+    let walk = if let Some(active) = hosted {
         let scope = config
             .tag_definitions
             .referenced_format_tags()
@@ -75,7 +75,7 @@ pub(super) fn format(
         &mut formats,
         &dir,
         &walk,
-        tag_definitions::Sources::Live(root, planning.unwrap_or(&|| true)),
+        tag_definitions::Sources::Live(root, hosted.unwrap_or(&|| true)),
         &mut report.errors,
     )
     .map_err(io::Error::other)?;

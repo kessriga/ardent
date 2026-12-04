@@ -91,27 +91,36 @@ impl Target {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ReviewedNode<'a> {
+    Existing(&'a str),
+    Created { child_type: &'a str },
+}
+
 impl Step {
-    fn validate_result(&self, previous: &[Step], step: usize) -> io::Result<()> {
-        let created_function = step
+    fn review_target<'a>(
+        &'a self,
+        results: &[ReviewedNode<'a>],
+    ) -> io::Result<(ReviewedNode<'a>, usize)> {
+        let step = match &self.target {
+            Target::Node { node_path } => return Ok((ReviewedNode::Existing(node_path), 0)),
+            Target::Result { step } => *step,
+        };
+        let target = step
             .checked_sub(1)
-            .and_then(|index| previous.get(index))
-            .is_some_and(|source| {
-                matches!(source.verb, Verb::Create)
-                    && source
-                        .arguments
-                        .first()
-                        .is_some_and(|kind| kind == "rust.fn")
-            });
-        if created_function
-            && matches!(self.verb, Verb::Set)
-            && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "visibility" | "return-type"))
-        {
-            return Ok(());
+            .and_then(|index| results.get(index))
+            .ok_or_else(|| io::Error::other(format!("Invalid reference to step {step}")))?;
+        if let ReviewedNode::Created { child_type } = target {
+            let allowed = *child_type == "rust.fn"
+                && matches!(self.verb, Verb::Set)
+                && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "visibility" | "return-type"));
+            if !allowed {
+                return Err(io::Error::other(format!(
+                    "Invalid reference to step {step}: unavailable action for this step result"
+                )));
+            }
         }
-        Err(io::Error::other(format!(
-            "Invalid reference to step {step}: unavailable action for this step result"
-        )))
+        Ok((*target, step))
     }
 
     fn check_offer(&self, available: &AvailableActions, path: &str) -> io::Result<()> {
@@ -186,7 +195,7 @@ impl Plan {
             return Err(io::Error::other("The agent proposed no actions"));
         }
         let mut rewritten = ChangedTargets::default();
-        let mut origins = Vec::<Option<&str>>::new();
+        let mut results = Vec::new();
         for (index, action) in self.steps.iter().enumerate() {
             if action.arguments.is_empty()
                 || matches!(action.verb, Verb::Set) && action.arguments.len() != 2
@@ -194,23 +203,8 @@ impl Plan {
             {
                 return Err(io::Error::other("incomplete action arguments"));
             }
-            // Existing nodes retain their first observed path for checking later step references
-            // before approval. A created function has no concrete path until its create commits.
-            let (origin, since) = match &action.target {
-                Target::Node { node_path } => (Some(node_path.as_str()), 0),
-                Target::Result { step } => {
-                    let origin = step
-                        .checked_sub(1)
-                        .and_then(|i| origins.get(i))
-                        .copied()
-                        .flatten();
-                    if origin.is_none() {
-                        action.validate_result(&self.steps[..index], *step)?;
-                    }
-                    (origin, *step)
-                }
-            };
-            if let Some(path) = origin {
+            let (target, since) = action.review_target(&results)?;
+            if let ReviewedNode::Existing(path) = target {
                 if rewritten.includes(since, path) {
                     return Err(io::Error::other(
                         "A prior action changes this target. Review the new outline first.",
@@ -225,7 +219,12 @@ impl Plan {
                 action.check_offer(&available, path)?;
                 rewritten.record(index, action.verb, path, displaced);
             }
-            origins.push(origin.filter(|_| !matches!(action.verb, Verb::Create)));
+            results.push(match action.verb {
+                Verb::Create => ReviewedNode::Created {
+                    child_type: &action.arguments[0],
+                },
+                Verb::Set | Verb::EditContents => target,
+            });
         }
         Ok(self.steps.iter().map(Step::describe).collect())
     }
@@ -257,17 +256,21 @@ impl Plan {
             let mut displaced = BTreeSet::new();
             let result = match (&action.verb, action.arguments.as_slice()) {
                 (Verb::Create, [child_type, args @ ..]) => {
-                    project.create_at(&target, Some(revision), child_type, args)
+                    project.create_at(&target, Some(revision), child_type, args, Some(active))
                 }
                 (Verb::Set, [property, value]) => project
-                    .set_with_displaced(&target, Some(revision), property, value)
+                    .set_with_displaced(&target, Some(revision), property, value, Some(active))
                     .map(|(changed, revision, paths)| {
                         displaced = paths;
                         (changed, revision)
                     }),
-                (Verb::EditContents, [value]) => {
-                    project.edit_node_at(&target, Some(revision), NodeAction::EditContents, value)
-                }
+                (Verb::EditContents, [value]) => project.edit_node_at(
+                    &target,
+                    Some(revision),
+                    NodeAction::EditContents,
+                    value,
+                    Some(active),
+                ),
                 _ => Err(io::Error::other("invalid arguments")),
             };
             let number = index + 1;

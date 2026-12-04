@@ -182,15 +182,15 @@ impl Project {
         &self,
         parent: &str,
         revision: Option<&str>,
-        planning: Option<&dyn Fn() -> bool>,
+        hosted: Option<&dyn Fn() -> bool>,
     ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
-        let lock = if planning.is_some() {
+        let lock = if hosted.is_some() {
             try_project_lock(&dir)?
         } else {
             project_lock(&dir, revision)?
         };
-        self.select_locked(parent, revision, planning, lock)
+        self.select_locked(parent, revision, hosted, lock)
     }
 
     fn select_for_inspection(
@@ -208,13 +208,13 @@ impl Project {
         &self,
         parent: &str,
         revision: Option<&str>,
-        planning: Option<&dyn Fn() -> bool>,
+        hosted: Option<&dyn Fn() -> bool>,
         lock: File,
     ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
-        let (mut plugin, mut definitions) = discovery::format(self, &file, planning)?;
-        let bytes = match planning {
+        let (mut plugin, mut definitions) = discovery::format(self, &file, hosted)?;
+        let bytes = match hosted {
             Some(active) => self.outline_source(&file, active)?,
             None => source::read_relative(&self.root, Path::new(&file))?,
         };
@@ -314,7 +314,7 @@ impl Project {
         child_type: &str,
         args: &[String],
     ) -> io::Result<Created> {
-        Ok(self.create_at(parent, revision, child_type, args)?.0)
+        Ok(self.create_at(parent, revision, child_type, args, None)?.0)
     }
 
     pub(crate) fn create_at(
@@ -323,8 +323,9 @@ impl Project {
         revision: Option<&str>,
         child_type: &str,
         args: &[String],
+        hosted: Option<&dyn Fn() -> bool>,
     ) -> io::Result<(Created, String)> {
-        let mut selection = self.select(parent, revision, None)?;
+        let mut selection = self.select(parent, revision, hosted)?;
         let index = selection
             .index
             .filter(|_| {
@@ -409,7 +410,9 @@ impl SourceActions for Project {
         action: NodeAction,
         value: &str,
     ) -> io::Result<Created> {
-        Ok(self.edit_node_at(node, Some(revision), action, value)?.0)
+        Ok(self
+            .edit_node_at(node, Some(revision), action, value, None)?
+            .0)
     }
 
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {

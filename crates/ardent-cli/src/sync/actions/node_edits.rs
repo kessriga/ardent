@@ -65,8 +65,9 @@ impl Project {
         revision: Option<&str>,
         action: NodeAction,
         value: &str,
+        hosted: Option<&dyn Fn() -> bool>,
     ) -> io::Result<(Created, String)> {
-        self.apply_node_edit(self.select(path, revision, None)?, action, value, None)
+        self.apply_node_edit(self.select(path, revision, hosted)?, action, value, None)
     }
 
     pub(crate) fn save_node_edit(

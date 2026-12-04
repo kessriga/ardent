@@ -57,22 +57,26 @@ pub(crate) fn disabled_actions(
             if index.resolve(&mut link).is_none() {
                 continue;
             }
+            let stored = &entry.anchor.link;
+            let pending_move = stored.status == Status::Unconfirmed
+                && stored.was.as_deref().is_some_and(|was| was != stored.path);
             if path != local
+                && stored.path != link.path
+                && !pending_move
                 && other_source
                     .get_or_insert_with(|| action_tags::current_tag_source(dir, &path))
                     .as_ref()
-                    .is_some_and(|old| old.nodes.iter().any(|n| n.path == entry.anchor.link.path))
-                && entry.anchor.link.path != link.path
+                    .is_some_and(|old| old.nodes.iter().any(|n| n.path == stored.path))
             {
                 continue;
             }
             let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
             // Until an ambiguous move is confirmed, only its possible targets inherit the restriction.
-            if link.status == Status::Unconfirmed && entry.anchor.link.path != link.path {
+            if link.status == Status::Unconfirmed && (pending_move || stored.path != link.path) {
                 for candidate in outline
                     .nodes
                     .iter()
-                    .filter(|n| n.fingerprint == link.fingerprint)
+                    .filter(|n| n.fingerprint == stored.fingerprint)
                 {
                     result
                         .entry(candidate.path.clone())

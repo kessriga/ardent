@@ -6,7 +6,7 @@ use std::path::Path;
 use ardent_core::structure;
 use serde_json::{Value, json};
 
-use super::{Plan, Step, Target};
+use super::{Plan, ReviewedNode, Step};
 use crate::sync::Project;
 
 fn create() -> Value {
@@ -17,31 +17,31 @@ fn set(step: usize, property: &str) -> Value {
     json!({"verb":"set","target":{"step":step},"arguments":[property,"value"]})
 }
 
-fn review_result(previous: &[Step], value: Value) -> io::Result<String> {
-    let action: Step = serde_json::from_value(value)?;
-    let Target::Result { step } = &action.target else {
-        return Err(io::Error::other("expected a result target"));
-    };
-    action.validate_result(previous, *step)?;
-    Ok(action.describe())
-}
-
 #[test]
-fn both_properties_target_the_actual_created_function() -> io::Result<()> {
-    let previous = [serde_json::from_value(create())?];
-    let actual = "a.rs#impl Engine/fn reset.2";
-    for property in ["return-type", "visibility"] {
-        let value = set(1, property);
-        assert!(review_result(&previous, value.clone())?.ends_with("on the result of step 1"));
-        let action: Step = serde_json::from_value(value)?;
-        assert_eq!(action.target.resolve(&[actual.to_owned()])?, actual);
-    }
+fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
+        {"verb":"set","target":{"step":1},"arguments":["return-type","u32"]},
+        {"verb":"set","target":{"step":2},"arguments":["visibility","pub"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(review[2].ends_with("on the result of step 2"));
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rs"))?,
+        "impl Engine {\n    pub fn reset() -> u32 {}\n}\n"
+    );
     Ok(())
 }
 
 #[test]
 fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
-    let prior = [serde_json::from_value(create())?];
+    let previous = [ReviewedNode::Created {
+        child_type: "rust.fn",
+    }];
     let mut extra = set(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
     let mut wrong_verb = set(1, "visibility");
@@ -53,13 +53,20 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
         extra,
         wrong_verb,
     ] {
-        assert!(review_result(&prior, action).is_err());
+        assert!(
+            serde_json::from_value::<Step>(action)?
+                .review_target(&previous)
+                .is_err()
+        );
     }
-    let mut other_kind = create();
-    other_kind["arguments"] = json!(["rust.mod", "reset"]);
-    for source in [other_kind, set(1, "visibility")] {
-        assert!(review_result(&[serde_json::from_value(source)?], set(1, "visibility")).is_err());
-    }
+    let previous = [ReviewedNode::Created {
+        child_type: "rust.mod",
+    }];
+    assert!(
+        serde_json::from_value::<Step>(set(1, "visibility"))?
+            .review_target(&previous)
+            .is_err()
+    );
     Ok(())
 }
 
@@ -316,5 +323,34 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             .is_err()
     );
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<()> {
+    let source = b"impl Engine { fn reset() {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let mut plans = Vec::new();
+    for step in [
+        json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
+        json!({"verb":"set","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
+        json!({"verb":"edit-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+    ] {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+        plan.review(&project, &mut revisions, &|| true)?;
+        plans.push((plan, revisions));
+    }
+    fs::create_dir(dir.path().join(".gitignore"))?;
+    for (plan, revisions) in plans {
+        let error = plan
+            .execute(&project, revisions, &|| true, &|_| {})
+            .expect_err("unreadable ignore rules");
+        assert!(
+            error.to_string().contains("rejected after 0 completed"),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    }
     Ok(())
 }

@@ -321,5 +321,36 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
     assert!(sibling.status.success());
     assert!(String::from_utf8(sibling.stdout)?.contains("set visibility <value>"));
     assert_eq!(fs::read_to_string(project.path(file))?, source);
+
+    let sidecar = ".ardent/views/engine.rs/@tags.yaml";
+    let mut view = ardent_core::view::ViewFile::from_yaml(&tag_view)?;
+    view.entries
+        .retain(|entry| entry.anchor.link.path == "engine.rs#impl Engine/fn reset");
+    project.write(sidecar, &ardent_core::yaml::to_string(&view)?)?;
+    let renamed = source.replace(
+        "fn reset(n: u32) {}",
+        "fn first(n: u32) {} fn second(n: u32) {}",
+    );
+    project.write(file, &renamed)?;
+    project.write("other.rs", "impl Engine { fn third(n: u32) {} }\n")?;
+    project.sync()?.assert_success();
+    let stored =
+        ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+    assert_eq!(
+        stored.entries[0].anchor.link.status,
+        ardent_core::view::Status::Unconfirmed
+    );
+    for candidate in [
+        "engine.rs#impl Engine/fn first",
+        "engine.rs#impl Engine/fn second",
+        "other.rs#impl Engine/fn third",
+    ] {
+        let rejected = action(&["run", candidate, "set", "visibility", "pub"])?;
+        assert!(
+            !rejected.status.success(),
+            "{candidate} regained its disabled action"
+        );
+    }
+    assert_eq!(fs::read_to_string(project.path(file))?, renamed);
     Ok(())
 }

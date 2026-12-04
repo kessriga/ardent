@@ -475,8 +475,10 @@ where `q` is ordinary text. During planning, `q` cancels the request.
 Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32` on the
 new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step and the
 approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and
-syncs each approved step. Pressing `q` during execution returns to the outline while the edit finishes. Press `g` to see
-its outcome. The result is `fn reset() -> u32 {}`. If a later step fails, the modal identifies the completed edits.
+syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q` during
+execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
+`fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
+step fails, the modal identifies the completed edits.
 
 Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
 type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains

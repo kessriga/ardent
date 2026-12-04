@@ -109,7 +109,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 ),
                 Action::EditContents { value } => (
                     project
-                        .edit_node_at(&node_path, revision, NodeAction::EditContents, &value)
+                        .edit_node_at(&node_path, revision, NodeAction::EditContents, &value, None)
                         .map(|r| r.0),
                     "Updated",
                 ),

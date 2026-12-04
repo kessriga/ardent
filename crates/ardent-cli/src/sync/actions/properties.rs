@@ -272,7 +272,7 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        self.set_with_displaced(path, revision, property, value)
+        self.set_with_displaced(path, revision, property, value, None)
             .map(|(changed, revision, _)| (changed, revision))
     }
 
@@ -282,8 +282,9 @@ impl Project {
         revision: Option<&str>,
         property: &str,
         value: &str,
+        hosted: Option<&dyn Fn() -> bool>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let selection = self.select(path, revision, None)?;
+        let selection = self.select(path, revision, hosted)?;
         self.apply_set(selection, path, property, value, None)
     }
 
