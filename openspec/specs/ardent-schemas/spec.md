@@ -269,7 +269,7 @@ stamp:
   hash: bc0644bb4c4483bf81dfa058498edb35826be58d2bd29f040f0607b59aee46a0
   format: rust
   format_version: 0.1.0
-  format_hash: feae036ed23248b999bdb87cfa9a64920ae906a49a47dd686e03e102913493e4
+  format_hash: 5b8cbdb1127e248a909f9f1a1c9fe8a40821505a67d6ba8356f6f9a0d44260ef
 nodes:
   - path: src/engine.rs
     label: src/engine.rs
@@ -292,7 +292,7 @@ nodes:
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
-    type: rust.impl
+    type: rust.inherent-impl
     range: 47..187
     fingerprint: e756306dadb3fb00
   - path: src/engine.rs#impl Engine/fn run
@@ -316,15 +316,9 @@ nodes:
   - path: src/engine.rs#impl Engine/fn run/params/self
     label: self
     kind: parameter
-    type: rust.parameter
+    type: rust.receiver
     range: 76..81
     fingerprint: bbc6cff39d3a4de6
-  - path: src/engine.rs#impl Engine/fn run/return
-    label: return
-    kind: return
-    type: rust.return
-    range: 83..91
-    fingerprint: c97e6f25010f9074
   - path: src/engine.rs#impl Engine/fn run/where
     label: where
     kind: where
@@ -358,15 +352,9 @@ nodes:
   - path: src/engine.rs#impl Engine/fn reset/params/self
     label: self
     kind: parameter
-    type: rust.parameter
+    type: rust.receiver
     range: 139..148
     fingerprint: 15df0aa17af27a7f
-  - path: src/engine.rs#impl Engine/fn reset/return
-    label: return
-    kind: return
-    type: rust.return
-    range: 149..149
-    fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn reset/where
     label: where
     kind: where
@@ -381,10 +369,9 @@ nodes:
     fingerprint: cb3dc2716547454b
 ```
 
-- **AND** the direct named children of each function, in order, are `generic-params`, `params`, `return`, `where`, and
-  `body`
-- **AND** `src/engine.rs#impl Engine/fn run/params/self` previews `&self`, and `src/engine.rs#impl Engine/fn run/return`
-  previews `-> usize`
+- **AND** the direct named children of each function, in order, are `generic-params`, `params`, `where`, and `body`
+- **AND** `src/engine.rs#impl Engine/fn run/params/self` previews `&self`, and the Rust plugin reports
+  `return-type: usize` on `src/engine.rs#impl Engine/fn run`
 
 ### Requirement: View file
 
@@ -684,9 +671,10 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 ### Requirement: Custom tag declarations and stored values
 Each project tag SHALL declare its bases, a six-digit `#RRGGBB` color and each member's name and type. A member MAY give
-its type alone or a mapping with `value-type`, an optional `description` and an optional Boolean `visible` (default
-false). Entries SHALL store tag IDs in `fields.tags` and member values under declaration-qualified keys in `fields`.
-Ardent SHALL validate references and value types and preserve invalid user data for correction.
+its type alone or a mapping with `value-type`, an optional `description` and the optional Booleans `inline` (default
+false) and `show-when-empty` (default true). Entries SHALL store tag IDs in `fields.tags` and member values under
+declaration-qualified keys in `fields`. Ardent SHALL validate references and value types and preserve invalid user data
+for correction.
 
 #### Scenario: Distinguish two stored priorities
 
@@ -698,8 +686,8 @@ Ardent SHALL validate references and value types and preserve invalid user data 
 
 #### Scenario: Read existing declarations and write descriptions
 
-- **WHEN** a project uses the earlier `type` and `inline` member keys
-- **THEN** Ardent reads them as `value-type` and `visible`
+- **WHEN** a project uses the earlier `type` and `visible` member keys
+- **THEN** Ardent reads them as `value-type` and `inline`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
   per-source entry as `root.description`
 
@@ -744,13 +732,22 @@ tag-definitions:
 
 Project tag definitions and tag extensions MAY supply a Boolean `show-when-empty` default. A stored tag assignment MAY
 supply `root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a Boolean and
-preserve authored files when reporting an invalid value.
+preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an individual format
+property under the declaring tag's `property-overrides`. The override changes presentation even if the tag forbids
+custom properties.
 
 #### Scenario: Show empty parameter lists in one project
 
 - **WHEN** a project sets `tag-extensions.rust.params.show-when-empty` to true
 - **THEN** functions in that project show their empty parameter list while other Rust parts retain their visibility
   defaults
+
+#### Scenario: Override a plugin property in one project
+
+- **WHEN** `tag-extensions.rust.fn.property-overrides.visibility.show-when-empty` is false
+- **THEN** empty `rust.fn.visibility` rows are hidden inline after reopening the project and remain accessible in the
+  full viewer
+- **AND** the plugin still owns the property, and source values, other properties and action grants are preserved
 
 ### Requirement: Declare permitted source actions on project tags
 
@@ -767,3 +764,15 @@ SHALL contribute no actions.
 
 - **WHEN** a tag contains `actions: [[create, rust.fn, reset]]`
 - **THEN** Ardent reports the invalid declaration and its owning tag and preserves the authored YAML
+
+### Requirement: Store property defaults for a named child
+
+A project MAY store `child-defaults` in a tag definition or tag extension. Each entry SHALL name a required direct child
+of that tag and map qualified writable Ardent property keys to typed scalar values. A format tag that disallows
+additional children SHALL allow defaults for its existing children. Ardent SHALL reject unknown children, incompatible
+values, and properties owned by source. A default SHALL NOT create a stored view entry for each instance.
+
+#### Scenario: Configure the parameter list on every Rust function
+
+- **WHEN** a project sets `tag-extensions.rust.fn.child-defaults.params.root.show-when-empty` to true
+- **THEN** Ardent accepts the setting and preserves the Rust source and other tag settings

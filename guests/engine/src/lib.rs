@@ -31,6 +31,11 @@ pub mod highlighting {
     pub use exports::ardent::format::highlighter::{Category, Guest, Span};
 }
 
+pub mod tag_child_types {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-tag-child-types", pub_export_macro: true });
+    pub use exports::ardent::format::tag_child_types::{ChildType, Guest};
+}
+
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;
@@ -39,6 +44,35 @@ pub mod actions {
     wit_bindgen::generate!({ path: "../../wit", world: "source-actions", pub_export_macro: true });
     pub use exports::ardent::format::source_creation::{
         Argument, Grant, Guest, Insertion, Signature,
+    };
+}
+
+pub mod node_edits {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-node-edits", pub_export_macro: true });
+    pub use exports::ardent::format::node_edits::{
+        Action, Declaration, Edit, Editor, Guest, PrimaryAction, Replacement,
+    };
+}
+
+pub mod boolean_markers {
+    wit_bindgen::generate!({ path: "../../wit", world: "boolean-markers", pub_export_macro: true });
+    pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};
+}
+
+pub mod editable_properties {
+    wit_bindgen::generate!({ path: "../../wit", world: "editable-properties", pub_export_macro: true });
+    pub use exports::ardent::format::editable_source_properties::{Group, Guest};
+}
+
+pub mod primary_property_edits {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-primary-property-edits", pub_export_macro: true });
+    pub use exports::ardent::format::primary_property_edits::{Declaration, Guest};
+}
+
+pub mod property_actions {
+    wit_bindgen::generate!({ path: "../../wit", world: "property-actions", pub_export_macro: true });
+    pub use exports::ardent::format::source_property_edits::{
+        Grant, Guest, PropertyEdit, Replacement,
     };
 }
 

@@ -46,7 +46,7 @@ struct Session {
 impl Session {
     fn open(dir: &Path, slave: &File, master: File) -> io::Result<Self> {
         Self::open_command(
-            common::ardent_command(env!("CARGO_BIN_EXE_ardent")),
+            pty::ardent_command(env!("CARGO_BIN_EXE_ardent")),
             dir,
             slave,
             master,
@@ -98,6 +98,30 @@ impl Session {
             let text = screen.contents();
             present.iter().all(|s| text.contains(s)) && absent.iter().all(|s| !text.contains(s))
         })
+    }
+
+    fn wait_selected_property(&mut self, field: &str) -> io::Result<String> {
+        self.wait_until(&format!("select {field}"), |screen| {
+            screen
+                .contents()
+                .lines()
+                .any(|line| line.contains("> ") && line.contains(field))
+        })
+    }
+
+    fn select_lower_property_row(&mut self, selected: &str, target: &str) -> io::Result<()> {
+        let view = self.wait_screen(&[selected, target], &[])?;
+        let steps = view
+            .lines()
+            .skip_while(|line| !line.contains(selected))
+            .filter(|line| !line.contains("┄"))
+            .position(|line| line.contains(target))
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "{target} is not below {selected} in the property viewer"
+                ))
+            })?;
+        self.keys(&vec![b'j'; steps])
     }
 
     // Diagnostics can wrap in the middle of a word after the absolute project path.
@@ -218,7 +242,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"j")?;
     session.wait_for("impl Engine")?;
-    session.keys(b"a")?;
+    session.keys(b"o")?;
     session.wait_for("name:")?;
     session.keys(b"reset\r")?;
     session.wait_until("select the new function", |screen| {
@@ -236,6 +260,641 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
+}
+
+#[test]
+fn explains_rust_function_grants_and_available_actions_without_writing() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    let source = "fn reset() {}\n";
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.resize(&slave, 42, 110)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.wait_screen(&["engine.rs"], &["jk move", "q/Esc close"])?;
+    session.keys(b"?")?;
+    session.wait_screen(
+        &["│ jk move · hl fold · Tab properties · p property list · m resize"],
+        &["hjkl move"],
+    )?;
+    session.keys(b"\x0a")?; // Ctrl+j focuses Source.
+    session.wait_screen(
+        &["│ hjkl move · Tab properties · p property list · m resize"],
+        &["jk move · hl fold"],
+    )?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &["engine.rs properties", "p property · t tag"],
+        &["hjkl move"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_screen(&["hjkl move · Tab properties"], &["engine.rs properties"])?;
+    session.keys(b"\x0bjp")?; // Ctrl+k returns to Outline before inspecting the function.
+    session.wait_screen(
+        &[
+            "fn reset properties",
+            "children:",
+            "actions:",
+            "set-property visibility",
+            "set-property return-type",
+        ],
+        &["Loading…"],
+    )?;
+    session.keys(b"t")?;
+    session.wait_screen(
+        &[
+            "#rust.fn properties",
+            "set-property visibility",
+            "set-property return-type",
+            "│ jk move · hl fold · p property · t tag · q/Esc close",
+        ],
+        &["Tag definition:", "set-property declared-type", " › "],
+    )?;
+    session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ actions:", "▸ set-property visibility")?;
+    session.keys(b"l")?;
+    session.wait_screen(
+        &[
+            "▾ set-property visibility",
+            "property: rust.vis-item.visibility",
+            "granted-by: rust.vis-item",
+            "arguments: value",
+        ],
+        &[],
+    )?;
+    session.keys(b"q")?;
+    session.keys(b"a")?;
+    session.wait_screen(
+        &[
+            "┌ Actions: engine.rs#fn reset ",
+            "│ jk move · hl fold · q/Esc close",
+            "▸ set-property visibility",
+            "▸ set-property return-type",
+        ],
+        &[
+            "Target:",
+            "engine.rs#fn reset/return",
+            "value (required text)",
+        ],
+    )?;
+    session.keys(b"?")?;
+    session.wait_screen(&["▸ set-property visibility"], &["q/Esc close"])?;
+    session.keys(b"jl")?;
+    session.wait_screen(
+        &["▾ set-property return-type", "value (required text)"],
+        &[],
+    )?;
+    session.keys(b"h")?;
+    session.wait_screen(&["▸ set-property return-type"], &["value (required text)"])?;
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions: engine.rs"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    assert_eq!(fs::read_to_string(path)?, source);
+    Ok(())
+}
+
+#[test]
+fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn first() {}\nfn second() {}\n";
+    fs::write(root.join("lib.rs"), source)?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("lib.rs")?;
+        session.open_selected_file()?;
+        session.keys(b"jp")?;
+        session.wait_screen(
+            &[
+                "fn first properties",
+                "▸ actions:",
+                "set-property visibility",
+            ],
+            &["Loading…"],
+        )?;
+        session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("> ▾ actions:", "▸ set-property visibility")?;
+        session.keys(b"lj")?;
+        Ok(session)
+    };
+
+    for (before, after) in [("true", "false"), ("false", "true")] {
+        let mut session = open()?;
+        session.wait_selected_property(&format!("⚬ enabled: {before}"))?;
+        session.keys(b"e")?;
+        session.keys(&vec![0x7f; before.len()])?;
+        session.keys(format!("{after}\r").as_bytes())?;
+        session.wait_screen(&[&format!("⚬ enabled: {after}")], &["Editing", "Saving…"])?;
+        session.keys(b"qa")?;
+        if after == "false" {
+            session.wait_screen(
+                &["▸ set-property return-type"],
+                &["set-property visibility"],
+            )?;
+            session.keys(b"qja")?;
+        }
+        session.wait_screen(&["▸ set-property visibility"], &["Loading…"])?;
+        session.keys(b"qq")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+        let sidecar = root.join(".ardent/views/lib.rs/@tags.yaml");
+        let text = fs::read_to_string(&sidecar)?;
+        if after == "false" {
+            assert!(text.contains("set-property rust.vis-item.visibility"));
+            fs::write(
+                sidecar,
+                text.replace(
+                    "set-property rust.vis-item.visibility",
+                    "set rust.fn.visibility",
+                ),
+            )?;
+        } else {
+            assert!(!text.contains("disabled-actions"));
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    File::options()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(b"tag-extensions:\n  rust.fn:\n    property-overrides:\n      return-type: {show-when-empty: false}\n")?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "fn reset() {}\n")?;
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j\t")?;
+    session.wait_screen(
+        &["⚬ visibility:"],
+        &["⚬ return-type:", "fn reset properties"],
+    )?;
+    session.keys(b"e")?;
+    session.wait_for("Editing")?;
+    session.keys(b"pub\r")?;
+    session.wait_screen(&["⚬ visibility: pub"], &["Editing", "Saving…"])?;
+    assert_eq!(fs::read_to_string(&path)?, "pub fn reset() {}\n");
+    session.keys(b"e(crate)\r")?;
+    session.wait_screen(&["⚬ visibility: pub(crate)"], &["Editing", "Saving…"])?;
+    assert_eq!(fs::read_to_string(&path)?, "pub(crate) fn reset() {}\n");
+
+    session.keys(b"\x1b")?;
+    session.wait_until("return to the function", |screen| {
+        screen.contents().lines().any(|row| {
+            row.split_once("││").is_some_and(|(_, outline)| {
+                outline.trim_start().starts_with("> ") && outline.contains("fn reset")
+            })
+        })
+    })?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &["fn reset properties", "> ▸ type: rust.fn", "⚬ return-type:"],
+        &[],
+    )?;
+    session.select_lower_property_row("> ▸ type:", "⚬ return-type:")?;
+    session.wait_for("> ⚬ return-type:")?;
+    session.keys(b"eu32\r")?;
+    session.wait_screen(&["> ⚬ return-type: u32"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "pub(crate) fn reset() -> u32 {}\n"
+    );
+    session.keys(b"e\x7f\x7f64\r")?;
+    session.wait_screen(&["> ⚬ return-type: u64"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "pub(crate) fn reset() -> u64 {}\n"
+    );
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    fs::write(&path, "fn reset(mut count: u32) {}\n")?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jljlj")?;
+    session.wait_for("count")?;
+    session.keys(b"a")?;
+    session.wait_screen(
+        &[
+            "Actions:",
+            "set-property name",
+            "set-property declared-type",
+        ],
+        &[],
+    )?;
+    session.keys(b"qe")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"total\r")?;
+    session.wait_until("save the parameter name", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "fn reset(mut total: u32) {}\n")
+    })?;
+    session.wait_screen(&["total"], &["Saving…", "Editing"])?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ name: total")?;
+    session.keys(b"e")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"sum\r")?;
+    session.wait_screen(
+        &["sum properties", "> ⚬ name: sum"],
+        &["Saving…", "Editing"],
+    )?;
+    assert_eq!(fs::read_to_string(&path)?, "fn reset(mut sum: u32) {}\n");
+    session.keys(b"q\t")?;
+    session.wait_for("⚬ declared-type: u32")?;
+    session.keys(b"e\x7f\x7f64\r")?;
+    session.wait_screen(&["⚬ declared-type: u64"], &["Editing", "Saving…"])?;
+    session.keys(b"qkkp")?;
+    session.wait_for("fn reset properties")?;
+    session.select_lower_property_row("> ▸ type:", "▸ children:")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ children:", "▸ body")?;
+    session.keys(b"el")?;
+    session.wait_screen(
+        &["fn reset properties", "type: rust.body"],
+        &["─ edit-contents "],
+    )?;
+    session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(
+        &["fn reset properties", "⚬ show-when-empty: true"],
+        &[
+            "⚬ show-when-empty: false",
+            "no longer available",
+            "Editing",
+            "Saving…",
+        ],
+    )?;
+    session.keys(b"qjjje")?;
+    session.wait_for("─ edit-contents ")?;
+    session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
+    session.wait_until("save the visible function body", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| {
+            s == "fn reset(mut sum: u64) {\n    let copy = sum;\n    let _ = copy;\n}\n"
+        })
+    })?;
+    session.wait_screen(
+        &["body"],
+        &["fn reset properties", "─ edit-contents ", "Saving…"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties() -> io::Result<()>
+{
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("gauge.rs");
+    fs::write(
+        &path,
+        "impl Gauge { fn observe(&self, buffer: &mut Vec<u8>) {} }\n",
+    )?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("gauge.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jljljlje")?;
+    session.wait_for("Editing")?;
+    session.keys(&[0x7f; 5])?;
+    session.keys(b"&mut self\r")?;
+    session.wait_until("change the form of self", |_| {
+        fs::read_to_string(&path)
+            .is_ok_and(|s| s == "impl Gauge { fn observe(&mut self, buffer: &mut Vec<u8>) {} }\n")
+    })?;
+    session.wait_screen(&["self"], &["Editing", "Saving…"])?;
+    session.keys(b"p")?;
+    session.wait_screen(&["self properties", "receiver-form: &mut self"], &[])?;
+    session.keys(b"qjp")?;
+    session.wait_for("buffer properties")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ binding-mutable: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(&["⚬ binding-mutable: true"], &["Editing", "Saving…"])?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "impl Gauge { fn observe(&mut self, mut buffer: &mut Vec<u8>) {} }\n"
+    );
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<()> {
+    use ardent_core::view::{FieldValue, ViewFile};
+
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(
+            b"tag-definitions:
+  issue: {color: '#888888', properties: {priority: integer}}
+  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer}}
+",
+        )?;
+    let source = include_str!("../../../examples/rust/gauge.rs");
+    let path = root.join("gauge.rs");
+    fs::write(&path, source)?;
+    let dir = root.join(".ardent/views/gauge.rs");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    fs::write(
+        &tags,
+        include_str!("../../../examples/.ardent/views/rust/gauge.rs/@tags.yaml")
+            .replace("rust/gauge.rs#", "gauge.rs#"),
+    )?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("gauge.rs")?;
+        session.open_selected_file()?;
+        session.keys(b"jljjjjjljjjp")?;
+        session.wait_screen(
+            &[
+                "fn observe properties",
+                "⚬ name: observe",
+                "┄ #rust.fn",
+                "┄ #review",
+                "reviewer: Ada",
+                "issue.priority:",
+                "review.priority:",
+            ],
+            &[],
+        )?;
+        Ok(session)
+    };
+
+    let mut session = open()?;
+    let mut selected = "> ▸ type:".to_owned();
+    for (field, value) in [
+        ("description", "Sensor reading"),
+        ("issue.priority", "3"),
+        ("review.priority", "1"),
+    ] {
+        session.select_lower_property_row(&selected, &format!("⚬ {field}:"))?;
+        session.keys(format!("e{value}\r").as_bytes())?;
+        selected = format!("> ⚬ {field}: {value}");
+        session.wait_screen(&[&selected], &["no longer available", "Editing", "Saving…"])?;
+    }
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&tags)?).map_err(io::Error::other)?;
+    assert_eq!(saved.entries.len(), 1);
+    let fields = &saved.entries[0].fields;
+    for (key, value) in [
+        (
+            "root.description",
+            FieldValue::Text("Sensor reading".into()),
+        ),
+        ("issue.priority", FieldValue::Integer(3)),
+        ("review.priority", FieldValue::Integer(1)),
+        ("review.reviewer", FieldValue::Text("Ada".into())),
+    ] {
+        assert_eq!(fields.get(key), Some(&value));
+    }
+    assert_eq!(fs::read_to_string(path)?, source);
+
+    let mut reopened = open()?;
+    reopened.wait_screen(
+        &[
+            "⚬ description: Sensor reading",
+            "⚬ issue.priority: 3",
+            "⚬ review.priority: 1",
+        ],
+        &[],
+    )?;
+    let view = reopened.wait_screen(
+        &[
+            "▸ actions:",
+            "set-property visibility",
+            "set-property return-type",
+            "▸ children:",
+            "┄ #review",
+        ],
+        &["┄ #root", "Loading…"],
+    )?;
+    let sections = view
+        .lines()
+        .filter(|line| line.contains("┄"))
+        .collect::<Vec<_>>();
+    assert_eq!(sections.len(), 2);
+    assert!(sections[0].contains("#rust.fn") && sections[1].contains("#review"));
+    reopened.select_lower_property_row("> ▸ type:", "▸ actions:")?;
+    reopened.keys(b"l")?;
+    reopened.select_lower_property_row("> ▾ actions:", "▸ set-property visibility")?;
+    reopened.keys(b"lj")?;
+    reopened.wait_selected_property("⚬ enabled: false")?;
+    reopened.wait_screen(
+        &[
+            "property: rust.vis-item.visibility",
+            "granted-by: rust.vis-item",
+            "arguments: value (required text)",
+        ],
+        &[],
+    )?;
+    reopened.keys(b"e")?;
+    reopened.wait_screen(&["⚬ enabled: false"], &["Editing"])?;
+    reopened.keys(b"kh")?;
+    reopened
+        .select_lower_property_row("▸ set-property visibility", "▸ set-property return-type")?;
+    reopened.keys(b"l")?;
+    reopened.wait_screen(
+        &[
+            "enabled: true",
+            "property: rust.fn.return-type",
+            "granted-by: rust.fn",
+            "arguments: value (required text)",
+        ],
+        &[],
+    )?;
+    reopened.keys(b"qp")?;
+    reopened.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
+    reopened.keys(b"ep")?;
+    reopened.wait_screen(
+        &[
+            "⁘rust.vis-item.visibility properties",
+            "The visibility modifier written on",
+            "name: visibility",
+        ],
+        &["Editing"],
+    )?;
+    reopened.keys(b"qq")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn first() {}\npub fn second() {}\n";
+    let path = root.join("engine.rs");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(40)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jp")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
+    session.keys(b"p")?;
+    session.wait_for("⁘rust.vis-item.visibility properties")?;
+    session.keys(b"jjjj")?;
+    session.wait_for("> ⚬ show-when-empty: true")?;
+    session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
+    session.keys(b"q\t")?;
+    session.wait_screen(
+        &["⚬ return-type:"],
+        &["⚬ visibility:", "⁘rust.vis-item.visibility properties"],
+    )?;
+    session.keys(b"qp")?;
+    session.wait_screen(
+        &["fn first properties", "⚬ visibility:", "⚬ return-type:"],
+        &[],
+    )?;
+    session.keys(b"qj\t")?;
+    session.wait_screen(
+        &["⚬ visibility: pub", "⚬ return-type:"],
+        &["fn second properties"],
+    )?;
+    session.keys(b"\tkpt")?;
+    session.wait_screen(&["#rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
+    session.select_lower_property_row("> ▸ type:", "▸ properties:")?;
+    session.keys(b"l")?;
+    session.select_lower_property_row("> ▾ properties:", "▸ rust.vis-item.visibility")?;
+    session.wait_for(">   ▸ rust.vis-item.visibility")?;
+    session.keys(b"pjjjj")?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
+    session.keys(b"q")?;
+    session.wait_screen(
+        &["⚬ visibility:", "⚬ return-type:"],
+        &["⁘rust.vis-item.visibility properties"],
+    )?;
+    assert_eq!(fs::read_to_string(path)?, source);
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(
+            b"tag-definitions:\n  review: {color: '#4477aa', properties: {reviewer: string}}\n",
+        )?;
+    let source = "fn first() {}\nfn second() {}\n";
+    let path = root.join("engine.rs");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j")?;
+    open_generic_params_default(&mut session)?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"p")?;
+    session.wait_for("⁘root.show-when-empty properties")?;
+    session.keys(b"\x1b")?;
+    session.wait_for("> ⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
+    session.keys(b"ql")?;
+    session.wait_screen(
+        &["fn first", "generic-params", "fn second"],
+        &["properties ─"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut reopened = Session::open(root, &slave, master)?;
+    reopened.wait_for("engine.rs")?;
+    reopened.open_selected_file()?;
+    reopened.keys(b"jjl")?;
+    reopened.wait_screen(&["fn second", "generic-params"], &["properties ─"])?;
+    let config = root.join(".ardent/config.yaml");
+    assert!(fs::read_to_string(&config)?.contains("root.show-when-empty: true"));
+    open_generic_params_default(&mut reopened)?;
+    reopened.wait_for("> ⚬ show-when-empty: true")?;
+    reopened.keys(b"e\x7f\x7f\x7f\x7f\r")?;
+    reopened.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
+    reopened.keys(b"q")?;
+    reopened.wait_screen(
+        &["fn first", "fn second"],
+        &["generic-params", "properties ─"],
+    )?;
+    reopened.keys(b"q")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    assert_eq!(fs::read_to_string(path)?, source);
+    assert!(!fs::read_to_string(config)?.contains("root.show-when-empty:"));
+    Ok(())
+}
+
+fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
+    session.keys(b"pt")?;
+    session.wait_for("#rust.fn properties")?;
+    session.select_lower_property_row("> ▸ type:", "▸ children:")?;
+    session.keys(b"ljl")?;
+    session.wait_screen(&["#rust.fn properties", "▾ generic-params"], &["reviewer:"])?;
+    session.keys(b"p")?;
+    let child = session.wait_screen(
+        &["#rust.fn → generic-params properties", "⚬ show-when-empty:"],
+        &["reviewer:"],
+    )?;
+    let field = child
+        .lines()
+        .skip_while(|line| !line.contains("> ⚬"))
+        .position(|line| line.contains("⚬ show-when-empty:"))
+        .expect("editable empty-node default");
+    session.keys(&vec![b'j'; field])
 }
 
 #[test]
@@ -273,7 +932,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
 
     let (master, slave) = pty::open_terminal(24)?;
     pty::resize_to(&slave, 24, 58)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
@@ -373,7 +1032,7 @@ fn refreshes_when_user_format_patterns_change_outside_the_project() -> io::Resul
     fs::write(root.join("first.md"), "# First\n")?;
     fs::write(root.join("second.txt"), "# Second\n")?;
     let (master, slave) = pty::open_terminal(24)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(&["first.md"], &["second.txt"])?;
@@ -406,7 +1065,7 @@ fn discovers_an_enabled_plugin_installed_while_browsing() -> io::Result<()> {
     fs::write(root.join("notes.md"), "# Notes\n")?;
     let packages = home.path().join("ardent/plugins");
     let (master, slave) = pty::open_terminal(24)?;
-    let mut command = common::ardent_command(release.executable());
+    let mut command = pty::ardent_command(release.executable());
     command.env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(&["no plugin"], &["notes.md"])?;
@@ -464,7 +1123,7 @@ fn notices_a_rebuilt_component_and_clears_after_external_update() -> io::Result<
             String::from_utf8_lossy(&synced.stderr)
         );
         let (master, slave) = pty::open_terminal(16)?;
-        let mut command = common::ardent_command(release.executable());
+        let mut command = pty::ardent_command(release.executable());
         command.args(args);
         let mut session = Session::open_command(command, root, &slave, master)?;
         session.wait_for("Plugin updates: markdown. Run ardent update")?;
@@ -503,7 +1162,7 @@ fn shows_available_updates_alongside_a_bundle_error() -> io::Result<()> {
     fs::remove_file(release.path().join("plugins/rust/README.md"))?;
     let (master, slave) = pty::open_terminal(24)?;
     let mut session = Session::open_command(
-        common::ardent_command(release.executable()),
+        pty::ardent_command(release.executable()),
         root,
         &slave,
         master,
@@ -955,7 +1614,7 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
     )?;
     let (master, slave) = pty::open_terminal(20)?;
     pty::resize_to(&slave, 20, 50)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_screen(
@@ -998,7 +1657,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
         session.wait_for("Send the report")?;
-        session.keys(b"e")?;
+        session.keys(b"\t")?;
         Ok(session)
     };
     let mut session = open()?;
@@ -1050,6 +1709,9 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 
 #[test]
 fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
+    // This example also loads computed properties. Keep their cold compilation outside the input deadline.
+    let cache = common::test_home().join("cache/ardent/compiled/shared");
+    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["markdown", "rust", "markdown-task"])?;
@@ -1098,7 +1760,11 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                 "issue.priority: 3",
                 "review.priority:",
             ],
-            &["type: markdown.checkbox", "tags: #urgent", "Properties"],
+            &[
+                "type: markdown.checkbox",
+                "tags: #urgent",
+                "item.2 properties",
+            ],
         )?;
         session.keys(b"\t")?;
         session.wait_screen(&["Send the report"], &["review.priority:"])?;
@@ -1118,7 +1784,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_for("allow-custom-properties: true")?;
         session.keys(b"\x1b")?;
         session.wait_for(">   ▸ tag: review")?;
-        session.keys(b"lj")?;
+        session.keys(b"ljj")?;
         session.wait_for(">     ⚬ review.priority:")?;
         Ok(session)
     };
@@ -1133,7 +1799,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             "type: property",
             "description: Priority of the review.",
             "value-type: Integer",
-            "visible: true",
+            "inline: true",
         ],
         &[],
     )?;
@@ -1151,9 +1817,9 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     let mut reopened = open()?;
     reopened.wait_for(">     ⚬ review.priority: 2")?;
     reopened.keys(b"pjjj")?;
-    reopened.wait_for("visible: true")?;
+    reopened.wait_for("inline: true")?;
     reopened.keys(b"e\x1b[F\x7f\x7f\x7f\x7ffalse\r")?;
-    reopened.wait_until("save review.priority visibility", |_| {
+    reopened.wait_until("save review.priority inline setting", |_| {
         fs::read_to_string(root.join(".ardent/config.yaml"))
             .ok()
             .and_then(|text| ardent_core::config::Config::browse_settings(&text).ok())
@@ -1161,17 +1827,17 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                 config
                     .tag_definitions
                     .property_definition("review.priority")
-                    .is_some_and(|property| !property.visible)
+                    .is_some_and(|property| !property.inline)
             })
     })?;
-    reopened.wait_screen(&["visible: false"], &["Editing", "Saving…"])?;
+    reopened.wait_screen(&["inline: false"], &["Editing", "Saving…"])?;
     reopened.keys(b"q\t")?;
     reopened.wait_screen(
         &["issue.priority: 3", "Send the report"],
-        &["review.priority:", "┌─Properties"],
+        &["review.priority:", "item.2 properties"],
     )?;
     assert!(fs::read_to_string(tags)?.contains("review.priority: 2"));
-    reopened.keys(b"q")?;
+    reopened.keys(b"qq")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());
     assert_eq!(fs::read_to_string(deadline)?, original_deadline);
@@ -1204,12 +1870,12 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
         "schema: 1\nbrowser:\n  property_editor: vim\n  keymap:\n    properties: {next: n}\n    focus: {explorer: Ctrl+Left}\n",
     )?;
     let (master, slave) = pty::open_terminal(30)?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("notes.md")?;
     session.open_selected_file()?;
-    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[Be")?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B\t")?;
     session.wait_screen(&["deadline: 2026-12-01"], &[])?;
     session.keys(b"ne")?;
     session.wait_for("NORMAL")?;
@@ -1267,11 +1933,11 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\t")?;
         session.wait_screen(&["checked: false", "Inventory supplies"], &["deadline:"])?;
-        session.keys(b"\x1b[B\t")?;
+        session.keys(b"q\x1b[B\t")?;
         Ok(session)
     };
     let close = |mut session: Session| -> io::Result<()> {
-        session.keys(b"q")?;
+        session.keys(b"qq")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
         Ok(())
@@ -1281,7 +1947,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
     let screen = session.wait_for("deadline: 2026-12-01")?;
     assert_eq!(screen.matches("checked: false").count(), 2);
     assert_eq!(screen.matches("deadline:").count(), 1);
-    session.keys(b"\x1b[B\t")?;
+    session.keys(b"q\x1b[B\t")?;
     let screen = session.wait_for("Keep the receipt")?;
     assert_eq!(screen.matches("deadline:").count(), 1);
     let edited = ENTRY.replace("2026-12-01", "2026-12-02");
@@ -1409,7 +2075,7 @@ entries:
         fs::read_to_string(&referring)?.replace("tomorrow", "Friday"),
     )?;
     session.wait_screen(&["link-summary: deadline: Friday"], &["deadline: tomorrow"])?;
-    session.keys(b"q")?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -1426,14 +2092,14 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("b.rs")?;
     session.open_selected_file()?;
-    session.keys(b"\x1b[C\x1b[C\x1b[C\t\x1b[B\t")?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\tq\x1b[B\t")?;
     session.wait_screen(
         &["⚬ checked: true", "⚬ checked: false", "- [ ] Pending"],
         &[],
     )?;
     fs::write(root.join("a.md"), "- [ ] Done\n- [ ] Pending\n")?;
     session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
-    session.keys(b"\x1b[Zj\r\x1b[C\t")?;
+    session.keys(b"q\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
         &[
             "static EAST_FIELD",
@@ -1442,7 +2108,7 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
         ],
         &["⚬ checked"],
     )?;
-    session.keys(b"q")?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -1479,7 +2145,7 @@ fn highlights_packaged_examples_and_navigates_a_scanner_only_file() -> io::Resul
     let user_packages = user.path().join("ardent/plugins");
     fs::create_dir_all(&user_packages)?;
     fs::rename(packages.join("rust"), user_packages.join("rust"))?;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("c.probe")?;
@@ -1517,7 +2183,7 @@ fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> 
     fs::rename(release.path().join("plugins/rust"), packages.join("rust"))?;
 
     for confirm in [false, true] {
-        let mut command = common::ardent_command(release.executable());
+        let mut command = pty::ardent_command(release.executable());
         command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
         let (master, slave) = pty::open_terminal(24)?;
         let mut session = Session::open_command(command, project.path(), &slave, master)?;
@@ -1563,7 +2229,7 @@ fn failed_picker_install_preserves_a_third_party_package_marked_for_removal() ->
     fs::write(comments.join("view.wasm"), b"custom package")?;
     let before = common::snapshot(&comments)?;
 
-    let mut command = common::ardent_command(release.executable());
+    let mut command = pty::ardent_command(release.executable());
     command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
     let (master, slave) = pty::open_terminal(24)?;
     let mut session = Session::open_command(command, project.path(), &slave, master)?;
@@ -1588,7 +2254,7 @@ fn signal_during_second_package_menu_restores_the_terminal() -> io::Result<()> {
     let raw_input_flags =
         LocalModes::ICANON | LocalModes::ISIG | LocalModes::ECHO | LocalModes::IEXTEN;
     let original = termios::tcgetattr(&slave)?.local_modes & raw_input_flags;
-    let mut command = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.arg("plugin").env("XDG_CONFIG_HOME", home.path());
     let mut session = Session::open_command(command, project.path(), &slave, master)?;
     session.wait_for("For my user account")?;

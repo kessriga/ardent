@@ -1,6 +1,6 @@
 use ardent_format_guest::tags::{self, Declaration, Group, Guest, Value, ValueType};
 
-use super::{Component, ENGINE, properties};
+use super::{Component, ENGINE, parameters, properties};
 use tree_sitter::Node;
 
 pub(super) fn impl_type(node: Node<'_>) -> &'static str {
@@ -16,12 +16,22 @@ impl Guest for Component {
         let visibility = ("visibility", ValueType::Text, true);
         let ty = ("declared-type", ValueType::Text, true);
         let bound = ("bound", ValueType::Text, true);
-        let mut declarations = Vec::new();
-        for kind in ["fn", "mod", "struct", "union", "enum", "trait"] {
-            declarations.push(tags::declaration(kind, &[visibility]));
-        }
-        for kind in ["field", "static", "const", "type"] {
-            declarations.push(tags::declaration(kind, &[visibility, ty]));
+        let mut declarations = vec![tags::declaration("vis-item", &[visibility])];
+        for (kind, members) in [
+            ("fn", &[("return-type", ValueType::Text, true)][..]),
+            ("mod", &[]),
+            ("struct", &[]),
+            ("union", &[]),
+            ("enum", &[]),
+            ("trait", &[]),
+            ("field", &[ty]),
+            ("static", &[ty]),
+            ("const", &[ty]),
+            ("type", &[ty]),
+        ] {
+            let mut item = tags::declaration(kind, members);
+            item.tags = vec!["vis-item".into()];
+            declarations.push(item);
         }
         for kind in [
             "impl",
@@ -39,15 +49,21 @@ impl Guest for Component {
         for name in ["inherent-impl", "trait-impl"] {
             declarations.push(Declaration {
                 name: name.into(),
-                bases: vec!["impl".into()],
+                tags: vec!["impl".into()],
                 members: Vec::new(),
             });
         }
         declarations.extend([
-            tags::declaration("parameter", &[ty]),
-            tags::declaration("return", &[ty]),
+            tags::declaration(
+                "parameter",
+                &[ty, ("binding-mutable", ValueType::Boolean, true)],
+            ),
             tags::declaration("generic", &[ty, bound]),
         ]);
+        let mut receiver =
+            tags::declaration("receiver", &[("receiver-form", ValueType::Text, true)]);
+        receiver.tags.push("parameter".into());
+        declarations.push(receiver);
         declarations
     }
 
@@ -57,17 +73,36 @@ impl Guest for Component {
             engine
                 .collect(&source, |index, kind, syntax, _| {
                     let values = properties::read(kind, syntax, &source);
-                    if values.is_empty() && kind != "impl" {
+                    let name = properties::name(kind, syntax)
+                        .and_then(|node| node.utf8_text(&source).ok());
+                    if values.is_empty() && name.is_none() && kind != "impl" {
                         return None;
                     }
                     let fields = values
                         .into_iter()
-                        .map(|p| tags::field(kind, &p.name, Value::Text(p.value)))
+                        .map(|p| {
+                            let declaring_tag = match p.name.as_str() {
+                                "visibility" => "vis-item",
+                                "receiver-form" => "receiver",
+                                _ => kind,
+                            };
+                            let value = if p.name == "binding-mutable" {
+                                Value::Boolean(p.value == "true")
+                            } else {
+                                Value::Text(p.value)
+                            };
+                            tags::field(declaring_tag, &p.name, value)
+                        })
+                        .chain(
+                            name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
+                        )
                         .collect();
                     Some(Group {
                         node: index,
                         tag: if kind == "impl" {
                             impl_type(syntax)
+                        } else if kind == "parameter" && parameters::is_receiver(syntax) {
+                            "receiver"
                         } else {
                             kind
                         }
@@ -85,6 +120,10 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         use ardent_format_guest::tag_descriptions::description;
         let mut descriptions: Vec<_> = [
             ("file", "A Rust source file."),
+            (
+                "vis-item",
+                "A declaration that can carry a visibility modifier.",
+            ),
             ("fn", "A function definition or signature."),
             ("mod", "A module declaration."),
             ("struct", "A structure declaration."),
@@ -102,7 +141,7 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             ("extern", "An external block."),
             ("variant", "An enumeration variant."),
             ("parameter", "An input to a function."),
-            ("return", "The return type of a function."),
+            ("receiver", "The self parameter of a method."),
             (
                 "generic-params",
                 "The generic parameter list of a function.",
@@ -123,7 +162,10 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             for member in tag.members {
                 let text = match member.name.as_str() {
                     "visibility" => "The visibility modifier written on the declaration.",
+                    "return-type" => "The return type written on the function.",
                     "declared-type" => "The type written in the source.",
+                    "binding-mutable" => "Whether the parameter binding is declared mutable.",
+                    "receiver-form" => "The receiver as written in the method signature.",
                     "bound" => "The bounds written on the generic parameter.",
                     _ => continue,
                 };

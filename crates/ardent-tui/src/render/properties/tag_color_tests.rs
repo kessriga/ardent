@@ -18,7 +18,7 @@ const GREEN: Color = Color::Rgb(0, 255, 0);
 fn document(review: Rgb) -> Document {
     let mut doc = scanned_document("markdown", "notes.md", String::new(), &[]);
     doc.tag_definitions = Config::from_yaml(&format!(
-        "schema: 1\ntag-definitions:\n  urgent: {{base: [tag], color: '#ff0000'}}\n  review: {{base: [urgent], color: '{review}', children: [review]}}"
+        "schema: 1\ntag-definitions:\n  urgent: {{color: '#ff0000'}}\n  review: {{tags: [urgent], color: '{review}', children: [review]}}\n  issue: {{color: '#00ff00', properties: {{priority: integer}}}}"
     ))
     .expect("valid tag definitions")
     .tag_definitions;
@@ -34,19 +34,24 @@ fn document(review: Rgb) -> Document {
         .expect("direct child");
     doc.tags.insert(
         0,
-        vec![("urgent".into(), Rgb(255, 0, 0)), ("review".into(), review)],
+        vec![
+            ("urgent".into(), Rgb(255, 0, 0)),
+            ("review".into(), review),
+            ("issue".into(), Rgb(0, 255, 0)),
+        ],
     );
     for (node, key, value) in [
         (0, "root.type", "root"),
-        (0, "root.tags", "#urgent #review"),
+        (0, "root.tags", "#urgent #review #issue"),
         (0, "root.description", "#review"),
+        (0, "issue.priority", "7"),
         (1, "root.type", "root"),
     ] {
         let properties = Arc::make_mut(&mut doc.properties).entry(node).or_default();
         doc.declarations
             .insert((node, properties.len()), key.into());
         properties.push(Property {
-            name: key.strip_prefix("root.").expect("root property").into(),
+            name: key.rsplit_once('.').expect("qualified property").1.into(),
             value: value.into(),
             inline: false,
         });
@@ -62,7 +67,7 @@ fn modal(browser: &Browser, width: u16) -> io::Result<Buffer> {
     let mut terminal = Terminal::new(TestBackend::new(width, 50)).expect("test terminal");
     terminal
         .draw(|frame| {
-            super::draw(frame, frame.area(), page, cursor);
+            super::draw(frame, frame.area(), page, cursor, browser);
         })
         .expect("draw frame");
     Ok(terminal.backend().buffer().clone())
@@ -106,7 +111,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
         ("tag: ", "urgent", RED),
         ("tag: ", "review", BLUE),
         ("children: ", "review", Color::DarkGray),
-        ("child: ", "review", Color::DarkGray),
+        ("▸ ", "review", Color::DarkGray),
     ] {
         assert_eq!(
             value_colors(&expanded, prefix, value),
@@ -117,11 +122,8 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Up);
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
-    assert_eq!(
-        value_colors(&definition, "Tag definition: ", "review"),
-        vec![BLUE; 6]
-    );
-    assert_eq!(value_colors(&definition, "base: ", "urgent"), vec![RED; 6]);
+    assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
+    assert_eq!(value_colors(&definition, "tags: ", "#urgent"), vec![RED; 7]);
     assert_eq!(
         value_colors(&definition, "children: ", "review"),
         vec![Color::DarkGray; 6]
@@ -130,37 +132,71 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
 }
 
 #[test]
-fn selected_wrapped_tags_pick_up_changed_colors_after_refresh() -> io::Result<()> {
+fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
+    let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char('p'), Down, Down, Down, Down] {
+        browser.key(key, 5, false, &load);
+    }
+    let body = modal(&browser, 100)?;
+    let lines: Vec<String> = (0..body.area.height)
+        .map(|y| {
+            (0..body.area.width)
+                .map(|x| body[(x, y)].symbol())
+                .collect()
+        })
+        .collect();
+    let issue = lines
+        .iter()
+        .position(|line| line.contains("┄ #issue ┄"))
+        .expect("issue divider");
+    assert!(lines[issue].contains("┄ │"), "{}", lines[issue]);
+    assert!(lines[issue + 1].contains("│> ⚬ priority: 7"), "{lines:?}");
+    assert!(lines.iter().skip(issue + 1).all(|line| !line.contains("┄")));
+    browser.key(Char('p'), 5, false, &load);
+    let title = modal(&browser, 100)?;
+    assert_eq!(value_colors(&title, "┌─", "⁘issue"), vec![GREEN; 6]);
+    assert_eq!(
+        value_colors(&title, "┌─⁘issue", ".priority properties"),
+        vec![Color::Reset; ".priority properties".len()]
+    );
+    Ok(())
+}
+
+#[test]
+fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Result<()> {
     let review = Cell::new(Rgb(0, 0, 255));
     let load = |_: &str| Ok(document(review.get()));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Down] {
-        browser.key(key, 5, false, &load);
-    }
+    let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
+    press(&mut browser, Char('p'));
+    let description_row = |buffer: &Buffer| {
+        (0..buffer.area.height).find(|&y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .contains("description:")
+        })
+    };
+    let before = description_row(&modal(&browser, 24)?).expect("description below tags");
+    press(&mut browser, Down);
+    assert_eq!(description_row(&modal(&browser, 24)?), Some(before));
+
     for (rgb, color) in [(Rgb(0, 0, 255), BLUE), (Rgb(0, 255, 0), GREEN)] {
         review.set(rgb);
         browser.refresh(files(None), &load);
-        let narrow = modal(&browser, 24)?;
-        let colored = |fg| {
-            narrow
-                .area
-                .positions()
-                .filter(|&p| narrow[p].fg == fg)
-                .map(|p| (p.y, narrow[p].symbol()))
-                .collect::<Vec<_>>()
-        };
-        let urgent = colored(RED);
-        let review = colored(color);
+        let selected = modal(&browser, 50)?;
+        assert_eq!(value_colors(&selected, "tags: ", "#urgent"), vec![RED; 7]);
         assert_eq!(
-            urgent.iter().map(|(_, c)| *c).collect::<String>(),
-            "#urgent"
+            value_colors(&selected, "#urgent ", "#review"),
+            vec![color; 7]
         );
-        assert_eq!(
-            review.iter().map(|(_, c)| *c).collect::<String>(),
-            "#review"
-        );
-        assert!(urgent[0].0 < review.last().expect("review cells").0);
     }
+    press(&mut browser, Right);
+    let expanded = modal(&browser, 24)?;
+    assert_eq!(value_colors(&expanded, "tag: ", "urgent"), vec![RED; 6]);
+    assert_eq!(value_colors(&expanded, "tag: ", "review"), vec![GREEN; 6]);
     Ok(())
 }

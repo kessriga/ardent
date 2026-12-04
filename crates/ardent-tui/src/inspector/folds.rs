@@ -2,11 +2,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use ardent_core::actions::{NodeAction, PrimaryAction};
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{TagDefinitions, TagMetadata};
+use ardent_core::tags::{self, ChildDefaultField, TagDefinitions, TagMetadata};
 
+mod actions;
 mod colors;
+mod sections;
 mod values;
 use super::InspectionRows;
 use crate::editor::{PropertyCursor, PropertyList};
@@ -22,6 +25,7 @@ pub(crate) struct Folds {
 
 pub(crate) struct Row<'a> {
     pub property: Cow<'a, Property>,
+    pub section: Option<String>,
     pub root: usize,
     pub path: Vec<String>,
     pub declaration: Option<String>,
@@ -31,7 +35,11 @@ pub(crate) struct Row<'a> {
 
 enum Contents {
     Scalar,
+    ActionEnabled { key: String, node_path: String },
+    Fields(Vec<Field>),
     Definition(String, DeclarationField),
+    DeclaredChild(String, String),
+    ChildDefault(String, String, ChildDefaultField),
     TagLeaf(String, Option<usize>),
     Children(Vec<usize>),
     Tag(String, Option<usize>),
@@ -40,23 +48,18 @@ enum Contents {
     Declaration(String),
 }
 
-#[derive(Clone, Copy)]
 enum Items {
     Tags(Option<usize>),
     Properties,
-    Children,
+    Children(String),
 }
 
 impl Items {
-    fn field(self, id: &str) -> Field {
+    fn field(&self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
-            Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), owner)),
-            Self::Properties => (
-                "property",
-                Some(id.into()),
-                Contents::Declaration(id.into()),
-            ),
-            Self::Children => ("child", None, Contents::Scalar),
+            Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), *owner)),
+            Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
+            Self::Children(owner) => ("", None, Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property(name, id.into()), declaration, contents)
     }
@@ -92,6 +95,7 @@ impl<'a> Row<'a> {
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
         Self {
+            section: None,
             property: Cow::Borrowed(field),
             root,
             path,
@@ -110,9 +114,37 @@ impl Row<'_> {
         }
     }
 
-    pub fn edit_target<'d>(&self, doc: &'d Document, selected: usize) -> Option<&'d EditTarget> {
-        let position = self.node_property.filter(|&(node, _)| node == selected)?;
-        doc.edits.get(&position)
+    pub(super) fn declared_child(&self) -> Option<(&str, &str)> {
+        match &self.contents {
+            Contents::DeclaredChild(owner, child) => Some((owner, child)),
+            _ => None,
+        }
+    }
+
+    pub fn edit_target<'d>(&self, doc: &'d Document) -> Option<&'d EditTarget> {
+        doc.edits.get(&self.node_property?)
+    }
+
+    pub(crate) fn can_edit_action_enabled(&self) -> bool {
+        matches!(self.contents, Contents::ActionEnabled { .. })
+    }
+
+    pub(crate) fn action_enabled_target(&self, doc: &Document) -> Option<EditTarget> {
+        let Contents::ActionEnabled { key, node_path } = &self.contents else {
+            return None;
+        };
+        Some(EditTarget {
+            kind: EditKind::ActionEnabled {
+                revision: doc.action_revision.clone(),
+            },
+            file: doc.outline.nodes.first()?.label.clone(),
+            node: node_path.clone(),
+            plugin: String::new(),
+            entry: String::new(),
+            field: key.clone(),
+            row_name: "action.enabled".into(),
+            original: self.property.value.clone(),
+        })
     }
 
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
@@ -127,27 +159,61 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
-        let (key, field) = self.declaration_owner()?;
-        let edit = doc.tag_definitions.declaration_edit(key, field)?;
+        let (kind, section, key, row_name, original) = match &self.contents {
+            Contents::Definition(key, field) => {
+                let edit = doc.tag_definitions.declaration_edit(key, *field)?;
+                (
+                    EditKind::Declaration {
+                        field: *field,
+                        local: edit.local,
+                    },
+                    edit.section,
+                    key,
+                    field.name(),
+                    edit.value,
+                )
+            }
+            Contents::ChildDefault(owner, child, field) => (
+                EditKind::ChildDefault {
+                    owner: owner.clone(),
+                    child: child.clone(),
+                    declaration: field.kind,
+                    local: field.local.clone(),
+                },
+                field.section,
+                &field.key,
+                field.key.as_str(),
+                field.value.clone().unwrap_or_default(),
+            ),
+            _ => return None,
+        };
         Some(EditTarget {
-            kind: EditKind::Declaration {
-                field,
-                local: edit.local,
-            },
+            kind,
             file: doc.outline.nodes.first()?.label.clone(),
             node: doc.outline.nodes.get(selected)?.path.clone(),
             plugin: String::new(),
-            entry: edit.section.into(),
-            field: key.into(),
-            row_name: field.name().into(),
-            original: edit.value,
+            entry: section.into(),
+            field: key.clone(),
+            row_name: row_name.into(),
+            original,
         })
     }
 
     fn expandable(&self) -> bool {
         !matches!(
             self.contents,
-            Contents::Scalar | Contents::Definition(..) | Contents::TagLeaf(..)
+            Contents::Scalar
+                | Contents::ActionEnabled { .. }
+                | Contents::ChildDefault(..)
+                | Contents::Definition(..)
+                | Contents::TagLeaf(..)
+        )
+    }
+
+    pub(crate) fn is_list_summary(&self) -> bool {
+        matches!(
+            self.contents,
+            Contents::List(..) | Contents::Children(_) | Contents::Fields(_)
         )
     }
 
@@ -171,9 +237,49 @@ impl Row<'_> {
 }
 
 impl Folds {
+    pub(crate) fn instance_action_selected(&self) -> bool {
+        self.action_parent().is_some()
+    }
+
+    fn action_parent(&self) -> Option<&[String]> {
+        self.selected.iter().enumerate().find_map(|(i, key)| {
+            let parent = &self.selected[..i];
+            (key.starts_with("@actions/")
+                && (parent.is_empty()
+                    || matches!(parent, [.., field] if field == "root.type")
+                    || matches!(parent, [.., field, _] if field == "root.tags")))
+            .then_some(parent)
+        })
+    }
+
+    pub(crate) fn selected_action_child(&self) -> Option<&str> {
+        Self::tag_child(self.action_parent()?)
+    }
+
+    pub(crate) fn opened_action_children(&self) -> impl Iterator<Item = &str> {
+        self.opened.iter().filter_map(|path| {
+            let child = Self::tag_child(path)?;
+            (1..path.len())
+                .all(|n| self.opened.contains(&path[..n]))
+                .then_some(child)
+        })
+    }
+
+    fn tag_child(path: &[String]) -> Option<&str> {
+        match path {
+            [.., child, key] if key == "root.type" => Some(child),
+            [.., child, key, _] if key == "root.tags" => Some(child),
+            _ => None,
+        }
+    }
+
     pub fn position(&self, rows: &[Row<'_>], root: usize) -> usize {
         rows.iter()
             .rposition(|r| r.root == root && self.selected.starts_with(&r.path))
+            .or_else(|| {
+                rows.iter()
+                    .rposition(|r| self.selected.starts_with(&r.path))
+            })
             .or_else(|| rows.iter().position(|r| r.root == root))
             .unwrap_or_default()
     }
@@ -228,6 +334,7 @@ impl Page {
                 for (root, field) in metadata.iter().enumerate() {
                     let key = super::metadata_key(&field.name);
                     let row = Row {
+                        section: None,
                         property: Cow::Borrowed(field),
                         root,
                         path: vec![key.unwrap_or(&field.name).into()],
@@ -236,6 +343,14 @@ impl Page {
                         contents: metadata_contents(field, key, owner),
                     };
                     projection.append(row, None, &mut Vec::new());
+                }
+            }
+            Some(InspectionRows::Child(owner, child)) => {
+                for (root, field) in child_fields(owner, child, &self.document.tag_definitions)
+                    .into_iter()
+                    .enumerate()
+                {
+                    projection.field(root, &[], field, None, &mut Vec::new());
                 }
             }
             Some(InspectionRows::Tag(id)) => {
@@ -248,7 +363,7 @@ impl Page {
                     }
                 }
             }
-            None if list == PropertyList::Modal => projection.node(self.tree.selected, None, &[]),
+            None if list == PropertyList::Modal => projection.sections(self.tree.selected),
             None => {
                 for (root, (index, field)) in
                     self.property_rows(self.tree.selected, list).enumerate()
@@ -313,7 +428,7 @@ impl Page {
         &self,
         cursor: &mut PropertyCursor,
         node_path: &str,
-        key: &str,
+        matching_row: impl Fn((usize, usize)) -> bool,
     ) -> Option<()> {
         let nodes = &self.document.outline.nodes;
         let mut parent = self.tree.selected;
@@ -330,25 +445,28 @@ impl Page {
                 .tree
                 .direct_children(parent)
                 .find(|&index| nodes[index].path == child_path)?;
-            let groups = NodeGroups::new(self, parent);
-            let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
-            outer_root.get_or_insert(root);
-            path.push("children".into());
+            if parent == self.tree.selected
+                && cursor
+                    .folds
+                    .selected
+                    .first()
+                    .is_some_and(|key| key.starts_with("@children/"))
+            {
+                let rows = self.fold_rows(PropertyList::Modal, None, &Folds::default());
+                let section = rows.iter().find(|r| matches!(&r.contents, Contents::Children(indices) if indices.contains(&child)))?;
+                outer_root = Some(section.root);
+                path.clone_from(&section.path);
+            } else {
+                let groups = NodeGroups::new(self, parent);
+                let root = groups.owner_path(&mut path, |group| group.children.contains(&child))?;
+                outer_root.get_or_insert(root);
+                path.push("children".into());
+            }
             path.push(child_path.to_owned());
             parent = child;
         }
-        let index = self
-            .properties(parent)
-            .iter()
-            .enumerate()
-            .find_map(|(index, _)| {
-                (self
-                    .document
-                    .declarations
-                    .get(&(parent, index))
-                    .is_some_and(|decl| decl == key))
-                .then_some(index)
-            })?;
+        let index =
+            (0..self.properties(parent).len()).find(|&index| matching_row((parent, index)))?;
         self.reveal_value(cursor, parent, index, outer_root, path);
         Some(())
     }
@@ -362,7 +480,7 @@ impl Page {
                 &mut entry.row,
                 &mut entry.folds,
                 &mut entry.value,
-                Some(entry.kind.source(&entry.key, &entry.rows)),
+                Some(entry.subject.source(&entry.rows)),
             ),
             None => (&mut cursor.row, &mut cursor.folds, &mut cursor.value, None),
         };
@@ -411,6 +529,7 @@ impl<'a> Projection<'a, '_> {
             Row {
                 root,
                 path,
+                section: None,
                 property: Cow::Owned(field),
                 declaration,
                 contents,
@@ -435,8 +554,21 @@ impl<'a> Projection<'a, '_> {
             Contents::Tag(id, Some(node)) => {
                 let node = *node;
                 let group = groups.and_then(|groups| groups.tags.get(id));
-                let Some(group) = group.filter(|g| !g.values.is_empty() || !g.children.is_empty())
-                else {
+                let has_members = group.is_some_and(|g| {
+                    !g.values.is_empty() || !g.children.is_empty() || g.declares_actions
+                });
+                let action_list = if open || !has_members {
+                    sections::action_list(
+                        id,
+                        id == &doc.outline.nodes[node].type_tag,
+                        group.is_some_and(|g| g.declares_actions),
+                        &self.page.instance_actions(node),
+                        &doc.tag_definitions,
+                    )
+                } else {
+                    None
+                };
+                let Some(group) = group.filter(|_| has_members || action_list.is_some()) else {
                     row.contents = Contents::TagLeaf(id.clone(), Some(node));
                     self.rows.push(row);
                     return;
@@ -468,6 +600,9 @@ impl<'a> Projection<'a, '_> {
                             ancestors,
                         );
                     }
+                    if let Some(field) = action_list {
+                        self.field(root, &path, field, groups, ancestors);
+                    }
                 }
                 return;
             }
@@ -485,9 +620,10 @@ impl<'a> Projection<'a, '_> {
             _ => {}
         }
         let mut new_ancestor = false;
-        let fields = match &row.contents {
+        let fields = match &mut row.contents {
+            Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Tag(id, None)
-                if !ancestors.contains(id) && doc.tag_definitions.tag_bases(id).is_some() =>
+                if !ancestors.contains(id) && doc.tag_definitions.contains_tag(id) =>
             {
                 if open {
                     if let Some(metadata) = doc.tag_definitions.inspect_tag(id) {
@@ -511,7 +647,7 @@ impl<'a> Projection<'a, '_> {
                     let child = &doc.outline.nodes[node];
                     (
                         child.path.clone(),
-                        property("child", child.label.clone()),
+                        property("", child.label.clone()),
                         None,
                         Contents::Node(node),
                     )
@@ -528,7 +664,9 @@ impl<'a> Projection<'a, '_> {
                 row.contents = Contents::Scalar;
                 vec![]
             }
-            Contents::Definition(..) => vec![],
+            Contents::DeclaredChild(owner, child) if open => {
+                child_fields(owner, child, &doc.tag_definitions)
+            }
             Contents::Declaration(key) => {
                 if let Some(definition) = doc.definition(key) {
                     if open {
@@ -575,8 +713,11 @@ fn property(name: &str, value: String) -> Property {
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
         Some("root.type") => Contents::Tag(field.value.clone(), None),
-        Some("property.visible") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyVisibility)
+        Some("root.show-when-empty") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
+        }
+        Some("property.inline") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyInline)
         }
         Some("root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)
@@ -585,7 +726,42 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
     }
 }
 
+fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<Field> {
+    let Some(fields) = definitions.child_default_fields(owner, child) else {
+        return Vec::new();
+    };
+    let keys: Vec<_> = fields.iter().map(|field| field.key.clone()).collect();
+    let labels = tags::distinct_labels(&keys);
+    fields
+        .into_iter()
+        .map(|field| {
+            let key = field.key.clone();
+            let value = property(
+                labels[key.as_str()],
+                field.value.clone().unwrap_or_default(),
+            );
+            (
+                key.clone(),
+                value,
+                Some(key),
+                Contents::ChildDefault(owner.into(), child.into(), field),
+            )
+        })
+        .collect()
+}
+
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
+    let edit_label = match meta.edit_action.as_ref().map(|edit| &edit.action) {
+        Some(PrimaryAction::SetProperty(key)) => {
+            let labels = tags::distinct_labels(&meta.properties);
+            format!(
+                "set-property {}",
+                labels.get(key.as_str()).copied().unwrap_or(key)
+            )
+        }
+        Some(PrimaryAction::EditContents) => NodeAction::EditContents.as_str().into(),
+        None => String::new(),
+    };
     let mut fields = Vec::new();
     let mut add = |name: &str, value, key: Option<&str>, contents| {
         fields.push((
@@ -595,12 +771,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             contents,
         ));
     };
-    add(
-        "type",
-        "tag".into(),
-        Some("root.type"),
-        Contents::Tag("tag".into(), None),
-    );
+    if let Some(type_tag) = meta.type_tag {
+        add(
+            "type",
+            type_tag.clone(),
+            Some("root.type"),
+            Contents::Tag(type_tag, None),
+        );
+    }
     if let Some(description) = meta.description.or_else(|| {
         definitions
             .declaration_edit(owner, DeclarationField::TagDescription)
@@ -614,10 +792,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         );
     }
     add(
-        "base",
-        meta.bases.join(", "),
-        None,
-        Contents::List(Items::Tags(None), meta.bases),
+        "tags",
+        meta.tags
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        Some("root.tags"),
+        Contents::List(Items::Tags(None), meta.tags),
     );
     if let Some(color) = meta.color {
         add(
@@ -651,13 +833,41 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         "children",
         meta.children.join(", "),
         None,
-        Contents::List(Items::Children, meta.children),
+        Contents::List(Items::Children(owner.into()), meta.children),
     );
     add(
         "properties",
         meta.properties.join(", "),
         None,
         Contents::List(Items::Properties, meta.properties),
+    );
+    let actions: Vec<_> = meta
+        .actions
+        .iter()
+        .map(|action| actions::declared(action, definitions, None))
+        .collect();
+    let summary = actions
+        .iter()
+        .map(|(_, p, _, _)| p.value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let contents = if actions.is_empty() {
+        Contents::Scalar
+    } else {
+        Contents::Fields(actions)
+    };
+    add("actions", summary, None, contents);
+    add(
+        "edit-action",
+        edit_label,
+        Some("tag.edit-action"),
+        Contents::Scalar,
+    );
+    add(
+        "name",
+        owner.to_owned(),
+        Some("root.name"),
+        Contents::Scalar,
     );
     fields
 }

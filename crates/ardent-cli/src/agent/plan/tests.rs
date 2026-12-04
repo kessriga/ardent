@@ -1,0 +1,382 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use ardent_core::structure;
+use serde_json::{Value, json};
+
+use super::{Plan, ReviewedNode, Step};
+use crate::sync::Project;
+
+fn create() -> Value {
+    json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
+}
+
+fn set_property(step: usize, property: &str) -> Value {
+    json!({"verb":"set-property","target":{"step":step},"arguments":[property,"value"]})
+}
+
+#[test]
+fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
+        {"verb":"set-property","target":{"step":1},"arguments":["return-type","u32"]},
+        {"verb":"set-property","target":{"step":2},"arguments":["name","clear"]},
+        {"verb":"set-property","target":{"step":3},"arguments":["visibility","pub"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(review[2].ends_with("on the result of step 2"));
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rs"))?,
+        "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
+    let previous = [ReviewedNode::Created {
+        child_type: "rust.fn",
+    }];
+    let mut extra = set_property(1, "visibility");
+    extra["arguments"] = json!(["visibility", "pub", "extra"]);
+    let mut wrong_verb = set_property(1, "visibility");
+    wrong_verb["verb"] = json!("create");
+    for action in [
+        set_property(0, "visibility"),
+        set_property(2, "return-type"),
+        set_property(1, "declared-type"),
+        extra,
+        wrong_verb,
+    ] {
+        assert!(
+            serde_json::from_value::<Step>(action)?
+                .review_target(&previous)
+                .is_err()
+        );
+    }
+    let previous = [ReviewedNode::Created {
+        child_type: "rust.mod",
+    }];
+    assert!(
+        serde_json::from_value::<Step>(set_property(1, "visibility"))?
+            .review_target(&previous)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_mixed_target_forms_and_unknown_fields() {
+    let mut extra_step = create();
+    extra_step["command"] = json!("unexpected");
+    let mut extra_node = create();
+    extra_node["target"]["child"] = json!("return");
+    let mut legacy_step = set_property(1, "visibility");
+    legacy_step["verb"] = json!("set");
+    let mut extra_result = set_property(1, "visibility");
+    extra_result["target"]["node_path"] = json!("a.rs#fn reset");
+    let mut child_target = set_property(1, "return-type");
+    child_target["target"]["child"] = json!("return");
+    for value in [
+        json!({"steps":[create(), child_target]}),
+        json!({"steps":[create()],"extra":true}),
+        json!({"steps":[extra_step]}),
+        json!({"steps":[extra_node]}),
+        json!({"steps":[create(), extra_result]}),
+        json!({"steps":[create(), legacy_step]}),
+    ] {
+        assert!(serde_json::from_value::<Plan>(value).is_err());
+    }
+}
+
+#[test]
+fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let package = dir.path().join(".ardent/plugins/rust");
+    fs::create_dir_all(&package)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats:\n  rust: {}\nviews: {}\nexclude: []\n",
+    )?;
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");
+    for file in ["plugin.yaml", "format.wasm"] {
+        fs::copy(bundled.join(file), package.join(file))?;
+    }
+    let file = dir.path().join("a.rs");
+    let initial = b"fn reset() {}\n";
+    fs::write(&file, initial)?;
+    let project = Project::new(dir.path());
+    let mut revisions = BTreeMap::from([("a.rs".to_owned(), structure::content_hash(initial))]);
+    let proposal = |property, value| {
+        serde_json::from_value::<Plan>(json!({"steps":[
+            {"verb":"set-property","target":{"node_path":"a.rs#fn reset"},"arguments":[property, value]}
+        ]}))
+    };
+    let return_type = proposal("return-type", "u32")?;
+    assert_eq!(
+        return_type
+            .review(&project, &mut revisions, &|| true)?
+            .len(),
+        1
+    );
+    let unavailable = proposal("declared-type", "u32")?
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("function has no declared-type action");
+    assert!(
+        unavailable.to_string().contains("unavailable"),
+        "{unavailable}"
+    );
+    let changed = b"fn reset() { let x = 1; }\n";
+    fs::write(&file, changed)?;
+    let stale = return_type
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("revision changed after discovery");
+    assert!(stale.to_string().contains("Source changed"), "{stale}");
+    assert_eq!(fs::read(&file)?, changed);
+    fs::write(&file, initial)?;
+    let component = package.join("format.wasm");
+    let mut rebuilt = fs::read(&component)?;
+    rebuilt.extend_from_slice(&[0, 1, 0]);
+    fs::write(&component, rebuilt)?;
+    let saved = revisions.get("a.rs").expect("reviewed revision");
+    let rejected = project
+        .set_property_at("a.rs#fn reset", Some(saved), "return-type", "u32")
+        .expect_err("changed format");
+    assert!(
+        rejected.to_string().contains("Source changed"),
+        "{rejected}"
+    );
+    assert!(
+        return_type
+            .review(&project, &mut revisions, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read(&file)?, initial);
+    Ok(())
+}
+
+#[test]
+fn navigates_a_tag_child_without_offering_it_a_source_edit() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let package = dir.path().join(".ardent/plugins/rust");
+    fs::create_dir_all(&package)?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for name in ["plugin.yaml", "format.wasm"] {
+        fs::copy(repo.join("plugins/rust").join(name), package.join(name))?;
+    }
+    let file = "rust/gauge.rs";
+    let view = ".ardent/views/rust/gauge.rs/@tags.yaml";
+    for path in [file, view] {
+        let dest = dir.path().join(path);
+        fs::create_dir_all(dest.parent().expect("fixture parent"))?;
+        fs::copy(repo.join("examples").join(path), dest)?;
+    }
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {color: '#0000ff', children: [review], properties: {reviewer: {value-type: string}}}\n",
+    )?;
+    let project = Project::new(dir.path());
+    let bytes = fs::read(dir.path().join(file))?;
+    let (outline, _) = project.agent_outline(file, &bytes, &|| true)?;
+    let node = "rust/gauge.rs#mod gauge/impl Observe for Gauge/fn observe/review";
+    assert!(outline.nodes.iter().any(|n| n.path == node));
+    assert!(project.discover_properties(node, None)?.is_empty());
+    assert!(project.discover(node, None)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io::Result<()> {
+    let source = b"fn sample(old: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let file = dir.path().join("a.rs");
+    let original = "a.rs#fn sample/params/old";
+    let rename =
+        json!({"verb":"set-property","target":{"node_path":original},"arguments":["name","fresh"]});
+    let body = "\n    fn nested() {}\n";
+    let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
+    let set_type =
+        json!({"verb":"set-property","target":{"step":1},"arguments":["declared-type","u32"]});
+    let function = json!({"node_path":"a.rs#fn sample"});
+    let visibility =
+        json!({"verb":"set-property","target":function,"arguments":["visibility","pub"]});
+    let return_type =
+        json!({"verb":"set-property","target":function,"arguments":["return-type","u32"]});
+    let steps = json!({"steps":[rename,set_type,visibility,return_type,edit]});
+    let reviews = || BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let mut revisions = reviews();
+    let plan = serde_json::from_value::<Plan>(steps.clone())?;
+    let summary = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(summary.len(), 5);
+    assert_eq!(fs::read(&file)?, source);
+    assert!(
+        plan.execute(&project, revisions, &|| false, &|_| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(&file)?, source);
+    let stale = serde_json::from_value::<Plan>(json!({"steps":[rename,rename]}))?;
+    assert!(stale.review(&project, &mut reviews(), &|| true).is_err());
+    let refused = serde_json::from_value::<Plan>(
+        json!({"steps":[{"verb":"edit-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
+    )?;
+    assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
+    let mut revisions = reviews();
+    let plan = serde_json::from_value::<Plan>(steps)?;
+    plan.review(&project, &mut revisions, &|| true)?;
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read_to_string(&file)?,
+        format!("pub fn sample(fresh: u32) -> u32 {{{body}}}\n")
+    );
+    Ok(())
+}
+
+fn rust_project(source: &[u8]) -> io::Result<(tempfile::TempDir, Project)> {
+    let dir = tempfile::tempdir()?;
+    let package = dir.path().join(".ardent/plugins/rust");
+    fs::create_dir_all(&package)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\n",
+    )?;
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");
+    for name in ["plugin.yaml", "format.wasm"] {
+        fs::copy(bundled.join(name), package.join(name))?;
+    }
+    fs::write(dir.path().join("a.rs"), source)?;
+    let project = Project::new(dir.path());
+    Ok((dir, project))
+}
+
+#[test]
+fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> io::Result<()> {
+    let source = b"fn outer(original: [u8; { fn inner(nested: u8) {} 1 }], sibling: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let parameter = |label| {
+        outline
+            .nodes
+            .iter()
+            .find(|node| node.type_tag == "rust.parameter" && node.label == label)
+            .map(|n| n.path.as_str())
+            .ok_or_else(|| io::Error::other(format!("missing {label} parameter")))
+    };
+    let outer = parameter("original")?;
+    let inner = parameter("nested")?;
+    let sibling = parameter("sibling")?;
+    let change_type = json!({"verb":"set-property","target":{"node_path":outer},"arguments":["declared-type","u32"]});
+    let rename = |path| json!({"verb":"set-property","target":{"node_path":path},"arguments":["name","renamed"]});
+    let use_result =
+        json!({"verb":"set-property","target":{"step":1},"arguments":["name","again"]});
+    let review = |steps| -> io::Result<Vec<String>> {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
+        plan.review(&project, &mut revisions, &|| true)
+    };
+    for invalid in [
+        json!([change_type, rename(inner)]),
+        json!([rename(inner), change_type, use_result]),
+    ] {
+        let error =
+            review(invalid).expect_err("type replacement invalidates the contained parameter");
+        assert!(error.to_string().contains("prior action"), "{error}");
+    }
+    assert_eq!(review(json!([change_type, rename(sibling)]))?.len(), 2);
+    assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
+    let body = json!({"verb":"edit-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
+    for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
+        let signature = json!({"verb":"set-property","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
+        assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
+    }
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> io::Result<()> {
+    let source = b"fn reset() {}\n";
+    let (dir, project) = rust_project(source)?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let function = outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "rust.fn")
+        .ok_or_else(|| io::Error::other("missing fixture function"))?;
+    let request = json!({"steps":[{"verb":"set-property","target":{"node_path":function.path},"arguments":["visibility","pub"]}]});
+    let plan = serde_json::from_value::<Plan>(request.clone())?;
+    let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
+    plan.review(&project, &mut observed, &|| true)?;
+    let sidecar = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&sidecar)?;
+    fs::write(
+        sidecar.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['set-property rust.fn.visibility']}}\n",
+            function.path, function.fingerprint,
+        ),
+    )?;
+    assert!(plan.execute(&project, observed, &|| true, &|_| {}).is_err());
+    let mut current = BTreeMap::from([("a.rs".into(), revision)]);
+    assert!(
+        serde_json::from_value::<Plan>(request)?
+            .review(&project, &mut current, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<()> {
+    let source = b"impl Engine { fn reset() {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let mut plans = Vec::new();
+    for step in [
+        json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
+        json!({"verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
+        json!({"verb":"edit-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+    ] {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+        plan.review(&project, &mut revisions, &|| true)?;
+        plans.push((plan, revisions));
+    }
+    fs::create_dir(dir.path().join(".gitignore"))?;
+    for (plan, revisions) in plans {
+        let error = plan
+            .execute(&project, revisions, &|| true, &|_| {})
+            .expect_err("unreadable ignore rules");
+        assert!(
+            error.to_string().contains("rejected after 0 completed"),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io::Result<()> {
+    let source = b"impl Gauge { fn read(&self, out: &mut Vec<u8>) {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"set-property","target":{"node_path":"a.rs#impl Gauge/fn read/params/self"},"arguments":["receiver-form","&mut self"]},
+        {"verb":"set-property","target":{"node_path":"a.rs#impl Gauge/fn read/params/out"},"arguments":["binding-mutable","true"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);
+    let path = dir.path().join("a.rs");
+    assert_eq!(fs::read(&path)?, source);
+    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    assert_eq!(
+        fs::read(path)?,
+        b"impl Gauge { fn read(&mut self, mut out: &mut Vec<u8>) {} }\n"
+    );
+    Ok(())
+}

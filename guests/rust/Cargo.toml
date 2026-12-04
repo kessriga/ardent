@@ -14,7 +14,7 @@ workspace = true
 ardent-format-guest.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
-syn = { version = "=2.0.119", default-features = false, features = ["parsing"] }
+syn = { version = "=2.0.119", default-features = false, features = ["parsing", "full"] }
 unicode-normalization = "0.1"
 
 [dev-dependencies]

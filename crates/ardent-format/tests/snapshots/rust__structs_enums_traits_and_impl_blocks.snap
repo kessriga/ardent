@@ -127,15 +127,9 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#trait Scan/fn scan/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 440..445
   fingerprint: bbc6cff39d3a4de6
-- path: types.rs#trait Scan/fn scan/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 447..462
-  fingerprint: dddb3b09e65e0fdd
 - path: types.rs#trait Scan/fn scan/where
   label: where
   kind: where
@@ -169,15 +163,9 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#trait Scan/fn limit/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 478..483
   fingerprint: bbc6cff39d3a4de6
-- path: types.rs#trait Scan/fn limit/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 485..493
-  fingerprint: c97e6f25010f9074
 - path: types.rs#trait Scan/fn limit/where
   label: where
   kind: where
@@ -220,12 +208,6 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.parameter
   range: 553..566
   fingerprint: 76511f01dfebc634
-- path: types.rs#impl Entry/fn new/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 568..575
-  fingerprint: 984e4dd076e72e22
 - path: types.rs#impl Entry/fn new/where
   label: where
   kind: where
@@ -277,15 +259,9 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl Scan for Entry/fn scan/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 704..709
   fingerprint: bbc6cff39d3a4de6
-- path: types.rs#impl Scan for Entry/fn scan/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 711..717
-  fingerprint: f53e3313f1d56266
 - path: types.rs#impl Scan for Entry/fn scan/where
   label: where
   kind: where
@@ -328,12 +304,6 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.parameter
   range: 818..827
   fingerprint: 0952aece3e418ab8
-- path: types.rs#impl From<Vec<T>> for Kind/fn from/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 829..836
-  fingerprint: 984e4dd076e72e22
 - path: types.rs#impl From<Vec<T>> for Kind/fn from/where
   label: where
   kind: where
@@ -373,7 +343,7 @@ expression: "outline_yaml(\"types.rs\")?"
 - path: types.rs#impl fmt::Display for Entry/fn fmt/params/self
   label: self
   kind: parameter
-  type: rust.parameter
+  type: rust.receiver
   range: 908..913
   fingerprint: bbc6cff39d3a4de6
 - path: types.rs#impl fmt::Display for Entry/fn fmt/params/f
@@ -382,12 +352,6 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.parameter
   range: 915..941
   fingerprint: 91b800c8f4651e40
-- path: types.rs#impl fmt::Display for Entry/fn fmt/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 943..957
-  fingerprint: f322c259f233abcb
 - path: types.rs#impl fmt::Display for Entry/fn fmt/where
   label: where
   kind: where
@@ -460,12 +424,6 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.parameter
   range: 1134..1140
   fingerprint: 683ef36bcd7187d9
-- path: types.rs#extern "C"/fn abs/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 1142..1148
-  fingerprint: d540cf4b43df854a
 - path: types.rs#extern "C"/fn abs/where
   label: where
   kind: where

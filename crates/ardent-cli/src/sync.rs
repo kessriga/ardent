@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError, ConfigScope};
@@ -24,11 +24,13 @@ use ignore::gitignore::Gitignore;
 pub(crate) mod actions;
 mod cache_names;
 mod definition_edit;
+mod project_reads;
+pub(crate) use project_reads::SourceSnapshots;
 mod settings;
 pub(crate) mod source;
 mod source_insertion;
 mod startup;
-mod tag_definitions;
+pub(crate) mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
 
@@ -112,6 +114,7 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
 pub(crate) struct Project {
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
+    pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
 }
 
 impl Project {
@@ -119,6 +122,7 @@ impl Project {
         Self {
             root: root.into(),
             formats: Arc::default(),
+            browse_conflicts: Arc::default(),
         }
     }
 }
@@ -318,6 +322,25 @@ fn run_with_lock(
     report.tag_definitions = config.tag_definitions;
     // A first visibility override can target a format tag the project has never referenced.
     let edited_format_tag = match &mode {
+        Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
+            Some(type_tag.as_str()).filter(|id| id.contains('.'))
+        }
+        Run::Edit { target, .. } if let EditKind::ChildDefault { owner, .. } = &target.kind => {
+            Some(owner.as_str())
+        }
+        Run::Edit { target, .. }
+            if target.entry == "property-overrides"
+                && matches!(
+                    target.kind,
+                    EditKind::Declaration {
+                        field: DeclarationField::PropertyShowWhenEmpty,
+                        ..
+                    }
+                ) =>
+        {
+            target.field.rsplit_once('.').map(|(owner, _)| owner)
+        }
+
         Run::Edit { target, .. }
             if matches!(
                 target.kind,
@@ -325,12 +348,13 @@ fn run_with_lock(
                     field: DeclarationField::TagShowWhenEmpty,
                     ..
                 }
-            ) && target.field.contains('.') =>
+            ) =>
         {
             Some(target.field.as_str())
         }
         _ => None,
-    };
+    }
+    .filter(|id| !report.tag_definitions.contains_tag(id));
     tag_definitions::resolve(
         &mut report.tag_definitions,
         edited_format_tag,
@@ -353,7 +377,13 @@ fn run_with_lock(
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
-            EditKind::Stored | EditKind::Tag { .. } => views::commit(
+            EditKind::Source { .. }
+            | EditKind::ActionEnabled { .. }
+            | EditKind::NodeSource { .. }
+            | EditKind::RefreshSource => Err(io::Error::other(
+                "Source properties require a source action",
+            )),
+            EditKind::Stored | EditKind::Tag { .. } | EditKind::UnsetTag { .. } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
@@ -362,7 +392,7 @@ fn run_with_lock(
                 value,
                 active,
             ),
-            EditKind::Declaration { .. } => {
+            EditKind::Declaration { .. } | EditKind::ChildDefault { .. } => {
                 definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
             }
             EditKind::String | EditKind::Formula => {

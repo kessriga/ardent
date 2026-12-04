@@ -80,7 +80,7 @@ impl Draft {
             }
             return;
         }
-        if operator.is_none() && self.formula_name().is_some() && self.formula_motion(key) {
+        if operator.is_none() && self.multiline_name().is_some() && self.multiline_motion(key) {
             return;
         }
         let KeyCode::Char(command) = key else { return };
@@ -88,7 +88,7 @@ impl Draft {
             'w' | 'e' | 'b' => self.word_motion(command, operator),
             _ if operator.is_some() => {}
             'i' | 'I' | 'a' | 'A' => {
-                let line = if self.formula_name().is_some() {
+                let line = if self.multiline_name().is_some() {
                     self.line_at(self.caret)
                 } else {
                     0..self.text.len()
@@ -125,7 +125,7 @@ impl Draft {
         }
     }
 
-    fn formula_motion(&mut self, key: KeyCode) -> bool {
+    fn multiline_motion(&mut self, key: KeyCode) -> bool {
         let line = self.line_at(self.caret);
         match key {
             KeyCode::Char('h') | KeyCode::Left => self.caret = self.previous().max(line.start),
@@ -145,7 +145,7 @@ impl Draft {
     pub(super) fn discard_on_escape(&mut self) -> bool {
         match self.mode {
             Mode::Standard | Mode::Normal(None) => return true,
-            Mode::Insert if self.formula_name().is_some() => {
+            Mode::Insert if self.multiline_name().is_some() => {
                 self.caret = self.previous().max(self.line_at(self.caret).start);
             }
             Mode::Insert => self.caret = self.previous(),

@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use ardent_core::outline::{self, Node, Outline};
+use ardent_core::structure;
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
 
@@ -25,14 +26,23 @@ pub(super) fn commit(
     child_type: &str,
     (offset, inserted): (usize, Vec<u8>),
     plugin: &mut FormatPlugin,
-) -> io::Result<String> {
+) -> io::Result<(String, String)> {
     let source_path = Path::new(file);
     let target = Target::open(root, source_path, original)?;
     let candidate = insert(original, parent, offset, &inserted)?;
     let result = plugin.outline(file, &candidate).map_err(io::Error::other)?;
     let child = inserted_child(&result, parent, child_type, offset..offset + inserted.len())?;
     target.replace(original, &candidate)?;
-    Ok(child.path.clone())
+    Ok((child.path.clone(), structure::content_hash(&candidate)))
+}
+
+pub(super) fn publish(
+    root: &Path,
+    file: &str,
+    original: &[u8],
+    candidate: &[u8],
+) -> io::Result<()> {
+    Target::open(root, Path::new(file), original)?.replace(original, candidate)
 }
 
 fn insert(original: &[u8], parent: &Node, offset: usize, bytes: &[u8]) -> io::Result<Vec<u8>> {
@@ -184,6 +194,56 @@ struct Directory {
     path: PathBuf,
     #[cfg(windows)]
     pins: Vec<File>,
+}
+
+/// Keep every ancestor pinned while opening an agent read under the project root.
+pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File> {
+    if !relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(io::Error::other("expected a project-relative source path"));
+    }
+    let name = relative
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing source file name"))?;
+    let directory = Directory::open(root, relative.parent().ok_or_else(stale)?)?;
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{self as posix, Mode, OFlags};
+        File::from(posix::openat(
+            &directory.file,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?)
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        // Windows can defer the last-write timestamp until a writer closes its handle.
+        const FILE_SHARE_READ_DELETE: u32 = 0x5;
+        let file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_DELETE)
+            .custom_flags(0x00200000)
+            .open(directory.path.join(name))?;
+        if file.metadata()?.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("source is a reparse point"));
+        }
+        file
+    };
+    let metadata = file.metadata()?;
+    #[cfg(unix)]
+    let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
+    #[cfg(windows)]
+    let links = winapi_util::file::information(&file)?.number_of_links();
+    if !metadata.is_file() || links != 1 {
+        return Err(io::Error::other(
+            "expected a regular source file with one link",
+        ));
+    }
+    Ok(file)
 }
 
 impl Directory {

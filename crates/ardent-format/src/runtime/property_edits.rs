@@ -1,0 +1,229 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use super::{
+    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
+    tags,
+};
+use ardent_core::actions::PropertyEdit;
+use ardent_core::outline::Outline;
+use ardent_core::tags::FormatTag;
+
+wasmtime::component::bindgen!({ path: "../../wit", world: "property-actions" });
+
+mod batch {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "editable-properties" });
+}
+
+impl Instance {
+    fn property_actions(&mut self) -> wasmtime::Result<Option<PropertyActions>> {
+        if self
+            .component
+            .get_export_index(
+                &mut self.store,
+                None,
+                "ardent:format/source-property-edits@0.1.0",
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let bindings = PropertyActions::new(&mut self.store, &self.component)?;
+        self.prepare()?;
+        self.store.set_fuel(CALL_FUEL)?;
+        Ok(Some(bindings))
+    }
+}
+
+impl Runtime {
+    pub(crate) fn editable_properties(
+        &mut self,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<Option<BTreeMap<usize, Vec<String>>>, RuntimeError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid("source exceeds action input limit"));
+        }
+        self.call(|i| {
+            if i.component
+                .get_export_index(
+                    &mut i.store,
+                    None,
+                    "ardent:format/editable-source-properties@0.1.0",
+                )
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let bindings = batch::EditableProperties::new(&mut i.store, &i.component)?;
+            i.prepare()?;
+            i.store.set_fuel(CALL_FUEL)?;
+            Ok(Some(
+                bindings
+                    .ardent_format_editable_source_properties()
+                    .call_discover(&mut i.store, source)?,
+            ))
+        })?
+        .map(|result| {
+            let mut rows = BTreeMap::new();
+            for entry in result.map_err(|error| RuntimeError::Action(diagnostic::summary(error)))? {
+                let index = usize::try_from(entry.node)
+                    .ok()
+                    .and_then(|n| n.checked_add(1))
+                    .filter(|&n| n < outline.nodes.len())
+                    .ok_or(RuntimeError::Invalid("invalid editable property node"))?;
+                let mut keys = BTreeSet::new();
+                if !entry.properties.iter().all(|key| {
+                    (key == "root.name"
+                        || (key.split('.').count() == 3 && key.split('.').all(tags::segment)))
+                        && keys.insert(key)
+                }) || rows.insert(index, entry.properties).is_some()
+                {
+                    return Err(RuntimeError::Invalid(
+                        "duplicate or invalid editable property declaration",
+                    ));
+                }
+            }
+            Ok(rows)
+        })
+        .transpose()
+    }
+
+    pub(super) fn add_property_grants(
+        &mut self,
+        format: &str,
+        tags: &mut BTreeMap<String, FormatTag>,
+    ) -> Result<(), RuntimeError> {
+        let grants = self.call(|i| match i.property_actions()? {
+            Some(bindings) => bindings
+                .ardent_format_source_property_edits()
+                .call_grants(&mut i.store),
+            None => Ok(Vec::new()),
+        })?;
+        let mut seen = BTreeSet::new();
+        for grant in grants {
+            let owner = format!("{format}.{}", grant.owner);
+            let tag = tags
+                .get_mut(&owner)
+                .ok_or(RuntimeError::Invalid("unknown tag in set-property grant"))?;
+            if grant.property != "root.name" && !tag.properties.contains_key(&grant.property) {
+                return Err(RuntimeError::Invalid(
+                    "set-property grant names an undeclared source property",
+                ));
+            }
+            let key = if grant.property == "root.name" {
+                grant.property
+            } else {
+                format!("{owner}.{}", grant.property)
+            };
+            if !seen.insert((owner, key.clone())) {
+                return Err(RuntimeError::Invalid("duplicate source property grant"));
+            }
+            tag.set_properties.push(key);
+        }
+        Ok(())
+    }
+
+    pub(super) fn creation_constraint(
+        &mut self,
+        child_type: &str,
+        argument: &str,
+    ) -> Result<Option<String>, RuntimeError> {
+        let constraint = self.call(|i| match i.property_actions()? {
+            Some(bindings) => bindings
+                .ardent_format_source_property_edits()
+                .call_creation_constraint(&mut i.store, child_type, argument),
+            None => Ok(None),
+        })?;
+        Ok(constraint.map(diagnostic::summary))
+    }
+
+    pub(crate) fn property_edits(
+        &mut self,
+        format: &str,
+        source: &[u8],
+        owner_index: usize,
+    ) -> Result<Vec<PropertyEdit>, RuntimeError> {
+        let Some(owner) = source_node_index(source, owner_index)? else {
+            return Ok(Vec::new());
+        };
+        let edits = self
+            .call(|i| match i.property_actions()? {
+                Some(bindings) => bindings.ardent_format_source_property_edits().call_edits(
+                    &mut i.store,
+                    source,
+                    owner,
+                ),
+                None => Ok(Ok(Vec::new())),
+            })?
+            .map_err(|error| RuntimeError::Action(diagnostic::summary(error)))?;
+        let mut names = BTreeSet::new();
+        let mut result = Vec::new();
+        for edit in edits {
+            let range = checked_range(source, edit.start, edit.end)?;
+            if !edit
+                .target_type
+                .strip_prefix(format)
+                .and_then(|suffix| suffix.strip_prefix('.'))
+                .is_some_and(tags::segment)
+                || !(edit.property == "root.name" || tags::segment(&edit.property))
+                || !names.insert(edit.property.clone())
+                || edit.constraint.is_empty()
+            {
+                return Err(RuntimeError::Invalid(
+                    "invalid or duplicate source property edit",
+                ));
+            }
+            result.push(PropertyEdit {
+                target_type: edit.target_type,
+                property: edit.property,
+                range,
+                constraint: diagnostic::summary(edit.constraint),
+            });
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn prepare_property(
+        &mut self,
+        source: &[u8],
+        owner_index: usize,
+        property: &str,
+        value: &str,
+    ) -> Result<(Range<usize>, Vec<u8>), RuntimeError> {
+        let owner = source_node_index(source, owner_index)?.ok_or(RuntimeError::Invalid(
+            "file root has no editable source declaration",
+        ))?;
+        let edit = self
+            .call(|i| match i.property_actions()? {
+                Some(bindings) => bindings.ardent_format_source_property_edits().call_prepare(
+                    &mut i.store,
+                    source,
+                    owner,
+                    property,
+                    value,
+                ),
+                None => Ok(Err(
+                    "format does not support source property edits".to_owned()
+                )),
+            })?
+            .map_err(|error| RuntimeError::Action(diagnostic::summary(error)))?;
+        let range = checked_range(source, edit.start, edit.end)?;
+        if (source.len() - range.len()).saturating_add(edit.bytes.len()) > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid(
+                "source property edit exceeds source limit",
+            ));
+        }
+        Ok((range, edit.bytes))
+    }
+}
+
+fn checked_range(source: &[u8], start: u32, end: u32) -> Result<Range<usize>, RuntimeError> {
+    let range = start as usize..end as usize;
+    if range.start > range.end || range.end > source.len() {
+        return Err(RuntimeError::Invalid(
+            "source property range is out of bounds",
+        ));
+    }
+    Ok(range)
+}

@@ -1,6 +1,6 @@
 //! Project-owned tag and property presentation settings.
 
-use super::{MemberDefinition, TagDefinitions, builtins};
+use super::{MemberDefinition, TagDefinitions, builtins, extensions::PropertyOverride};
 use crate::properties::DeclarationField;
 use crate::theme::Rgb;
 
@@ -17,15 +17,38 @@ impl TagDefinitions {
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
         let (section, local) = match field {
-            PropertyDescription | PropertyVisibility => {
+            PropertyDescription | PropertyInline => {
                 let (section, member) = self.project_property_source(key)?;
                 let definition = member.property_definition();
                 let local = if field == PropertyDescription {
                     definition.description
                 } else {
-                    Some(definition.visible.to_string())
+                    Some(definition.inline.to_string())
                 };
                 (section, local)
+            }
+            PropertyShowWhenEmpty => {
+                let (section, local) =
+                    if let Some((section, member)) = self.project_property_source(key) {
+                        (section, member.property_definition().show_when_empty)
+                    } else {
+                        let (owner, name) = key.rsplit_once('.')?;
+                        self.formats.get(owner)?.properties.get(name)?;
+                        let setting = self
+                            .extensions
+                            .get(owner)
+                            .and_then(|e| e.property_overrides.get(name));
+                        ("property-overrides", setting.map(|v| v.show_when_empty))
+                    };
+                return Some(DeclarationEdit {
+                    section,
+                    value: self
+                        .property_definition(key)?
+                        .show_when_empty
+                        .unwrap_or_else(|| self.show_when_empty("property"))
+                        .to_string(),
+                    local: local.map(|v| v.to_string()),
+                });
             }
             TagDescription => ("tag-definitions", self.custom.get(key)?.description.clone()),
             TagColor => (
@@ -87,8 +110,42 @@ impl TagDefinitions {
         };
         let description = || (!value.is_empty()).then(|| value.to_owned());
         match field {
-            PropertyVisibility => {
-                self.set_project_property_visibility(key, boolean()?);
+            PropertyInline => {
+                self.set_project_property_inline(key, boolean()?);
+            }
+            PropertyShowWhenEmpty => {
+                let value = boolean()?;
+                if section == "property-overrides" {
+                    let (owner, name) = key.rsplit_once('.').ok_or("missing property owner")?;
+                    self.extensions
+                        .entry(owner.to_owned())
+                        .or_default()
+                        .property_overrides
+                        .insert(
+                            name.to_owned(),
+                            PropertyOverride {
+                                show_when_empty: value,
+                            },
+                        );
+                    return Ok(());
+                }
+                let value = Some(value);
+                let member = self
+                    .project_member_mut(key)
+                    .ok_or("missing property declaration")?;
+                match member {
+                    MemberDefinition::Detailed {
+                        show_when_empty, ..
+                    } => *show_when_empty = value,
+                    MemberDefinition::Type(kind) => {
+                        *member = MemberDefinition::Detailed {
+                            kind: *kind,
+                            inline: false,
+                            show_when_empty: value,
+                            description: None,
+                        }
+                    }
+                }
             }
             PropertyDescription => {
                 let member = self
@@ -102,6 +159,7 @@ impl TagDefinitions {
                         *member = MemberDefinition::Detailed {
                             kind: *kind,
                             inline: false,
+                            show_when_empty: None,
                             description: description(),
                         };
                     }

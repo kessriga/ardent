@@ -15,9 +15,9 @@ impl Browser {
     pub(super) fn context(&self) -> Context {
         match self.focus {
             Focus::Explorer => Context::Explorer,
+            _ if self.typing() => Context::Editor,
+            _ if self.property_cursor().is_some() => Context::Properties,
             Focus::Source => Context::Source,
-            Focus::Outline if self.typing() => Context::Editor,
-            Focus::Outline if self.property_cursor().is_some() => Context::Properties,
             Focus::Outline => Context::Outline,
         }
     }
@@ -28,13 +28,20 @@ impl Browser {
         event: KeyEvent,
         frame: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
-        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
+        submit: impl FnOnce(
+            &EditTarget,
+            &str,
+            Weak<()>,
+        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
     ) -> bool {
         let key = keymap::normalize_event(event);
         let context = self.context();
         let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
+        }
+        if self.dialog_key(key, frame) {
+            return false;
         }
         if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
@@ -49,31 +56,33 @@ impl Browser {
             }
             return true;
         }
+        let action = self.keymap.resolve(context, key);
+        if action == Some(Action::ToggleHints) {
+            self.show_key_hints = !self.show_key_hints;
+            return false;
+        }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
-        let formula = cursor
+        let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
-            .is_some_and(|draft| draft.formula_name().is_some());
-        if formula && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
+            .is_some_and(|draft| draft.multiline_name().is_some());
+        if multiline && key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
             self.edit_key(KeyCode::Char('\n'), submit);
             return false;
         }
-        let action = self
-            .keymap
-            .resolve(context, key)
-            .filter(|action| match action {
-                Action::Previous
-                | Action::Next
-                | Action::ShowProperties
-                | Action::ShowTag
-                | Action::Edit => !formula,
-                Action::Fold | Action::Unfold if context == Context::Properties => {
-                    list_modal && !formula
-                }
-                Action::PageUp | Action::PageDown => true,
-                _ => !formula && !list_modal,
-            });
+        let action = action.filter(|action| match action {
+            Action::Previous
+            | Action::Next
+            | Action::ShowProperties
+            | Action::ShowTag
+            | Action::Edit => !multiline,
+            Action::Fold | Action::Unfold if context == Context::Properties => {
+                list_modal && !multiline
+            }
+            Action::PageUp | Action::PageDown => true,
+            _ => !multiline && !list_modal,
+        });
         if list_modal
             && context == Context::Properties
             && cursor.is_some_and(|cursor| cursor.error.is_none())
@@ -160,6 +169,7 @@ impl Browser {
                 }
             }
             Some(Action::CreateChild) => self.start_create(),
+            Some(action @ (Action::AskAgent | Action::ShowActions)) => self.open_dialog(action),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }
@@ -231,6 +241,37 @@ impl Browser {
             }
         };
         match action {
+            Action::ToggleProperties if self.focus == Focus::Outline => {
+                page.toggle_inline();
+                return;
+            }
+            Action::ToggleProperties if self.focus == Focus::Source => {
+                if page.cursor.as_ref().is_some_and(|c| c.draft.is_some()) {
+                    self.set_focus(Focus::Outline);
+                } else {
+                    page.cursor = None;
+                    page.tree.navigate(action);
+                }
+                return;
+            }
+            Action::ShowProperties
+                if self.focus == Focus::Source
+                    && page
+                        .cursor
+                        .as_ref()
+                        .is_some_and(|c| c.list == PropertyList::Inline) =>
+            {
+                // Promote a suspended inline row, including its draft, to the full list.
+                if let Some(mut cursor) = page.cursor.take() {
+                    cursor.row = page
+                        .property_rows(page.tree.selected, PropertyList::Inline)
+                        .nth(cursor.row)
+                        .map_or(0, |(index, _)| index);
+                    cursor.list = PropertyList::Modal;
+                    page.cursor = Some(cursor);
+                }
+                return;
+            }
             Action::ShowProperties => {
                 page.show_properties();
                 return;
@@ -276,7 +317,7 @@ impl Browser {
             if frame.page_height == 0 || frame.width == 0 {
                 return;
             }
-            if let Some(top) = frame.source_top {
+            if let Some(top) = frame.first_row {
                 page.scroll = top;
             }
             scroll(&mut page.scroll, action, frame);
@@ -302,7 +343,7 @@ impl Browser {
             page_height: height,
             more,
             width: 32,
-            source_top: None,
+            first_row: None,
         };
         self.handle_key(KeyEvent::from(key), &frame, load, |_, _, _| {
             Err(io::Error::other("no save callback in navigation test"))
@@ -325,6 +366,59 @@ mod tests {
     use crate::tests::{editing_document, files};
 
     #[test]
+    fn source_shortcuts_toggle_the_selected_node_and_return_to_the_same_pane() {
+        use KeyCode::{Char, Down, Esc};
+        use ardent_core::config::BrowserPreferences;
+        let mut browser = Browser::new(files(None));
+        let prefs = BrowserPreferences::from_yaml("schema: 1\nbrowser: {keymap: {navigation: {toggle_hints: F2}, source: {toggle_properties: v, show_properties: b, minimize_neighbor: z}}}").expect("test bindings");
+        browser.keymap = keymap::Keymap::new(&prefs).expect("valid bindings");
+        let load = |_: &str| editing_document("old");
+        browser.enter(&load);
+        browser.key(Down, 4, false, &load);
+        browser.set_focus(Focus::Source);
+        let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
+        press(&mut browser, KeyCode::F(2));
+        let hints = render::snapshot(&browser, 110, 30).0.join("\n");
+        assert!(hints.contains("v properties · b property list · z resize"));
+        for open in [true, false] {
+            press(&mut browser, Char('v'));
+            let Some(Screen::Outline(page)) = browser.screen() else {
+                unreachable!()
+            };
+            assert_eq!(page.tree.properties_open(page.tree.selected), open);
+            assert_eq!(browser.context(), Context::Source);
+        }
+        for close in [Esc, Char('q')] {
+            press(&mut browser, Char('b'));
+            assert_eq!(browser.context(), Context::Properties);
+            assert!(
+                render::snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("passage properties")
+            );
+            press(&mut browser, close);
+            assert_eq!(browser.context(), Context::Source);
+        }
+        press(&mut browser, Char('z'));
+        assert_eq!(browser.minimized, Some(Focus::Outline));
+        press(&mut browser, Char('z'));
+        assert_eq!(browser.minimized, None);
+        browser.set_focus(Focus::Outline);
+        for key in [KeyCode::Tab, Down, Char('e'), Char('x')] {
+            press(&mut browser, key);
+        }
+        browser.set_focus(Focus::Source);
+        press(&mut browser, Char('b'));
+        let cursor = browser.property_cursor().expect("resumed draft");
+        assert!(cursor.list == PropertyList::Modal);
+        assert_eq!(cursor.draft.as_ref().expect("inline draft").text, "oldx");
+        press(&mut browser, Esc);
+        press(&mut browser, Esc);
+        assert_eq!(browser.context(), Context::Source);
+    }
+
+    #[test]
     fn q_closes_property_navigation_at_any_depth_then_quits_from_the_node() {
         use KeyCode::{Char, Down, Tab};
         let load = |_: &str| {
@@ -332,7 +426,7 @@ mod tests {
             doc.declarations.insert((1, 1), "root.description".into());
             Ok(doc)
         };
-        for start in [Char('e'), Char('p')] {
+        for start in [Tab, Char('p')] {
             for depth in [0, 1, 2] {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
@@ -342,7 +436,10 @@ mod tests {
                     })
                 };
                 press(&mut browser, Down);
-                press(&mut browser, Tab);
+                if start == Char('p') {
+                    press(&mut browser, Tab);
+                    press(&mut browser, KeyCode::Esc);
+                }
                 let before = render::snapshot(&browser, 70, 18).0;
                 press(&mut browser, start);
                 if start == Char('p') {
@@ -361,6 +458,9 @@ mod tests {
                 );
                 assert!(!press(&mut browser, Char('q')));
                 assert_eq!(browser.context(), Context::Outline);
+                if start == Tab {
+                    press(&mut browser, Tab);
+                }
                 assert_eq!(render::snapshot(&browser, 70, 18).0, before);
                 assert!(press(&mut browser, Char('q')));
             }
@@ -380,7 +480,7 @@ mod tests {
                 let mut browser = Browser::new(files(None));
                 browser.property_editor = preset;
                 browser.enter(&load);
-                for key in [Down, Char('e'), Down, Char('e')] {
+                for key in [Down, KeyCode::Tab, Down, Char('e')] {
                     browser.key(key, 4, false, &load);
                 }
                 if preset == PropertyEditor::Vim {
@@ -417,7 +517,7 @@ mod tests {
             let mut browser = Browser::new(files(None));
             browser.property_editor = preset;
             browser.enter(&load);
-            for key in [Down, Char('e'), Down, Char('e')] {
+            for key in [Down, KeyCode::Tab, Down, Char('e')] {
                 browser.key(key, 4, false, &load);
             }
             if preset == Vim {
@@ -457,7 +557,14 @@ mod tests {
         press(&mut browser, Char('l'), ctrl);
         assert_eq!(browser.focus, Focus::Explorer);
         browser.enter(&load);
-        for key in [Down, Char('e'), Char('j'), Char('e'), Char('i'), Char('X')] {
+        for key in [
+            Down,
+            KeyCode::Tab,
+            Char('j'),
+            Char('e'),
+            Char('i'),
+            Char('X'),
+        ] {
             press(&mut browser, key, plain);
         }
         press(&mut browser, Char('j'), ctrl);
@@ -506,7 +613,14 @@ mod tests {
         use KeyCode::{Char, Down, Enter, Esc};
         let plain = KeyModifiers::NONE;
         press(&mut browser, Char('q'), KeyModifiers::SHIFT);
-        for key in [Down, Char('m'), Char('e'), Char('j'), Char('e'), Char('d')] {
+        for key in [
+            Down,
+            Char('m'),
+            KeyCode::Tab,
+            Char('j'),
+            Char('e'),
+            Char('d'),
+        ] {
             press(&mut browser, key, plain);
         }
         press(&mut browser, Char('x'), KeyModifiers::CONTROL);

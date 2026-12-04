@@ -49,7 +49,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(
         dir.join("config.yaml"),
-        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    base: [tag, markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    tags: [markdown.checkbox]\n    color: '#0000ff'\n    properties: {priority: integer}\n",
     )?;
     let mut conflicting = ViewFile::from_yaml(TAGS)?;
     conflicting.entries[0]
@@ -73,7 +73,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         dir.join(layout::structure_path("notes.md")),
     )?)?;
     let mut edits = Default::default();
-    let (labels, errors, _) = views::tag_properties(
+    let tag_rows = views::tag_properties(
         &dir,
         "notes.md",
         &structure,
@@ -82,8 +82,12 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         &mut edits,
         &mut Default::default(),
     );
-    assert!(errors.iter().any(|e| e.contains(diagnostic)), "{errors:?}");
-    assert!(labels.is_empty() && edits.is_empty());
+    assert!(
+        tag_rows.diagnostics.iter().any(|e| e.contains(diagnostic)),
+        "{:?}",
+        tag_rows.diagnostics
+    );
+    assert!(tag_rows.labels.is_empty() && edits.is_empty());
 
     let entry = &ViewFile::from_yaml(&invalid)?.entries[0];
     let target = EditTarget {
@@ -129,7 +133,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let mut rows = Arc::default();
     let mut edits = Default::default();
     let mut declarations = Default::default();
-    let (labels, errors, member_keys) = views::tag_properties(
+    let tag_rows = views::tag_properties(
         &dir,
         "notes.md",
         &structure,
@@ -138,11 +142,15 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         &mut edits,
         &mut declarations,
     );
-    assert!(errors.is_empty(), "{errors:?}");
-    let (&node, suffixes) = labels.first_key_value().ok_or("missing tags")?;
+    assert!(
+        tag_rows.diagnostics.is_empty(),
+        "{:?}",
+        tag_rows.diagnostics
+    );
+    let (&node, suffixes) = tag_rows.labels.first_key_value().ok_or("missing tags")?;
     assert_eq!(suffixes.len(), 2);
     assert_eq!(
-        member_keys[&node],
+        tag_rows.members[&node],
         [
             "root.description",
             "root.show-when-empty",
@@ -373,5 +381,102 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     fs::write(&view_path, &removed)?;
     assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, removed);
+    Ok(())
+}
+
+#[test]
+fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<(), Box<dyn Error>>
+{
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let plugin = dir.join("plugins/rust");
+    fs::create_dir_all(&plugin)?;
+    for file in ["plugin.yaml", "format.wasm"] {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../plugins/rust")
+                .join(file),
+            plugin.join(file),
+        )?;
+    }
+    let config = "schema: 1\nformats: {rust: {}}\n";
+    fs::write(dir.join("config.yaml"), config)?;
+    let source = "fn observe() {}\n";
+    fs::write(root.join("lib.rs"), source)?;
+    let session = sync::Project::new(root);
+    let report = sync::run_at(&session, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("lib.rs")),
+    )?)?;
+    let body = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.type_tag == "rust.body")
+        .ok_or("missing body")?;
+    let mut target = EditTarget {
+        kind: EditKind::UnsetTag {
+            declaration: ValueType::Boolean,
+            type_tag: body.type_tag.clone(),
+            fingerprint: body.fingerprint.clone(),
+        },
+        file: "lib.rs".into(),
+        node: body.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: String::new(),
+        field: "root.show-when-empty".into(),
+        row_name: "root.show-when-empty".into(),
+        original: "false".into(),
+    };
+    let path = dir.join("views/lib.rs/@tags.yaml");
+    save_edit(&session, &target, "false", &|| true)?;
+    assert!(save_edit(&session, &target, "true", &|| false).is_err());
+    assert!(save_edit(&session, &target, "invalid", &|| true).is_err());
+    assert!(!path.exists());
+    save_edit(&session, &target, "true", &|| true)?;
+    let first = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(first.entries.len(), 1);
+    let entry = &first.entries[0];
+    assert_eq!(entry.anchor.link.path, body.path);
+    assert_eq!(entry.anchor.link.fingerprint, body.fingerprint);
+    assert_eq!(entry.fields["root.show-when-empty"], FieldValue::Flag(true));
+    assert!(entry.created.is_some());
+    assert!(save_edit(&session, &target, "true", &|| true).is_err());
+
+    let config = format!(
+        "{config}tag-extensions:\n  rust.fn:\n    child-defaults: {{body: {{root.description: inherited}}}}\n"
+    );
+    fs::write(dir.join("config.yaml"), &config)?;
+    target.entry = entry.id.clone().ok_or("missing entry id")?;
+    target.kind = EditKind::UnsetTag {
+        declaration: ValueType::String,
+        type_tag: body.type_tag.clone(),
+        fingerprint: body.fingerprint.clone(),
+    };
+    target.row_name = "root.description".into();
+    target.field = target.row_name.clone();
+    target.original = "inherited".into();
+    fs::write(
+        dir.join("config.yaml"),
+        config.replace("inherited", "changed"),
+    )?;
+    assert!(save_edit(&session, &target, "", &|| true).is_err());
+    fs::write(dir.join("config.yaml"), config)?;
+    save_edit(&session, &target, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(saved.entries.len(), 1);
+    assert_eq!(saved.entries[0].id, entry.id);
+    assert_eq!(
+        saved.entries[0].fields["root.description"],
+        FieldValue::Text(String::new())
+    );
+    assert_eq!(
+        saved.entries[0].fields["root.show-when-empty"],
+        FieldValue::Flag(true)
+    );
+    assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
     Ok(())
 }

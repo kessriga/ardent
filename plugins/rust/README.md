@@ -1,17 +1,16 @@
 # Rust format plugin
 
-A Rust function has five named parts in source order: `generic-params`, `params`, `return`, `where` and `body`. Expand a
-function to see the parts that contain code. Expand `generic-params` for one `rust.generic` node per type, lifetime or
-const parameter. Expand `params` for one `rust.parameter` node per input, including a method's receiver. Select `return`
-to preview the arrow and its single written type.
+A Rust function has four named parts in source order. Expand `generic-params` for one `rust.generic` node per type,
+lifetime or const parameter. Expand `params` for one node per input. A method’s receiver has type `rust.receiver`, which
+inherits from `rust.parameter`. The function's `return-type` property shows the type written after `->`.
 
 Expand `where` for one `rust.where-predicate` node per constraint, in source order. For example,
 `where T: Read + Send, U: Write` has two children. Select either to preview its source. A local item declared inside a
 predicate appears under that predicate. Items declared in the body appear under `body`.
 
-All five parts set `show-when-empty` to false. The outline hides omitted clauses, empty parameter lists and empty
-blocks. For example, `fn ping() {}` has no visible parts, while `fn ping() -> () { /* ready */ }` shows `return` and
-`body`. Each part keeps its node path and source range. A project can show empty parts by setting
+All four parts set `show-when-empty` to false. The outline hides omitted clauses, empty parameter lists and empty
+blocks. Both `fn ping() {}` and `fn ping() -> () {}` have no visible parts. The latter has a `return-type` property with
+the value `()`. Each part keeps its node path and source range. A project can show empty parts by setting
 `show-when-empty: true` on their type in `tag-extensions`.
 
 Both extension permissions on `rust.fn` are false. A project can add a child or a property to a function through an
@@ -28,6 +27,24 @@ body in the current file.
 An inherent implementation has type `rust.inherent-impl`. A trait implementation such as `impl Default for Engine` has
 type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
 `impl`. Use the refined names for exact type comparisons.
+
+## Set a function property
+
+Set `visibility` on a function to insert or replace a written modifier such as `pub` or `pub(crate)`. Functions in a
+trait declaration or a trait implementation inherit their visibility.
+
+Set `return-type` on the function to insert or replace its written return type. For example,
+`set-property return-type u32` on `fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the function
+body. Both actions are available by default.
+
+## Edit a parameter
+
+Select `self` and press `e` to edit the receiver as written, for example `&mut self`, `&'a self` or `self: Box<Self>`.
+The `set-property receiver-form` action preserves the node path and the rest of the method.
+
+For a simple parameter such as `buffer: &mut Vec<u8>`, set `binding-mutable` to `true` to obtain
+`mut buffer: &mut Vec<u8>`. Set it to `false` to remove the binding’s `mut`. Use `declared-type` to change the borrowed
+type. Receivers and destructuring patterns have no binding toggle.
 
 ## Parser limitation
 

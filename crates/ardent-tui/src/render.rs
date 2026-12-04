@@ -1,6 +1,7 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
 mod formula;
+mod pane_hints;
 mod properties;
 mod property_style;
 mod status;
@@ -28,24 +29,29 @@ use crate::{Browser, Focus, Page, Screen};
 pub(super) struct Paging {
     pub page_height: usize,
     pub width: usize,
-    pub source_top: Option<usize>,
+    pub first_row: Option<usize>,
     pub more: bool,
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
+    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
+        let area = frame.area();
+        draw_panes(frame, area, browser);
+        return dialog.draw(frame, area, browser);
+    }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
-        paging = properties::draw(frame, area, open, cursor);
+        paging = properties::draw(frame, area, open, cursor, browser);
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
     {
-        if let Some(name) = draft.formula_name() {
-            paging = formula::draw(frame, area, draft, name, cursor);
+        if let Some(name) = draft.multiline_name() {
+            paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
@@ -86,15 +92,19 @@ fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
 }
 
 fn pane<'a>(frame: &mut Frame<'_>, area: Rect, title: impl Into<Line<'a>>, focused: bool) -> Rect {
-    if area.height == 0 {
-        return area;
-    }
     let style = if focused {
         Style::default().fg(Color::Cyan)
     } else {
         Style::default()
     };
-    let mut label = title.into().style(Color::Reset);
+    pane_with_border(frame, area, title.into(), style)
+}
+
+fn pane_with_border(frame: &mut Frame<'_>, area: Rect, title: Line<'_>, style: Style) -> Rect {
+    if area.height == 0 {
+        return area;
+    }
+    let mut label = title.style(Color::Reset);
     label.spans.insert(0, Span::styled("─", style));
     if area.height < 3 || area.width < 3 {
         if area.height == 1 {
@@ -203,6 +213,11 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             message, scroll, ..
         }) = browser.screen()
         {
+            let body = if browser.focus == Focus::Outline {
+                pane_hints::draw(frame, body, browser)
+            } else {
+                body
+            };
             return page(
                 frame,
                 body,
@@ -242,19 +257,29 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     if minimized == Some(Focus::Outline) {
         minimized_pane(frame, nodes, "Outline (minimized)");
     } else {
-        let nodes = pane(
+        let body = pane(
             frame,
             nodes,
             title.as_str(),
             browser.focus == Focus::Outline,
         );
-        outline_rows(frame, nodes, open, &browser.theme.colors);
+        let body = if browser.focus == Focus::Outline {
+            pane_hints::draw(frame, body, browser)
+        } else {
+            body
+        };
+        outline_rows(frame, body, open, &browser.theme.colors);
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
         return Paging::default();
     }
     let body = pane(frame, source_area, "Source", browser.focus == Focus::Source);
+    let body = if browser.focus == Focus::Source {
+        pane_hints::draw(frame, body, browser)
+    } else {
+        body
+    };
     source_content(frame, body, open, browser)
 }
 
@@ -288,7 +313,7 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
         body,
         open,
         &browser.theme.colors,
-        browser.focus == Focus::Source,
+        browser.context() == Context::Source,
     )
 }
 
@@ -330,7 +355,13 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let (position, start) = match &open.cursor {
         Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
             let position = node_position + 1 + cursor.row;
-            (position, position.saturating_sub(height.saturating_sub(1)))
+            let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
+            (
+                position,
+                position
+                    .saturating_sub(height.saturating_sub(1))
+                    .max(show_block.min(position)),
+            )
         }
         _ => (
             node_position,
@@ -391,6 +422,22 @@ fn outline_line(
     let node = &open.document.outline.nodes[index];
     let label = open.document.names.get(&index).unwrap_or(&node.label);
     let indent = " ".repeat(node_indent);
+    if index == open.tree.selected
+        && let Some(cursor) = &open.cursor
+        && cursor.list == PropertyList::Node
+        && let Some(draft) = cursor
+            .draft
+            .as_ref()
+            .filter(|draft| draft.multiline_name().is_none())
+    {
+        return editable_line(
+            format!("{indent}{marker} "),
+            &draft.text,
+            draft.caret,
+            width.saturating_sub(2),
+            |text, _| Line::raw(text),
+        );
+    }
     let mut line = Line::from(vec![
         Span::raw(format!("{indent}{marker}")),
         Span::styled(
@@ -417,8 +464,12 @@ fn property_line(
     draft: Option<&Draft>,
     width: usize,
 ) -> Line<'static> {
-    if let Some(draft) = draft.filter(|draft| draft.formula_name().is_none()) {
-        let label = format!("{row_prefix}{}: ", printable(&property.name));
+    if let Some(draft) = draft.filter(|draft| draft.multiline_name().is_none()) {
+        let label = if property.name.is_empty() {
+            row_prefix.to_owned()
+        } else {
+            format!("{row_prefix}{}: ", printable(&property.name))
+        };
         return editable_line(
             label,
             &draft.text,
@@ -437,7 +488,11 @@ fn property_line(
 }
 
 fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
-    format!("{row_prefix}{}: {}", printable(name), printable(value))
+    if name.is_empty() {
+        format!("{row_prefix}{}", printable(value))
+    } else {
+        format!("{row_prefix}{}: {}", printable(name), printable(value))
+    }
 }
 
 // Ratatui clips single-line rows. Only format the part that can reach the window.
@@ -447,14 +502,14 @@ fn prefix(text: &str, width: usize) -> &str {
     }
     let mut cells = 0;
     for (byte, glyph) in text.grapheme_indices(true) {
-        if cells >= width {
-            return &text[..byte];
-        }
         cells += if glyph.starts_with(char::is_control) {
             glyph.chars().count()
         } else {
             usize::from(glyph.cell_width())
         };
+        if cells > width {
+            return &text[..byte];
+        }
     }
     text
 }
@@ -504,7 +559,7 @@ fn kind_color(kind: &str) -> Color {
     }
 }
 
-fn selected_list(
+pub(super) fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
     items: impl Iterator<Item = impl Into<ListItem<'static>>>,
@@ -521,7 +576,7 @@ fn selected_list(
 }
 
 /// Only decode and hold the rows that reach the viewport, plus one to decide whether Page Down can advance.
-fn page(
+pub(super) fn page(
     frame: &mut Frame<'_>,
     area: Rect,
     mut rows: impl Iterator<Item = Line<'static>>,
@@ -531,7 +586,7 @@ fn page(
     frame.render_widget(Paragraph::new(text), area);
     Paging {
         width: usize::from(area.width),
-        source_top: None,
+        first_row: None,
         page_height,
         more: rows.next().is_some(),
     }
@@ -569,7 +624,7 @@ fn display(ch: char) -> char {
     }
 }
 
-fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
+pub(super) fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {
     styled_rows(text, width, |_| Style::default()).map(|line| line.to_string())
 }
 
@@ -628,7 +683,7 @@ mod tests {
             browser.key(key, 4, false, &load);
             let (rows, _) = snapshot(&browser, 90, 24);
             assert_eq!(
-                rows.iter().any(|row| row.contains("{ work(); }")),
+                rows.iter().any(|row| row.contains("work();")),
                 has_source,
                 "{rows:?}"
             );
@@ -672,6 +727,8 @@ mod tests {
             }];
         }
         let page = Page::new(Document {
+            node_edits: Default::default(),
+            action_revision: String::new(),
             outline: Outline::build("test", "a", b"a", &children),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -721,7 +778,7 @@ mod tests {
                 assert!(doc.edits.contains_key(&(1, 2)));
                 Ok(doc)
             };
-            for mode in [Tab, Char('e'), Char('p')] {
+            for mode in [Tab, Char('p')] {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
                 browser.key(Down, 10, false, &load);
@@ -783,7 +840,7 @@ mod tests {
         assert!(!line(0).contains('#'));
         let selected = line(1);
         assert!(selected.starts_with('>'));
-        assert!(selected.contains("computed #urgent #review"));
+        assert!(selected.trim_end().ends_with("computed #urgent #review"));
         for (text, color) in [
             ("computed", Color::Rgb(1, 2, 3)),
             ("#urgent", Color::Rgb(255, 0, 0)),
@@ -794,6 +851,29 @@ mod tests {
                 assert_eq!(buffer[(x, 1)].fg, color);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn opening_inline_properties_preserves_the_outline_label() -> std::io::Result<()> {
+        use crate::tests::editing_document;
+
+        let mut document = editing_document("Friday")?;
+        document.names.insert(1, "ab界界界".into());
+        let mut page = Page::new(document)?;
+        page.tree.navigate(Action::Right);
+        let theme = Theme::default();
+        let label = outline_line(&page, 1, None, 16, &theme).to_string();
+        assert!(label.ends_with("ab界界界"));
+        page.tree.navigate(Action::ToggleProperties);
+        assert!(
+            page.property_rows(1, PropertyList::Inline)
+                .any(|(_, p)| p.name == "deadline")
+        );
+        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
+        page.tree.navigate(Action::ToggleProperties);
+        assert_eq!(page.property_rows(1, PropertyList::Inline).count(), 0);
+        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
         Ok(())
     }
 
@@ -824,6 +904,48 @@ mod tests {
             browser.explorer.navigate(Action::Next);
         }
         Ok(())
+    }
+
+    #[test]
+    fn shortcuts_follow_focus_and_the_personal_keymap_inside_the_pane() {
+        use crate::keymap::Keymap;
+        use crate::tests::{editing_document, files};
+        use ardent_core::config::BrowserPreferences;
+
+        let mut browser = Browser::new(files(None));
+        browser.enter(&|_| editing_document("old"));
+        let prefs = BrowserPreferences::from_yaml(
+            "schema: 1\nbrowser: {keymap: {outline: {next: n}, source: {left: x}}}",
+        )
+        .expect("test bindings");
+        browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+        assert!(!snapshot(&browser, 110, 24).0.join("\n").contains(" move"));
+        browser.key(crossterm::event::KeyCode::Char('?'), 4, false, &|_| {
+            editing_document("old")
+        });
+        for width in [42, 110] {
+            for (focus, expected) in [
+                (Focus::Outline, "nk move · hl fold"),
+                (Focus::Source, "xjkl move"),
+            ] {
+                browser.focus = focus;
+                let rows = snapshot(&browser, width, 24).0;
+                let hints: Vec<_> = rows.iter().filter(|row| row.contains(" move")).collect();
+                assert_eq!(hints.len(), 1);
+                assert!(hints[0].contains(&format!("│ {expected}")) && hints[0].ends_with('│'));
+            }
+            browser.focus = Focus::Explorer;
+            assert!(
+                !snapshot(&browser, width, 24)
+                    .0
+                    .iter()
+                    .any(|row| row.contains(" move"))
+            );
+        }
+        browser.focus = Focus::Source;
+        let (tiny, paging) = snapshot(&browser, 20, 2);
+        assert!(!tiny.iter().any(|row| row.contains(" move")));
+        assert_eq!(paging.page_height, 1);
     }
 
     #[test]
@@ -904,7 +1026,7 @@ mod tests {
         let (rows, paging) = snapshot(&browser, 24, 2);
         assert_eq!(paging.page_height, 1);
         assert!(
-            paging.source_top.is_some() && !rows[0].is_empty(),
+            paging.first_row.is_some() && !rows[0].is_empty(),
             "{rows:?}"
         );
         Ok(())
@@ -913,7 +1035,7 @@ mod tests {
     #[test]
     fn a_one_row_editor_shows_the_value_and_caret() -> Result<(), std::convert::Infallible> {
         use crate::tests::{editing_document, files};
-        use crossterm::event::KeyCode::{Char, Down};
+        use crossterm::event::KeyCode::{Char, Down, Tab};
         use ratatui::{
             Terminal,
             backend::{Backend, TestBackend},
@@ -922,7 +1044,7 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e'), Char('i'), Char('X')] {
+        for key in [Down, Tab, Down, Char('e'), Char('i'), Char('X')] {
             browser.key(key, 4, false, &load);
         }
         for width in [45, 80] {
@@ -955,6 +1077,8 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
+                node_edits: Default::default(),
+                action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
@@ -997,6 +1121,8 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
+                node_edits: Default::default(),
+                action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tags: Default::default(),
@@ -1037,6 +1163,8 @@ mod tests {
             children: vec![],
         };
         let mut open = Page::new(crate::Document {
+            node_edits: Default::default(),
+            action_revision: String::new(),
             outline: Outline::build("test", "a", &bytes, &[child]),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),

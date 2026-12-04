@@ -102,6 +102,15 @@ impl<'a> AnchorIndex<'a> {
         .then_some((target, status))
     }
 
+    /// All current node paths sharing a fingerprint, across the indexed outlines.
+    pub fn matching_paths(&self, fingerprint: &str) -> impl Iterator<Item = &'a str> {
+        self.fingerprints
+            .get(fingerprint)
+            .into_iter()
+            .flatten()
+            .map(|target| target.node.path.as_str())
+    }
+
     /// The source byte range for an already resolved node path.
     pub fn node_range(&self, path: &str) -> Option<std::ops::Range<usize>> {
         self.paths.get(path).map(|target| target.node.range.clone())

@@ -1,6 +1,8 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
 #[cfg(test)]
+mod node_tests;
+#[cfg(test)]
 mod tests;
 mod vim;
 
@@ -10,11 +12,15 @@ use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
+use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::{EditKind, EditTarget, Property};
+use ardent_core::properties::{
+    EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
+};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::body::BodyText;
 use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
@@ -23,6 +29,7 @@ use vim::{Mode, Operator};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum PropertyList {
+    Node,
     #[default]
     Inline,
     Modal,
@@ -41,11 +48,51 @@ pub(super) struct PropertyCursor {
 }
 
 impl PropertyCursor {
+    fn field_unavailable(&mut self) {
+        self.draft = None;
+        self.error = Some("The selected field is no longer available.".into());
+        self.error_scroll = 0;
+    }
+
     pub(super) fn row_error(&self) -> Option<&str> {
-        if self.draft.as_ref().and_then(Draft::formula_name).is_some() {
+        if self
+            .draft
+            .as_ref()
+            .and_then(Draft::multiline_name)
+            .is_some()
+        {
             return None;
         }
         self.error.as_deref()
+    }
+}
+
+/// A stored tag row takes over the same declaration after its first instance value is saved.
+fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
+    if old.file != new.file
+        || old.node != new.node
+        || old.plugin != new.plugin
+        || old.field != new.field
+        || old.row_name != new.row_name
+    {
+        return false;
+    }
+    match (&old.kind, &new.kind) {
+        (
+            EditKind::UnsetTag {
+                declaration: was, ..
+            },
+            EditKind::Tag {
+                declaration: now, ..
+            }
+            | EditKind::UnsetTag {
+                declaration: now, ..
+            },
+        ) => was == now && (old.entry.is_empty() || old.entry == new.entry),
+        _ => {
+            old.entry == new.entry
+                && std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
+        }
     }
 }
 
@@ -54,28 +101,51 @@ pub(super) struct Draft {
     pub caret: usize,
     mode: Mode,
     target: EditTarget,
+    body: Option<BodyText>,
+    editor: ArgumentEditor,
     lifetime: Arc<()>,
-    pending: Option<Receiver<io::Result<()>>>,
+    pending: Option<Receiver<io::Result<Option<String>>>>,
 }
 
 impl Draft {
-    fn new(target: &EditTarget, preset: PropertyEditor) -> Self {
+    fn new(target: &EditTarget, preset: PropertyEditor, body: Option<BodyText>) -> Self {
+        let text = body
+            .as_ref()
+            .map_or(target.original.as_str(), BodyText::text)
+            .to_owned();
         let (mode, caret) = match preset {
-            PropertyEditor::Standard => (Mode::Standard, target.original.len()),
+            PropertyEditor::Standard => (Mode::Standard, text.len()),
             PropertyEditor::Vim => (Mode::Normal(None), 0),
         };
         Self {
-            text: target.original.clone(),
+            text,
+            body,
             caret,
             mode,
             target: target.clone(),
+            editor: match target.kind {
+                EditKind::NodeSource { editor, .. } => editor,
+                EditKind::Formula => ArgumentEditor::Multiline,
+                _ => ArgumentEditor::SingleLine,
+            },
             lifetime: Arc::new(()),
             pending: None,
         }
     }
 
-    pub(super) fn formula_name(&self) -> Option<&str> {
-        (self.target.kind == EditKind::Formula).then_some(&self.target.row_name)
+    fn source_value(&self) -> Cow<'_, str> {
+        match &self.body {
+            Some(body) => Cow::Owned(body.to_source(&self.text)),
+            None => Cow::Borrowed(&self.text),
+        }
+    }
+
+    pub(super) fn kind(&self) -> &EditKind {
+        &self.target.kind
+    }
+
+    pub(super) fn multiline_name(&self) -> Option<&str> {
+        (self.editor == ArgumentEditor::Multiline).then_some(&self.target.row_name)
     }
 
     pub(super) fn accepts_text(&self) -> bool {
@@ -101,11 +171,13 @@ impl Draft {
         }
     }
 
-    pub(super) fn formula_status(&self, width: usize) -> String {
+    pub(super) fn edit_status(&self, width: usize) -> String {
         if self.saving() {
             return String::new();
         }
         let hints: &[&str] = match self.mode {
+            Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
+            Mode::Insert if self.multiline_name().is_none() => &["Enter save", "Esc normal"],
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
             Mode::Insert => &["Enter save", "Alt+Enter newline"],
             Mode::Normal(None) => &["Esc cancel", "Enter save"],
@@ -191,7 +263,7 @@ impl Draft {
     fn type_key(&mut self, key: KeyCode) {
         match key {
             KeyCode::Home | KeyCode::End | KeyCode::Up | KeyCode::Down
-                if self.formula_name().is_some() =>
+                if self.multiline_name().is_some() =>
             {
                 self.move_on_lines(key)
             }
@@ -209,7 +281,13 @@ impl Draft {
                 self.text.replace_range(self.caret..self.next(), "");
                 self.repair_caret();
             }
-            KeyCode::Char(c) if !c.is_control() || (c == '\n' && self.formula_name().is_some()) => {
+            KeyCode::Char('\n') if self.multiline_name().is_some() => {
+                let newline = self.body.as_ref().map_or("\n", BodyText::preferred_newline);
+                self.text.insert_str(self.caret, newline);
+                self.caret += newline.len();
+                self.repair_caret();
+            }
+            KeyCode::Char(c) if !c.is_control() => {
                 self.text.insert(self.caret, c);
                 self.caret += c.len_utf8();
                 self.repair_caret();
@@ -219,7 +297,63 @@ impl Draft {
     }
 }
 
+impl PropertyCursor {
+    pub(super) fn saving_name(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.target.row_name == "root.name"
+                && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
+        })
+    }
+}
+
+impl Document {
+    fn node_edit_target(&self, index: usize) -> Option<EditTarget> {
+        let node = self.outline.nodes.get(index)?;
+        let declaration = self.tag_definitions.edit_action(&node.type_tag)?;
+        if let PrimaryAction::SetProperty(property) = &declaration.action {
+            return self
+                .edits
+                .range((index, 0)..=(index, usize::MAX))
+                .find(|(_, target)| {
+                    target.row_name == *property && matches!(target.kind, EditKind::Source { .. })
+                })
+                .map(|(_, target)| target.clone());
+        }
+        let range = self.node_edits.get(&index)?;
+        if declaration.action != range.action.into() {
+            return None;
+        }
+        let name = range.action.as_str();
+        Some(EditTarget {
+            kind: EditKind::NodeSource {
+                revision: self.action_revision.clone(),
+                action: range.action,
+                editor: declaration.editor,
+            },
+            file: self.outline.nodes.first()?.label.clone(),
+            node: node.path.clone(),
+            plugin: node.type_tag.split_once('.')?.0.into(),
+            entry: String::new(),
+            field: name.into(),
+            row_name: name.into(),
+            original: std::str::from_utf8(self.bytes.get(range.range.clone())?)
+                .ok()?
+                .into(),
+        })
+    }
+}
+
 impl Page {
+    pub(super) fn toggle_inline(&mut self) {
+        let node = self.tree.selected;
+        self.tree.navigate(Action::ToggleProperties);
+        let has_rows = self
+            .property_rows(node, PropertyList::Inline)
+            .next()
+            .is_some();
+        self.cursor = has_rows.then(PropertyCursor::default);
+    }
+
     fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
         if let Some(entry) = cursor.inspections.last() {
             let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
@@ -228,11 +362,16 @@ impl Page {
                 .declaration_edit_target(&self.document, self.tree.selected)
                 .map(Cow::Owned);
         }
+        if cursor.list == PropertyList::Modal {
+            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+            let row = rows.get(cursor.folds.position(&rows, cursor.row))?;
+            return row
+                .action_enabled_target(&self.document)
+                .map(Cow::Owned)
+                .or_else(|| row.edit_target(&self.document).map(Cow::Borrowed));
+        }
         let position = self.selected_node_property(cursor)?;
-        (position.0 == self.tree.selected)
-            .then(|| self.document.edits.get(&position))
-            .flatten()
-            .map(Cow::Borrowed)
+        self.document.edits.get(&position).map(Cow::Borrowed)
     }
 
     fn read_only_named<'a>(
@@ -263,25 +402,67 @@ impl Page {
             .then_some(row)
     }
 
+    pub(super) fn select_saved_property(&mut self, list: PropertyList, key: &str) {
+        let node = self.tree.selected;
+        if list == PropertyList::Inline && !self.tree.properties_open(node) {
+            self.tree.navigate(Action::ToggleProperties);
+        }
+        let row = self.property_rows(node, list).position(|(index, _)| {
+            self.document
+                .declarations
+                .get(&(node, index))
+                .is_some_and(|id| id == key)
+        });
+        let mut cursor = PropertyCursor {
+            list,
+            ..PropertyCursor::default()
+        };
+        if let Some(row) = row {
+            self.select_node_property(&mut cursor, row);
+        } else {
+            cursor.field_unavailable();
+        }
+        self.cursor = Some(cursor);
+    }
+
     pub(super) fn restore_cursor(&mut self, previous: &mut Page) {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
+        if cursor.list == PropertyList::Node || cursor.saving_name() {
+            self.cursor = Some(cursor);
+            return;
+        }
+        // A new document obtains instance offers asynchronously. Keep the concrete action path until they arrive.
+        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+            cursor.value = PropertyValue::default();
+            self.cursor = Some(cursor);
+            return;
+        }
         let selected = self.tree.selected;
         let concrete = previous.selected_node_property(&cursor);
         let selected_field = concrete.filter(|&(node, _)| node == previous.tree.selected);
-        let child_restored = concrete
-            .filter(|&(node, _)| node != previous.tree.selected)
-            .and_then(|(node, index)| {
-                let key = previous.document.declarations.get(&(node, index))?;
-                self.restore_child_property(
-                    &mut cursor,
-                    &previous.document.outline.nodes[node].path,
-                    key,
-                )
-            })
-            .is_some();
-        if !child_restored {
+        if let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected) {
+            let path = &previous.document.outline.nodes[position.0].path;
+            let target = previous.document.edits.get(&position);
+            let restored = self.restore_child_property(&mut cursor, path, |new| {
+                if let Some(target) = target {
+                    return self
+                        .document
+                        .edits
+                        .get(&new)
+                        .is_some_and(|field| same_field(target, field));
+                }
+                previous
+                    .document
+                    .declarations
+                    .get(&position)
+                    .is_some_and(|key| self.document.declarations.get(&new) == Some(key))
+            });
+            if restored.is_none() && target.is_some() {
+                cursor.field_unavailable();
+            }
+        } else {
             // An inspected value may have just been hidden inline. Its modal row still anchors the declaration.
             if cursor.list == PropertyList::Inline
                 && !cursor.inspections.is_empty()
@@ -292,7 +473,8 @@ impl Page {
                     .iter()
                     .enumerate()
                     .any(|(i, row)| {
-                        !row.inline && self.document.declarations.get(&(selected, i)) == Some(key)
+                        self.document.declarations.get(&(selected, i)) == Some(key)
+                            && !self.shows_inline(selected, i, row)
                     })
             {
                 cursor.list = PropertyList::Modal;
@@ -318,17 +500,87 @@ impl Page {
             self.restore_inspections(&mut cursor);
         }
         if let Some(draft) = cursor.draft.as_ref()
-            && matches!(draft.target.kind, EditKind::Declaration { .. })
+            && matches!(
+                draft.target.kind,
+                EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+            )
             && !self.row_target(&cursor).is_some_and(|target| {
-                matches!((&target.kind, &draft.target.kind), (EditKind::Declaration {field: new, ..}, EditKind::Declaration {field: old, ..}) if new == old)
+                let same_subject = match (&target.kind, &draft.target.kind) {
+                    (
+                        EditKind::Declaration { field: new, .. },
+                        EditKind::Declaration { field: old, .. },
+                    ) => new == old,
+                    (
+                        EditKind::ChildDefault {
+                            owner,
+                            child,
+                            declaration,
+                            ..
+                        },
+                        EditKind::ChildDefault {
+                            owner: old_owner,
+                            child: old_child,
+                            declaration: old_type,
+                            ..
+                        },
+                    ) => (owner, child, declaration) == (old_owner, old_child, old_type),
+                    _ => false,
+                };
+                same_subject
                     && target.field == draft.target.field
                     && target.entry == draft.target.entry
             })
         {
             cursor.draft = None;
-            cursor.error =
-                Some("The declaration is no longer available for editing.".into());
+            cursor.error = Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
+        }
+        self.cursor = Some(cursor);
+    }
+
+    pub(crate) fn restore_instance_action_cursor(&mut self) {
+        if self
+            .cursor
+            .as_ref()
+            .and_then(|c| c.folds.selected_action_child())
+            .and_then(|path| {
+                self.document
+                    .outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == path)
+            })
+            .is_some_and(|node| {
+                matches!(
+                    self.instance_actions(node),
+                    crate::instance_actions::InstanceActions::Loading
+                )
+            })
+        {
+            return;
+        }
+        let Some(mut cursor) = self.cursor.take() else {
+            return;
+        };
+        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+            if let Some(draft) = cursor.draft.as_ref()
+                && matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                && !draft.saving()
+                && self.row_target(&cursor).as_deref() != Some(&draft.target)
+            {
+                cursor.field_unavailable();
+            }
+            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+            if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
+                cursor.row = selected.root;
+                cursor.folds.selected.clone_from(&selected.path);
+                cursor
+                    .value
+                    .refresh_text(&selected.prefix(&cursor.folds), &selected.property);
+            }
+            if !cursor.inspections.is_empty() {
+                self.restore_inspections(&mut cursor);
+            }
         }
         self.cursor = Some(cursor);
     }
@@ -350,23 +602,12 @@ impl Page {
                     self.document
                         .edits
                         .get(&(selected, index))
-                        .is_some_and(|new| {
-                            std::mem::discriminant(&new.kind)
-                                == std::mem::discriminant(&target.kind)
-                                && new.file == target.file
-                                && new.node == target.node
-                                && new.plugin == target.plugin
-                                && new.entry == target.entry
-                                && new.field == target.field
-                                && new.row_name == target.row_name
-                        })
+                        .is_some_and(|new| same_field(target, new))
                 });
             if let Some(row) = row {
                 self.select_node_property(cursor, row);
             } else {
-                cursor.draft = None;
-                cursor.error = Some("The selected field is no longer available.".into());
-                cursor.error_scroll = 0;
+                cursor.field_unavailable();
             }
         } else if let Some(old_index) = selected_field.map(|(_, i)| i).or_else(|| {
             previous
@@ -401,10 +642,47 @@ impl Page {
     }
 }
 
+impl Screen {
+    fn editor_page_mut(&mut self) -> Option<&mut Page> {
+        match self {
+            Self::Outline(page) => Some(page),
+            Self::Unavailable {
+                previous: Some(page),
+                ..
+            } if page.recovering_source_edit() => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl Page {
+    pub(super) fn recovering_source_edit(&self) -> bool {
+        self.cursor
+            .as_ref()
+            .and_then(|c| c.draft.as_ref())
+            .is_some_and(|draft| {
+                draft.target.kind == EditKind::RefreshSource
+                    || (matches!(
+                        draft.target.kind,
+                        EditKind::Source { .. } | EditKind::NodeSource { .. }
+                    ) && draft.saving())
+            })
+    }
+}
+
 impl Browser {
     pub(super) fn property_cursor(&self) -> Option<&PropertyCursor> {
         match self.screen()? {
-            Screen::Outline(page) if self.focus == Focus::Outline => page.cursor.as_ref(),
+            Screen::Outline(page) => page.cursor.as_ref().filter(|c| {
+                self.focus == Focus::Outline
+                    || (self.focus == Focus::Source && c.list == PropertyList::Modal)
+            }),
+            Screen::Unavailable {
+                previous: Some(page),
+                ..
+            } if self.focus == Focus::Outline && page.recovering_source_edit() => {
+                page.cursor.as_ref()
+            }
             _ => None,
         }
     }
@@ -427,7 +705,7 @@ impl Browser {
         let Some(file) = &mut self.opened else {
             return false;
         };
-        let Screen::Outline(page) = &mut file.screen else {
+        let Some(page) = file.screen.editor_page_mut() else {
             return false;
         };
         let Some(cursor) = &mut page.cursor else {
@@ -446,11 +724,29 @@ impl Browser {
         };
         draft.pending = None;
         if let Err(error) = result {
+            if let Some(saved) = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<NodeSourceSyncFailure>())
+            {
+                draft.target.node.clone_from(&saved.node_path);
+                draft.target.kind = EditKind::RefreshSource;
+            } else if error.get_ref().is_some_and(|e| e.is::<SourceSyncFailure>()) {
+                draft.target.kind = EditKind::RefreshSource;
+            }
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
+            let saved = result.ok().flatten().map(|node| super::SavedSelection {
+                node,
+                property: (cursor.list != PropertyList::Node)
+                    .then(|| (cursor.list, draft.target.row_name.clone())),
+            });
             cursor.draft = None;
             cursor.error = None;
+            if cursor.list == PropertyList::Node || saved.is_some() {
+                page.saved_selection = saved;
+                page.cursor = None;
+            }
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);
             }
@@ -461,26 +757,48 @@ impl Browser {
     pub(super) fn edit_key(
         &mut self,
         key: KeyCode,
-        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<io::Result<()>>>,
+        submit: impl FnOnce(
+            &EditTarget,
+            &str,
+            Weak<()>,
+        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
     ) -> bool {
-        if self.focus != Focus::Outline || key == KeyCode::BackTab {
+        if (self.focus != Focus::Outline && self.property_cursor().is_none())
+            || key == KeyCode::BackTab
+        {
             return false;
         }
         let Some(file) = &mut self.opened else {
             return false;
         };
-        let Screen::Outline(page) = &mut file.screen else {
+        let Some(page) = file.screen.editor_page_mut() else {
             return false;
         };
         let node = page.tree.selected;
         let Some(mut cursor) = page.cursor.take() else {
-            if key != KeyCode::Char('e') || !page.properties(node).iter().any(|p| p.inline) {
+            if key != KeyCode::Char('e') {
                 return false;
             }
-            if !page.tree.properties_open(node) {
-                page.tree.navigate(Action::ToggleProperties);
-            }
-            page.cursor = Some(PropertyCursor::default());
+            let Some(target) = page.document.node_edit_target(node) else {
+                return false;
+            };
+            let body = match &target.kind {
+                EditKind::NodeSource {
+                    editor: ArgumentEditor::Multiline,
+                    ..
+                } => page.document.body_text(node).filter(|body| {
+                    page.document
+                        .node_edits
+                        .get(&node)
+                        .is_some_and(|edit| edit.range == body.interior())
+                }),
+                _ => None,
+            };
+            page.cursor = Some(PropertyCursor {
+                list: PropertyList::Node,
+                draft: Some(Draft::new(&target, self.property_editor, body)),
+                ..PropertyCursor::default()
+            });
             return true;
         };
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
@@ -494,7 +812,11 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
-                    match submit(&draft.target, &draft.text, Arc::downgrade(&draft.lifetime)) {
+                    match submit(
+                        &draft.target,
+                        &draft.source_value(),
+                        Arc::downgrade(&draft.lifetime),
+                    ) {
                         Ok(pending) => {
                             draft.pending = Some(pending);
                             cursor.error = None;
@@ -505,11 +827,18 @@ impl Browser {
                         }
                     }
                 }
-                KeyCode::Esc if draft.discard_on_escape() => {
+                KeyCode::Esc
+                    if draft.target.kind == EditKind::RefreshSource
+                        || draft.discard_on_escape() =>
+                {
+                    if cursor.list == PropertyList::Node {
+                        return true;
+                    }
                     cursor.draft = None;
                     cursor.error = None;
                 }
                 KeyCode::Esc => {}
+                _ if draft.target.kind == EditKind::RefreshSource => {}
                 key => draft.edit(key),
             }
         } else {
@@ -530,7 +859,7 @@ impl Browser {
                 KeyCode::Char('e') => {
                     cursor.draft = page
                         .row_target(&cursor)
-                        .map(|target| Draft::new(&target, self.property_editor));
+                        .map(|target| Draft::new(&target, self.property_editor, None));
                 }
                 KeyCode::Esc => return true,
                 _ => {}

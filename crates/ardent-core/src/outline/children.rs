@@ -4,6 +4,13 @@ use std::ops::Range;
 use super::{Node, Outline, fingerprint, named_segment, parent_path};
 
 impl Node {
+    /// The intrinsic outline label, without the position Ardent adds to distinguish equal siblings.
+    pub fn name(&self) -> &str {
+        parent_path(&self.path)
+            .and_then(|parent| self.numbered_name(parent))
+            .map_or(&self.label, |(name, _, _)| name)
+    }
+
     /// Project tag children have no corresponding source syntax.
     pub fn source_range(&self) -> Option<Range<usize>> {
         (self.type_tag != "root").then(|| self.range.clone())
@@ -280,6 +287,9 @@ mod tests {
             }
         })?;
         let children = outline.named_children(1, 2..outline.nodes.len());
+        assert_eq!(outline.nodes[2].name(), name);
+        assert_eq!(outline.nodes[4].name(), name);
+        assert_eq!(outline.nodes[6].name(), "heading.1");
         assert_eq!(children[name], [2, 4]);
         assert_eq!(children["heading.1"], [6]);
         assert_eq!(children["heading"], [8]);

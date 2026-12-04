@@ -185,7 +185,25 @@ impl Stored {
                 text.as_bytes(),
                 |_| {
                     let file = tempfile::NamedTempFile::new_in(stage.path())?;
-                    crate::update::prepare_access(file.path(), &reference)
+                    // For a new sidecar, take creation permissions from its destination directory.
+                    let new_reference;
+                    let reference = if self.digest.is_none() && source == path {
+                        let parent = reference
+                            .parent()
+                            .ok_or_else(|| io::Error::other("missing view directory"))?;
+                        let mut builder = tempfile::Builder::new();
+                        builder.prefix(".ardent-");
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            builder.permissions(fs::Permissions::from_mode(0o666));
+                        }
+                        new_reference = builder.tempfile_in(parent)?;
+                        new_reference.path()
+                    } else {
+                        &reference
+                    };
+                    crate::update::prepare_access(file.path(), reference)
                         .map_err(io::Error::other)?;
                     Ok(file)
                 },

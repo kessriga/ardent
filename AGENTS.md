@@ -49,11 +49,12 @@ stop and ask me. Do not settle a core design question inside implementation code
 Choose checks from the full task diff, including uncommitted changes. This rule also applies to older Backlog tasks
 whose checklists list Cargo commands unconditionally.
 
-- After each fix to code or its build, runtime, or test inputs, agents run only `just check-fast`, including after the
-  last fix. Inputs include manifests, lockfiles, plugin packages, fixtures, and examples that tests read.
-- Only the maintainer runs the full suite (`just check`), manually, after all fixes are in. Leave the verification item
-  in the Definition of Done unchecked until the maintainer confirms that the final changes passed. Record that result in
-  the task's final summary.
+- During implementation and review, run only `just check-fast` after a code change or a change to build, runtime, or
+  test inputs. This includes the last fix in a review round. Inputs include manifests, lockfiles, plugin packages,
+  fixtures, and examples that tests read.
+- Reserve the full gate (`just check`) for task finalization, after implementation and review are complete. The
+  maintainer runs it unless they delegate the run. A delegated run also waits for finalization. Leave the verification
+  item in the Definition of Done unchecked until the final changes pass. Record the result in the task’s final summary.
 - For changes limited to prose or planning metadata, skip Cargo. Format changed Markdown with
   `just fmt-md <changed .md files>`. Read edited Backlog records back through the CLI and validate changed OpenSpec
   specs with `openspec validate --all --strict`.

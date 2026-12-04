@@ -43,7 +43,17 @@ impl Row<'_> {
                 return list_colors(value, " ", "#", entries);
             }
             Contents::List(Items::Tags(None), ids) => {
-                return list_colors(value, ", ", "", ids.iter().map(|id| (id.as_str(), tag(id))));
+                let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
+                    (" ", "#")
+                } else {
+                    (", ", "")
+                };
+                return list_colors(
+                    value,
+                    separator,
+                    prefix,
+                    ids.iter().map(|id| (id.as_str(), tag(id))),
+                );
             }
             Contents::List(Items::Properties, keys) => {
                 return list_colors(
@@ -58,8 +68,12 @@ impl Row<'_> {
             }
             Contents::Children(_)
             | Contents::Node(_)
-            | Contents::List(Items::Children, _)
+            | Contents::List(Items::Children(_), _)
+            | Contents::ChildDefault(..)
+            | Contents::DeclaredChild(..)
             | Contents::Definition(..)
+            | Contents::Fields(_)
+            | Contents::ActionEnabled { .. }
             | Contents::Scalar => None,
         };
         single

@@ -4,11 +4,11 @@ use std::io;
 use std::time::Instant;
 
 use ardent_core::actions::CreateSignature;
-use ardent_core::structure;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-mod arguments;
+pub(super) mod arguments;
 mod worker;
 use arguments::Arguments;
 pub(super) use worker::Pending;
@@ -73,6 +73,31 @@ impl Draft {
             Step::Type => self.chosen,
             Step::Fields(fields) => fields.focus,
         }
+    }
+
+    pub(super) fn argument_help(&self) -> Option<String> {
+        let Step::Fields(fields) = &self.step else {
+            return None;
+        };
+        if !fields.values.get(fields.focus)?.is_empty() {
+            return None;
+        }
+        let signature = self.types.get(self.chosen)?;
+        let argument = signature.arguments.get(fields.focus)?;
+        let requirement = if argument.required {
+            "required"
+        } else {
+            "optional"
+        };
+        let mut help = format!(
+            "create {}  {} (text, {requirement})",
+            signature.child_type, argument.name
+        );
+        if let Some(constraint) = &argument.constraint {
+            help.push_str(" — ");
+            help.push_str(constraint);
+        }
+        Some(help)
     }
 
     pub(super) fn lines(&self, indent: usize, width: usize) -> Vec<Line<'static>> {
@@ -181,7 +206,7 @@ impl Browser {
             return;
         };
         let parent = page.document.outline.nodes[page.tree.selected].path.clone();
-        let revision = structure::content_hash(&page.document.bytes);
+        let revision = page.document.action_revision.clone();
         self.start_action(parent, revision, Operation::List);
     }
 
@@ -293,7 +318,7 @@ impl Browser {
             && self.focus == crate::Focus::Outline
             && page.as_ref().is_some_and(|page| {
                 page.document.outline.nodes[page.tree.selected].path == pending.parent
-                    && structure::content_hash(&page.document.bytes) == pending.revision
+                    && page.document.action_revision.clone() == pending.revision
             });
         match outcome {
             Ok(Response::Types(types)) => {

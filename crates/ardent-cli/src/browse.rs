@@ -22,6 +22,7 @@ mod computed_tests;
 mod details;
 mod properties;
 mod refresh;
+mod source_edits;
 mod theme;
 mod watch;
 
@@ -41,7 +42,8 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(DocumentPlugins::default());
     let observed = Cell::new(None);
     let save_project = project.clone();
-    ardent_tui::run_with_actions(
+    let browse_conflicts = project.browse_conflicts.clone();
+    ardent_tui::run_with_agent(
         None,
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
@@ -72,6 +74,10 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 let mut plugins = plugins.borrow_mut();
                 plugins.formats = update.formats;
                 plugins.views = update.views;
+                browse_conflicts
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone_from(&update.conflicting_tag_nodes);
                 plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
                 plugins.authored_view_nodes = update.authored_view_nodes;
                 plugins.tag_definitions = update.tag_definitions;
@@ -86,8 +92,10 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 }
             }))
         },
-        move |target, value, active| sync::views::save_edit(&save_project, target, value, active),
-        project,
+        move |target, value, active| {
+            sync::views::save_edit_with_result(&save_project, target, value, active)
+        },
+        (project.clone(), project),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE
@@ -218,7 +226,7 @@ fn load(
         );
     }
     edits.extend(presentation.edits);
-    let (tags, diagnostics, custom_members) = sync::views::tag_properties(
+    let tag_rows = sync::views::tag_properties(
         &root.join(ARDENT_DIR),
         path,
         &structure,
@@ -227,26 +235,35 @@ fn load(
         &mut edits,
         &mut declarations,
     );
-    presentation.diagnostics.extend(diagnostics);
+    presentation.diagnostics.extend(tag_rows.diagnostics);
     presentation.diagnostics.extend(metadata_error);
+    presentation.diagnostics.extend(details.edit_error.take());
+    let tags = tag_rows.labels;
+    let defaults = sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tags);
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
         &plugins.authored_view_nodes,
-        &tag_definitions,
+        &defaults,
         &properties,
         &declarations,
     );
     let property_definitions = properties::finish(
         &structure,
         &details,
-        &custom_members,
-        &tag_definitions,
+        &tag_rows.members,
+        &defaults,
         Arc::make_mut(&mut properties),
         &mut declarations,
         &mut edits,
     );
-    Ok(Document {
+    let mut document = Document {
+        node_edits: BTreeMap::new(),
+        action_revision: structure::action_revision(
+            &structure.stamp.hash,
+            &structure.stamp.format,
+            &structure.stamp.format_hash,
+        ),
         hidden_empty_nodes,
         tag_definitions,
         property_definitions,
@@ -259,7 +276,21 @@ fn load(
         edits,
         outline: structure.outline,
         bytes,
-    })
+    };
+    properties::attach_unset(&mut document, path, &tag_rows.writable_entries);
+    if let Err(error) = sync::views::disabled_actions(
+        &root.join(ARDENT_DIR),
+        path,
+        &document.outline,
+        &document.tag_definitions,
+    )
+    .and_then(|disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled))
+    {
+        document
+            .diagnostics
+            .push(format!("Source property edits unavailable: {error}"));
+    }
+    Ok(document)
 }
 
 #[cfg(test)]
@@ -331,10 +362,14 @@ mod tests {
                 document.outline.nodes[index - 1].range
             );
             assert_eq!(properties[0].name, "type");
-            assert_eq!(properties[1].name, "show-when-empty");
-            assert_eq!(properties[1].value, "true");
-            assert_eq!(properties[2].name, "checked");
-            properties[2].value.clone()
+            assert_eq!(properties[1].name, "tags");
+            assert_eq!(properties[2].name, "description");
+            assert_eq!(properties[3].name, "show-when-empty");
+            assert_eq!(properties[3].value, "true");
+            assert_eq!(properties[4].name, "name");
+            assert_eq!(properties[4].value, document.outline.nodes[index].name());
+            assert_eq!(properties[5].name, "checked");
+            properties[5].value.clone()
         };
         assert_eq!(checkbox(&first), "false");
         let checkbox_tag = first
@@ -359,9 +394,13 @@ mod tests {
         let absent = preview(&structure, &mut plugins)?;
         let only_root_properties = |document: &Document| {
             document.properties.values().all(|rows| {
-                rows.iter()
-                    .map(|row| row.name.as_str())
-                    .eq(["type", "show-when-empty"])
+                rows.iter().map(|row| row.name.as_str()).eq([
+                    "type",
+                    "tags",
+                    "description",
+                    "show-when-empty",
+                    "name",
+                ])
             })
         };
         assert!(absent.highlights.is_empty());

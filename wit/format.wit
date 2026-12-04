@@ -99,7 +99,8 @@ interface node-tags {
 
     record declaration {
         name: string,
-        bases: list<string>,
+        /// Additional local tags whose declarations this tag inherits, in display order.
+        tags: list<string>,
         members: list<member>,
     }
 
@@ -154,6 +155,21 @@ world source-tag-layouts {
     export tag-layouts;
 }
 
+interface tag-child-types {
+    record child-type {
+        parent: string,
+        child: string,
+        tag: string,
+    }
+
+    /// The local tag supplying defaults for a named child in the parent's layout.
+    child-types: func() -> list<child-type>;
+}
+
+world source-tag-child-types {
+    export tag-child-types;
+}
+
 interface source-creation {
     record grant { owner: string, child-type: string }
     record argument { name: string, required: bool }
@@ -168,4 +184,78 @@ interface source-creation {
 
 world source-actions {
     export source-creation;
+}
+
+interface source-property-edits {
+    record grant { owner: string, property: string }
+    record property-edit {
+        /// The node type that declares this property. Its derived types may inherit the grant.
+        target-type: string,
+        property: string,
+        start: u32,
+        end: u32,
+        constraint: string,
+    }
+    record replacement { start: u32, end: u32, bytes: list<u8> }
+
+    /// Default permissions on properties declared by the component's own node types.
+    grants: func() -> list<grant>;
+    creation-constraint: func(child-type: string, argument: string) -> option<string>;
+    /// Owner is the scanner index of the declaration containing the editable property.
+    edits: func(source: list<u8>, owner: u32) -> result<list<property-edit>, string>;
+    prepare: func(source: list<u8>, owner: u32, property: string, value: string) -> result<replacement, string>;
+}
+
+/// Optional spelling of Boolean source properties as the presence or absence of one keyword.
+interface boolean-property-markers {
+    record marker { owner: string, property: string, token: string }
+    markers: func() -> list<marker>;
+}
+
+world boolean-markers {
+    export boolean-property-markers;
+}
+
+/// Optional batched discovery for an outline's property editors. An index identifies a
+/// target in the scanner result, before Ardent adds the file root or project tag children.
+interface editable-source-properties {
+    record group { node: u32, properties: list<string> }
+    /// Qualified source property declarations whose current syntax permits an edit.
+    discover: func(source: list<u8>) -> result<list<group>, string>;
+}
+
+world editable-properties {
+    export editable-source-properties;
+}
+
+world property-actions {
+    export source-property-edits;
+}
+
+/// Intrinsic edits on a node. The scan index excludes the file root.
+interface node-edits {
+    enum primary-action { set-name-property, edit-contents }
+    enum action { edit-contents }
+    enum editor { single-line, multiline }
+    record declaration { tag: string, operation: primary-action, argument-editor: editor }
+    record edit { node: u32, operation: action, start: u32, end: u32 }
+    record replacement { start: u32, end: u32, bytes: list<u8> }
+    declarations: func() -> list<declaration>;
+    discover: func(source: list<u8>) -> result<list<edit>, string>;
+    prepare: func(source: list<u8>, node: u32, operation: action, value: string) -> result<replacement, string>;
+}
+
+world source-node-edits {
+    export node-edits;
+}
+
+/// Prefer the named source property's set-property action when the reader edits an outline node.
+interface primary-property-edits {
+    /// The local tag and the qualified property declaration it inherits or owns.
+    record declaration { tag: string, property: string }
+    declarations: func() -> list<declaration>;
+}
+
+world source-primary-property-edits {
+    export primary-property-edits;
 }

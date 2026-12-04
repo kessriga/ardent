@@ -1,0 +1,407 @@
+use std::cell::RefCell;
+use std::io;
+use std::sync::{Arc, mpsc};
+
+use KeyCode::{Char, Down, Enter, Right};
+use ardent_core::actions::{
+    ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange, PrimaryAction,
+};
+use ardent_core::outline::ScannedNode;
+use ardent_core::properties::{EditKind, Property};
+use ardent_core::tags::FormatTag;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::render::{Paging, snapshot};
+use crate::tests::{files, scanned_document};
+use crate::{Browser, Document, Screen};
+
+fn document(name: &str) -> Document {
+    let source = format!("{name}: u32 {{}}");
+    let child = |kind: &str, label: &str, range| ScannedNode {
+        kind: kind.into(),
+        label: label.into(),
+        declared_name: true,
+        range,
+        label_ranges: Vec::new(),
+        children: Vec::new(),
+    };
+    let body = source.len() - 1;
+    let mut doc = scanned_document(
+        "sample",
+        "src/#test.txt",
+        source.clone(),
+        &[
+            child("param", name, 0..name.len() + 5),
+            child("block", "body", body - 1..source.len()),
+        ],
+    );
+    let schema = |action| FormatTag {
+        edit_action: action,
+        ..FormatTag::default()
+    };
+    let mut file = schema(None);
+    file.children = vec!["body".into()];
+    doc.tag_definitions.extend_format_metadata(
+        [
+            ("sample.file".into(), file),
+            (
+                "sample.param".into(),
+                schema(Some(NodeEditDeclaration {
+                    action: PrimaryAction::SetProperty("root.name".into()),
+                    editor: ArgumentEditor::SingleLine,
+                })),
+            ),
+            (
+                "sample.block".into(),
+                schema(Some(NodeEditDeclaration {
+                    action: PrimaryAction::EditContents,
+                    editor: ArgumentEditor::Multiline,
+                })),
+            ),
+        ]
+        .into(),
+    );
+    doc.node_edits.insert(
+        2,
+        NodeEditRange {
+            action: NodeAction::EditContents,
+            range: body..body,
+        },
+    );
+    doc.hidden_empty_nodes.insert(2);
+    for (node, type_tag) in [(0, "sample.file"), (1, "sample.param")] {
+        Arc::make_mut(&mut doc.properties).insert(
+            node,
+            vec![Property {
+                name: "type".into(),
+                value: type_tag.into(),
+                inline: false,
+            }],
+        );
+        doc.declarations.insert((node, 0), "root.type".into());
+    }
+    let properties = Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("parameter properties");
+    let row = properties.len();
+    properties.push(Property {
+        name: "name".into(),
+        value: name.into(),
+        inline: false,
+    });
+    doc.declarations.insert((1, row), "root.name".into());
+    doc.edits.insert(
+        (1, row),
+        ardent_core::properties::EditTarget {
+            kind: EditKind::Source {
+                revision: doc.action_revision.clone(),
+            },
+            file: "src/#test.txt".into(),
+            node: doc.outline.nodes[1].path.clone(),
+            plugin: "sample".into(),
+            entry: String::new(),
+            field: "name".into(),
+            row_name: "root.name".into(),
+            original: name.into(),
+        },
+    );
+    doc
+}
+
+#[test]
+fn outline_edit_opens_only_the_declared_source_property() {
+    let mut doc = document("self");
+    let key = "sample.param.name";
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            "sample.param".into(),
+            FormatTag {
+                edit_action: Some(NodeEditDeclaration {
+                    action: PrimaryAction::SetProperty(key.into()),
+                    editor: ArgumentEditor::SingleLine,
+                }),
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    // root.name is writable and has the same local name as the preferred property.
+    assert!(doc.node_edit_target(1).is_none());
+    let mut local_name = doc.edits[&(1, 1)].clone();
+    local_name.row_name = key.into();
+    local_name.original = "local value".into();
+    doc.edits.insert((1, 2), local_name.clone());
+    assert_eq!(doc.node_edit_target(1), Some(local_name));
+}
+
+#[test]
+fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_result() {
+    for from_properties in [false, true] {
+        let name = RefCell::new("x".to_owned());
+        let load = |_: &str| Ok(document(&name.borrow()));
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Char('e'), 6, false, &load);
+        assert!(browser.property_cursor().is_none());
+        browser.key(Down, 6, false, &load);
+        if from_properties {
+            browser.key(Char('p'), 6, false, &load);
+            browser.key(Down, 6, false, &load);
+        }
+        browser.key(Char('e'), 6, false, &load);
+        browser.key(Char('q'), 6, false, &load);
+        let rows = snapshot(&browser, 90, 24).0.join("\n");
+        assert!(rows.contains("xq"), "{rows}");
+        browser.handle_key(
+            Enter.into(),
+            &Paging::default(),
+            &load,
+            |target, text, _| {
+                assert_eq!(target.original, "x");
+                assert_eq!(target.file, "src/#test.txt");
+                assert_eq!(target.field, "name");
+                assert_eq!(target.row_name, "root.name");
+                assert!(matches!(target.kind, EditKind::Source { .. }));
+                assert_eq!(text, "xq");
+                text.clone_into(&mut name.borrow_mut());
+                let path = document(text).outline.nodes[1].path.clone();
+                let (tx, rx) = mpsc::channel();
+                tx.send(Ok(Some(path))).expect("save pending");
+                Ok(rx)
+            },
+        );
+        browser.refresh(files(None), &load);
+        assert!(browser.poll_save(&load));
+        if from_properties {
+            let view = snapshot(&browser, 90, 24).0.join("\n");
+            assert!(
+                view.contains("xq properties") && view.contains("> ⚬ name: xq"),
+                "{view}"
+            );
+        } else {
+            assert!(browser.property_cursor().is_none());
+        }
+        assert!(
+            matches!(browser.screen(), Some(Screen::Outline(page)) if page.document.outline.nodes[page.tree.selected].label == "xq")
+        );
+    }
+}
+
+#[test]
+fn hidden_child_row_in_the_property_viewer_is_read_only() {
+    let load = |_: &str| Ok(document("x"));
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char('p'), Right, Down, Right, Down, Char('e')] {
+        browser.key(key, 6, false, &load);
+    }
+    assert!(!browser.typing());
+    let rows = snapshot(&browser, 100, 30).0.join("\n");
+    assert!(rows.contains(">     ⚬ body"), "{rows}");
+}
+
+#[test]
+fn losing_a_nested_property_cancels_its_pending_save() {
+    use ardent_core::properties::EditTarget;
+    use std::cell::Cell;
+
+    let available = Cell::new(true);
+    let load = |_: &str| {
+        let mut doc = document("x");
+        Arc::make_mut(&mut doc.properties).insert(
+            2,
+            vec![Property {
+                name: "description".into(),
+                value: "old".into(),
+                inline: false,
+            }],
+        );
+        doc.declarations.insert((2, 0), "root.description".into());
+        if available.get() {
+            doc.edits.insert(
+                (2, 0),
+                EditTarget {
+                    kind: EditKind::Stored,
+                    file: "src/#test.txt".into(),
+                    node: doc.outline.nodes[2].path.clone(),
+                    plugin: "@tags".into(),
+                    entry: "original".into(),
+                    field: "root.description".into(),
+                    row_name: "root.description".into(),
+                    original: "old".into(),
+                },
+            );
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char('p'), Right, Down, Right, Down, Right, Down, Char('e')] {
+        browser.key(key, 6, false, &load);
+    }
+    assert!(browser.typing());
+    let mut lifetime = std::sync::Weak::new();
+    let (send, receive) = mpsc::channel();
+    browser.handle_key(
+        Enter.into(),
+        &Paging::default(),
+        &load,
+        |target, _, active| {
+            assert_eq!(target.node, document("x").outline.nodes[2].path);
+            lifetime = active;
+            Ok(receive)
+        },
+    );
+    available.set(false);
+    browser.refresh(files(None), &load);
+    assert!(lifetime.upgrade().is_none());
+    assert!(send.send(Ok(None)).is_err());
+    assert!(!browser.typing());
+    assert!(
+        snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains("field is no longer available")
+    );
+}
+
+#[test]
+fn edit_body_contents_in_the_outline_and_return_to_the_body() {
+    let load = |_: &str| {
+        let mut doc = document("x");
+        doc.hidden_empty_nodes.clear();
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, Down, Char('e')] {
+        browser.key(key, 6, false, &load);
+    }
+    let rows = snapshot(&browser, 100, 30).0.join("\n");
+    assert!(rows.contains("─ edit-contents "), "{rows}");
+    browser.key(Char('q'), 6, false, &load);
+    browser.handle_key(
+        KeyEvent::new(Enter, KeyModifiers::ALT),
+        &Paging::default(),
+        &load,
+        |_, _, _| Err(io::Error::other("unexpected save")),
+    );
+    browser.key(Char('x'), 6, false, &load);
+    browser.handle_key(
+        Enter.into(),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert_eq!(target.node, document("x").outline.nodes[2].path);
+            assert_eq!(target.original, "");
+            assert_eq!(text, "q\nx");
+            let (tx, rx) = mpsc::channel();
+            tx.send(Ok(Some(target.node.clone())))
+                .expect("pending save");
+            Ok(rx)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert!(!browser.typing());
+    assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 2));
+    assert!(browser.property_cursor().is_none());
+}
+
+#[test]
+fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
+    let load = |_: &str| Ok(document("x"));
+    for node in 0..=1 {
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        if node == 1 {
+            browser.key(Down, 6, false, &load);
+        }
+        for key in [Char('p'), Char('t')] {
+            browser.key(key, 6, false, &load);
+        }
+        let selected = "> ⚬ edit-action: set-property name";
+        for _ in 0..15 {
+            if snapshot(&browser, 100, 40)
+                .0
+                .iter()
+                .any(|row| row.contains(selected))
+            {
+                break;
+            }
+            browser.key(Down, 6, false, &load);
+        }
+        let rows = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(rows.contains(selected), "{rows}");
+        browser.key(Char('p'), 6, false, &load);
+        let rows = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");
+    }
+}
+
+#[test]
+fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
+    let source = "    fn read() {\r\n        first();\r\n    }";
+    let start = source.find('{').expect("opening brace");
+    let edit = start + 1..source.len() - 1;
+    let load = |_: &str| {
+        let mut doc = scanned_document(
+            "rust",
+            "lib.rs",
+            source.into(),
+            &[ScannedNode {
+                kind: "body".into(),
+                label: "body".into(),
+                declared_name: true,
+                range: start..source.len(),
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        );
+        doc.tag_definitions.extend_format_metadata(
+            [(
+                "rust.body".into(),
+                FormatTag {
+                    edit_action: Some(NodeEditDeclaration {
+                        action: PrimaryAction::EditContents,
+                        editor: ArgumentEditor::Multiline,
+                    }),
+                    ..Default::default()
+                },
+            )]
+            .into(),
+        );
+        doc.node_edits.insert(
+            1,
+            NodeEditRange {
+                action: NodeAction::EditContents,
+                range: edit.clone(),
+            },
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = ardent_core::config::PropertyEditor::Standard;
+    browser.enter(&load);
+    browser.key(Down, 6, false, &load);
+    browser.key(Char('e'), 6, false, &load);
+    let draft = browser
+        .property_cursor()
+        .and_then(|c| c.draft.as_ref())
+        .expect("body draft");
+    assert_eq!(draft.text, "first();");
+    assert_eq!(draft.caret, draft.text.len());
+    browser.handle_key(
+        KeyEvent::new(Enter, KeyModifiers::ALT),
+        &Paging::default(),
+        &load,
+        |_, _, _| Err(io::Error::other("unexpected save")),
+    );
+    for c in "second();".chars() {
+        browser.key(Char(c), 6, false, &load);
+    }
+    assert!(browser.edit_key(Enter, |target, text, _| {
+        assert_eq!(target.original, &source[edit]);
+        assert_eq!(text, "\r\n        first();\r\n        second();\r\n    ");
+        Ok(mpsc::channel().1)
+    }));
+}

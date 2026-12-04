@@ -5,7 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::SourceActions;
+use ardent_core::actions::{NodeEditRange, SourceActions};
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -15,12 +15,15 @@ use ardent_core::theme::{Rgb, Theme};
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
+mod body;
 mod create;
 mod editor;
 mod explorer;
 mod input;
 mod inspector;
+mod instance_actions;
 mod keymap;
+mod project_dialog;
 mod render;
 mod startup;
 mod terminal;
@@ -29,6 +32,9 @@ mod tree;
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
+pub use project_dialog::{
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
@@ -82,6 +88,10 @@ impl FileList {
 
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
+    /// Live source ranges for the default edit action on each eligible outline node.
+    pub node_edits: BTreeMap<usize, NodeEditRange>,
+    /// Revision of the source and owning format used for action discovery and execution.
+    pub action_revision: String,
     /// Sorted, disjoint syntax spans in these source bytes. An empty list displays plain text.
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
@@ -108,13 +118,20 @@ pub struct Document {
     pub bytes: Vec<u8>,
 }
 
+struct SavedSelection {
+    node: String,
+    property: Option<(PropertyList, String)>,
+}
+
 struct Page {
     document: Document,
     tree: Tree,
+    inspected_actions: instance_actions::Cache,
     cursor: Option<PropertyCursor>,
     create: Option<Box<create::Draft>>,
-    created_path: Option<String>,
+    saved_selection: Option<SavedSelection>,
     reading: render::source::ReadingCursor,
+    body_preview: Option<body::BodyText>,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
 }
@@ -125,11 +142,13 @@ impl Page {
         Ok(Self {
             document,
             tree,
+            inspected_actions: Default::default(),
             cursor: None,
             create: None,
-            created_path: None,
+            saved_selection: None,
             scroll: 0,
             reading: Default::default(),
+            body_preview: None,
         })
     }
 
@@ -139,6 +158,20 @@ impl Page {
             .get(&node)
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+
+    fn shows_inline(&self, node: usize, row: usize, property: &Property) -> bool {
+        if !property.inline || !property.value.is_empty() {
+            return property.inline;
+        }
+        let Some(key) = self.document.declarations.get(&(node, row)) else {
+            return true;
+        };
+        self.document
+            .property_definitions
+            .get(key)
+            .and_then(|definition| definition.show_when_empty)
+            .unwrap_or_else(|| self.document.tag_definitions.show_when_empty("property"))
     }
 
     fn property_rows(
@@ -151,9 +184,9 @@ impl Page {
         } else {
             &[]
         };
-        rows.iter()
-            .enumerate()
-            .filter(move |(_, property)| list == PropertyList::Modal || property.inline)
+        rows.iter().enumerate().filter(move |(row, property)| {
+            list == PropertyList::Modal || self.shows_inline(node, *row, property)
+        })
     }
 
     fn restore(&mut self, mut previous: Self) {
@@ -162,23 +195,19 @@ impl Page {
             &previous.tree,
             &previous.document.outline,
         );
+        self.restore_reading(&mut previous);
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
-        let indent = self.preview_indent();
-        // A node can move within the file while the same wrapped passage remains on screen.
-        if node.path == old.path
-            && indent == previous.preview_indent()
-            && let Some(text) = self.document.bytes.get(node.range.clone())
-            && Some(text) == previous.document.bytes.get(old.range.clone())
-        {
-            self.scroll = previous.scroll;
-            self.reading = std::mem::take(&mut previous.reading);
-        } else {
-            self.reading = render::source::ReadingCursor::with_indent(indent);
-        }
         if node.path == old.path {
             self.create = previous.create.take();
             self.restore_cursor(&mut previous);
+        } else if previous
+            .cursor
+            .as_ref()
+            .is_some_and(|c| c.list == PropertyList::Node || c.saving_name())
+            && previous.recovering_source_edit()
+        {
+            self.cursor = previous.cursor.take();
         } else if previous.create.is_some() {
             self.document
                 .diagnostics
@@ -189,17 +218,27 @@ impl Page {
                 ..PropertyCursor::default()
             });
         }
-        if let Some(path) = previous.created_path.take() {
-            self.select_created(path);
+        if let Some(saved) = previous.saved_selection.take() {
+            self.select_saved(saved);
         }
     }
 
     fn select_created(&mut self, path: String) {
-        if self.tree.reveal(&self.document.outline, &path) {
-            self.created_path = None;
-            self.reset_reading();
-        } else {
-            self.created_path = Some(path);
+        self.select_saved(SavedSelection {
+            node: path,
+            property: None,
+        });
+    }
+
+    fn select_saved(&mut self, saved: SavedSelection) {
+        if !self.tree.reveal(&self.document.outline, &saved.node) {
+            self.saved_selection = Some(saved);
+            return;
+        }
+        self.saved_selection = None;
+        self.reset_reading();
+        if let Some((list, key)) = saved.property {
+            self.select_saved_property(list, &key);
         }
     }
 }
@@ -290,6 +329,7 @@ struct Browser {
     focus: Focus,
     last_right: Focus,
     minimized: Option<Focus>,
+    show_key_hints: bool,
     keymap: Keymap,
     keymap_error: Option<String>,
     property_editor: PropertyEditor,
@@ -297,7 +337,12 @@ struct Browser {
     confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
+    agent: Option<Arc<dyn HostedAgent>>,
+    dialog: Option<project_dialog::Dialog>,
+    background_dialog: Option<project_dialog::Dialog>,
+    cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
+    inspector_worker: Option<instance_actions::Discovery>,
     refresh_failures: BTreeMap<String, create::RefreshFailure>,
     diagnostic_scroll: usize,
 }
@@ -313,6 +358,7 @@ impl Browser {
             focus: Focus::Explorer,
             last_right: Focus::Outline,
             minimized: None,
+            show_key_hints: false,
             keymap: Keymap::default(),
             keymap_error: None,
             property_editor: PropertyEditor::Standard,
@@ -320,7 +366,12 @@ impl Browser {
             confirmation: None,
             closed_draft_message: None,
             actions: None,
+            agent: None,
+            dialog: None,
+            background_dialog: None,
+            cancelled_dialogs: Default::default(),
             pending_action: None,
+            inspector_worker: None,
             refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
         }
@@ -558,7 +609,12 @@ pub fn run_configured(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
 ) -> io::Result<()> {
-    terminal::run(configured(list, theme, preferences), load, refresh, save)
+    terminal::run(
+        configured(list, theme, preferences),
+        load,
+        refresh,
+        move |target, text, active| save(target, text, active).map(|()| None),
+    )
 }
 
 /// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
@@ -575,14 +631,51 @@ pub fn run_with_actions(
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
-    let list = list.into();
+    let browser = action_browser(list.into(), theme, preferences, actions);
+    terminal::run(browser, load, refresh, move |target, text, active| {
+        save(target, text, active).map(|()| None)
+    })
+}
+
+/// Opens the project browser with a hosted agent and the same actions used by the outline.
+///
+/// # Errors
+///
+/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the agent dialog.
+pub fn run_with_agent(
+    list: impl Into<Option<FileList>>,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    load: impl Fn(&str) -> io::Result<Document>,
+    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
+    services: (
+        impl SourceActions + Send + 'static,
+        impl HostedAgent + 'static,
+    ),
+) -> io::Result<()> {
+    let (actions, agent) = services;
+    let mut browser = action_browser(list.into(), theme, preferences, actions);
+    browser.agent = Some(Arc::new(agent));
+    terminal::run(browser, load, refresh, save)
+}
+
+fn action_browser(
+    list: Option<FileList>,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    actions: impl SourceActions + Send + 'static,
+) -> Browser {
     let discovering = list.is_none();
     let mut browser = configured(list.unwrap_or_default(), theme, preferences);
     if discovering {
         browser.startup = Some(FormatWarmup::default());
     }
     browser.actions = Some(Arc::new(Mutex::new(actions)));
-    terminal::run(browser, load, refresh, save)
+    browser
 }
 
 fn configured(
@@ -641,6 +734,8 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
+            node_edits: Default::default(),
+            action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tags: Default::default(),
@@ -693,7 +788,7 @@ mod tests {
     ) -> bool {
         let handled = browser.edit_key(key, |target, draft, _| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(save(target, draft))
+            tx.send(save(target, draft).map(|()| None))
                 .expect("receiver is still open");
             Ok(rx)
         });
@@ -709,7 +804,7 @@ mod tests {
         let load = |_: &str| editing_document("original");
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e')] {
+        for key in [Down, KeyCode::Tab, Down, Char('e')] {
             browser.key(key, 4, false, &load);
         }
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -729,7 +824,7 @@ mod tests {
         };
         focus(&mut browser, 'j');
         assert_eq!(browser.focus, Focus::Source);
-        sender.send(Ok(())).expect("pending save");
+        sender.send(Ok(None)).expect("pending save");
         browser.poll_save(&|_| Err(io::Error::other("source unavailable")));
         assert_eq!(browser.focus, Focus::Outline);
         focus(&mut browser, 'h');
@@ -868,13 +963,13 @@ mod tests {
 
     #[test]
     fn refresh_leaves_property_mode_when_the_last_read_only_row_disappears() {
-        use KeyCode::{Char, Down, Up};
+        use KeyCode::{Down, Up};
 
         let load = |_: &str| editing_document("old");
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        browser.key(Char('e'), 4, false, &load);
+        browser.key(KeyCode::Tab, 4, false, &load);
         assert!(browser.property_cursor().is_some());
         browser.refresh(files(None), &document);
         assert!(browser.property_cursor().is_none());
@@ -891,7 +986,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         let reordered = |_: &str| {
@@ -927,7 +1023,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         assert!(browser.typing());
@@ -961,7 +1058,7 @@ mod tests {
                 browser.key(key, 4, false, &load);
             }
         };
-        for key in [Down, Char('e'), Down] {
+        for key in [Down, KeyCode::Tab, Down] {
             press(&mut browser, key);
         }
         for typing in [false, true] {
@@ -996,7 +1093,8 @@ mod tests {
                 let mut browser = Browser::new(files(None));
                 browser.enter(&load);
                 browser.key(Down, 4, false, &load);
-                for key in [Char('e'), Down, Char('e')] {
+                browser.key(Tab, 4, false, &load);
+                for key in [Down, Char('e')] {
                     assert!(edit_key(&mut browser, key, &load, &save));
                 }
                 browser.focus = focus;
@@ -1025,7 +1123,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Char('e')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Char('e')] {
             assert!(browser.edit_key(key, |_, _, _| Err(io::Error::other(
                 "unexpected submission"
             ))));
@@ -1128,7 +1227,8 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         browser.key(Down, 4, false, &load);
-        for key in [Char('e'), Down, Down, Char('e'), Char('x')] {
+        browser.key(Tab, 4, false, &load);
+        for key in [Down, Down, Char('e'), Char('x')] {
             assert!(edit_key(&mut browser, key, &load, &save));
         }
         browser.refresh(files(None), &load);
@@ -1234,7 +1334,7 @@ mod tests {
         browser.key(Tab, 3, false, &load);
         let rows = snapshot(&browser, 100, 16).0;
         assert!(
-            rows.windows(3).any(|r| r[0].contains('>')
+            rows.windows(3).any(|r| r[1].contains('>')
                 && r[0].trim_end_matches('│').trim_end().ends_with("passage")
                 && r[1]
                     .trim_end_matches('│')
@@ -1278,6 +1378,7 @@ mod tests {
             browser.key(Down, 3, false, &load);
             browser.key(PageDown, 3, true, &load);
             browser.key(Tab, 3, false, &load);
+            browser.key(KeyCode::Esc, 3, false, &load);
             let collapsed = snapshot(&browser, width, 25).0;
             assert!(collapsed.iter().any(|r| r.contains("⚬ flag: outer")));
             assert!(
@@ -1301,6 +1402,7 @@ mod tests {
                 "{short:?}"
             );
             browser.key(Tab, 3, false, &load);
+            browser.key(KeyCode::Esc, 3, false, &load);
             let rows = snapshot(&browser, width, 25).0;
             assert!(
                 rows.windows(4).any(

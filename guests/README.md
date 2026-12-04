@@ -111,23 +111,38 @@ source, parent, qualified child type and trailing arguments. Validate the comple
 offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
 advertises `rust.fn` with one required argument named `name` on an inherent implementation.
 
+The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
+`grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner
+index, `edits` names the type that declares the property, its name, its accepted value and its source range. Derived
+node types can inherit the property and its grant. A zero-width range marks an insertion point. On submission `prepare`
+receives the same declaration, property and value and returns the bounded replacement. Return the requested value.
+Append one space when needed to separate the value from the next token. For a missing Rust return type, prefix the value
+with ` -> `. The host checks the resulting property and surrounding outline before publication.
+
+For files with many editable declarations, export the optional `editable-properties` world. Its `discover(source)`
+function returns each editable node’s zero-based scanner index and the qualified property keys supported on that node.
+The browser checks those keys against effective grants before marking a row editable. Saving performs the usual
+per-target discovery and revision checks.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format
 name as a namespace. A scanner reporting `item` under the name `markdown` supplies the default type `markdown.item`. The
 host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.
 
-Return local tag names, base lists and member definitions from `declarations`. Use `root` as the base of a tag without a
-format-defined parent. Each member has a local name, a value type and an inline display preference. Return per-node
+Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
+format tags that contribute properties, children or actions. Use an empty list for a tag with no contributors. The host
+supplies `root` and `tag`. For example, Rust gives `fn` the tag `vis-item`, which declares `visibility` and grants
+`set-property visibility`. Each member has a local name, a value type and an inline display preference. Return per-node
 groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
 its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
 Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
 
-List bases and members in the order readers should see them. Ardent visits bases in order, displays each shared ancestor
-once, then displays the tag's own members in declaration order. The optional `source-tag-descriptions` world adds help
-text to the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a
-local member name to describe that property. Each tag or member can have one description.
+List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
+then displays the tag’s own members in declaration order. The optional `source-tag-descriptions` world adds help text to
+the property browser. Each entry names a local tag and supplies its description. Set the optional `member` to a local
+member name to describe that property. Each tag or member can have one description.
 
 Export `source-tag-layouts` to publish required direct child names. Each `layouts` entry names a tag from your
 `source-tags` declarations or the host-supplied `file` tag and lists its required children. A node of that type,
@@ -135,6 +150,12 @@ including a type derived from it, must supply each name once in its scanner resu
 path even when its part is empty. Set `allow-custom-children` and `allow-custom-properties` independently to allow
 project extensions to that tag. Both default to false when the plugin omits the layout. Project tags can supply their
 own children and properties on the same node.
+
+Export `source-tag-child-types` to identify a named child's type before the host scans a file. Each entry supplies the
+local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the
+`generic-params` tag. The property viewer can then show the child type's default for `show-when-empty`. The scanner must
+give that child the declared type or a type derived from it. Without a scoped override, the catalog uses the declared
+child type’s default (`root` for an untyped slot). An individual node uses its concrete type’s default.
 
 Use `show-when-empty` to supply a type's default visibility for empty nodes. A type can also supply an `empty-spelling`
 such as `()` for an empty parameter list. Whitespace between delimiters still counts as empty. Comments, parameters and
@@ -144,6 +165,26 @@ scanner indices and ranges.
 The host checks references, inheritance, types and indices before accepting a result. The browser, stored views and CEL
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
+
+Every format type inherits `set-property name` as its default primary edit from `root`. For a node with a written name,
+expose `root.name` through `source-property-edits` and return the exact range of the name in the declaration. Leave the
+edit out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
+editor. For example, Rust can change the name in `fn observe` while keeping the function body and its references intact.
+
+Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies `edit-contents`
+with the `multiline` editor. For content edits, return the scanner index and the exact byte range for each applicable
+node. A zero-length range can identify an empty body. During preparation, return the requested text at that same range.
+The host checks the range against the reviewed revision, verifies the resulting outline and publishes the change. Use
+`source-property-edits` for writable properties such as a parameter’s `declared-type`.
+
+Export `primary-property-edits` to make the outline edit key open a source property. Each declaration pairs a local tag
+with the qualified property it owns or inherits. The normal property grant, per-node offer and revision checks still
+apply. For example, Rust pairs `receiver` with `rust.receiver.receiver-form`.
+
+Export `boolean-property-markers` for a Boolean represented in source by one keyword. Identify the local owner, its
+Boolean property and the token that spells true. For example, Rust maps `parameter.binding-mutable` to `mut`. On a
+simple binding, report `true` when the marker is present and `false` when it is absent. Prepare the change at the
+keyword or its insertion point. The host checks the token, its optional separating space and the resulting Boolean.
 
 ## Host limits for format plugins
 

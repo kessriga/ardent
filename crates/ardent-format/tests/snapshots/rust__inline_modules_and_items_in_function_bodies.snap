@@ -56,12 +56,6 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.parameter
   range: 324..338
   fingerprint: 230c10446bc91b1e
-- path: modules.rs#fn run/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 340..348
-  fingerprint: c97e6f25010f9074
 - path: modules.rs#fn run/where
   label: where
   kind: where
@@ -98,12 +92,6 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.parameter
   range: 364..378
   fingerprint: 230c10446bc91b1e
-- path: modules.rs#fn run/body/fn count/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 380..388
-  fingerprint: c97e6f25010f9074
 - path: modules.rs#fn run/body/fn count/where
   label: where
   kind: where
@@ -152,12 +140,6 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.parameter
   range: 544..554
   fingerprint: fed88a4b687de05b
-- path: modules.rs#mod walk/fn walk/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 555..555
-  fingerprint: af1349b9f5f9a1a6
 - path: modules.rs#mod walk/fn walk/where
   label: where
   kind: where
@@ -194,12 +176,6 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.params
   range: 675..677
   fingerprint: 622be36e2f51ac6c
-- path: modules.rs#mod walk/mod tests/fn walks/return
-  label: return
-  kind: return
-  type: rust.return
-  range: 677..677
-  fingerprint: af1349b9f5f9a1a6
 - path: modules.rs#mod walk/mod tests/fn walks/where
   label: where
   kind: where

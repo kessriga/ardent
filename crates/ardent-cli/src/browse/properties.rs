@@ -1,10 +1,12 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
+use crate::sync::views::Defaults;
 use ardent_core::outline::Outline;
-use ardent_core::properties::{EditTargets, NodeProperties, Property};
+use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{self, PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{self, PropertyDefinition};
+use ardent_tui::Document;
 
 use super::details::Details;
 
@@ -13,13 +15,13 @@ pub(super) fn hidden_empty_nodes(
     outline: &Outline,
     bytes: &[u8],
     authored_view_nodes: &BTreeSet<String>,
-    schema: &TagDefinitions,
+    defaults: &Defaults<'_>,
     properties: &NodeProperties,
     authored: &BTreeMap<(usize, usize), String>,
 ) -> BTreeSet<usize> {
     let mut hidden = BTreeSet::new();
     for (index, node) in outline.nodes.iter().enumerate().skip(1) {
-        let mut show_empty = schema.show_when_empty(&node.type_tag);
+        let mut show_empty = defaults.show_when_empty(index, &node.type_tag);
         let mut has_authored_data = false;
         for (&(_, row), key) in authored.range((index, 0)..=(index, usize::MAX)) {
             let value = properties.get(&index).and_then(|rows| rows.get(row));
@@ -37,7 +39,8 @@ pub(super) fn hidden_empty_nodes(
             continue;
         }
         let source = node.source_range().and_then(|range| bytes.get(range));
-        if !source.is_some_and(|source| schema.has_source_content(&node.type_tag, source)) {
+        if !source.is_some_and(|source| defaults.schema.has_source_content(&node.type_tag, source))
+        {
             hidden.insert(index);
         }
     }
@@ -48,12 +51,14 @@ pub(super) fn finish(
     structure: &Structure,
     details: &Details,
     custom_members: &BTreeMap<usize, Vec<String>>,
-    schema: &TagDefinitions,
+    defaults: &Defaults<'_>,
     properties: &mut NodeProperties,
     declarations: &mut BTreeMap<(usize, usize), String>,
     edits: &mut EditTargets,
 ) -> BTreeMap<String, PropertyDefinition> {
+    let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
+    let mut type_members = BTreeMap::new();
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
         let mut order = BTreeMap::new();
@@ -67,6 +72,7 @@ pub(super) fn finish(
             "root.tags",
             "root.description",
             "root.show-when-empty",
+            "root.name",
         ] {
             include(key);
         }
@@ -93,6 +99,15 @@ pub(super) fn finish(
             include(&key);
             declarations.insert((node, row), key);
         }
+        let type_members = type_members.entry(&item.type_tag).or_insert_with(|| {
+            schema
+                .inspect_tag(&item.type_tag)
+                .map(|tag| tag.properties)
+                .unwrap_or_default()
+        });
+        for key in type_members.iter() {
+            include(key);
+        }
         for key in custom_members.get(&node).into_iter().flatten() {
             include(key);
         }
@@ -110,8 +125,32 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), "root.show-when-empty".into());
             rows.push(Property {
                 name: "show-when-empty".into(),
-                value: schema.show_when_empty(&item.type_tag).to_string(),
+                value: defaults.show_when_empty(node, &item.type_tag).to_string(),
                 inline: false,
+            });
+        }
+
+        // Placeholders exist only in the display document. Views and formulas consume the supplied values.
+        let present: BTreeSet<_> = declarations
+            .range((node, 0)..=(node, usize::MAX))
+            .map(|(_, key)| key.clone())
+            .collect();
+        for key in order.keys().filter(|key| !present.contains(*key)) {
+            let Some(definition) = schema
+                .property_definition(key)
+                .or_else(|| details.definitions.get(key).cloned())
+            else {
+                continue;
+            };
+            declarations.insert((node, rows.len()), key.clone());
+            rows.push(Property {
+                name: key.clone(),
+                value: if key == "root.name" {
+                    item.name().to_owned()
+                } else {
+                    defaults.value(node, key).unwrap_or_default().to_owned()
+                },
+                inline: definition.inline,
             });
         }
 
@@ -163,4 +202,152 @@ pub(super) fn finish(
         }
     }
     definitions
+}
+
+/// Attach typed write targets after placeholder rows have acquired their effective display values.
+pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<usize, String>) {
+    let mut member_cache = BTreeMap::new();
+    for (&node, entry) in entries {
+        let item = &doc.outline.nodes[node];
+        let assigned = doc
+            .tags
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let members = member_cache
+            .entry((&item.type_tag, assigned))
+            .or_insert_with_key(|(kind, assigned)| {
+                doc.tag_definitions
+                    .writable_instance_members(kind, assigned)
+                    .ok()
+            });
+        let Some(members) = members else { continue };
+        for (&position, key) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
+            let Some(&declaration) = members.get(key) else {
+                continue;
+            };
+            doc.edits.entry(position).or_insert_with(|| EditTarget {
+                kind: EditKind::UnsetTag {
+                    type_tag: item.type_tag.clone(),
+                    declaration,
+                    fingerprint: item.fingerprint.clone(),
+                },
+                file: file.into(),
+                node: item.path.clone(),
+                plugin: tags::TAG_VIEW.into(),
+                entry: entry.clone(),
+                row_name: key.clone(),
+                field: key.clone(),
+                original: doc.properties[&node][position.1].value.clone(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{error::Error, time::SystemTime};
+
+    use ardent_core::{config::Config, structure::Stamp};
+
+    use super::*;
+
+    #[test]
+    fn keeps_missing_and_supplied_values_in_the_property_viewer() -> Result<(), Box<dyn Error>> {
+        let config = Config::browse_settings(
+            "
+schema: 1
+tag-extensions:
+  property: {show-when-empty: false}
+tag-definitions:
+  review:
+    color: '#888888'
+    properties:
+      note: string
+      hint: {value-type: string, inline: true, show-when-empty: true}
+      missing: string
+      done: boolean
+      count: integer",
+        )?;
+        let structure = Structure::new(
+            Stamp {
+                size: 0,
+                mtime: SystemTime::UNIX_EPOCH,
+                hash: String::new(),
+                format: "txt".into(),
+                format_version: String::new(),
+                format_hash: String::new(),
+            },
+            Outline::build("txt", "test.txt", b"", &[]),
+        );
+        let members = [
+            "review.note",
+            "review.hint",
+            "review.missing",
+            "review.done",
+            "review.count",
+        ];
+        let supplied = [
+            ("root.tags", ""),
+            ("review.note", ""),
+            ("review.done", "false"),
+            ("review.count", "0"),
+        ];
+        let mut declarations = supplied
+            .iter()
+            .enumerate()
+            .map(|(i, (k, _))| ((0, i), (*k).to_owned()))
+            .collect();
+        let mut properties = NodeProperties::from([(
+            0,
+            supplied
+                .into_iter()
+                .map(|(key, value)| Property {
+                    name: key.into(),
+                    value: value.into(),
+                    inline: false,
+                })
+                .collect(),
+        )]);
+        finish(
+            &structure,
+            &Details::default(),
+            &[(0, members.map(str::to_owned).into())].into(),
+            &Defaults::resolve(
+                &config.tag_definitions,
+                &structure.outline,
+                &BTreeMap::new(),
+            ),
+            &mut properties,
+            &mut declarations,
+            &mut EditTargets::new(),
+        );
+        let shown: Vec<_> = properties[&0]
+            .iter()
+            .map(|row| (row.name.as_str(), row.value.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("type", "txt.file"),
+                ("tags", ""),
+                ("description", ""),
+                ("show-when-empty", "true"),
+                ("name", "test.txt"),
+                ("note", ""),
+                ("hint", ""),
+                ("missing", ""),
+                ("done", "false"),
+                ("count", "0")
+            ]
+        );
+        assert!(
+            properties[&0]
+                .iter()
+                .any(|row| row.name == "hint" && row.inline)
+        );
+        Ok(())
+    }
 }

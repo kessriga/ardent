@@ -3,6 +3,9 @@ use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_value
 #[path = "action_writes.rs"]
 mod action_writes;
 
+#[path = "action_properties.rs"]
+mod action_properties;
+
 #[test]
 fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let project = Project::new()?;
@@ -54,9 +57,15 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
+    let visibility = format!(
+        "set-property visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
+    );
+    let name = format!("set-property name <value> on {parent} (One Rust identifier)");
     assert_eq!(
-        String::from_utf8(listed.stdout)?.trim(),
-        "create rust.fn <name>"
+        String::from_utf8(listed.stdout)?
+            .lines()
+            .collect::<Vec<_>>(),
+        ["create rust.fn <name>", visibility.as_str(), name.as_str()]
     );
     let clash = action(&["run", parent, "create", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
@@ -83,7 +92,12 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    assert!(listed.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(listed.stdout)?
+            .lines()
+            .collect::<Vec<_>>(),
+        [visibility, name]
+    );
     assert!(
         !action(&["run", parent, "create", "rust.fn", "calibrate"])?
             .status
@@ -184,7 +198,7 @@ fn unavailable_tag_children_preserve_anchors_and_references_through_repair() -> 
         ".ardent/config.yaml",
         "schema: 1
 formats: {markdown: {}}
-tag-definitions: {review: {base: [tag], color: '#0000ff', children: [review]}}
+tag-definitions: {review: {color: '#0000ff', children: [review]}}
 ",
     )?;
     let assignment = |file: &str| {
@@ -267,7 +281,7 @@ fn predicate_rename_preserves_tag_children_and_their_references() -> TestResult 
     let project = Project::new()?;
     project.write(".ardent/config.yaml", "schema: 1
 formats: {rust: {}}
-tag-definitions: {review: {base: [tag], color: '#0000ff', children: [review]}, signoff: {base: [tag], color: '#888888', children: [approval]}}
+tag-definitions: {review: {color: '#0000ff', children: [review]}, signoff: {color: '#888888', children: [approval]}}
 ")?;
     let predicate = "lib.rs#fn f/where/T: Copy";
     let source = "fn f<T: Sized>() -> () where T: Copy {}";
@@ -352,7 +366,7 @@ fn nested_tag_children_follow_a_renamed_parent_before_links_are_rewritten() -> T
     use std::fs;
 
     let project = Project::new()?;
-    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag], color: '#0000ff', children: [review]}\n  signoff: {base: [tag], color: '#0000ff', children: [approval]}\n")?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {color: '#0000ff', children: [review]}\n  signoff: {color: '#0000ff', children: [approval]}\n")?;
     let tags = ".ardent/views/README.md/@tags.yaml";
     project.write(tags, "schema: 1\nentries:\n  - anchor: {path: README.md#Readme, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n  - anchor: {path: README.md#Readme/review, fingerprint: 'af1349b9f5f9a1a6', status: confirmed}\n    fields: {tags: [signoff]}\n")?;
     let note = ".ardent/views/docs/spec.md/notes.yaml";
@@ -420,10 +434,7 @@ fn rust_and_project_children_share_one_outline_after_warm_sync_and_rebuild() -> 
             .filter(|n| parent_path(&n.path) == Some(FUNCTION))
             .map(|n| n.label.as_str())
             .collect();
-        assert_eq!(
-            children,
-            ["generic-params", "params", "return", "where", "body"]
-        );
+        assert_eq!(children, ["generic-params", "params", "where", "body"]);
         assert_eq!(fs::read(project.path("rust/gauge.rs"))?, SOURCE.as_bytes());
     }
     Ok(())
@@ -489,7 +500,7 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
     use std::fs;
 
     let project = Project::new()?;
-    let config = "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  external: {base: [tag, probe.text], color: '#123456'}\n  review: {base: [external], color: '#0000ff', properties: {priority: integer}}\n";
+    let config = "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  external: {tags: [probe.text], color: '#123456'}\n  review: {tags: [external], color: '#0000ff', properties: {priority: integer}}\n";
     project.write(".ardent/config.yaml", config)?;
     let affected = ".ardent/views/README.md/@tags.yaml";
     let entry = "schema: 1\nentries:\n  - anchor: {path: README.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review], review.priority: 4}\n";
@@ -534,7 +545,7 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
             let during = during?;
             assert_eq!(during.code(), Some(1));
             assert!(during.stderr().contains("hidden"), "{}", during.stderr());
-            assert!(!during.stderr().contains("unknown format tag base"));
+            assert!(!during.stderr().contains("unknown format tag reference"));
         }
         fs::rename(dir.join("restart.probe"), project.path("restart.probe"))?;
     }
@@ -542,7 +553,11 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
     let interrupted = project.sync()?;
     assert_eq!(interrupted.code(), Some(1));
     assert!(interrupted.stderr().contains("restart.probe"));
-    assert!(!interrupted.stderr().contains("unknown format tag base"));
+    assert!(
+        !interrupted
+            .stderr()
+            .contains("unknown format tag reference")
+    );
     project.write("restart.probe", "existing")?;
     project.write(
         ".ardent/config.yaml",
@@ -550,7 +565,7 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
     )?;
     let invalid = project.sync()?;
     assert_eq!(invalid.code(), Some(1));
-    assert!(invalid.stderr().contains("unknown format tag base"));
+    assert!(invalid.stderr().contains("unknown format tag reference"));
     Ok(())
 }
 
@@ -560,7 +575,7 @@ fn deferred_assignment_keeps_its_id_when_a_writable_duplicate_sorts_first() -> T
     use std::fs;
 
     let project = Project::new()?;
-    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  review: {base: [tag, probe.text], color: '#0000ff'}\n")?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions:\n  review: {tags: [probe.text], color: '#0000ff'}\n")?;
     let entry = "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {path: docs/spec.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [review]}\n";
     let deferred = ".ardent/views/docs/spec.md/@tags.yaml";
     let writable = ".ardent/views/README.md/@tags.yaml";
@@ -589,7 +604,7 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     use super::{Run, common};
 
     let project = Project::new()?;
-    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {base: [tag, markdown.checkbox], color: '#0000ff'}\n")?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {tags: [markdown.checkbox], color: '#0000ff'}\n")?;
     project.sync()?.assert_success();
     let empty_cache = common::temp_dir()?;
     let result = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
@@ -609,13 +624,13 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
     use std::fs;
 
     let project = Project::new()?;
-    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {base: [tag, rust.fn], color: '#123456'}}\n";
+    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {tags: [rust.fn], color: '#123456'}}\n";
     project.write(".ardent/config.yaml", config)?;
     project.sync()?.assert_success();
 
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
-    let old = current.replacen("schema: 2", "schema: 1", 1).replace(
+    let old = current.replacen("schema: 6", "schema: 5", 1).replace(
         "allow_custom_children: false",
         "allow_custom_children: true",
     );
@@ -855,5 +870,54 @@ fn computed_formulas_stop_at_their_budget_and_remain_independent() -> TestResult
     ));
     assert_eq!(nested.evaluate(small)?, "3");
     assert_eq!(count.evaluate(small)?, "2");
+    Ok(())
+}
+
+#[test]
+fn rename_a_trait_impl_method_without_changing_other_occurrences() -> TestResult {
+    let project = Project::new()?;
+    let source = "trait Observe { fn observe(&self); }\nimpl Observe for Gauge { fn observe(&self) { self.observe(); } }\n";
+    project.write("gauge.rs", source)?;
+    let method = "gauge.rs#impl Observe for Gauge/fn observe";
+    let action = |args: &[&str]| {
+        super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", method])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let offers = String::from_utf8(list.stdout)?;
+    assert!(offers.contains(&format!("set-property name <value> on {method} (")));
+    assert!(!offers.contains("set-property visibility"));
+    for slot in ["params", "body"] {
+        let rejected = action(&[
+            "run",
+            &format!("{method}/{slot}"),
+            "set-property",
+            "name",
+            "changed",
+        ])?;
+        assert!(!rejected.status.success());
+    }
+    let renamed = action(&["run", method, "set-property", "name", "measure"])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(renamed.stdout)?.trim(),
+        "gauge.rs#impl Observe for Gauge/fn measure"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.path("gauge.rs"))?,
+        source.replace("Gauge { fn observe", "Gauge { fn measure")
+    );
     Ok(())
 }

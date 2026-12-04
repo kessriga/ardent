@@ -129,15 +129,20 @@ and values.
 
 ### Requirement: Format-owned child declarations and permissions
 
-A format plugin SHALL be able to publish named direct children and independent extension permissions for its type tags.
-The host SHALL validate the plugin’s declared layout against the scan that supplied the type, before applying project
-contributions. Components that omit this information SHALL retain their current scan behavior and accept no project
-extensions to their own definitions.
+A format plugin MAY publish required child names, their types and separate permissions for project extensions. The host
+SHALL check each declared slot against the scan before applying project contributions. A typed slot SHALL name a known
+type and accept that type or a refinement. A plugin without layout declarations SHALL keep its scan behavior and grant
+no extensions to its own definitions.
 
 #### Scenario: Validate the Rust function layout
 
-- **WHEN** the Rust component omits one of the five direct children it declares for a function
+- **WHEN** the Rust component omits one of the four named direct children it declares for a function
 - **THEN** the host reports the invalid scan and sync retains the last valid structure for the file
+
+#### Scenario: Resolve a function child before scanning source
+
+- **WHEN** the Rust component describes the `generic-params` child of `rust.fn`
+- **THEN** the host can resolve its type as `rust.generic-params` from the plugin declarations alone
 
 #### Scenario: Open a component with no child declarations
 
@@ -158,7 +163,7 @@ declarations SHALL retain the ordinary visibility default.
 #### Scenario: Identical source text in two different types
 
 - **WHEN** the Rust component reports `()` for an empty parameter list and a written unit return
-- **THEN** the empty spelling on the parameter type matches the list and the return type still has content
+- **THEN** the empty spelling hides the parameter list and the function shows the written `return-type: ()`
 
 ### Requirement: Optional support for source creation
 
@@ -194,3 +199,31 @@ its subsequent sync. Ardent SHALL still check the package, source revision and a
 - **WHEN** a reader submits a draft after replacing the format component with a same-version build that removes the
   create grant
 - **THEN** Ardent rejects the request using the new package and preserves the source
+
+### Requirement: Discover editable source properties for the property viewer
+
+A format plugin MAY report supported property declaration keys grouped by scan node for a file revision. The host SHALL
+validate the result and intersect it with effective grants. A format without the batch export SHALL use its existing
+edit discovery interface. Saving SHALL recheck the concrete target, grant and source revision.
+
+#### Scenario: Discover editable Rust function properties
+
+- **WHEN** a file contains a free function and a trait method
+- **THEN** return type is editable on both and visibility is editable on the free function
+
+### Requirement: Describe and prepare source property edits
+
+A format plugin MAY grant set on named properties, describe argument types and constraints, and prepare one bounded
+replacement. Ardent SHALL verify the target and requested value before publishing the edit. Components without this
+optional interface SHALL retain their existing scan and create behavior.
+
+#### Scenario: Write outside the selected property
+
+- **WHEN** a plugin proposes an out-of-bounds replacement, changes a sibling, or returns bytes that do not produce the
+  requested property at the target
+- **THEN** Ardent rejects the edit and preserves the file
+
+#### Scenario: Installed component supports only creation
+
+- **WHEN** the installed component implements the existing create interface and omits the property-edit interface
+- **THEN** its prior create requests still work and the outline and agent discover no set action for that component

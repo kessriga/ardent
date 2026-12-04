@@ -1,29 +1,36 @@
 //! Display every property of the selected node in its document order.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
-use ardent_core::properties::{DeclarationField, Property};
+use ardent_core::properties::{DeclarationField, EditKind, Property};
 use ardent_core::theme::Rgb;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Color;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
 use super::property_style::{PropertyStyle, tag_label};
 use super::source::{self, RowIndex};
 
+mod controls;
 #[cfg(test)]
 mod tag_color_tests;
-use super::{Paging, modal_errors, pane, printable, property_line, property_text, selected_list};
+use super::{
+    Paging, modal_errors, pane_with_border, printable, property_line, property_text, selected_list,
+};
+use crate::Browser;
 use crate::Page;
 use crate::editor::PropertyCursor;
+use crate::inspector::InspectionSubject;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     screen: Rect,
     open: &Page,
     cursor: &PropertyCursor,
+    browser: &Browser,
 ) -> Paging {
     let width = screen.width.saturating_sub(screen.width / 6).min(90);
     let height = screen.height.saturating_sub(screen.height / 4);
@@ -35,11 +42,16 @@ pub(super) fn draw(
     );
     frame.render_widget(Clear, area);
     let node = open.tree.selected;
+    let label = open
+        .document
+        .names
+        .get(&node)
+        .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (entry.title(), entry.row, &entry.value, &entry.folds),
+        Some(entry) => (entry.subject.title(), entry.row, &entry.value, &entry.folds),
         None => (
-            "Properties".to_string(),
+            Cow::Borrowed(label.as_str()),
             cursor.row,
             &cursor.value,
             &cursor.folds,
@@ -53,14 +65,53 @@ pub(super) fn draw(
     } else {
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
-        let body = pane(frame, area, tag_label(&title, tag), true);
-        if area.height >= 3 && area.width >= 3 {
-            let border = Rect::new(body.x, body.bottom(), body.width, 1);
-            breadcrumb(frame, border, open, cursor);
+        let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
+            Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
+            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::Magenta,
+            _ => match inspection.map(|entry| &entry.subject) {
+                Some(InspectionSubject::Property(_)) => Color::Yellow,
+                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => Color::Magenta,
+                None => Color::Cyan,
+            },
+        };
+        let mut title = tag_label(&format!("{title} properties"), tag);
+        if let Some(entry) = inspection {
+            let marker = match &entry.subject {
+                InspectionSubject::Property(_) => "⁘",
+                InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
+            };
+            let style = title
+                .spans
+                .first()
+                .map(|span| span.style)
+                .unwrap_or_default();
+            title.spans.insert(0, Span::styled(marker, style));
         }
+        pane_with_border(frame, area, title, border.into())
+    };
+    let writable = |index: usize| {
+        let row = &rows[index];
+        if inspection.is_some() {
+            row.declaration_edit_target(&open.document, node).is_some()
+        } else {
+            row.edit_target(&open.document).is_some() || row.can_edit_action_enabled()
+        }
+    };
+    let body = if browser.show_key_hints {
+        controls::draw(
+            frame,
+            body,
+            cursor,
+            &browser.keymap,
+            rows.get(selected)
+                .is_some_and(|row| row.can_edit_action_enabled()),
+        )
+    } else {
         body
     };
-    let (mut list, mut paging) = modal_errors(frame, body, error, cursor.error_scroll);
+    let inset = u16::from(body.width > 1);
+    let content = Rect::new(body.x, body.y, body.width - inset, body.height);
+    let (mut list, mut paging) = modal_errors(frame, content, error, cursor.error_scroll);
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
         && list.height > 2
@@ -79,84 +130,76 @@ pub(super) fn draw(
         }
     }
     let height = usize::from(list.height);
-    let start = (selected + 1).saturating_sub(height);
+    // A divider occupies screen space without becoming a selectable property row.
+    let items = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(index, row)| {
+            row.section
+                .as_deref()
+                .map(DisplayRow::Section)
+                .into_iter()
+                .chain([DisplayRow::Property(index)])
+        })
+        .collect::<Vec<_>>();
+    let selected_line = items
+        .iter()
+        .position(|line| matches!(line, DisplayRow::Property(i) if *i == selected))
+        .unwrap_or_default();
+    let start = (selected_line + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
-        let items = rows
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(height)
-            .map(|(index, row)| {
-                let property = &row.property;
-                let prefix = row.prefix(folds);
-                let draft = cursor.draft.as_ref().filter(|_| index == selected);
-                let read_only = if inspection.is_some() {
-                    row.declaration_owner()
-                        .and_then(|(key, field)| {
-                            open.document.tag_definitions.declaration_edit(key, field)
-                        })
-                        .is_none()
-                } else {
-                    row.edit_target(&open.document, node).is_none()
-                };
-                let value_tags = if draft.is_none() {
-                    row.value_tag_colors(&open.document)
-                } else {
-                    Vec::new()
-                };
-                let style = PropertyStyle::new(
-                    read_only,
-                    &prefix,
-                    property,
-                    row.name_tag_color(&open.document.tag_definitions),
-                    value_tags,
-                );
-                let width = usize::from(list.width);
-                if index == selected && cursor.draft.is_none() && error.is_none() {
-                    let (text, page) =
-                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
-                    paging = page;
-                    text
-                } else {
-                    Text::from(property_line(&prefix, property, &style, draft, width))
+        let items = items.into_iter().skip(start).take(height).map(|item| {
+            let index = match item {
+                DisplayRow::Section(label) => {
+                    let rule = "┄".repeat(usize::from(list.width));
+                    return Text::from(Line::styled(
+                        format!("┄ {} {rule}", printable(label)),
+                        Style::default().fg(Color::DarkGray),
+                    ));
                 }
+                DisplayRow::Property(index) => index,
+            };
+            let row = &rows[index];
+            let property = &row.property;
+            let prefix = row.prefix(folds);
+            let draft = cursor.draft.as_ref().filter(|draft| {
+                index == selected
+                    && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                        || row.can_edit_action_enabled())
             });
-        selected_list(frame, list, items, selected.saturating_sub(start));
+            let read_only = !writable(index);
+            let value_tags = if draft.is_none() {
+                row.value_tag_colors(&open.document)
+            } else {
+                Vec::new()
+            };
+            let style = PropertyStyle::new(
+                read_only,
+                &prefix,
+                property,
+                row.name_tag_color(&open.document.tag_definitions),
+                value_tags,
+            );
+            let width = usize::from(list.width);
+            if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
+                let (text, page) =
+                    value.page(&prefix, property, &style, width.saturating_sub(2), height);
+                paging = page;
+                text
+            } else {
+                Text::from(property_line(&prefix, property, &style, draft, width))
+            }
+        });
+        selected_list(frame, list, items, selected_line.saturating_sub(start));
     }
     paging
 }
 
-fn breadcrumb(frame: &mut Frame<'_>, border: Rect, open: &Page, cursor: &PropertyCursor) {
-    let node = open.tree.selected;
-    let label = open
-        .document
-        .names
-        .get(&node)
-        .unwrap_or(&open.document.outline.nodes[node].label);
-    let mut line = Line::styled(printable(label), Color::Reset);
-    for depth in 0..cursor.inspections.len() {
-        let entry = depth.checked_sub(1).map(|i| &cursor.inspections[i]);
-        let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
-        let rows = open.fold_rows(cursor.list, entry.map(|entry| entry.source()), folds);
-        if let Some(row) = rows.get(folds.position(&rows, root)) {
-            line.spans.push(Span::raw(" › "));
-            let tag = row.name_tag_color(&open.document.tag_definitions);
-            line.spans.extend(tag_label(&row.property.name, tag).spans);
-        }
-    }
-
-    if line.width() <= usize::from(border.width) {
-        frame.render_widget(line, border);
-    } else {
-        let depth = Line::styled(format!("{} …", cursor.inspections.len() + 1), Color::Reset);
-        let [prefix, tail] =
-            Layout::horizontal([Constraint::Length(depth.width() as u16), Constraint::Min(0)])
-                .areas(border);
-        frame.render_widget(depth, prefix);
-        frame.render_widget(line.right_aligned(), tail);
-    }
+enum DisplayRow<'a> {
+    Section(&'a str),
+    Property(usize),
 }
 
 #[derive(Default)]
@@ -215,7 +258,7 @@ impl PropertyValue {
                 width,
                 page_height: height,
                 more: rows.next().is_some(),
-                source_top: None,
+                first_row: None,
             },
         )
     }
@@ -323,6 +366,7 @@ mod tests {
         for inline_open in [false, true] {
             if inline_open {
                 key(&mut browser, Tab);
+                key(&mut browser, Esc);
             }
             let before = snapshot(&browser, 60, 14).0;
             key(&mut browser, Char('p'));
@@ -467,9 +511,15 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('p'), Down] {
+        for key in [Down, Char('p'), Down, Down] {
             browser.key(key, 0, false, &load);
         }
+        assert!(
+            snapshot(&browser, 70, 18)
+                .0
+                .join("\n")
+                .contains("> ⚬ checked: false")
+        );
         collision.set(true);
         browser.refresh(files(None), &load);
         let screen = snapshot(&browser, 70, 18).0.join("\n");
@@ -479,7 +529,7 @@ mod tests {
     #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {outline: {show_properties: o}, properties: {next: n, edit: x}}}",
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x}}}",
         ).expect("test bindings");
         for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
             let value = RefCell::new(String::from("123"));
@@ -497,10 +547,17 @@ mod tests {
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
             let key = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
-            for code in [Down, Char('o'), Char('n'), Char('x')] {
+            for code in [Down, Char('v'), Char('n'), Char('x')] {
                 key(&mut browser, code);
             }
             assert!(!browser.typing());
+            let footer = snapshot(&browser, 110, 30).0.join("\n");
+            assert!(footer.contains("│> "), "{footer}");
+            assert!(!footer.contains("q/Esc close"));
+            key(&mut browser, Char('?'));
+            let footer = snapshot(&browser, 110, 30).0.join("\n");
+            assert!(footer.contains("│ nk move · hl fold · v property · t tag · q/Esc close"));
+            assert!(!footer.contains("x edit"));
             key(&mut browser, Char('n'));
             key(&mut browser, Char('x'));
             assert!(browser.typing());
@@ -522,6 +579,8 @@ mod tests {
             assert!(screen.contains("123"));
             assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
             if kind != EditKind::Formula {
+                assert!(screen.contains("Enter save | Esc cancel"), "{screen}");
+                assert!(!screen.contains("q/Esc close"), "{screen}");
                 assert!(screen.contains("> ⚬ deadline: 123"), "{screen}");
             }
 
@@ -548,7 +607,7 @@ mod tests {
                     );
                     text.clone_into(&mut value.borrow_mut());
                     let (tx, rx) = mpsc::channel();
-                    tx.send(Ok(())).expect("pending save");
+                    tx.send(Ok(None)).expect("pending save");
                     Ok(rx)
                 },
             );

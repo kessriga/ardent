@@ -15,6 +15,7 @@ fn draft(value: &str) -> Draft {
     Draft::new(
         document.edits.values().next().expect("writable row"),
         PropertyEditor::Vim,
+        None,
     )
 }
 
@@ -155,7 +156,7 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
                     } else {
                         Err(io::Error::other("missing marker"))
                     };
-                    send.send(result).expect("live receiver");
+                    send.send(result.map(|()| None)).expect("live receiver");
                     Ok(receive)
                 }
             ));
@@ -163,7 +164,7 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
         };
         press(&mut browser, Enter);
         press(&mut browser, Down);
-        press(&mut browser, Char('e'));
+        press(&mut browser, KeyCode::Tab);
         press(&mut browser, Char('e'));
         assert!(!browser.typing(), "first row is read-only");
         press(&mut browser, Char('j'));
@@ -196,4 +197,58 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
         assert!(!browser.typing());
         assert_eq!(stored.borrow().as_str(), "oldq!");
     }
+}
+
+#[test]
+fn retry_after_a_committed_source_edit_only_syncs() {
+    use ardent_core::properties::{EditKind, SourceSyncFailure};
+    let load = |_: &str| {
+        let mut document = editing_document("old")?;
+        for edit in document.edits.values_mut() {
+            edit.kind = EditKind::Source {
+                revision: "r1".into(),
+            };
+        }
+        Ok(document)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Standard;
+    for key in [Enter, Down, KeyCode::Tab, Char('j'), Char('e')] {
+        browser.key(key, 5, false, &load);
+    }
+    let attempts = RefCell::new(Vec::new());
+    for key in [Enter, Char('!'), Enter] {
+        browser.handle_key(key.into(), &Paging::default(), &load, |target, _, _| {
+            let (send, receive) = mpsc::channel();
+            let result = if matches!(target.kind, EditKind::Source { .. }) {
+                Err(io::Error::other(SourceSyncFailure("busy".into())))
+            } else {
+                Ok(())
+            };
+            attempts.borrow_mut().push(target.kind.clone());
+            send.send(result.map(|()| None)).expect("live receiver");
+            Ok(receive)
+        });
+        let first = attempts.borrow().len() == 1 && key == Enter;
+        if first {
+            browser.refresh(files(None), &|_| {
+                Err(io::Error::other("Source changed before sync."))
+            });
+        }
+        browser.poll_save(&load);
+        if first {
+            let frame = crate::render::snapshot(&browser, 90, 20).0.join("\n");
+            assert!(frame.contains("Press Enter to retry sync"), "{frame}");
+        }
+    }
+    assert_eq!(
+        *attempts.borrow(),
+        [
+            EditKind::Source {
+                revision: "r1".into()
+            },
+            EditKind::RefreshSource
+        ]
+    );
+    assert!(!browser.typing());
 }

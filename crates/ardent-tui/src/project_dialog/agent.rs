@@ -1,0 +1,87 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::sync::{Weak, mpsc};
+
+/// A prompt and the outline selection the reader was looking at when composing it.
+#[derive(Clone)]
+pub struct AgentRequest {
+    pub file: String,
+    pub node_path: String,
+    pub revision: String,
+    pub prompt: String,
+    pub observed_revisions: BTreeMap<String, String>,
+    pub clarifications: Vec<(String, String)>,
+}
+
+/// A worker can report progress and check whether the reader still wants this operation.
+pub struct AgentFeedback {
+    pub(super) messages: mpsc::Sender<String>,
+    pub(super) lifetime: Weak<()>,
+}
+
+impl AgentFeedback {
+    pub fn status(&self, message: impl Into<String>) {
+        let _ = self.messages.send(message.into());
+    }
+
+    pub fn active(&self) -> bool {
+        self.lifetime.strong_count() > 0
+    }
+}
+
+type Execute = Box<dyn FnOnce(&AgentFeedback) -> io::Result<()> + Send>;
+
+/// Return this error when an approved step reached disk and only its sync needs retrying.
+#[derive(Debug)]
+pub struct CommittedAgentEdit {
+    pub step: usize,
+    pub node_path: String,
+    pub error: String,
+}
+
+impl fmt::Display for CommittedAgentEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Step {} wrote {}. Sync failed: {}",
+            self.step, self.node_path, self.error
+        )
+    }
+}
+
+impl std::error::Error for CommittedAgentEdit {}
+
+/// Render the steps from the validated plan captured by the one-use execution callback.
+pub struct AgentPlan {
+    pub(super) steps: Vec<String>,
+    pub(super) execute: Execute,
+}
+
+impl AgentPlan {
+    pub fn new(
+        steps: Vec<String>,
+        execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
+        if steps.is_empty() || steps.iter().any(|step| step.trim().is_empty()) {
+            return Err(io::Error::other("The agent supplied an empty plan."));
+        }
+        Ok(Self {
+            steps,
+            execute: Box::new(execute),
+        })
+    }
+}
+
+pub enum AgentReply {
+    Plan(AgentPlan),
+    Clarify {
+        question: String,
+        observed_revisions: BTreeMap<String, String>,
+    },
+}
+
+/// The project host supplies read-only discovery while a plan is being prepared.
+pub trait HostedAgent: Send + Sync {
+    fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply>;
+}

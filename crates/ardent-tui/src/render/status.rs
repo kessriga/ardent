@@ -37,11 +37,29 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .as_deref()
         .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
     let startup = browser.startup.as_ref().map(|state| state.status());
+    let create_help = match browser.screen() {
+        Some(Screen::Outline(page)) => page
+            .create
+            .as_deref()
+            .and_then(|draft| draft.argument_help()),
+        _ => None,
+    };
+    let ready = browser
+        .dialog
+        .iter()
+        .chain(&browser.background_dialog)
+        .find_map(|dialog| dialog.ready_command())
+        .map(|command| {
+            let keys = browser.keymap.keys(Context::Outline, command);
+            format!("Agent request ready. Press {keys} in the outline to review.")
+        });
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
+        .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
+        .or(ready.as_deref())
         .or(startup.as_deref())
         .or(notice)
         .unwrap_or_default();
@@ -80,6 +98,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
 }
 
 fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
+    if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
+        && let Some(cursor) = browser.property_cursor()
+        && let Some(error) = cursor.row_error()
+    {
+        return Some((error.into(), cursor.error_scroll, true));
+    }
     if let Some(Screen::Outline(open)) = browser.screen() {
         if let Some(draft) = &open.create
             && let Some(error) = &draft.error
@@ -128,7 +152,7 @@ mod tests {
     use super::*;
     use crate::render::snapshot;
     use crate::tests::{editing_document, files};
-    use crossterm::event::KeyCode::{Char, Down, Enter, PageDown};
+    use crossterm::event::KeyCode::{Char, Down, Enter, PageDown, Tab};
     use std::io;
 
     #[test]
@@ -137,7 +161,7 @@ mod tests {
         let mut browser = Browser::new(files(None));
         browser.property_editor = crate::PropertyEditor::Vim;
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e')] {
+        for key in [Down, Tab, Down, Char('e')] {
             browser.key(key, 1, false, &load);
         }
         browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {

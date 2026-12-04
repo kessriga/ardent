@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ardent_core::actions::{CreateArgument, CreateGrant, CreateSignature};
 use ardent_core::tags::FormatTag;
 
-use super::{CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic};
+use super::{
+    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
+};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions" });
 use exports::ardent::format::source_creation::Insertion;
@@ -60,7 +62,7 @@ impl Runtime {
         source: &[u8],
         parent: usize,
     ) -> Result<Vec<CreateSignature>, RuntimeError> {
-        let parent = source_parent(source, parent)?;
+        let parent = source_node_index(source, parent)?;
         let signatures = self
             .call(|i| match i.source_actions()? {
                 Some(bindings) => bindings.ardent_format_source_creation().call_signatures(
@@ -92,6 +94,7 @@ impl Runtime {
                     ));
                 }
                 arguments.push(CreateArgument {
+                    constraint: self.creation_constraint(child, &arg.name)?,
                     name: arg.name,
                     required: arg.required,
                 });
@@ -111,7 +114,7 @@ impl Runtime {
         child_type: &str,
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
-        let parent = source_parent(source, parent)?;
+        let parent = source_node_index(source, parent)?;
         let result = self
             .call(|i| match i.source_actions()? {
                 Some(bindings) => bindings.ardent_format_source_creation().call_prepare(
@@ -126,17 +129,6 @@ impl Runtime {
             .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
         checked_insertion(result, source.len())
     }
-}
-
-fn source_parent(source: &[u8], parent: usize) -> Result<Option<u32>, RuntimeError> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err(RuntimeError::Invalid("source exceeds creation input limit"));
-    }
-    parent
-        .checked_sub(1)
-        .map(u32::try_from)
-        .transpose()
-        .map_err(|_| RuntimeError::Invalid("parent index exceeds format limit"))
 }
 
 fn checked_insertion(
@@ -158,6 +150,7 @@ fn checked_insertion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardent_core::actions::NodeAction;
     #[test]
     fn rejects_empty_or_out_of_bounds_insertions() {
         for (offset, bytes) in [(0, vec![]), (2, vec![1])] {
@@ -171,6 +164,14 @@ mod tests {
             "../../../ardent-cli/tests/components/test-scanner.wasm"
         ))?;
         assert!(scanner.create_signatures("demo", b"sample", 0)?.is_empty());
+        assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
+        assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
+        assert!(scanner.node_edits(b"sample")?.is_empty());
+        assert!(
+            scanner
+                .prepare_node_edit(b"sample", 1, NodeAction::EditContents, "name")
+                .is_err()
+        );
         assert!(
             scanner
                 .prepare_create(b"sample", 0, "demo.text", &[])

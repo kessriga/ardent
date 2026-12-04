@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::structure;
+use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
@@ -63,6 +64,9 @@ pub(super) fn entries(
             let mut entry = original.clone();
             resolve_refs(index, &mut entry, complete);
             let target = anchor(index, &mut entry.anchor.link, complete);
+            if plugin == TAG_VIEW {
+                super::action_overrides::record_candidates(index, original, &mut entry, complete);
+            }
             let mut destination = path.clone();
             if let Some(source) = target {
                 destination = view_path(source, plugin);

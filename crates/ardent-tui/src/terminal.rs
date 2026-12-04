@@ -35,7 +35,10 @@ pub(super) fn run(
     browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
 ) -> io::Result<()> {
     require_terminal()?;
     #[cfg(unix)]
@@ -102,7 +105,10 @@ fn event_loop(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
+    + Send
+    + Sync
+    + 'static,
     mut interrupted: impl FnMut() -> Option<i32>,
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);
@@ -149,15 +155,25 @@ fn event_loop(
         }
         let expired = browser.expire_confirmation(Instant::now());
         let saved = browser.poll_save(&load);
+        let dialog_updated = browser.poll_dialog(&load);
+        let actions_updated = browser.poll_instance_actions();
         if let Some(keys) = browser.poll_actions(&load) {
             frame = paint(&browser)?;
             for key in keys {
+                // These events belonged to the outline before the create menu finished loading.
+                if browser
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|dialog| !dialog.minimized)
+                {
+                    break;
+                }
                 if dispatch(&mut browser, key, &frame) {
                     return Ok(None);
                 }
                 frame = paint(&browser)?;
             }
-        } else if saved || expired {
+        } else if saved || expired || dialog_updated || actions_updated {
             frame = paint(&browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.

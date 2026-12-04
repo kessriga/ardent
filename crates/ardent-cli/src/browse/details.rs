@@ -1,14 +1,17 @@
 //! Reuse the open document's plugin results across syncs that supply fresh plugin handles.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ardent_core::actions::{NodeEditRange, PropertyEdit};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
 use ardent_format::{FormatPlugin, RuntimeError, ViewPlugin};
+use ardent_tui::Document;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
@@ -23,7 +26,14 @@ pub(super) struct DocumentPlugins {
     cached: Option<Cached>,
 }
 
+pub(super) enum EditableProperties {
+    Batch(BTreeMap<usize, Vec<String>>),
+    PerOwner(BTreeMap<usize, Vec<PropertyEdit>>),
+}
+
 struct Cached {
+    node_edits: Option<BTreeMap<usize, NodeEditRange>>,
+    editable: Option<EditableProperties>,
     source_hash: String,
     format_hash: String,
     outline_len: usize,
@@ -42,6 +52,7 @@ pub(super) struct Details {
     pub(super) members: Arc<BTreeMap<usize, Vec<String>>>,
     pub(super) definitions: Arc<BTreeMap<String, PropertyDefinition>>,
     pub(super) property_error: Option<String>,
+    pub(super) edit_error: Option<String>,
 }
 
 impl Details {
@@ -94,16 +105,7 @@ impl DocumentPlugins {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(plugin.tag_definitions()?),
         };
-        let mut formats = formats.clone();
-        for node in &outline.nodes {
-            formats
-                .entry(node.type_tag.clone())
-                .or_insert_with(|| FormatTag {
-                    base: vec!["root".into()],
-                    ..FormatTag::default()
-                });
-        }
-        definitions.extend_format_metadata(formats);
+        crate::sync::tag_definitions::extend_document(&mut definitions, formats.clone(), outline);
         Ok(definitions)
     }
 
@@ -113,6 +115,66 @@ impl DocumentPlugins {
             formats,
             ..Self::default()
         }
+    }
+
+    pub(super) fn source_edit_targets(
+        &mut self,
+        document: &mut Document,
+        stamp: &Stamp,
+        disabled: &BTreeMap<String, BTreeSet<String>>,
+    ) -> io::Result<()> {
+        let Some(cached) = self.cached.as_mut().filter(|cached| {
+            cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
+        }) else {
+            return Ok(());
+        };
+        let Some(plugin) = self
+            .formats
+            .iter_mut()
+            .find(|p| p.name == stamp.format && p.format_hash == stamp.format_hash)
+        else {
+            return Ok(());
+        };
+        let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
+            super::source_edits::attach(document, plugin, editable, disabled)
+        });
+        let ranges = match &mut cached.node_edits {
+            Some(ranges) => ranges,
+            slot => slot.insert(
+                plugin
+                    .node_edits(&document.bytes)
+                    .map_err(io::Error::other)?,
+            ),
+        };
+        if !ranges.is_empty() {
+            let source_nodes = document
+                .outline
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| node.source_range().is_some());
+            for (index, (display, node)) in source_nodes.enumerate() {
+                let Some(edit) = ranges.get(&index) else {
+                    continue;
+                };
+                if disabled
+                    .get(&node.path)
+                    .is_some_and(|actions| actions.contains(edit.action.as_str()))
+                {
+                    continue;
+                }
+                if edit.range.start >= node.range.start
+                    && edit.range.end <= node.range.end
+                    && document
+                        .tag_definitions
+                        .edit_action(&node.type_tag)
+                        .is_some_and(|decl| decl.action == edit.action.into())
+                {
+                    document.node_edits.insert(display, edit.clone());
+                }
+            }
+        }
+        properties
     }
 
     pub(super) fn clear(&mut self) {
@@ -135,6 +197,8 @@ impl DocumentPlugins {
             cached.source_hash != stamp.hash || cached.format_hash != stamp.format_hash
         });
         let cached = self.cached.get_or_insert_with(|| Cached {
+            editable: None,
+            node_edits: None,
             source_hash: stamp.hash.clone(),
             format_hash: stamp.format_hash.clone(),
             outline_len,
@@ -150,6 +214,8 @@ impl DocumentPlugins {
             cached.members = Arc::default();
             cached.definitions = Arc::default();
             cached.outline_len = outline_len;
+            cached.editable = None;
+            cached.node_edits = None;
         }
         if cached.highlights.is_none() {
             cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);
@@ -166,6 +232,16 @@ impl DocumentPlugins {
                 Err(error) => property_error = Some(error.to_string()),
             }
         }
+        let mut edit_error = None;
+        if cached.editable.is_none() && cached.properties.is_some() {
+            match plugin.editable_properties(bytes, outline) {
+                Ok(Some(index)) => cached.editable = Some(EditableProperties::Batch(index)),
+                Ok(None) => cached.editable = Some(EditableProperties::PerOwner(BTreeMap::new())),
+                Err(error) => {
+                    edit_error = Some(format!("Source property edits unavailable: {error}"))
+                }
+            }
+        }
         Details {
             highlights: cached.highlights.clone().unwrap_or_default(),
             properties: cached.properties.clone().unwrap_or_default(),
@@ -173,6 +249,7 @@ impl DocumentPlugins {
             members: cached.members.clone(),
             definitions: cached.definitions.clone(),
             property_error,
+            edit_error,
         }
     }
 }

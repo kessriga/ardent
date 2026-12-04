@@ -1,16 +1,69 @@
+use std::ops::Range;
+
 use ardent_format_guest::properties::{self, Property};
 use tree_sitter::Node;
 
+use super::parameters;
+
 pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
     let mut result = Vec::new();
-    let tuple_field = kind == "field" && node.kind() != "field_declaration";
-    if let Some(value) = visibility(kind, node).and_then(|v| v.utf8_text(source).ok()) {
+    if let Some(range) = visibility_range(kind, node)
+        && !range.is_empty()
+        && let Some(value) = source
+            .get(range)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    {
         result.push(properties::inline("visibility", value));
     }
 
-    let declared_type = match kind {
-        "return" => Some(node),
-        "field" if tuple_field => Some(node),
+    if kind == "fn"
+        && let Some(ty) = node.child_by_field_name("return_type")
+        && let Ok(value) = ty.utf8_text(source)
+    {
+        result.push(properties::inline("return-type", value));
+    }
+
+    if let Some(value) = declared_type(kind, node).and_then(|ty| ty.utf8_text(source).ok()) {
+        result.push(properties::inline("declared-type", value));
+    }
+    if kind == "parameter" {
+        if parameters::is_receiver(node) {
+            if let Ok(value) = node.utf8_text(source) {
+                result.push(properties::inline("receiver-form", value));
+            }
+        } else if let Some((mutable, _)) = parameters::binding_mutability(node, source) {
+            result.push(properties::inline(
+                "binding-mutable",
+                if mutable { "true" } else { "false" },
+            ));
+        }
+    }
+    if kind == "generic"
+        && let Some(bounds) = node.child_by_field_name("bounds")
+        && let Ok(text) = bounds.utf8_text(source)
+        && let Some(value) = text.strip_prefix(':')
+    {
+        result.push(properties::inline("bound", value.trim()));
+    }
+    result
+}
+
+pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+    match kind {
+        "parameter" if node.kind() == "self_parameter" => node
+            .named_children(&mut node.walk())
+            .find(|child| child.kind() == "self"),
+        "parameter" => node.child_by_field_name("pattern"),
+        "field" if node.kind() != "field_declaration" => None,
+        "fn" | "mod" | "struct" | "union" | "enum" | "trait" | "field" | "static" | "const"
+        | "type" | "variant" | "generic" | "macro" => node.child_by_field_name("name"),
+        _ => None,
+    }
+}
+
+pub(super) fn declared_type<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+    match kind {
+        "field" if node.kind() != "field_declaration" => Some(node),
         "parameter"
             if !matches!(
                 node.kind(),
@@ -23,21 +76,21 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
             node.child_by_field_name("type")
         }
         _ => None,
-    };
-    if let Some(value) = declared_type.and_then(|ty| ty.utf8_text(source).ok()) {
-        result.push(properties::inline("declared-type", value));
     }
-    if kind == "generic"
-        && let Some(bounds) = node.child_by_field_name("bounds")
-        && let Ok(text) = bounds.utf8_text(source)
-        && let Some(value) = text.strip_prefix(':')
-    {
-        result.push(properties::inline("bound", value.trim()));
-    }
-    result
 }
 
-fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
+fn allows_associated_visibility(node: Node<'_>) -> bool {
+    !node
+        .parent()
+        .and_then(|parent| parent.parent())
+        .is_some_and(|owner| {
+            owner.kind() == "trait_item"
+                || (owner.kind() == "impl_item" && owner.child_by_field_name("trait").is_some())
+        })
+}
+
+pub(super) fn visibility_range(kind: &str, node: Node<'_>) -> Option<Range<usize>> {
+    let insertion = node.start_byte()..node.start_byte();
     let owner = node.parent().and_then(|parent| parent.parent());
     match kind {
         "field" => {
@@ -45,24 +98,30 @@ fn visibility<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
                 return None;
             }
             if node.kind() != "field_declaration" {
-                let mut previous = node.prev_sibling();
-                while previous.is_some_and(|sibling| sibling.is_extra()) {
-                    previous = previous.and_then(|sibling| sibling.prev_sibling());
-                }
-                return previous.filter(|sibling| sibling.kind() == "visibility_modifier");
+                return Some(
+                    tuple_field_modifier(node).map_or(insertion, |modifier| modifier.byte_range()),
+                );
             }
         }
         "fn" | "type" | "const" => {
-            if owner.is_some_and(|owner| {
-                owner.kind() == "trait_item"
-                    || (owner.kind() == "impl_item" && owner.child_by_field_name("trait").is_some())
-            }) {
+            if !allows_associated_visibility(node) {
                 return None;
             }
         }
         "mod" | "struct" | "union" | "enum" | "trait" | "static" => {}
         _ => return None,
     }
-    node.named_children(&mut node.walk())
-        .find(|child| child.kind() == "visibility_modifier")
+    Some(
+        node.named_children(&mut node.walk())
+            .find(|child| child.kind() == "visibility_modifier")
+            .map_or(insertion, |modifier| modifier.byte_range()),
+    )
+}
+
+pub(super) fn tuple_field_modifier(node: Node<'_>) -> Option<Node<'_>> {
+    let mut previous = node.prev_sibling();
+    while previous.is_some_and(|sibling| sibling.is_extra()) {
+        previous = previous.and_then(|sibling| sibling.prev_sibling());
+    }
+    previous.filter(|sibling| sibling.kind() == "visibility_modifier")
 }

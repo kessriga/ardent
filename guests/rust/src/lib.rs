@@ -9,7 +9,10 @@ use tree_sitter::Node as SyntaxNode;
 mod actions;
 mod functions;
 mod highlight;
+mod node_edits;
+mod parameters;
 mod properties;
+mod property_actions;
 mod tags;
 
 struct Component;
@@ -21,12 +24,25 @@ fn plugin() -> Result<QueryEngine, PluginError> {
     )
     .map(|engine| {
         engine
-            .with_leading_annotation(signature_annotation)
+            .with_leading_annotation(leading_annotation)
             .with_declared_children(functions::child_positions)
     })
 }
 
-fn signature_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
+fn leading_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
+    if kind == "field" && node.parent()?.kind() == "ordered_field_declaration_list" {
+        // The visibility modifier is a sibling of the type and can be separated from it by comments.
+        let mut first = properties::tuple_field_modifier(node)?;
+        while let Some(previous) = first.prev_sibling() {
+            if previous.kind() != "attribute_item"
+                && previous.child_by_field_name("outer").is_none()
+            {
+                break;
+            }
+            first = previous;
+        }
+        return Some(first);
+    }
     if !matches!(kind, "generic" | "parameter") {
         return None;
     }
@@ -100,7 +116,19 @@ guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions
 #[cfg(target_arch = "wasm32")]
 guest::tag_layouts::export!(Component with_types_in guest::tag_layouts);
 #[cfg(target_arch = "wasm32")]
+guest::tag_child_types::export!(Component with_types_in guest::tag_child_types);
+#[cfg(target_arch = "wasm32")]
+guest::primary_property_edits::export!(Component with_types_in guest::primary_property_edits);
+#[cfg(target_arch = "wasm32")]
+guest::node_edits::export!(Component with_types_in guest::node_edits);
+#[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
+#[cfg(target_arch = "wasm32")]
+guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
+#[cfg(target_arch = "wasm32")]
+guest::property_actions::export!(Component with_types_in guest::property_actions);
+#[cfg(target_arch = "wasm32")]
+guest::editable_properties::export!(Component with_types_in guest::editable_properties);
 
 #[cfg(test)]
 mod tests {
@@ -176,7 +204,7 @@ mod tests {
             })
             .collect();
         assert_eq!(ENGINE.len(), 188);
-        assert_eq!(rows.len(), 18, "{rows:#?}");
+        assert_eq!(rows.len(), 16, "{rows:#?}");
         for row in [
             "src/engine.rs | file | 0..188 | 174add0298423e83",
             "src/engine.rs#impl Engine | impl | 47..187 | e756306dadb3fb00",
@@ -204,6 +232,7 @@ mod tests {
         let outline = outline("a.rs", text)?;
         let groups = Component::properties(text.as_bytes().to_vec());
         let mut rows = Vec::new();
+        let mut functions = Vec::new();
         for (index, node) in outline.nodes.iter().skip(1).enumerate() {
             let values = groups
                 .iter()
@@ -212,10 +241,21 @@ mod tests {
                 .flat_map(|g| &g.properties)
                 .map(|p| (p.name.as_str(), p.value.as_str(), p.inline))
                 .collect::<Vec<_>>();
-            if matches!(node.kind.as_str(), "generic" | "parameter" | "return") {
+            assert_ne!(node.kind, "return");
+            if node.kind == "fn" {
+                functions.push((node.label.as_str(), values));
+            } else if matches!(node.kind.as_str(), "generic" | "parameter") {
                 rows.push((node.label.as_str(), &text[node.range.clone()], values));
             }
         }
+        assert_eq!(
+            functions,
+            [
+                ("fn find", vec![("return-type", "Option<T>", true)]),
+                ("fn reset", vec![]),
+                ("fn unit", vec![("return-type", "()", true)]),
+            ]
+        );
         assert_eq!(
             rows,
             [
@@ -230,22 +270,32 @@ mod tests {
                 (
                     "self",
                     "self: Box<Self>",
-                    vec![("declared-type", "Box<Self>", true)]
+                    vec![
+                        ("declared-type", "Box<Self>", true),
+                        ("receiver-form", "self: Box<Self>", true)
+                    ]
                 ),
-                ("key", "key: &'a T", vec![("declared-type", "&'a T", true)]),
+                (
+                    "key",
+                    "key: &'a T",
+                    vec![
+                        ("declared-type", "&'a T", true),
+                        ("binding-mutable", "false", true)
+                    ]
+                ),
                 (
                     "cb",
                     "cb: fn(i32) -> i32",
-                    vec![("declared-type", "fn(i32) -> i32", true)]
+                    vec![
+                        ("declared-type", "fn(i32) -> i32", true),
+                        ("binding-mutable", "false", true)
+                    ]
                 ),
                 (
-                    "return",
-                    "-> Option<T>",
-                    vec![("declared-type", "Option<T>", true)]
+                    "self",
+                    "&mut self",
+                    vec![("receiver-form", "&mut self", true)]
                 ),
-                ("self", "&mut self", vec![]),
-                ("return", "", vec![]),
-                ("return", "-> ()", vec![("declared-type", "()", true)]),
             ]
         );
         Ok(())
@@ -343,8 +393,11 @@ mod tests {
     }
 
     #[test]
-    fn an_item_in_a_parameter_type_belongs_to_the_parameter() -> TestResult {
-        let text = "fn f(input: [u8; { const N: usize = 1; N }]) {}";
+    fn items_in_signature_types_belong_to_the_nearest_outline_node() -> TestResult {
+        let text =
+            "fn f(input: [u8; { const N: usize = 1; N }]) -> [u8; { const M: usize = 2; M }] {}";
+        let item = range("a.rs", text, "a.rs#fn f/const M")?;
+        assert_eq!(&text[item], "const M: usize = 2;");
         let range = range("a.rs", text, "a.rs#fn f/params/input/const N")?;
         assert_eq!(&text[range], "const N: usize = 1;");
         Ok(())
@@ -367,7 +420,6 @@ mod tests {
             ("a.rs#fn f/body", "{}"),
             ("a.rs#trait X/fn ping/generic-params", ""),
             ("a.rs#trait X/fn ping/params", "()"),
-            ("a.rs#trait X/fn ping/return", ""),
             ("a.rs#trait X/fn ping/where", ""),
             ("a.rs#trait X/fn ping/body", ""),
         ] {
@@ -480,7 +532,6 @@ fn action<T>() where T: Clone, {}";
                 "fn",
                 "generic-params",
                 "params",
-                "return",
                 "where",
                 "body",
                 "struct",
@@ -545,13 +596,11 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn run",
                 "src/lib.rs#fn run/generic-params",
                 "src/lib.rs#fn run/params",
-                "src/lib.rs#fn run/return",
                 "src/lib.rs#fn run/where",
                 "src/lib.rs#fn run/body",
                 "src/lib.rs#fn run/body/fn step",
                 "src/lib.rs#fn run/body/fn step/generic-params",
                 "src/lib.rs#fn run/body/fn step/params",
-                "src/lib.rs#fn run/body/fn step/return",
                 "src/lib.rs#fn run/body/fn step/where",
                 "src/lib.rs#fn run/body/fn step/body",
             ]
@@ -573,7 +622,6 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn fetch/generic-params/T",
                 "src/lib.rs#fn fetch/params",
                 "src/lib.rs#fn fetch/params/url",
-                "src/lib.rs#fn fetch/return",
                 "src/lib.rs#fn fetch/where",
                 "src/lib.rs#fn fetch/body",
             ]
@@ -591,13 +639,11 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#fn home.1",
                 "src/lib.rs#fn home.1/generic-params",
                 "src/lib.rs#fn home.1/params",
-                "src/lib.rs#fn home.1/return",
                 "src/lib.rs#fn home.1/where",
                 "src/lib.rs#fn home.1/body",
                 "src/lib.rs#fn home.2",
                 "src/lib.rs#fn home.2/generic-params",
                 "src/lib.rs#fn home.2/params",
-                "src/lib.rs#fn home.2/return",
                 "src/lib.rs#fn home.2/where",
                 "src/lib.rs#fn home.2/body",
             ]
@@ -618,7 +664,6 @@ fn action<T>() where T: Clone, {}";
                 "src/engine.rs#impl From<T> for Engine/fn from/generic-params",
                 "src/engine.rs#impl From<T> for Engine/fn from/params",
                 "src/engine.rs#impl From<T> for Engine/fn from/params/t",
-                "src/engine.rs#impl From<T> for Engine/fn from/return",
                 "src/engine.rs#impl From<T> for Engine/fn from/where",
                 "src/engine.rs#impl From<T> for Engine/fn from/body",
             ]
@@ -638,14 +683,12 @@ fn action<T>() where T: Clone, {}";
                 "src/engine.rs#impl Engine/fn new",
                 "src/engine.rs#impl Engine/fn new/generic-params",
                 "src/engine.rs#impl Engine/fn new/params",
-                "src/engine.rs#impl Engine/fn new/return",
                 "src/engine.rs#impl Engine/fn new/where",
                 "src/engine.rs#impl Engine/fn new/body",
                 "src/engine.rs#impl Default for Engine",
                 "src/engine.rs#impl Default for Engine/fn new",
                 "src/engine.rs#impl Default for Engine/fn new/generic-params",
                 "src/engine.rs#impl Default for Engine/fn new/params",
-                "src/engine.rs#impl Default for Engine/fn new/return",
                 "src/engine.rs#impl Default for Engine/fn new/where",
                 "src/engine.rs#impl Default for Engine/fn new/body",
             ]
@@ -679,7 +722,6 @@ fn action<T>() where T: Clone, {}";
                 "src/ffi.rs#extern \"C\"/fn abs/generic-params",
                 "src/ffi.rs#extern \"C\"/fn abs/params",
                 "src/ffi.rs#extern \"C\"/fn abs/params/x",
-                "src/ffi.rs#extern \"C\"/fn abs/return",
                 "src/ffi.rs#extern \"C\"/fn abs/where",
                 "src/ffi.rs#extern \"C\"/fn abs/body",
                 "src/ffi.rs#extern",
@@ -698,7 +740,6 @@ fn action<T>() where T: Clone, {}";
                 "src/lib.rs#mod tests/fn helper",
                 "src/lib.rs#mod tests/fn helper/generic-params",
                 "src/lib.rs#mod tests/fn helper/params",
-                "src/lib.rs#mod tests/fn helper/return",
                 "src/lib.rs#mod tests/fn helper/where",
                 "src/lib.rs#mod tests/fn helper/body",
             ]
@@ -721,7 +762,6 @@ fn action<T>() where T: Clone, {}";
                 "src/scan.rs#trait Scan/fn scan/generic-params",
                 "src/scan.rs#trait Scan/fn scan/params",
                 "src/scan.rs#trait Scan/fn scan/params/self",
-                "src/scan.rs#trait Scan/fn scan/return",
                 "src/scan.rs#trait Scan/fn scan/where",
                 "src/scan.rs#trait Scan/fn scan/body",
             ]
@@ -750,7 +790,6 @@ fn action<T>() where T: Clone, {}";
                 "generic-params",
                 "params",
                 "parameter",
-                "return",
                 "where",
                 "body"
             ]
@@ -821,6 +860,155 @@ fn action<T>() where T: Clone, {}";
         let text = "struct Id(#[serde(skip)] pub u64);\n";
         let field = range("src/id.rs", text, "src/id.rs#struct Id/field.1")?;
         assert_eq!(field, offset(text, "#[serde")?..offset(text, ");")?);
+        Ok(())
+    }
+
+    #[test]
+    fn name_edits_cover_only_written_declarations_and_preserve_their_fingerprints() -> TestResult {
+        use guest::editable_properties::Guest as _;
+        use guest::property_actions::Guest as _;
+
+        let text = concat!(
+            "mod garden { struct Gauge { level: u8 } struct Tuple(crate::Gauge); union U { bits: u8 } ",
+            "enum E { Green } type Count = u32; static STEP: u8 = 0; const EAST: u8 = 1; ",
+            "macro_rules! read { () => {} } trait Observe { fn observe(&self); } ",
+            "impl Observe for Gauge { fn observe(&self) {} } ",
+            "fn reset<'a, T, const N: usize>(value: &'a T, (a, b): (u8, u8)) {} ",
+            "const _: () = (); extern \"C\" { fn call(args: ...); } }"
+        );
+        let before = outline("a.rs", text)?;
+        let discovered = Component::discover(text.as_bytes().to_vec())?;
+        let mut names = Vec::new();
+        for (index, node) in before.nodes.iter().skip(1).enumerate() {
+            let index = u32::try_from(index)?;
+            let edits = Component::edits(text.as_bytes().to_vec(), index)?;
+            let name = edits.iter().find(|edit| edit.property == "root.name");
+            let in_catalog = discovered.iter().any(|group| {
+                group.node == index && group.properties.iter().any(|key| key == "root.name")
+            });
+            assert_eq!(name.is_some(), in_catalog, "{}", node.path);
+            let Some(name) = name else { continue };
+            let old = &text[name.start as usize..name.end as usize];
+            names.push(old);
+            let (new, invalid) = if old.starts_with('\'') {
+                ("'next", "next")
+            } else {
+                ("r#match", "'next")
+            };
+            assert!(
+                Component::prepare(
+                    text.as_bytes().to_vec(),
+                    index,
+                    "root.name".into(),
+                    invalid.into()
+                )
+                .is_err()
+            );
+            let replacement = Component::prepare(
+                text.as_bytes().to_vec(),
+                index,
+                "root.name".into(),
+                new.into(),
+            )?;
+            assert_eq!((replacement.start, replacement.end), (name.start, name.end));
+            assert_eq!(replacement.bytes, new.as_bytes());
+            let mut changed = text.to_owned();
+            changed.replace_range(name.start as usize..name.end as usize, new);
+            let after = outline("a.rs", &changed)?;
+            let updated = &after.nodes[index as usize + 1];
+            assert_eq!(updated.fingerprint, node.fingerprint, "{}", node.path);
+            assert!(updated.label.ends_with(new), "{}", updated.path);
+        }
+        assert_eq!(
+            names,
+            [
+                "garden", "Gauge", "level", "Tuple", "U", "bits", "E", "Green", "Count", "STEP",
+                "EAST", "read", "Observe", "observe", "observe", "reset", "'a", "T", "N", "value",
+                "call", "args"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn visibility_edits_cover_the_visible_declarations_and_stay_inside_their_nodes() -> TestResult {
+        use guest::editable_properties::Guest as _;
+        use guest::property_actions::Guest as _;
+
+        let text = concat!(
+            "const EAST_LADDER: usize = 1; pub static X: u32 = 0; type Number = u32; mod inner {} ",
+            "struct S { _name: u8 } struct Tuple(#[cfg(test)] pub /* keep */ u8, &'static str, pub /*keep*/ [u8; 2]); ",
+            "union U { a: u32 } enum E { A { a: u8 }, B(u8) } ",
+            "trait T { fn f(); type A; const N: usize; } ",
+            "impl T for S { fn f() {} type A = u8; const N: usize = 1; } ",
+            "impl S { fn inherent() {} }"
+        );
+        let outline = outline("a.rs", text)?;
+        let discovered = Component::discover(text.as_bytes().to_vec())?;
+        let mut supported = Vec::new();
+        for (index, node) in outline.nodes.iter().skip(1).enumerate() {
+            let index = u32::try_from(index)?;
+            let edits = Component::edits(text.as_bytes().to_vec(), index)?;
+            let visibility = edits.iter().find(|edit| edit.property == "visibility");
+            assert_eq!(
+                visibility.is_some(),
+                discovered.iter().any(|group| group.node == index
+                    && group
+                        .properties
+                        .iter()
+                        .any(|key| key == "rust.vis-item.visibility")),
+                "{}",
+                node.path
+            );
+            if let Some(edit) = visibility {
+                assert_eq!(edit.target_type, "rust.vis-item");
+                assert!(
+                    node.range.start <= edit.start as usize && edit.end as usize <= node.range.end,
+                    "{}",
+                    node.path
+                );
+                let replacement = Component::prepare(
+                    text.as_bytes().to_vec(),
+                    index,
+                    "visibility".into(),
+                    "pub(crate)".into(),
+                )?;
+                let mut bytes = text.as_bytes().to_vec();
+                bytes.splice(
+                    replacement.start as usize..replacement.end as usize,
+                    replacement.bytes,
+                );
+                let groups = <Component as guest::tags::Guest>::values(bytes)?;
+                let fields = &groups
+                    .iter()
+                    .find(|group| group.node == index)
+                    .ok_or("missing values")?
+                    .fields;
+                assert!(fields.iter().any(|field| field.owner == "vis-item" && field.name == "visibility" &&
+                    matches!(&field.data, guest::tags::Value::Text(value) if value == "pub(crate)")), "{}", node.path);
+                supported.push(node.path.as_str());
+            }
+        }
+        assert_eq!(
+            supported,
+            [
+                "a.rs#const EAST_LADDER",
+                "a.rs#static X",
+                "a.rs#type Number",
+                "a.rs#mod inner",
+                "a.rs#struct S",
+                "a.rs#struct S/_name",
+                "a.rs#struct Tuple",
+                "a.rs#struct Tuple/field.1",
+                "a.rs#struct Tuple/field.2",
+                "a.rs#struct Tuple/field.3",
+                "a.rs#union U",
+                "a.rs#union U/a",
+                "a.rs#enum E",
+                "a.rs#trait T",
+                "a.rs#impl S/fn inherent",
+            ]
+        );
         Ok(())
     }
 
@@ -906,7 +1094,6 @@ fn action<T>() where T: Clone, {}";
                 "src/main.rs#fn main",
                 "src/main.rs#fn main/generic-params",
                 "src/main.rs#fn main/params",
-                "src/main.rs#fn main/return",
                 "src/main.rs#fn main/where",
                 "src/main.rs#fn main/body",
             ]

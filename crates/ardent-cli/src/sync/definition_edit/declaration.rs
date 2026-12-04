@@ -39,13 +39,17 @@ pub(super) fn edit(
 
     let (mapping, resolved) = if field.is_property() {
         let (owner, name) = target.field.rsplit_once('.').ok_or_else(stale)?;
-        property_mapping(doc, current.section, owner, name)?
+        if current.section == "property-overrides" {
+            mapping_at(doc, "tag-extensions", [owner, "property-overrides", name])?
+        } else {
+            property_mapping(doc, current.section, owner, name)?
+        }
     } else {
         mapping_at(doc, current.section, [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
-    let key = if field == DeclarationField::PropertyVisibility && fields.contains_key("inline") {
-        "inline"
+    let key = if field == DeclarationField::PropertyInline && fields.contains_key("visible") {
+        "visible"
     } else {
         field.name()
     };
@@ -54,7 +58,9 @@ pub(super) fn edit(
             .map_err(io::Error::other)?;
     }
     match field {
-        DeclarationField::PropertyVisibility | DeclarationField::TagShowWhenEmpty => {
+        DeclarationField::PropertyInline
+        | DeclarationField::PropertyShowWhenEmpty
+        | DeclarationField::TagShowWhenEmpty => {
             mapping.set(key, draft.parse::<bool>().map_err(io::Error::other)?);
         }
         DeclarationField::PropertyDescription | DeclarationField::TagDescription

@@ -2,13 +2,13 @@
 
 mod resolve;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::outline::Outline;
+use crate::outline::{Node, Outline};
 use crate::yaml::{self, ReadError};
 pub use resolve::{AnchorIndex, ParentMoves};
 
@@ -83,6 +83,13 @@ pub struct ViewEntry {
     )]
     pub created: Option<String>,
     pub anchor: Anchor,
+    /// Node paths restricted by an ambiguous disabled-action assignment until its anchor is confirmed.
+    #[serde(
+        default,
+        rename = "disabled-action-candidates",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub disabled_action_candidates: BTreeSet<String>,
     pub fields: Fields,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Reference>,
@@ -93,6 +100,7 @@ impl PartialEq for ViewEntry {
         self.id == other.id
             && self.created == other.created
             && self.anchor == other.anchor
+            && self.disabled_action_candidates == other.disabled_action_candidates
             && self.fields.iter().eq(other.fields.iter())
             && self.refs == other.refs
     }
@@ -113,6 +121,9 @@ impl ViewEntry {
             .is_some_and(|created| !created.ends_with('Z') || created.parse::<Timestamp>().is_err())
         {
             return Err("invalid created timestamp");
+        }
+        if self.disabled_action_candidates.contains("") {
+            return Err("empty node path in disabled-action-candidates");
         }
         self.anchor.validate()?;
         for reference in &self.refs {
@@ -195,6 +206,20 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Anchor a new view entry to the selected node in the current outline.
+    pub fn for_node(node: &Node) -> Self {
+        Self {
+            link: Reference {
+                path: node.path.clone(),
+                fingerprint: node.fingerprint.clone(),
+                status: Status::Confirmed,
+                was: None,
+            },
+            quote: None,
+            lines: None,
+        }
+    }
+
     pub fn has_quote(&self) -> bool {
         self.quote.is_some()
     }
@@ -299,7 +324,6 @@ impl Anchor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::Node;
 
     const FIXTURE: &str =
         include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");

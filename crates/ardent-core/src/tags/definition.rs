@@ -10,15 +10,17 @@ use super::{TagDefinitions, ValueType};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PropertyDefinition {
     pub value_type: String,
-    pub visible: bool,
+    pub inline: bool,
+    pub show_when_empty: Option<bool>,
     pub description: Option<String>,
 }
 
 impl PropertyDefinition {
-    pub fn new(value_type: impl Into<String>, visible: bool) -> Self {
+    pub fn new(value_type: impl Into<String>, inline: bool) -> Self {
         Self {
             value_type: value_type.into(),
-            visible,
+            inline,
+            show_when_empty: None,
             description: None,
         }
     }
@@ -31,8 +33,15 @@ pub enum MemberDefinition {
     Detailed {
         #[serde(rename = "value-type", alias = "type")]
         kind: ValueType,
-        #[serde(default, rename = "visible", alias = "inline")]
+        #[serde(default, alias = "visible")]
         inline: bool,
+        #[serde(
+            default,
+            rename = "show-when-empty",
+            deserialize_with = "super::visibility_default",
+            skip_serializing_if = "Option::is_none"
+        )]
+        show_when_empty: Option<bool>,
         #[serde(default)]
         description: Option<String>,
     },
@@ -47,10 +56,16 @@ impl MemberDefinition {
     }
 
     pub fn property_definition(&self) -> PropertyDefinition {
-        let (kind, visible) = self.settings();
-        let mut definition = PropertyDefinition::new(format!("{kind:?}"), visible);
-        if let Self::Detailed { description, .. } = self {
+        let (kind, inline) = self.settings();
+        let mut definition = PropertyDefinition::new(format!("{kind:?}"), inline);
+        if let Self::Detailed {
+            description,
+            show_when_empty,
+            ..
+        } = self
+        {
             definition.description.clone_from(description);
+            definition.show_when_empty = *show_when_empty;
         }
         definition
     }
@@ -80,16 +95,19 @@ impl TagDefinitions {
     }
 
     /// Update the project declaration in place. Returns false if the key has no project-owned member.
-    pub fn set_project_property_visibility(&mut self, key: &str, visible: bool) -> bool {
+    pub fn set_project_property_inline(&mut self, key: &str, inline: bool) -> bool {
         let Some(member) = self.project_member_mut(key) else {
             return false;
         };
         match member {
-            MemberDefinition::Detailed { inline, .. } => *inline = visible,
-            MemberDefinition::Type(kind) if visible => {
+            MemberDefinition::Detailed {
+                inline: current, ..
+            } => *current = inline,
+            MemberDefinition::Type(kind) if inline => {
                 *member = MemberDefinition::Detailed {
                     kind: *kind,
                     inline: true,
+                    show_when_empty: None,
                     description: None,
                 };
             }

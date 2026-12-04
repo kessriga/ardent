@@ -38,6 +38,7 @@ impl Context {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    ToggleHints,
     FocusExplorer,
     FocusLastRight,
     FocusSource,
@@ -58,8 +59,10 @@ pub(crate) enum Action {
     FirstChild,
     ToggleProperties,
     CreateChild,
+    AskAgent,
     ShowProperties,
     ShowTag,
+    ShowActions,
     Edit,
     MinimizeNeighbor,
     HalfPageUp,
@@ -256,6 +259,7 @@ struct Command {
 impl Command {
     fn applies(&self, context: Context) -> bool {
         match self.action {
+            ToggleHints => context != Context::Editor,
             FocusExplorer => context != Context::Explorer,
             FocusLastRight => context == Context::Explorer,
             FocusSource => matches!(
@@ -265,7 +269,9 @@ impl Command {
             FocusOutline => context == Context::Source,
             SwitchFocus => true,
             MinimizeNeighbor if self.group == "outline" && context == Context::Properties => true,
-            ShowProperties if context == Context::Properties => true,
+            ShowProperties | ToggleProperties if context == Context::Properties => {
+                self.group == "outline"
+            }
             PageUp | PageDown
                 if self.group == "outline"
                     && matches!(context, Context::Properties | Context::Editor) =>
@@ -284,6 +290,9 @@ macro_rules! bindings {
 }
 
 const COMMANDS: &[Command] = bindings! {
+    "navigation" {
+        "toggle_hints" => ToggleHints [key(Char('?'))],
+    }
     "focus" {
         "explorer" => FocusExplorer [ctrl('h')],
         "last_right" => FocusLastRight [ctrl('l')],
@@ -320,12 +329,16 @@ const COMMANDS: &[Command] = bindings! {
         "show_properties" => ShowProperties [key(Char('p'))],
         "toggle_properties" => ToggleProperties [key(Tab)],
         "edit" => Edit [key(Char('e'))],
-        "create_child" => CreateChild [key(Char('a'))],
+        "create_child" => CreateChild [key(Char('o'))],
+        "show_actions" => ShowActions [key(Char('a'))],
+        "ask_agent" => AskAgent [key(Char('g'))],
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
         "page_up" => PageUp [key(PgUp)],
         "page_down" => PageDown [key(PgDn)],
     }
     "source" {
+        "show_properties" => ShowProperties [key(Char('p'))],
+        "toggle_properties" => ToggleProperties [key(Tab)],
         "previous" => Previous [key(Char('k'))],
         "next" => Next [key(Char('j'))],
         "left" => Left [key(Char('h'))],
@@ -475,6 +488,46 @@ impl Keymap {
         })
     }
 
+    /// A compact label using each command's primary binding in the active context.
+    pub(crate) fn hint(&self, context: Context, actions: &[Action], label: &str) -> Option<String> {
+        let keys = actions
+            .iter()
+            .filter_map(|action| {
+                self.active(context)
+                    .find(|b| b.command.action == *action)?
+                    .keys
+                    .first()
+                    .map(ToString::to_string)
+            })
+            .collect::<Vec<_>>();
+        if keys.is_empty() {
+            return None;
+        }
+        let separator = if keys.iter().all(|key| key.chars().count() == 1) {
+            ""
+        } else {
+            "/"
+        };
+        Some(format!("{} {label}", keys.join(separator)))
+    }
+
+    pub(crate) fn list_hints(&self, inspect: &[(Action, &str)]) -> Vec<String> {
+        let mut hints: Vec<_> = [
+            self.hint(Context::Properties, &[Next, Previous], "move"),
+            self.hint(Context::Properties, &[Fold, Unfold], "fold"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        hints.extend(
+            inspect
+                .iter()
+                .filter_map(|&(action, label)| self.hint(Context::Properties, &[action], label)),
+        );
+        hints.push("q/Esc close".into());
+        hints
+    }
+
     pub(crate) fn keys(&self, context: Context, action: Action) -> String {
         self.active(context)
             .find(|b| b.command.action == action)
@@ -516,6 +569,24 @@ mod tests {
         for arrow in [Up, Down, ArrowLeft, ArrowRight] {
             assert_eq!(map.resolve(Context::Explorer, KeyEvent::from(arrow)), None);
         }
+    }
+
+    #[test]
+    fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
+        let map = Keymap::default();
+        for (letter, action) in [('a', ShowActions), ('o', CreateChild)] {
+            let key = KeyEvent::from(Char(letter));
+            assert_eq!(map.resolve(Context::Outline, key), Some(action));
+            assert_eq!(map.resolve(Context::Properties, key), None);
+        }
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "show_actions", "x");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Outline, KeyEvent::from(Char('x'))),
+            Some(ShowActions)
+        );
+        Ok(())
     }
 
     #[test]
@@ -566,6 +637,7 @@ mod tests {
             }
         }
         let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "source", "toggle_properties", "v");
         remap(&mut prefs, "source", "next", "Ctrl+i");
         let map = Keymap::new(&prefs)?;
         for event in [
@@ -601,6 +673,7 @@ mod tests {
     fn shifted_punctuation_uses_the_printed_character_unless_explicitly_bound()
     -> Result<(), BindingError> {
         let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "navigation", "toggle_hints", "F2");
         remap(&mut prefs, "source", "next", "?");
         let map = Keymap::new(&prefs)?;
         for modifiers in [KeyModifiers::NONE, KeyModifiers::SHIFT] {

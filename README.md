@@ -4,9 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers and agents can create a named function in a Rust inline module or inherent impl. The
-> markdown-task view plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone
-> progress.
+> Rust supply outlines. Readers can create a Rust function, set its visibility and return type, or approve a hosted
+> agent's plan to do the same. The markdown-task view plugin shows stored deadlines on checkbox items. Run
+> `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -177,12 +177,12 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
-In the outline, press Tab to show the selected node’s inline properties before its children. Press Tab again to hide
-them. You can keep several nodes’ properties open while you read. For example, a Markdown checkbox item shows
-`⚬ checked: true` or `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written
-visibility and types where they apply. Expand a function to see the parts that contain code. For example, the `observe`
-method under `impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params`, `return` and `body`. Its `review` tag
-adds an empty `review` child and sets the reviewer to Ada. Select any part to preview its source.
+Press Tab to show the selected node’s inline properties before its children. Press Tab again to hide them. You can keep
+several nodes’ properties open while you read. For example, a Markdown checkbox item shows `⚬ checked: true` or
+`⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written visibility and types
+where they apply. Expand a function to see the parts that contain code. For example, the `observe` method under
+`impl Observe for Gauge` in `examples/rust/gauge.rs` shows `params` and `body`. Its `review` tag adds an empty `review`
+child and sets the reviewer to Ada. Select any part to preview its source.
 
 The Source pane shows a selected node relative to its indentation. For example, selecting `Gauge` aligns the doc
 comment, attribute, declaration and closing brace at the left edge, with the fields indented four spaces. Selecting a
@@ -191,13 +191,13 @@ brackets or parentheses, a closing delimiter on its own line sets the base inden
 original layout.
 
 In `examples/rust/shift_log.rs`, expand `write_entries` and then `where` to select either constraint in source order.
-The writer's `Write + ?Sized` bounds share a single predicate. The function's `return` row previews the whole
-`-> fmt::Result` annotation.
+The writer's `Write + ?Sized` bounds share a single predicate. The function’s inline properties show
+`return-type: fmt::Result`.
 
 Each node inherits the Boolean `show-when-empty` property from `root`. It defaults to true. The Rust plugin sets it to
-false for the five function parts. For `fn ping() {}`, the browser hides all five. A written `-> ()`, a body that
-contains a comment, or a visible child makes that part appear. The five node paths remain available to links and
-computed properties. To show empty parameter lists throughout a project, add this entry to `.ardent/config.yaml`:
+false for the four function parts. For `fn ping() {}`, the browser hides all four. A body containing a comment is
+visible. The four node paths remain available to links and computed properties. To show empty parameter lists throughout
+a project, add this entry to `.ardent/config.yaml`:
 
 ```yaml
 tag-extensions:
@@ -207,11 +207,17 @@ tag-extensions:
 
 Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
 integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
-shows its visibility when written. The Rust plugin calls a written Rust type `declared-type`. In a CEL formula that
-previously used `node.properties.type` for the written type, use `node.properties["declared-type"]`.
+shows its written `visibility` and `return-type`. An explicit `-> ()` supplies the value `()`. An omitted return type
+has no value. Fields and parameters use `declared-type`. In a CEL formula that previously used `node.properties.type`
+for the written type, use `node.properties["declared-type"]`.
 
-Press `p` on a node to see every supplied value in one list. Select a row with `j` / `k` or Down / Up. A right arrow
-marks a folded row. Press `l` to unfold it or `h` to fold it. On a leaf, `h` takes you to its parent.
+Press `p` in Outline or Source to see the selected node’s properties. The viewer lists every declared property,
+including empty ones. Press Tab on the outline node to see the inline list. There, `show-when-empty: false` hides the
+property until it has a value. An empty row does not create a value in the source. The title shows the node’s label
+followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
+unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
+your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
+the list. Press `e` on a writable value to edit it. When hints are on, the footer shows the editing controls.
 
 On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
@@ -220,40 +226,74 @@ visibility. To check why a child is hidden, unfold `children` and then `where`. 
 Unfold `tags` to list the node's additional tags. For example, `reviewer: Ada` appears at the top level and under
 `review`. Editing either row updates the same value. A shared inherited property appears in the first tag group that
 supplies it, starting with the node's type. Stored view and computed values stay at the top level. Tab on the outline
-node shows visible values in a flat list.
+node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
-`rust.fn`, this is where you can read the full list of declared properties and children and the two extension
-permissions. Esc takes you back to the row you selected.
+`rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
+`actions` to see `set-property visibility` and `set-property return-type`. Press `a` on a function in the outline to see
+which actions apply to that function. Esc takes you back to the row you selected.
 
-From the list or a selected inline row, press `p` to inspect its declaration. For example, `review.priority` has type
-`property`, value type `Integer`, and `visible: true`. The description explains its purpose. The bottom border shows the
-path from the node to the open declaration, such as `item.2 › review.priority › value-type`. Esc returns to the row you
-selected. Use `e` there to edit a writable value. Read-only rows appear in gray, including a Markdown checkbox's
-`checked` field when you press Tab. Tag references keep their assigned colors. In the example, `tag: review` refers to
-the blue tag, while `children: review` lists the child node that the tag contributes. Use Page Down and Page Up to read
-long values.
+From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
+shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
+`⁘root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. Esc returns to the row you
+selected. Expand `children`, `properties` or `actions` to read the individual entries. Use Page Down and Page Up to read
+long scalar values.
+
+On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
+`review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept
+integers and are independent. Ardent stores these values in the node's `@tags.yaml` entry. If you give an untagged node
+its first description, Ardent creates its entry on save.
 
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
-in the property viewer, press `p`, then edit `visible` to `false` with `e` and Enter. This updates `review.reviewer`
-everywhere it is used. Editing `Ada` itself changes the reviewer on that function.
+in the property viewer, press `p`, then edit `inline` to `false` with `e` and Enter. This updates `review.reviewer`
+everywhere it is used. To hide the inline row only when it has no value, change `show-when-empty` to `false` on its
+declaration. Editing `Ada` itself changes the reviewer on that function.
 
 To explain a property, press `p` on its row, select `description` and press `e`. You can add a missing description or
 clear an existing one. To describe or recolor a project tag, select the tag, press `t` and edit `description` or
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
-To show empty parameter lists, open a function's properties with `p`. Unfold `type: rust.fn`, then `children` and
-`params`. Select `type: rust.params`, press `t` and edit `show-when-empty` to `true`. Your change sets a default for
-`rust.params` in this project. Nodes with their own explicit setting keep it.
+To show empty parameter lists on every Rust function in this project, open a function’s properties with `p` and press
+`t` on `type: rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
+`#rust.fn → params properties`. The row shows `show-when-empty: false`, inherited from `rust.params`. Press `e` on that
+row, replace `false` with `true` and save with Enter. An explicit setting on an individual parameter list takes
+precedence. Clear the field to restore the inherited value. The same steps on `generic-params` control empty generic
+parameter lists.
+
+```yaml
+tag-extensions:
+  rust.fn:
+    child-defaults:
+      params:
+        root.show-when-empty: true
+```
+
+The list shows editable properties from the child's type and its contributing tags. It also shows defaults already
+configured for that child. For example, a saved `review.priority` default appears there and applies to children tagged
+with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
+Node property windows use a cyan border. Tag definitions and their child defaults use magenta. Property declarations use
+yellow. The window title identifies the subject in each case.
+
+To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
+select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
+empty rows inline again, open the function’s property viewer, select `visibility`, press `p` and set `show-when-empty`
+to `true`. The project setting is stored in `.ardent/config.yaml`.
+
+```yaml
+tag-extensions:
+  rust.vis-item:
+    property-overrides:
+      visibility:
+        show-when-empty: false
+```
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.
-The first checkbox shows only its own state. Pressing `e` on a node with no inline properties keeps the outline keys
-active.
+The first checkbox shows only its own state.
 
-To change the second checkbox’s deadline, press `e` on the node. This opens its properties and places the cursor on the
-first row. Press `j` until you reach `deadline`, then press `e` again. Replace the value with a calendar date such as
+To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
+first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
 `2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the plugin’s reason. In the
 standard editor, press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
 also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
@@ -264,15 +304,15 @@ Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdo
 the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
-label. Both priorities appear inline because each tag declares `value-type: integer` and `visible: true`. The short form
+label. Both priorities appear inline because each tag declares `value-type: integer` and `inline: true`. The short form
 `priority: integer` shows the value only in the property modal. Press `p`, unfold `tags`, then unfold `urgent` for the
 inherited issue priority or `review` for the review priority. Select the value and press `e` to edit it. Editing the
 review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
-gets a `base` list and its own RGB color. Both `urgent` and `review` inherit from `issue`, which declares an integer
-`priority` and inherits from the built-in `tag`. The built-in `tag` extends the single `root` and declares color for
-custom tags. Format type tags also descend from `root`. The `review` tag declares a second integer called `priority`.
+has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
+`issue.priority`. The `review` tag declares a second integer called `priority`. In the property viewer, follow a tag’s
+`type` to `#tag`, then to `#root`, where the chain ends. Expand `tags` to inspect additional prototypes.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -294,8 +334,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create, rust.fn]]`. A node inherits grants from its type and
-additional tags. The active format plugin determines which granted child types it can insert under that parent.
+Project tags can grant source actions with `actions: [[create, rust.fn], [set-property, rust.vis-item.visibility]]`. For
+`set-property`, use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The
+active format plugin determines which granted actions it supports on that node.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -308,7 +349,8 @@ review.priority: 1
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
 `fields`. Each description belongs to that entity. Every property declaration has type `#property`, which extends
-`#root` and declares `value-type` and `visible`. Older projects can still use the member keys `type` and `inline`.
+`#root` and declares `value-type` and `inline`. Its inherited `show-when-empty` setting defaults to true. Ardent also
+reads the earlier member keys `type` and `visible`.
 
 Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
 For example, if a computed property and the Markdown task view both supply a deadline, their labels are
@@ -348,10 +390,14 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
 | Explorer | Enter | Toggle a directory or open the selected file. |
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
-| Outline node | Tab / `e` | Toggle inline properties / select the first property row. |
-| Outline node | `p` | Open all properties in a modal. |
-| Outline node | `a` | Start an inline draft for a permitted child type. |
+| Outline node or Source | Tab | Open the selected node’s inline properties and select the first row, or close the list. If an inline draft is open, Tab from Source returns to it. |
+| Outline node | `e` | Open the editor for the node’s primary source action, when available. |
+| Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
+| Outline node | `o` | Start an inline draft for a permitted child type. |
+| Outline node | `a` | Browse the source actions available on this node. |
+| Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
+| Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
 | Property rows (inline or modal) | `j` / `k` or Down / Up | Move one row down / up. Press `e` on a writable row to edit it. |
@@ -361,6 +407,10 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
 | Property navigation | `q` | Close all inspection levels and return to the selected node. |
 | Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
+
+Shortcut hints start hidden each time you launch the browser. Press `?` while navigating to show or hide them for the
+session. The focused Outline or Source pane, the property viewer and the action list show hints on their last content
+lines, one space in from the left. In a text field, `?` enters a question mark.
 
 Collapsing a tree selects the nearest visible ancestor if it hides the current selection. Folding a directory in
 Explorer keeps the open document on screen. Focus shortcuts preserve your reading position and any unfinished draft.
@@ -377,7 +427,7 @@ if it still exists.
 
 ### Create a Rust function
 
-Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `a`, type
+Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `o`, type
 `reset` and press Enter. The draft creates `fn reset() {}` inside `morning`. The outline selects the new function and
 the bottom bar confirms creation for one second by default. To try an associated function, select `impl Entry` under
 `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress and errors. If the name
@@ -396,10 +446,89 @@ ardent action list 'rust/shift_log.rs#mod log/mod morning'
 ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
 ```
 
+Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
+prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set-property visibility pub` or to
+a `create` action. Ardent rejects the edit if the source, owning format, or installed component changed.
+
 The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
 structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
 preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
 external editor can still write between that final check and replacement.
+
+### Ask an agent to edit the selection
+
+Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `g` and enter “add a function
+called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
+login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
+
+The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
+and tests without an outline. Git ignore rules, project exclusions and nested-project boundaries apply. Ardent rejects
+reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
+commands are disabled.
+
+When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
+disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
+
+Press Tab to browse while the agent plans. Press `g` in the outline to return to the agent. Esc closes a text field,
+where `q` is ordinary text. During planning, `q` cancels the request.
+
+Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32` on the
+new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step and the
+approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and
+syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q` during
+execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
+`fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
+step fails, the modal identifies the completed edits.
+
+Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
+type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
+the function's properties, children and inherited actions. Expanding its `type: rust.fn` row also shows those actions
+with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
+both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
+
+To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
+`set-property visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the
+tags listed under `granted-by`. The visibility grant comes from `rust.vis-item`, also listed in the function tag’s
+`tags`. The function’s own tag grants `set-property return-type`. Both declarations keep their target, argument and
+granting tags when inspected on a concrete function.
+
+Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
+node path. Select `set-property return-type` and press Right to see its arguments and constraints. Press Left to fold it
+or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
+
+To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
+`return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
+same way. The editor uses the same granted `set-property` action as an approved agent plan. A trait method inherits its
+visibility, so its visibility row is read-only. Expand `actions → set-property visibility` in its property viewer to see
+`enabled` set to `false`. The same action is enabled on a free function and on the static `EAST_LADDER`. On either node,
+select `visibility` in the property viewer and press `e` to change the modifier. To turn it off for the selected node,
+edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and
+agent offer only enabled actions. If sync finds several possible destinations for a moved node, its restrictions apply
+to the original candidates until you confirm the anchor.
+
+The `set-property name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to
+change its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children
+such as `params` and `body` have no writable name.
+
+For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
+source name. You can also press `p` on the parameter and edit its `name` property. Both use `set-property name` to
+update the declaration. References in the body keep their spelling. To change the type, press `p` on the parameter,
+select `declared-type` and press `e`. To allow reassignment of the parameter, set `binding-mutable` to `true`. For
+example, `buffer: &mut Vec<u8>` becomes `mut buffer: &mut Vec<u8>`. The reference type keeps its spelling.
+
+On a method, select `params → self` and press `e`. Enter a receiver such as `self`, `&self`, `&mut self`, `&'a self` or
+`self: Box<Self>`. The outline keeps `self` selected. In the property viewer the same edit appears as `receiver-form`.
+An agent can propose `set-property receiver-form` or `set-property binding-mutable` on the corresponding parameter.
+
+In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
+hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
+property to true. Close the viewer, select the newly visible `body` in the outline and press `e`. Alt+Enter inserts a
+newline in the standard editor or Vim Insert mode. The source pane and editor show the body between the outer braces.
+Start top-level statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s
+indentation in the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
+
+Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
+agent sees the same `set-property name`, `set-property declared-type` and `edit-contents` actions for applicable nodes.
 
 ### Show progress beside a heading
 
@@ -408,13 +537,13 @@ Only the evening **East ladder** has a count. In a text editor, check “Copy th
 save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
 `### East ladder`.
 
-Select that heading and press `e` to open its property list. Move to `name` and press `e` again to edit
+Select that heading and press `p` to open its property list. Move to `@computed.name` and press `e` to edit
 `$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
-centered window. The title shows the property name. The footer shows editing shortcuts and, in Vim, the current mode. In
-Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines. In Standard or Vim
-Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node. In the standard
-editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a property to repair a
-formula or template that failed.
+centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
+current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.
+In Standard or Vim Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node.
+In the standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a
+property to repair a formula or template that failed.
 
 To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
 For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
@@ -493,11 +622,12 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 
 | Context | Action names |
 | --- | --- |
+| `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
-| `source` | `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
+| `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

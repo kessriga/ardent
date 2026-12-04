@@ -157,7 +157,7 @@ NOT be nodes. Their text SHALL stay in the range of the node that contains them.
 #### Scenario: Imports and statements
 
 - **WHEN** `src/main.rs` has `use std::fs;` and `fn main() { let text = fs::read_to_string("a").unwrap(); }`
-- **THEN** the function has its five named children, and the statement is visible in the preview of
+- **THEN** the function has its four named children, and the statement is visible in the preview of
   `src/main.rs#fn main/body`
 
 ### Requirement: Documented parser limit
@@ -185,7 +185,8 @@ The packaged Rust format plugin SHALL distinguish keywords, string literals and 
 
 The Rust format plugin SHALL opt a declaration’s written visibility into inline display as `visibility`. It SHALL expose
 the declared type on statics, constants and fields, and the assigned type on a type alias, as inline `declared-type`. It
-SHALL omit absent or inapplicable values. A function’s return type belongs to its return child.
+SHALL omit absent or inapplicable values. A function's written return type SHALL appear inline as `return-type` on the
+function itself.
 
 #### Scenario: Public static and private field
 
@@ -201,30 +202,29 @@ SHALL omit absent or inapplicable values. A function’s return type belongs to 
 
 ### Requirement: Selectable function signature children
 
-Every function definition or signature SHALL contribute five named direct children in this order: `generic-params`,
-`params`, `return`, `where`, and `body`. Each child SHALL preview its written syntax, including delimiters or return
-arrow. Omitted parts SHALL have an empty preview. The `rust.fn` definition SHALL set both extension permissions to
-false.
+Every function definition or signature SHALL contribute four named direct children in source order: `generic-params`,
+`params`, `where`, and `body`. Each child SHALL preview its written syntax, including delimiters. Omitted parts SHALL
+have an empty preview. The `rust.fn` definition SHALL set both extension permissions to false.
 
 #### Scenario: Inspect a generic function
 
 - **WHEN** the reader expands `pub fn find<T: Lookup>(key: &str) -> Option<T> { todo!() }`
 - **THEN** `generic-params/T` previews `T: Lookup` and shows its bound, and `params/key` previews `key: &str` and shows
   its declared type
-- **AND** `return` previews `-> Option<T>` and shows `declared-type: Option<T>`
+- **AND** the function shows `return-type: Option<T>` and has no return child
 - **AND** `body` previews `{ todo!() }`, and the function retains its visibility and type
 
 #### Scenario: Explicit unit return
 
 - **WHEN** a trait declares `fn first() -> ();` and `fn second();`
-- **THEN** both functions have a `return` child and an empty `body` child
-- **AND** only the first return previews `-> ()` and shows `declared-type: ()`
+- **THEN** the first function shows `return-type: ()` and the second has no return-type value
+- **AND** each has an empty `body` child
 
 #### Scenario: Empty function
 
 - **WHEN** the reader opens an untagged `fn ping() {}`
-- **THEN** its only direct children are `generic-params`, `params`, `return`, `where`, and `body`
-- **AND** their previews are respectively empty, `()`, empty, empty and `{}`
+- **THEN** its only direct children are `generic-params`, `params`, `where`, and `body`
+- **AND** their previews are respectively empty, `()`, empty and `{}`
 
 #### Scenario: An item in a where clause
 
@@ -233,6 +233,11 @@ false.
   `[(); { const N: usize = 1; N }]: Sized`
 - **AND** the `const N` node is a direct child of that predicate
 - **AND** its `body` previews only `{}`
+
+#### Scenario: A declaration inside a return type
+
+- **WHEN** a function's return type contains an array length with a local constant `M`
+- **THEN** the function shows the full written type and contains a selectable `const M` node directly beneath it
 
 ### Requirement: Written properties of signature parameters
 
@@ -254,24 +259,25 @@ SHALL label a receiver `self` and omit its `declared-type` property for shorthan
 
 ### Requirement: Visibility defaults for function parts
 
-The Rust format SHALL set `show-when-empty` to false for `generic-params`, `params`, `return`, `where` and `body`. An
-omitted part, an empty parameter list and an empty block SHALL count as empty. Spaces and line breaks between empty
-delimiters SHALL preserve emptiness. A written return type, comment or statement SHALL count as source content.
+The Rust format SHALL set `show-when-empty` to false for `generic-params`, `params`, `where` and `body`. An omitted
+part, an empty parameter list and an empty block SHALL count as empty. Spaces and line breaks between empty delimiters
+SHALL preserve emptiness. A comment or statement in a part SHALL count as source content.
 
 #### Scenario: Plain function
 
 - **WHEN** the source is `fn ping() {}` and none of its parts has additional content
-- **THEN** the browser shows the function without any part rows and its outline model still contains all five part nodes
+- **THEN** the browser shows the function without any part rows and its outline model still contains all four part nodes
 
 #### Scenario: Written unit, parameters and a constraint
 
 - **WHEN** the source is `fn ping<T>(x: T) -> () where T: Copy { /* deliberate */ }`
-- **THEN** all five part rows appear, including the unit return and the comment-only body
+- **THEN** all four part rows appear, including the comment-only body, and the function shows `return-type: ()`
 
 #### Scenario: Hide only empty parts of a signature
 
 - **WHEN** the source is `trait C { fn ping( ) -> (); }`
-- **THEN** the browser shows the `return` child and hides the other four parts
+- **THEN** the browser hides all four part rows and the function shows `return-type: ()` inline when its properties are
+  open
 
 ### Requirement: Select individual function where predicates
 
@@ -343,3 +349,29 @@ by a function, constant, static, tuple struct or unit struct declared directly i
 
 - **WHEN** a caller selects `mod morning;` in a source file
 - **THEN** discovery offers no function creation and a submission leaves both files untouched
+
+### Requirement: Set function visibility and return type
+
+The Rust format plugin SHALL grant `set visibility` and `set return-type` by default on `rust.fn`. A caller SHALL be
+able to insert a missing modifier or return annotation and replace a written value. Each input SHALL describe one
+property value. Ardent SHALL preserve the body and all source outside the requested property edit. A successful edit
+SHALL require neither a compiling function nor an inferred return expression.
+
+#### Scenario: Write and replace visibility
+
+- **WHEN** a caller sets `visibility` to `pub` on a private function, then sets it to `pub(crate)` using the refreshed
+  revision
+- **THEN** the function has exactly one visibility modifier, `pub(crate)`, and its attributes, parameters and body keep
+  their bytes
+
+#### Scenario: Write and replace the return type
+
+- **WHEN** a caller sets `return-type` to `u32` on `fn reset() {}`
+- **THEN** the result is `fn reset() -> u32 {}` and sync reports `return-type: u32` at the original function path
+- **AND** setting it to `Result<u32, E>` on the refreshed revision replaces only the type and leaves the body empty
+
+#### Scenario: Return before a where clause
+
+- **WHEN** a caller sets a return type on an eligible function with a written where clause
+- **THEN** the annotation appears between the parameter list and the where clause and the existing clause keeps its
+  bytes

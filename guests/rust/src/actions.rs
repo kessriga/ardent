@@ -41,18 +41,21 @@ impl Guest for Component {
         let [name] = arguments.as_slice() else {
             return Err("rust.fn requires exactly one argument: name".into());
         };
-        let spelling = name.strip_prefix("r#").unwrap_or(name);
-        if spelling
-            .chars()
-            .any(|c| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_'))
-            || name == "gen"
-            || !syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident.to_string() == *name)
-        {
+        if !valid_identifier(name) {
             return Err("name must be one Rust function identifier".into());
         }
         with_body(&source, parent, |body| insert(body, &source, name))?
             .ok_or("creating a function requires an inherent impl or an inline module")?
     }
+}
+
+pub(super) fn valid_identifier(name: &str) -> bool {
+    let spelling = name.strip_prefix("r#").unwrap_or(name);
+    !spelling
+        .chars()
+        .any(|c| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_'))
+        && name != "gen"
+        && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
 }
 
 fn with_body<T>(

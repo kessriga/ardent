@@ -7,6 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
+use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, PrimaryAction};
 use ardent_core::yaml;
 
 #[test]
@@ -19,7 +20,7 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(outline.nodes[3].type_tag, "rust.trait-impl");
     let definitions = rust.tag_definitions()?;
     let ty = &definitions[&parent.type_tag];
-    assert_eq!(ty.base, ["rust.impl"]);
+    assert_eq!(ty.tags, ["rust.impl"]);
     assert_eq!(ty.actions[0].child_type(), "rust.fn");
     let signature = rust
         .create_signatures(source, 2)?
@@ -28,6 +29,12 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(signature.child_type, "rust.fn");
     assert_eq!(signature.arguments[0].name, "name");
     assert!(signature.arguments[0].required);
+    assert!(
+        signature.arguments[0]
+            .constraint
+            .as_deref()
+            .is_some_and(|text| text.contains("identifier"))
+    );
     assert!(rust.create_signatures(source, 3)?.is_empty());
     assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
     let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
@@ -40,6 +47,213 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
             .nodes
             .iter()
             .any(|node| node.type_tag == "rust.fn" && node.path == expected)
+    );
+    Ok(())
+}
+
+#[test]
+fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let mut source = b"impl A { fn reset() {} }".to_vec();
+    let tags = rust.tag_definitions()?;
+    assert_eq!(tags["rust.fn"].tags, ["rust.vis-item"]);
+    assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.return-type"]);
+    assert_eq!(
+        tags["rust.vis-item"].set_properties,
+        ["rust.vis-item.visibility"]
+    );
+    assert_eq!(
+        tags["rust.parameter"].set_properties,
+        [
+            "rust.parameter.declared-type",
+            "rust.parameter.binding-mutable"
+        ]
+    );
+    let edits = rust.property_edits(&source, 2)?;
+    let edit = edits
+        .iter()
+        .find(|edit| edit.property == "return-type")
+        .ok_or("missing return grant")?;
+    assert_eq!(edit.target_type, "rust.fn");
+    let (range, bytes) = rust.prepare_property(&source, 2, "return-type", "u32")?;
+    assert_eq!(range, edit.range);
+    source.splice(range, bytes);
+    assert_eq!(source, b"impl A { fn reset() -> u32 {} }");
+    assert!(rust.property_edits(&source, 1)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box<dyn Error>> {
+    let source = b"trait T { fn f(&self, (x, y): (i8, u8)); fn g(&self, mut value: u32) {} fn h(self: Box<Self>, u32, _: i16); }";
+    let mut rust = common::plugin("rust")?;
+    let tags = rust.tag_definitions()?;
+    assert!(tags["rust.parameter"].edit_action.is_none());
+    let receiver = &tags["rust.receiver"];
+    assert_eq!(receiver.tags, ["rust.parameter"]);
+    assert_eq!(receiver.set_properties, ["rust.receiver.receiver-form"]);
+    assert_eq!(
+        receiver.edit_action,
+        Some(NodeEditDeclaration {
+            action: PrimaryAction::SetProperty("rust.receiver.receiver-form".into()),
+            editor: ArgumentEditor::SingleLine,
+        })
+    );
+    assert_eq!(
+        tags["rust.body"].edit_action,
+        Some(NodeEditDeclaration {
+            action: PrimaryAction::EditContents,
+            editor: ArgumentEditor::Multiline
+        })
+    );
+    let outline = rust.outline("a.rs", source)?;
+    let editable = rust
+        .editable_properties(source, &outline)?
+        .ok_or("missing property registry")?;
+    for (index, node) in outline.nodes.iter().enumerate().filter(|(_, node)| {
+        matches!(
+            node.kind.as_str(),
+            "params" | "generic-params" | "where" | "body"
+        )
+    }) {
+        assert!(
+            !editable
+                .get(&index)
+                .is_some_and(|keys| keys.iter().any(|key| key == "root.name")),
+            "fixed child {} offers a name edit",
+            node.path
+        );
+    }
+    let edits = rust.node_edits(source)?;
+    assert_eq!(edits.len(), 1);
+    for (index, edit) in edits {
+        assert_eq!(edit.action, NodeAction::EditContents);
+        assert_eq!(outline.nodes[index].label, "body");
+        let (original, value) = ("", "\n // braces stay in source\n");
+        assert_eq!(&source[edit.range.clone()], original.as_bytes());
+        let (range, replacement) = rust.prepare_node_edit(source, index, edit.action, value)?;
+        assert_eq!(range, edit.range);
+        assert_eq!(replacement, value.as_bytes());
+    }
+    let method = b"impl Observe for Gauge { fn observe(&self) { self.observe(); } }";
+    let before = rust.outline("a.rs", method)?;
+    let index = before
+        .nodes
+        .iter()
+        .position(|node| node.label == "fn observe")
+        .ok_or("missing trait method")?;
+    let (range, bytes) = rust.prepare_property(method, index, "root.name", "record")?;
+    assert_eq!(&method[range.clone()], b"observe");
+    let mut renamed = method.to_vec();
+    renamed.splice(range, bytes);
+    assert_eq!(
+        renamed,
+        b"impl Observe for Gauge { fn record(&self) { self.observe(); } }"
+    );
+    let after = rust.outline("a.rs", &renamed)?;
+    assert_eq!(
+        after.nodes[index].fingerprint,
+        before.nodes[index].fingerprint
+    );
+    assert_eq!(after.nodes[index].label, "fn record");
+    let properties = rust.source_properties(source, &outline)?;
+    for (index, _) in outline
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == "parameter")
+    {
+        let editable_name = editable
+            .get(&index)
+            .is_some_and(|keys| keys.iter().any(|key| key == "root.name"));
+        assert_eq!(editable_name, outline.nodes[index].label == "value");
+        if editable_name {
+            let edit = rust
+                .property_edits(source, index)?
+                .into_iter()
+                .find(|e| e.property == "root.name")
+                .ok_or("missing name range")?;
+            assert_eq!(&source[edit.range.clone()], b"value");
+            assert_eq!(
+                rust.prepare_property(source, index, "root.name", "r#match")?,
+                (edit.range, b"r#match".to_vec())
+            );
+            assert!(
+                rust.prepare_property(source, index, "root.name", "mut value")
+                    .is_err()
+            );
+        }
+        let written = properties
+            .properties
+            .get(&index)
+            .and_then(|rows| rows.iter().find(|row| row.name == "declared-type"));
+        let key = "rust.parameter.declared-type";
+        assert_eq!(
+            editable
+                .get(&index)
+                .is_some_and(|keys| keys.iter().any(|k| k == key)),
+            written.is_some()
+        );
+        if let Some(written) = written {
+            let edit = rust
+                .property_edits(source, index)?
+                .into_iter()
+                .find(|edit| edit.property == "declared-type")
+                .ok_or("missing declared-type edit")?;
+            let ty = &source[edit.range.clone()];
+            assert_eq!(ty, written.value.as_bytes());
+            assert_eq!(
+                rust.prepare_property(source, index, "declared-type", "i64")?,
+                (edit.range, b"i64".to_vec())
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn receiver_form_and_binding_marker_preserve_the_parameter_paths() -> Result<(), Box<dyn Error>> {
+    let source = b"impl A { fn f<'a>(#[keep] &self, mut /* keep */ arg: u32) {} }";
+    let mut rust = common::plugin("rust")?;
+    let tags = rust.tag_definitions()?;
+    assert_eq!(
+        tags["rust.parameter"]
+            .boolean_markers
+            .get("binding-mutable")
+            .map(String::as_str),
+        Some("mut")
+    );
+    let before = rust.outline("a.rs", source)?;
+    let index = before
+        .nodes
+        .iter()
+        .position(|node| node.type_tag == "rust.receiver")
+        .ok_or("missing receiver")?;
+    let binding = index + 1;
+    let (range, value) =
+        rust.prepare_property(source, index, "receiver-form", "self: Box<Self>")?;
+    let mut after = source.to_vec();
+    after.splice(range, value);
+    let (range, value) = rust.prepare_property(&after, binding, "binding-mutable", "false")?;
+    after.splice(range, value);
+    assert_eq!(
+        after,
+        b"impl A { fn f<'a>(#[keep] self: Box<Self>, /* keep */ arg: u32) {} }"
+    );
+    let outline = rust.outline("a.rs", &after)?;
+    assert_eq!(outline.nodes[index].type_tag, "rust.receiver");
+    assert_eq!(outline.nodes[index].path, before.nodes[index].path);
+    assert_eq!(outline.nodes[binding].path, before.nodes[binding].path);
+    let properties = rust.source_properties(&after, &outline)?.properties;
+    assert!(
+        properties[&index]
+            .iter()
+            .any(|row| row.name == "receiver-form" && row.value == "self: Box<Self>")
+    );
+    assert!(
+        properties[&binding]
+            .iter()
+            .any(|row| row.name == "binding-mutable" && row.value == "false")
     );
     Ok(())
 }

@@ -11,8 +11,8 @@ fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Err
     let text = "schema: 1
 formats: {rust: {}}
 tag-definitions:
-  make: {base: [tag], color: '#110000', actions: [[create, rust.fn]]}
-  review: {base: [make], color: '#001100'}
+  make: {color: '#110000', actions: [[create, rust.fn]]}
+  review: {tags: [make], color: '#001100'}
 ";
     let tags = Config::from_yaml(text)?.tag_definitions;
     let assigned = ["review".into(), "make".into()];
@@ -25,12 +25,127 @@ tag-definitions:
         "[create, rust.fn, reset]",
         "[delete, rust.fn]",
         "[create, fn]",
+        "[set-property, visibility]",
+        "[set-property, rust.visibility]",
+        "[set-property, unknown.fn.visibility]",
+        "[set-property, rust.fn.]",
+        "[set-property, rust.fn.visibility, pub]",
     ] {
         let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
             .expect_err("invalid declaration")
             .to_string();
         assert!(error.contains("make"), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>> {
+    use crate::actions::ArgumentEditor;
+
+    let edit = NodeEditDeclaration {
+        action: PrimaryAction::SetProperty("root.name".into()),
+        editor: ArgumentEditor::SingleLine,
+    };
+    let cached_edit = yaml::to_string(&edit)?;
+    assert!(cached_edit.contains("set-property"));
+    let legacy_edit = cached_edit.replace("set-property", "set");
+    assert_eq!(
+        serde_saphyr::from_str::<NodeEditDeclaration>(&legacy_edit)?,
+        edit
+    );
+    let tag = FormatTag::default();
+    let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
+    let mut defs = Config::from_yaml(
+        "schema: 1\nformats: {demo: {}}\ntag-definitions: {entry: {tags: [demo.item], color: '#123456'}}",
+    )?.tag_definitions;
+    defs.extend_format_metadata([("demo.item".into(), cached)].into());
+    let inherited = defs.inspect_tag("entry").expect("derived tag");
+    assert_eq!(inherited.edit_action.as_ref(), Some(&edit));
+    assert_eq!(inherited.actions.len(), 1);
+    assert_eq!(inherited.actions[0].target, "root.name");
+    assert_eq!(inherited.actions[0].granted_by, ["root"]);
+    assert!(defs.grants_property("demo.item", &[], "root.name")?);
+    defs.extend_format_metadata(
+        [(
+            "demo.item".into(),
+            FormatTag {
+                set_properties: vec!["root.name".into()],
+                ..tag
+            },
+        )]
+        .into(),
+    );
+    let live = defs
+        .inspect_tag("entry")
+        .expect("derived tag with a live grant");
+    assert!(
+        live.actions
+            .iter()
+            .any(|a| a.verb == ActionVerb::SetProperty
+                && a.target == "root.name"
+                && a.granted_by == ["root", "demo.item"])
+    );
+    assert_eq!(defs.edit_action_source("root"), Some(("root", edit)));
+    Ok(())
+}
+
+#[test]
+fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Error>> {
+    let config = "schema: 1
+formats: {example: {}}
+tag-definitions:
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create, example.item]]}
+  review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
+";
+    let mut defs = Config::from_yaml(config)?.tag_definitions;
+    let legacy = config.replace("[set-property,", "[set,");
+    assert_eq!(Config::from_yaml(&legacy)?.tag_definitions, defs);
+    let item = FormatTag {
+        properties: [("name".into(), MemberDefinition::Type(ValueType::String))]
+            .into_iter()
+            .collect(),
+        ..FormatTag::default()
+    };
+    let section = FormatTag {
+        tags: vec!["example.item".into()],
+        ..FormatTag::default()
+    };
+    defs.extend_format_metadata(BTreeMap::from([
+        ("example.item".into(), item.clone()),
+        ("example.other".into(), item),
+        ("example.section".into(), section),
+    ]));
+    let inspected = defs.inspect_tag("review").expect("project tag");
+    assert_eq!(
+        inspected.actions,
+        [
+            ActionDeclaration {
+                verb: ActionVerb::SetProperty,
+                target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::SetProperty,
+                target: "example.item.name".into(),
+                granted_by: vec!["edit".into(), "review".into()]
+            },
+            ActionDeclaration {
+                verb: ActionVerb::Create,
+                target: "example.item".into(),
+                granted_by: vec!["edit".into()]
+            }
+        ]
+    );
+    let assigned = ["review".into()];
+    assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
+    assert!(!defs.grants_property("example.section", &[], "example.item.name")?);
+    assert!(!defs.grants_property("example.other", &assigned, "example.item.name")?);
+    assert!(!defs.grants_property("example.other", &assigned, "example.other.name")?);
+    assert_eq!(
+        defs.create_grants("example.section", &assigned)?,
+        BTreeSet::from(["example.item"])
+    );
     Ok(())
 }
 
@@ -127,10 +242,13 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
 }
 
 #[test]
-fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Error>> {
-    let config = CONFIG.replace("base: [issue]", "base: [issue, markdown.checkbox]");
+fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Box<dyn Error>> {
+    let config = CONFIG.replace("tags: [issue]", "tags: [issue, markdown.checkbox]");
     let mut defs = Config::from_yaml(&config)?.tag_definitions;
-    assert_eq!(defs.format_bases(), BTreeSet::from(["markdown.checkbox"]));
+    assert_eq!(
+        defs.referenced_format_tags(),
+        BTreeSet::from(["markdown.checkbox"])
+    );
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
     fields.insert("markdown.item.done".into(), FieldValue::Flag(true));
     assert!(defs.assignment(&fields).is_err());
@@ -143,14 +261,13 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
             (
                 "markdown.checkbox".into(),
                 FormatTag {
-                    base: vec!["markdown.item".into()],
+                    tags: vec!["markdown.item".into()],
                     ..FormatTag::default()
                 },
             ),
             (
                 "markdown.item".into(),
                 FormatTag {
-                    base: vec!["root".into()],
                     properties: [("done".into(), MemberDefinition::Type(ValueType::Boolean))]
                         .into_iter()
                         .collect(),
@@ -187,6 +304,12 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
         defs.parse_edit(&fields, "markdown.item.done", "unfinished")
             .is_err()
     );
+    let checkbox = defs
+        .inspect_tag("markdown.checkbox")
+        .ok_or("missing checkbox")?;
+    assert_eq!(checkbox.type_tag.as_deref(), Some("tag"));
+    assert_eq!(checkbox.tags, ["markdown.item"]);
+    assert!(defs.is_format_type("markdown.checkbox", "root"));
     assert!(defs.is_format_member("markdown.checkbox", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.heading", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.checkbox", "issue.priority"));
@@ -198,12 +321,10 @@ fn custom_tags_share_declarations_from_format_bases() -> Result<(), Box<dyn Erro
 #[test]
 fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<dyn Error>> {
     for invalid in [
-        CONFIG.replace("base: [tag]", "base: [urgent]"),
-        CONFIG.replace("base: [tag]", "base: [unknown]"),
-        CONFIG.replace("base: [tag]", "base: [root]"),
-        CONFIG.replace("base: [tag]", "base: [markdown.checkbox]"),
-        CONFIG.replace("base: [tag]", "base: [tag, unknown.checkbox]"),
-        CONFIG.replace("base: [tag]", "base: [tag, markdown.invalid.path]"),
+        CONFIG.replace("  issue:", "  issue:\n    tags: [urgent]"),
+        CONFIG.replace("  issue:", "  issue:\n    tags: [unknown]"),
+        CONFIG.replace("  issue:", "  issue:\n    tags: [unknown.checkbox]"),
+        CONFIG.replace("  issue:", "  issue:\n    tags: [markdown.invalid.path]"),
         CONFIG.replace("#888888", "gray"),
         with_issue_priority("{value-type: integer, visble: true}"),
         CONFIG.replace("  urgent:", "  root:"),
@@ -259,9 +380,9 @@ fn repeated_tags_preserve_assignment_order_and_a_single_label() -> Result<(), Bo
 fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
 -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml(CONFIG)?.tag_definitions;
-    assert_eq!(defs.tag_bases("root"), Some(vec![]));
-    assert_eq!(defs.tag_bases("tag"), Some(vec!["root"]));
-    assert_eq!(defs.tag_bases("property"), Some(vec!["root"]));
+    assert_eq!(defs.prototypes("root"), Some(vec![]));
+    assert_eq!(defs.prototypes("tag"), Some(vec!["root"]));
+    assert_eq!(defs.prototypes("property"), Some(vec!["root"]));
     assert_eq!(
         defs.tag_description("issue"),
         Some("Work that needs a decision or a fix.")
@@ -270,7 +391,8 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
             value_type: "Integer".into(),
-            visible: true,
+            inline: true,
+            show_when_empty: None,
             description: Some("Priority of the issue.".into())
         })
     );
@@ -279,7 +401,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         ("root.tags", "List<Tag>"),
         ("root.description", "String"),
         ("property.value-type", "ValueType"),
-        ("property.visible", "Boolean"),
+        ("property.inline", "Boolean"),
         ("tag.color", "Color"),
     ] {
         let property = defs
@@ -306,7 +428,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     for key in [
         "tag.color",
         "root.type",
-        "property.visible",
+        "property.inline",
         "property.value-type",
     ] {
         fields.insert(key.into(), FieldValue::Text("forged".into()));
@@ -323,11 +445,11 @@ fn assignment_and_base_order_control_members_independently_of_value_order()
 -> Result<(), Box<dyn Error>> {
     let config = r##"schema: 1
 tag-definitions:
-  shared: {base: [tag], color: "#aaaaaa", properties: {z: integer, a: integer}}
-  left: {base: [shared], color: "#aaaaaa", properties: {n: integer}}
-  right: {base: [shared], color: "#aaaaaa", properties: {n: integer}}
-  both: {base: [right, left], color: "#aaaaaa", properties: {n: integer}}
-  first: {base: [tag], color: "#aaaaaa", properties: {n: integer}}
+  shared: {color: "#aaaaaa", properties: {z: integer, a: integer}}
+  left: {tags: [shared], color: "#aaaaaa", properties: {n: integer}}
+  right: {tags: [shared], color: "#aaaaaa", properties: {n: integer}}
+  both: {tags: [right, left], color: "#aaaaaa", properties: {n: integer}}
+  first: {color: "#aaaaaa", properties: {n: integer}}
 "##;
     let defs = Config::from_yaml(config)?.tag_definitions;
     let mut fields = Fields::from([(
@@ -374,10 +496,10 @@ fn number_edits_preserve_exact_integers_and_finite_fractions() -> Result<(), Box
 
 #[test]
 fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), Box<dyn Error>> {
-    let config = CONFIG.replace("base: [tag]", "base: [tag, property]");
+    let config = CONFIG.replace("  issue:", "  issue:\n    tags: [property]");
     let defs = Config::from_yaml(&config)?.tag_definitions;
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
-    fields.insert("property.visible".into(), FieldValue::Flag(true));
+    fields.insert("property.inline".into(), FieldValue::Flag(true));
     fields.insert(
         "property.value-type".into(),
         FieldValue::Text("Integer".into()),
@@ -389,14 +511,14 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
             "root.description",
             "root.show-when-empty",
             "property.value-type",
-            "property.visible",
+            "property.inline",
             "issue.priority",
             "review.reviewer",
             "review.priority"
         ]
     );
     assert_eq!(
-        defs.parse_edit(&fields, "property.visible", "false")?,
+        defs.parse_edit(&fields, "property.inline", "false")?,
         FieldValue::Flag(false)
     );
     assert_eq!(
@@ -407,7 +529,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         defs.parse_edit(&fields, "property.value-type", "unknown")
             .is_err()
     );
-    fields.insert("property.visible".into(), FieldValue::Integer(1));
+    fields.insert("property.inline".into(), FieldValue::Integer(1));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -416,10 +538,10 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
 fn required_names_and_extension_members_follow_declaration_order() -> Result<(), Box<dyn Error>> {
     let yaml = r##"schema: 1
 tag-definitions:
-  shared: {base: [tag], color: "#aaaaaa", children: [one]}
-  left: {base: [shared], color: "#aaaaaa", children: [two]}
-  right: {base: [shared], color: "#aaaaaa", children: [three]}
-  both: {base: [right, left], color: "#aaaaaa", children: [one]}
+  shared: {color: "#aaaaaa", children: [one]}
+  left: {tags: [shared], color: "#aaaaaa", children: [two]}
+  right: {tags: [shared], color: "#aaaaaa", children: [three]}
+  both: {tags: [right, left], color: "#aaaaaa", children: [one]}
 tag-extensions:
   both: {children: [review], properties: {reviewer: string}}
 "##;
@@ -447,7 +569,7 @@ tag-extensions:
 fn permissions_control_additions_to_their_owner_independently() {
     let config = r##"schema: 1
 tag-definitions:
-  review: {base: [tag], color: "#4477aa", allow-custom-properties: false, children: [review]}
+  review: {color: "#4477aa", allow-custom-properties: false, children: [review]}
 tag-extensions:
   review: {children: [approval]}
 "##;
@@ -482,13 +604,44 @@ tag-extensions:
 }
 
 #[test]
+fn inherited_format_property_overrides_identify_the_declaring_tag() -> Result<(), Box<dyn Error>> {
+    let config = "schema: 1\nformats: {demo: {}}\ntag-extensions: {demo.field: {property-overrides: {flag: {show-when-empty: false}}}}";
+    let mut defs = Config::from_yaml(config)?.tag_definitions;
+    let property_owner = FormatTag {
+        properties: [("flag".into(), MemberDefinition::Type(ValueType::Boolean))]
+            .into_iter()
+            .collect(),
+
+        ..Default::default()
+    };
+    let formats = BTreeMap::from([
+        ("demo.item".into(), property_owner.clone()),
+        (
+            "demo.field".into(),
+            FormatTag {
+                tags: vec!["demo.item".into()],
+                ..Default::default()
+            },
+        ),
+    ]);
+    let error = defs
+        .resolve_formats(formats, BTreeSet::new())
+        .expect_err("wrong declaration owner");
+    assert!(error.contains("demo.item.flag"), "{error}");
+    defs.resolve_formats(
+        [("demo.field".into(), property_owner)].into(),
+        BTreeSet::new(),
+    )?;
+    Ok(())
+}
+
+#[test]
 fn format_extensions_require_the_owner_permission_and_preserve_source_members()
 -> Result<(), Box<dyn Error>> {
     let config = "schema: 1\nformats: {rust: {}}\ntag-extensions: {rust.fn: {properties: {reviewer: string}}}\n";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
-    assert_eq!(defs.format_bases(), BTreeSet::from(["rust.fn"]));
+    assert_eq!(defs.referenced_format_tags(), BTreeSet::from(["rust.fn"]));
     let mut tag = FormatTag {
-        base: vec!["root".into()],
         children: vec!["params".into()],
         properties: [(
             "visibility".into(),
@@ -514,7 +667,7 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
         Some(false)
     );
     assert!(defs.project_property_source("rust.fn.visibility").is_none());
-    assert!(!defs.set_project_property_visibility("rust.fn.visibility", true));
+    assert!(!defs.set_project_property_inline("rust.fn.visibility", true));
     let mut fields = Fields::from([("rust.fn.reviewer".into(), FieldValue::Text("Ada".into()))]);
     assert_eq!(
         defs.assignment_for_type(Some("rust.fn"), &fields)?
@@ -536,8 +689,8 @@ fn extending_a_derived_tag_leaves_its_inherited_declaration_owned_by_the_base()
 -> Result<(), Box<dyn Error>> {
     let yaml = r##"schema: 1
 tag-definitions:
-  issue: {base: [tag], color: "#aaaaaa", properties: {priority: integer}}
-  review: {base: [issue], color: "#123456"}
+  issue: {color: "#aaaaaa", properties: {priority: integer}}
+  review: {tags: [issue], color: "#123456"}
 tag-extensions:
   review: {properties: {priority: string}}
 "##;
@@ -562,10 +715,10 @@ fn visibility_edits_follow_the_qualified_declaration_in_the_project() -> Result<
 {
     let source = r##"schema: 1
 tag-definitions:
-  issue: {base: [tag], color: "#aaaaaa", properties: {priority: integer, title: string}}
-  review: {base: [issue], color: "#123456"}
+  issue: {color: "#aaaaaa", properties: {priority: integer, title: string}}
+  review: {tags: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, visible: true, description: "Review stage"}}}
+  review: {properties: {priority: {value-type: string, inline: true, description: "Review stage"}}}
 "##;
     let mut defs = Config::from_yaml(source)?.tag_definitions;
     assert_eq!(
@@ -589,20 +742,20 @@ tag-extensions:
         Some(true)
     );
     let before = defs.clone();
-    assert!(defs.set_project_property_visibility("issue.priority", false));
+    assert!(defs.set_project_property_inline("issue.priority", false));
     assert_eq!(defs, before);
-    for key in ["root.type", "property.visible", "review.title"] {
+    for key in ["root.type", "property.inline", "review.title"] {
         assert!(defs.project_property_source(key).is_none());
-        assert!(!defs.set_project_property_visibility(key, true));
+        assert!(!defs.set_project_property_inline(key, true));
     }
-    assert!(defs.set_project_property_visibility("issue.priority", true));
-    assert!(defs.set_project_property_visibility("review.priority", false));
+    assert!(defs.set_project_property_inline("issue.priority", true));
+    assert!(defs.set_project_property_inline("review.priority", false));
     let expected = source
         .replace(
             "priority: integer",
-            "priority: {value-type: integer, visible: true}",
+            "priority: {value-type: integer, inline: true}",
         )
-        .replace("string, visible: true", "string, visible: false");
+        .replace("string, inline: true", "string, inline: false");
     assert_eq!(defs, Config::from_yaml(&expected)?.tag_definitions);
     Ok(())
 }
@@ -612,13 +765,12 @@ fn visibility_defaults_can_be_overridden_on_a_type_or_one_node() -> Result<(), B
     let config = r##"schema: 1
 formats: {demo: {}}
 tag-definitions:
-  review: {base: [tag], color: "#123456", show-when-empty: false}
+  review: {color: "#123456", show-when-empty: false}
 tag-extensions:
   demo.params: {show-when-empty: true}
 "##;
     let mut defs = Config::from_yaml(config)?.tag_definitions;
     let template = FormatTag {
-        base: vec!["root".into()],
         show_when_empty: Some(false),
         ..Default::default()
     };
@@ -671,7 +823,8 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     );
     let defs = Config::from_yaml(&conf)?.tag_definitions;
     let review = defs.inspect_tag("review").ok_or("missing review")?;
-    assert_eq!(review.bases, ["issue"]);
+    assert_eq!(review.type_tag.as_deref(), Some("tag"));
+    assert_eq!(review.tags, ["issue"]);
     assert_eq!(review.color, Some(Rgb(0, 0, 255)));
     assert!(review.allow_custom_children && review.allow_custom_properties);
     assert_eq!(review.children, ["review", "approval"]);
@@ -681,14 +834,24 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
         Some("review.approved")
     );
     let root = defs.inspect_tag("root").ok_or("missing root")?;
-    assert!(root.bases.is_empty());
+    assert_eq!(root.type_tag, None);
+    assert!(root.tags.is_empty());
+    assert_eq!(
+        defs.inspect_tag("tag")
+            .ok_or("missing tag")?
+            .type_tag
+            .as_deref(),
+        Some("root")
+    );
+    assert!(defs.inspect_tag("unknown").is_none());
     assert_eq!(
         root.properties,
         [
             "root.type",
             "root.tags",
             "root.description",
-            "root.show-when-empty"
+            "root.show-when-empty",
+            "root.name"
         ]
     );
     Ok(())
@@ -701,14 +864,13 @@ fn empty_node_default_edits_override_the_selected_tag_and_report_the_original_ow
     let yaml = r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  issue: {base: [tag], color: "#654321", show-when-empty: false}
-  review: {base: [issue], color: "#123456"}
+  issue: {color: "#654321", show-when-empty: false}
+  review: {tags: [issue], color: "#123456"}
 "##;
     let mut defs = Config::from_yaml(yaml)?.tag_definitions;
     defs.extend_format_metadata(BTreeMap::from([(
         "rust.params".into(),
         FormatTag {
-            base: vec!["root".into()],
             show_when_empty: Some(false),
             ..Default::default()
         },
@@ -776,10 +938,10 @@ fn editable_descriptions_and_color_belong_to_their_project_declarations()
     use crate::properties::DeclarationField::*;
     let yaml = r##"schema: 1
 tag-definitions:
-  issue: {base: [tag], color: "#654321", properties: {priority: integer}}
-  review: {base: [issue], color: "#123456"}
+  issue: {color: "#654321", properties: {priority: integer}}
+  review: {tags: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, visible: true}}}
+  review: {properties: {priority: {value-type: string, inline: true}}}
 "##;
     let mut defs = Config::from_yaml(yaml)?.tag_definitions;
     for (key, field, section) in [
@@ -811,13 +973,13 @@ tag-extensions:
     assert!(
         defs.property_definition("review.priority")
             .ok_or("review.priority")?
-            .visible
+            .inline
     );
     assert!(
         !defs
             .property_definition("issue.priority")
             .ok_or("issue.priority")?
-            .visible
+            .inline
     );
     assert!(defs.declaration_edit("root", TagDescription).is_none());
     assert!(
@@ -840,7 +1002,7 @@ tag-extensions:
 #[test]
 fn a_shortened_property_label_uses_the_color_of_its_declaring_tag() -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  review: {base: [tag], color: '#ff1122'}\n  team.review: {base: [review], color: '#334455', properties: {priority: integer}}",
+        "schema: 1\ntag-definitions:\n  review: {color: '#ff1122'}\n  team.review: {tags: [review], color: '#334455', properties: {priority: integer}}",
     )?.tag_definitions;
     let key = "team.review.priority";
     let color = Rgb(0x33, 0x44, 0x55);
@@ -854,6 +1016,62 @@ fn a_shortened_property_label_uses_the_color_of_its_declaring_tag() -> Result<()
     assert_eq!(
         defs.property_owner_color("review.unrelated", "review.unrelated"),
         None
+    );
+    Ok(())
+}
+
+#[test]
+fn the_legacy_base_key_is_rejected_with_or_without_tags() {
+    for declaration in [
+        "{color: '#aaaaaa', base: [tag]}",
+        "{color: '#aaaaaa', tags: [], base: [tag]}",
+    ] {
+        let project = format!("schema: 1\ntag-definitions:\n  review: {declaration}");
+        let error = Config::from_yaml(&project).expect_err("legacy key");
+        assert!(
+            error.to_string().contains("unknown field `base`"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(), Box<dyn Error>> {
+    let formats: BTreeMap<String, FormatTag> = BTreeMap::from([
+        (
+            "rust.vis-item".into(),
+            FormatTag {
+                set_properties: vec!["rust.vis-item.visibility".into()],
+                ..Default::default()
+            },
+        ),
+        (
+            "rust.fn".into(),
+            FormatTag {
+                tags: vec!["rust.vis-item".into()],
+                ..Default::default()
+            },
+        ),
+    ]);
+    let project = "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {tags: [rust.fn], color: '#0000ff'}}";
+    let mut definitions = Config::from_yaml(project)?.tag_definitions;
+    let cache = crate::yaml::to_string(&formats)?;
+    definitions.resolve_formats(serde_saphyr::from_str(&cache)?, BTreeSet::new())?;
+    let review = definitions.inspect_tag("review").ok_or("missing review")?;
+    assert_eq!(
+        review.actions,
+        [
+            ActionDeclaration {
+                verb: ActionVerb::SetProperty,
+                target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::SetProperty,
+                target: "rust.vis-item.visibility".into(),
+                granted_by: vec!["rust.vis-item".into()],
+            }
+        ]
     );
     Ok(())
 }

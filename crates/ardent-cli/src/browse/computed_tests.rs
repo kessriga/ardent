@@ -96,11 +96,17 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
         format!("{label} [{checked}/{total}]")
     );
     let properties = &document.properties[&index];
-    assert!(
-        properties
-            .iter()
-            .any(|p| p.name == "name" && p.value == document.names[&index])
-    );
+    for (name, value) in [
+        ("root.name", label),
+        ("@computed.name", document.names[&index].as_str()),
+    ] {
+        assert!(
+            properties
+                .iter()
+                .any(|p| p.name == name && p.value == value),
+            "{name}"
+        );
+    }
     for (name, value) in [
         ("checked_count", checked),
         ("task_count", total),
@@ -435,7 +441,7 @@ fn annotated(/*keep*/) { /*keep*/ }
         r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {base: [tag], color: "#0000ff"}
+  review: {color: "#0000ff"}
 computed:
   rust:
     'sample.rs#fn unit':
@@ -460,7 +466,7 @@ computed:
     assert!(
         document.properties[&unit]
             .iter()
-            .any(|row| row.name == "parts" && row.value == "5")
+            .any(|row| row.name == "parts" && row.value == "4")
     );
     let hidden = &document.hidden_empty_nodes;
     for part in ["generic-params", "params", "where", "body"] {
@@ -469,7 +475,7 @@ computed:
             "{part}"
         );
     }
-    for written in ["fn unit/return", "fn annotated/params", "fn annotated/body"] {
+    for written in ["fn annotated/params", "fn annotated/body"] {
         assert!(!hidden.contains(&index(written)), "{written}");
     }
 
@@ -511,5 +517,90 @@ computed:
             .hidden_empty_nodes
             .contains(&index("fn unit/generic-params"))
     );
+    Ok(())
+}
+
+#[test]
+fn parent_tag_defaults_fill_matching_child_properties_before_instance_overrides() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    let path = "lib.rs";
+    let source = "fn first() {}\nfn second() {}\n";
+    install(&dir, "rust", "format.wasm")?;
+    let mut rust = FormatPlugin::load(&dir, "rust")?.ok_or("missing Rust format")?;
+    scan(root, path, &mut rust, source)?;
+    let mut plugins = DocumentPlugins::new(vec![rust]);
+    plugins.tag_definitions = Config::from_yaml(
+        r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {color: "#4477aa", properties: {priority: {value-type: integer, inline: true}}}
+  extra: {color: "#777777", children: [params]}
+tag-extensions:
+  rust.fn:
+    child-defaults:
+      params: {root.description: inputs, root.show-when-empty: true, review.priority: 0}
+"##,
+    )?
+    .tag_definitions;
+    let original = load(root, path, &mut plugins, |_| {})?;
+    let check = |doc: &Document, name: &str, shown: bool, description: &str| {
+        let index = doc
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == name)
+            .expect("child");
+        assert_eq!(!doc.hidden_empty_nodes.contains(&index), shown, "{name}");
+        let rows = &doc.properties[&index];
+        assert!(
+            rows.iter()
+                .any(|row| row.name == "description" && row.value == description),
+            "{name}: {rows:?}"
+        );
+        index
+    };
+    let first = "lib.rs#fn first/params";
+    let second = "lib.rs#fn second/params";
+    let one = check(&original, first, true, "inputs");
+    let two = check(&original, second, true, "inputs");
+    assert!(
+        original.properties[&two]
+            .iter()
+            .all(|p| p.name != "priority")
+    );
+
+    let mut yaml = String::from("schema: 1\nentries:\n");
+    for (index, fields) in [
+        (0, "{tags: [extra]}"),
+        (one, "{root.show-when-empty: false}"),
+        (two, "{tags: [review], root.description: ''}"),
+    ] {
+        let node = &original.outline.nodes[index];
+        yaml.push_str(&format!(
+            "- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {fields}\n",
+            node.path, node.fingerprint
+        ));
+    }
+    let tag_file = "views/lib.rs/@tags.yaml";
+    layout::write_atomic(&dir, tag_file, yaml.as_bytes())?;
+    let updated = load(root, path, &mut plugins, |_| {})?;
+    assert!(updated.diagnostics.is_empty(), "{:?}", updated.diagnostics);
+    let one = check(&updated, first, false, "inputs");
+    assert!(
+        updated.properties[&one]
+            .iter()
+            .any(|row| row.name == "show-when-empty" && row.value == "false")
+    );
+    let two = check(&updated, second, true, "");
+    assert!(
+        updated.properties[&two]
+            .iter()
+            .any(|row| row.name == "priority" && row.value == "0" && row.inline)
+    );
+    check(&updated, "lib.rs#params", true, "");
+    assert_eq!(fs::read_to_string(root.join(path))?, source);
+    assert_eq!(fs::read_to_string(dir.join(tag_file))?, yaml);
     Ok(())
 }

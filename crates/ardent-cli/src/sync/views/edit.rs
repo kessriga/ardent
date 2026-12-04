@@ -3,7 +3,8 @@
 use std::io;
 use std::path::Path;
 
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::actions::SourceActions;
+use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, SourceSyncFailure};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -12,12 +13,59 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 use super::{Context, Contribution, context, files, read_regular, resolve, tags, view_path};
 use crate::sync::{self, CacheNames, Report, Run};
 
+#[cfg(test)]
 pub(crate) fn save_edit(
     project: &sync::Project,
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    save_edit_with_result(project, target, value, active).map(|_| ())
+}
+
+pub(crate) fn save_edit_with_result(
+    project: &sync::Project,
+    target: &EditTarget,
+    value: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<Option<String>> {
+    match &target.kind {
+        EditKind::ActionEnabled { revision } => {
+            project.set_action_enabled(target, revision, value, active)?;
+            return Ok(None);
+        }
+        EditKind::Source { revision } => {
+            let changed = project.set_source_field(target, revision, value, active)?;
+            return match changed.refresh_error {
+                Some(error) if changed.node_path != target.node => {
+                    Err(io::Error::other(NodeSourceSyncFailure {
+                        node_path: changed.node_path,
+                        error,
+                    }))
+                }
+                Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
+                None => Ok((changed.node_path != target.node).then_some(changed.node_path)),
+            };
+        }
+        EditKind::NodeSource { .. } => {
+            let changed = project.save_node_edit(target, value, active)?;
+            return match changed.refresh_error {
+                Some(error) => Err(io::Error::other(NodeSourceSyncFailure {
+                    node_path: changed.node_path,
+                    error,
+                })),
+                None => Ok(Some(changed.node_path)),
+            };
+        }
+        EditKind::RefreshSource => {
+            return project
+                .clone()
+                .refresh(&target.node)
+                .map(|()| Some(target.node.clone()))
+                .map_err(|error| io::Error::other(SourceSyncFailure(error.to_string())));
+        }
+        _ => {}
+    }
     sync::run_at(
         project,
         Run::Edit {
@@ -26,9 +74,11 @@ pub(crate) fn save_edit(
             active,
         },
     )
-    .map(|_| ())
+    .map(|_| None)
     .map_err(|err| io::Error::other(err.to_string()))
 }
+
+mod unset;
 
 fn stale() -> io::Error {
     io::Error::other(
@@ -50,6 +100,14 @@ pub(in crate::sync) fn commit(
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let index = context.index();
     let path = view_path(&target.file, &target.plugin);
+    let project = root.parent().ok_or_else(stale)?;
+    let bytes = read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
+        return Err(stale());
+    }
+    if let EditKind::UnsetTag { .. } = target.kind {
+        return unset::save(root, report, &mut files, &context, target, draft, active);
+    }
     let mut owners = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -70,11 +128,6 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    let project = root.parent().ok_or_else(stale)?;
-    let bytes = read_regular(project, Path::new(&target.file))?;
-    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
-        return Err(stale());
-    }
     if target.plugin == TAG_VIEW {
         replace_tag_field(&report.tag_definitions, entry, target, draft, &index)?;
     } else {
@@ -150,7 +203,9 @@ fn snapshot(
     if super::blocked(root, &path, &unreadable) {
         return Err(stale());
     }
-    if target.plugin == TAG_VIEW {
+    if matches!(target.kind, EditKind::UnsetTag { .. }) {
+        unset::validate(report, &context, &files, target)?;
+    } else if target.plugin == TAG_VIEW {
         let mut assignments = files
             .iter()
             .filter(|(path, _)| tags::is_tag_file(path))

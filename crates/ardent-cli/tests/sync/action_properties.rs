@@ -1,0 +1,503 @@
+use std::fs;
+
+use super::super::{Project, TestResult, common};
+
+#[test]
+fn edit_function_properties_incrementally_through_the_project_host() -> TestResult {
+    let project = Project::new()?;
+    let file = "src/engine.rs";
+    let parent = "src/engine.rs#impl Engine";
+    project.write(file, "impl Engine {}\n")?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let created = action(&["run", parent, "create", "rust.fn", "reset"])?;
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let function = String::from_utf8(created.stdout)?.trim().to_owned();
+    let legacy = action(&["run", &function, "set", "return-type", "u32"])?;
+    assert!(!legacy.status.success());
+    assert!(String::from_utf8_lossy(&legacy.stderr).contains("unrecognized subcommand"));
+    let listed = action(&["list", "--with-revision", &function])?;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let actions = String::from_utf8(listed.stdout)?;
+    assert!(actions.contains(&format!("set-property return-type <value> on {function}")));
+    assert!(actions.contains(&format!("set-property visibility <value> on {function}")));
+    let revision = actions
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("revision "))
+        .expect("revision");
+    let guarded = action(&[
+        "run",
+        "--revision",
+        revision,
+        &function,
+        "set-property",
+        "return-type",
+        "u32",
+    ])?;
+    assert!(
+        guarded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&guarded.stderr)
+    );
+    assert_eq!(String::from_utf8(guarded.stdout)?.trim(), function);
+    let before = fs::read(project.path(file))?;
+    for (node, args) in [
+        (function.as_str(), ["set-property", "visibility", "pub"]),
+        (parent, ["create", "rust.fn", "stale"]),
+    ] {
+        let rejected = action(&[
+            "run",
+            "--revision",
+            revision,
+            node,
+            args[0],
+            args[1],
+            args[2],
+        ])?;
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("Source changed"));
+        assert_eq!(fs::read(project.path(file))?, before);
+    }
+    for (node, property, value) in [
+        (function.as_str(), "visibility", "pub"),
+        (function.as_str(), "visibility", "pub(crate)"),
+        (function.as_str(), "return-type", "Result<u32, E>"),
+    ] {
+        let out = action(&["run", node, "set-property", property, value])?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8(out.stdout)?.trim(), node);
+    }
+    let bytes = fs::read(project.path(file))?;
+    assert!(String::from_utf8_lossy(&bytes).contains("pub(crate) fn reset() -> Result<u32, E> {}"));
+    for (node, property, value) in [
+        (&function, "declared-type", "u32"),
+        (&format!("{function}/return"), "return-type", "u32"),
+        (&function, "return-type", "u32; fn other()"),
+    ] {
+        assert!(
+            !action(&["run", node, "set-property", property, value])?
+                .status
+                .success()
+        );
+        assert_eq!(fs::read(project.path(file))?, bytes);
+    }
+    project.write(file, "pub(crate)fn reset<T>() -> (u8)where T: Copy { 0 }\n")?;
+    let node = "src/engine.rs#fn reset";
+    for (property, value) in [
+        ("visibility", "pub"),
+        ("return-type", "u32"),
+        (
+            "return-type",
+            "[u8; { const fn count() -> usize { 4 } count() }]",
+        ),
+        ("return-type", "u8"),
+    ] {
+        let result = action(&["run", node, "set-property", property, value])?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        "pub fn reset<T>() -> u8 where T: Copy { 0 }\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn edits_the_visibility_inherited_by_the_gauge_static() -> TestResult {
+    let project = Project::new()?;
+    let file = "gauge.rs";
+    let source = include_str!("../../../../examples/rust/gauge.rs");
+    project.write(file, source)?;
+    let target = "gauge.rs#mod gauge/static EAST_LADDER";
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", target])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    assert!(
+        String::from_utf8(list.stdout)?
+            .contains(&format!("set-property visibility <value> on {target}"))
+    );
+    let changed = action(&["run", target, "set-property", "visibility", "pub(crate)"])?;
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    assert_eq!(String::from_utf8(changed.stdout)?.trim(), target);
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        source.replace("pub static EAST_LADDER", "pub(crate) static EAST_LADDER")
+    );
+    Ok(())
+}
+
+#[test]
+fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
+    let project = Project::new()?;
+    let file = "src/example.rs";
+    let parameter = "src/example.rs#fn sample/params/old";
+    let body = "src/example.rs#fn sample/body";
+    let initial = "fn sample(old: u8, kept: u8) {}\nfn untouched() {}\n";
+    project.write(file, initial)?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let list = action(&["list", "--with-revision", parameter])?;
+    assert!(
+        list.status.success(),
+        "{}",
+        String::from_utf8_lossy(&list.stderr)
+    );
+    let listing = String::from_utf8(list.stdout)?;
+    assert!(listing.contains("set-property name <value>"));
+    assert!(listing.contains("parameter identifier"));
+    let revision = listing
+        .lines()
+        .find_map(|s| s.strip_prefix("revision "))
+        .expect("revision");
+    let conflict = action(&["run", parameter, "set-property", "name", "kept"])?;
+    assert!(!conflict.status.success());
+    assert_eq!(fs::read_to_string(project.path(file))?, initial);
+    let renamed = action(&[
+        "run",
+        "--revision",
+        revision,
+        parameter,
+        "set-property",
+        "name",
+        "new_name",
+    ])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(renamed.stdout)?.trim(),
+        "src/example.rs#fn sample/params/new_name"
+    );
+    assert!(
+        !action(&[
+            "run",
+            "--revision",
+            revision,
+            body,
+            "edit-contents",
+            "stale"
+        ])?
+        .status
+        .success()
+    );
+    let text = "\n    fn nested() {}\n    let x = 1;\n";
+    let changed = action(&["run", body, "edit-contents", text])?;
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    assert_eq!(String::from_utf8(changed.stdout)?.trim(), body);
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        format!("fn sample(new_name: u8, kept: u8) {{{text}}}\nfn untouched() {{}}\n")
+    );
+    let cleared = action(&["run", body, "edit-contents", ""])?;
+    assert!(
+        cleared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleared.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        initial.replace("old:", "new_name:")
+    );
+    Ok(())
+}
+
+#[test]
+fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fmt::Write;
+
+    let project = Project::new()?;
+    let file = "engine.rs";
+    let source = "impl Engine { fn reset(n: u32) {} fn stop() {} }\n";
+    project.write(file, source)?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure(file)?)?;
+    let mut tag_view = String::from("schema: 1\nentries:\n");
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "engine.rs#impl Engine",
+            "create rust.fn",
+            &["create", "rust.fn", "unexpected"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset",
+            "set rust.fn.visibility",
+            &["set-property", "visibility", "pub"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset/params/n",
+            "set-property root.name",
+            &["set-property", "name", "unexpected"],
+        ),
+        (
+            "engine.rs#impl Engine/fn reset/body",
+            "edit-contents",
+            &["edit-contents", "42"],
+        ),
+    ];
+    for &(path, key, _) in cases {
+        let node = structure
+            .outline
+            .nodes
+            .iter()
+            .find(|node| node.path == path)
+            .expect("fixture node");
+        writeln!(
+            tag_view,
+            "  - anchor: {{path: '{path}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['{key}']}}",
+            node.fingerprint
+        )?;
+    }
+    project.write(".ardent/views/engine.rs/@tags.yaml", &tag_view)?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    for &(path, _, args) in cases {
+        let listed = action(&["list", path])?;
+        assert!(
+            listed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+        let offered = String::from_utf8(listed.stdout)?;
+        let verb = args[..args.len() - 1].join(" ");
+        assert!(
+            !offered.lines().any(|offer| offer.starts_with(&verb)),
+            "{offered}"
+        );
+        let mut run = vec!["run", path];
+        run.extend_from_slice(args);
+        let rejected = action(&run)?;
+        assert!(!rejected.status.success(), "{path} allowed {args:?}");
+    }
+    let sibling = action(&["list", "engine.rs#impl Engine/fn stop"])?;
+    assert!(sibling.status.success());
+    assert!(String::from_utf8(sibling.stdout)?.contains("set-property visibility <value>"));
+    assert_eq!(fs::read_to_string(project.path(file))?, source);
+
+    let sidecar = ".ardent/views/engine.rs/@tags.yaml";
+    let mut view = ardent_core::view::ViewFile::from_yaml(&tag_view)?;
+    view.entries
+        .retain(|entry| entry.anchor.link.path == "engine.rs#impl Engine/fn reset");
+    project.write(sidecar, &ardent_core::yaml::to_string(&view)?)?;
+    let renamed = source.replace(
+        "fn reset(n: u32) {}",
+        "fn first(n: u32) {} fn second(n: u32) {}",
+    );
+    project.write(file, &renamed)?;
+    project.write("other.rs", "impl Engine { fn third(n: u32) {} }\n")?;
+    project.sync()?.assert_success();
+    let read_entry = || -> Result<_, Box<dyn std::error::Error>> {
+        let view =
+            ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+        Ok(view
+            .entries
+            .into_iter()
+            .next()
+            .expect("pending restriction"))
+    };
+    let candidates = [
+        "engine.rs#impl Engine/fn first",
+        "engine.rs#impl Engine/fn second",
+        "other.rs#impl Engine/fn third",
+    ];
+    let entry = read_entry()?;
+    assert_eq!(
+        entry.anchor.link.status,
+        ardent_core::view::Status::Unconfirmed
+    );
+    assert_eq!(
+        entry
+            .disabled_action_candidates
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        candidates
+    );
+
+    let edited = renamed
+        .replace("first(n: u32)", "first(n: u8)")
+        .replace("second(n: u32)", "second(n: u16)");
+    project.write(file, &edited)?;
+    let other = "impl Engine { fn third(n: u64) {} fn later(n: u32) {} }\n";
+    project.write("other.rs", other)?;
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    let offered = |candidate: &str| -> Result<bool, Box<dyn std::error::Error>> {
+        let listed = action(&["list", candidate])?;
+        assert!(
+            listed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&listed.stderr)
+        );
+        Ok(String::from_utf8(listed.stdout)?.contains("set-property visibility <value>"))
+    };
+    for candidate in candidates {
+        assert!(
+            !offered(candidate)?,
+            "{candidate} regained its disabled action"
+        );
+    }
+    assert!(offered("other.rs#impl Engine/fn later")?);
+    project.sync()?.assert_success();
+    project.sync()?.assert_success();
+    assert_eq!(
+        read_entry()?.disabled_action_candidates,
+        entry.disabled_action_candidates
+    );
+    for candidate in candidates {
+        let rejected = action(&["run", candidate, "set-property", "visibility", "pub"])?;
+        assert!(
+            !rejected.status.success(),
+            "{candidate} regained its disabled action"
+        );
+    }
+    assert_eq!(fs::read_to_string(project.path(file))?, edited);
+    assert_eq!(fs::read_to_string(project.path("other.rs"))?, other);
+
+    let mut view =
+        ardent_core::view::ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+    let link = &mut view.entries[0].anchor.link;
+    link.status = ardent_core::view::Status::Confirmed;
+    link.was = None;
+    let confirmed = link.path.clone();
+    project.write(sidecar, &ardent_core::yaml::to_string(&view)?)?;
+    project.sync()?.assert_success();
+    assert!(read_entry()?.disabled_action_candidates.is_empty());
+    for candidate in candidates {
+        assert_eq!(offered(candidate)?, candidate != confirmed);
+    }
+    Ok(())
+}
+
+#[test]
+fn edit_a_receiver_and_a_binding_through_their_property_actions() -> TestResult {
+    let project = Project::new()?;
+    let file = "gauge.rs";
+    let args = "gauge.rs#impl Gauge/fn observe/params";
+    let receiver = format!("{args}/self");
+    let binding = format!("{args}/buffer");
+    let source = |receiver: &str, binding: &str| {
+        format!(
+            "impl Gauge {{ fn observe<'a>(#[cfg(test)] {receiver}, {binding}: &mut Vec<u8>) {{ self.log(buffer); }} }}\n"
+        )
+    };
+    project.write(file, &source("&self", "buffer"))?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let offers = action(&["list", &receiver])?;
+    assert!(
+        offers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offers.stderr)
+    );
+    let offers = String::from_utf8(offers.stdout)?;
+    assert!(offers.contains(&format!("set-property receiver-form <value> on {receiver}")));
+    assert!(
+        !offers.contains("set-property name") && !offers.contains("set-property binding-mutable")
+    );
+    let set = |path: &str, property: &str, value: &str| -> TestResult {
+        let saved = action(&["run", path, "set-property", property, value])?;
+        assert!(
+            saved.status.success(),
+            "{}",
+            String::from_utf8_lossy(&saved.stderr)
+        );
+        assert_eq!(String::from_utf8(saved.stdout)?.trim(), path);
+        Ok(())
+    };
+    for form in [
+        "self",
+        "mut self",
+        "&mut self",
+        "&'a mut self",
+        "self: Box<[Self; { fn inside() {} 1 }]>",
+        "self: Box<Self>",
+    ] {
+        set(&receiver, "receiver-form", form)?;
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            source(form, "buffer")
+        );
+    }
+    for (enabled, spelling) in [("true", "mut buffer"), ("false", "buffer")] {
+        set(&binding, "binding-mutable", enabled)?;
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            source("self: Box<Self>", spelling)
+        );
+    }
+    for (path, property, invalid) in [
+        (&receiver, "receiver-form", "&self, other: u8"),
+        (&receiver, "name", "this"),
+        (&receiver, "binding-mutable", "true"),
+        (&binding, "binding-mutable", "mut"),
+        (&binding, "receiver-form", "self"),
+    ] {
+        assert!(
+            !action(&["run", path, "set-property", property, invalid])?
+                .status
+                .success()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        source("self: Box<Self>", "buffer")
+    );
+    Ok(())
+}

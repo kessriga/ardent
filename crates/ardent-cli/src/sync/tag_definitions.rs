@@ -17,10 +17,10 @@ use crate::tracked::Walk;
 
 pub(super) enum Sources<'a> {
     Synced(&'a [(String, Option<String>)]),
-    Live(&'a Path),
+    Live(&'a Path, &'a dyn Fn() -> bool),
 }
 
-/// Resolve format bases from enabled components. A scanner-only component declares its kinds by emitting nodes.
+/// Resolve referenced tags from enabled format components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
     edited_format_tag: Option<&str>,
@@ -30,7 +30,7 @@ pub(super) fn resolve(
     sources: Sources,
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut required = definitions.format_bases();
+    let mut required = definitions.referenced_format_tags();
     required.extend(edited_format_tag);
     if required.is_empty() {
         return Ok(());
@@ -48,7 +48,7 @@ pub(super) fn resolve(
         }
         let declarations = match sources {
             Sources::Synced(_) => cache::declarations(dir, plugin, errors),
-            Sources::Live(_) => plugin.tag_definitions(),
+            Sources::Live(..) => plugin.tag_definitions(),
         };
         let declarations = match declarations {
             Ok(declarations) => declarations,
@@ -80,7 +80,8 @@ pub(super) fn resolve(
                         .and_then(|yaml| Structure::from_yaml(&yaml).map_err(io::Error::other))
                         .map(|structure| structure.outline)
                 }
-                Sources::Live(root) => source::read_relative(root, Path::new(&file.path))
+                Sources::Live(_, active) if !active() => return Err("Planning cancelled".into()),
+                Sources::Live(root, _) => source::read_relative(root, Path::new(&file.path))
                     .and_then(|bytes| plugin.outline(&file.path, &bytes).map_err(io::Error::other)),
             };
             let Outline { nodes } = match outline {
@@ -93,13 +94,7 @@ pub(super) fn resolve(
             };
             for node in nodes {
                 if missing.remove(node.type_tag.as_str()) {
-                    schemas.insert(
-                        node.type_tag,
-                        FormatTag {
-                            base: vec!["root".into()],
-                            ..FormatTag::default()
-                        },
-                    );
+                    schemas.insert(node.type_tag, FormatTag::default());
                 }
             }
         }
@@ -109,4 +104,15 @@ pub(super) fn resolve(
         }
     }
     definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
+}
+
+pub(crate) fn extend_document(
+    definitions: &mut TagDefinitions,
+    mut formats: BTreeMap<String, FormatTag>,
+    outline: &Outline,
+) {
+    for node in &outline.nodes {
+        formats.entry(node.type_tag.clone()).or_default();
+    }
+    definitions.extend_format_metadata(formats);
 }

@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 
-use super::{FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{ACTION, ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,17 +24,30 @@ pub struct ShowWhenEmpty<'a> {
     pub source: DeclarationSource,
 }
 
+/// A source action granted by the inspected tag or its contributing tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionDeclaration {
+    pub verb: ActionVerb,
+    pub target: String,
+    pub granted_by: Vec<String>,
+}
+
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
-    pub bases: Vec<String>,
+    /// The structural type of the definition itself. The root has no type.
+    pub type_tag: Option<String>,
+    /// Additional prototypes declared on this definition, in contribution order.
+    pub tags: Vec<String>,
     pub description: Option<String>,
     pub color: Option<Rgb>,
     pub allow_custom_children: bool,
     pub allow_custom_properties: bool,
     pub show_when_empty: bool,
+    pub edit_action: Option<NodeEditDeclaration>,
     pub children: Vec<String>,
-    /// Qualified property declarations in base-first order.
+    pub actions: Vec<ActionDeclaration>,
+    /// Qualified property declarations in inheritance order.
     pub properties: Vec<String>,
 }
 
@@ -59,16 +73,43 @@ impl TagDefinitions {
         Some((0..displayed_owner.len(), color))
     }
 
-    /// Include the opened component's declarations alongside the project's resolved format bases.
+    /// Include the opened component's declarations alongside those already resolved for the project.
     pub fn extend_format_metadata(&mut self, formats: BTreeMap<String, FormatTag>) {
-        self.deferred_bases.retain(|id| !formats.contains_key(id));
+        self.deferred_tags.retain(|id| !formats.contains_key(id));
         self.formats.extend(formats);
     }
 
     /// Reuse the resolved format declarations when comparing project config revisions during a save.
     pub fn use_format_metadata(&mut self, resolved: &Self) {
         self.formats.clone_from(&resolved.formats);
-        self.deferred_bases.clone_from(&resolved.deferred_bases);
+        self.deferred_tags.clone_from(&resolved.deferred_tags);
+    }
+
+    /// Primary source edit from the node type and its contributing tags. Per-node discovery verifies applicability.
+    pub fn edit_action(&self, type_tag: &str) -> Option<NodeEditDeclaration> {
+        self.edit_action_source(type_tag).map(|(_, action)| action)
+    }
+
+    /// The tag whose primary edit applies to instances of this type.
+    pub fn edit_action_source(&self, type_tag: &str) -> Option<(&str, NodeEditDeclaration)> {
+        let mut action = None;
+        self.visit_prototypes(std::iter::once(type_tag), |id| {
+            if id == ROOT {
+                action = Some((
+                    ROOT,
+                    NodeEditDeclaration {
+                        action: PrimaryAction::SetProperty("root.name".into()),
+                        editor: ArgumentEditor::SingleLine,
+                    },
+                ));
+            } else if let Some((owner, tag)) = self.formats.get_key_value(id)
+                && let Some(declaration) = &tag.edit_action
+            {
+                action = Some((owner.as_str(), declaration.clone()));
+            }
+        })
+        .ok()?;
+        action
     }
 
     /// The visibility of an empty node of this type before per-node overrides.
@@ -107,7 +148,7 @@ impl TagDefinitions {
             owner: ROOT,
             source: DeclarationSource::Core,
         });
-        let _ = self.visit_bases(std::iter::once(type_tag), |id| {
+        let _ = self.visit_prototypes(std::iter::once(type_tag), |id| {
             if let Some(value) = local(id) {
                 effective = value;
             }
@@ -138,27 +179,45 @@ impl TagDefinitions {
     }
 
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {
-        let bases = self.tag_bases(id)?.into_iter().map(String::from).collect();
+        let type_tag = match id {
+            ROOT => None,
+            TAG => Some(ROOT.into()),
+            _ => Some(TAG.into()),
+        };
+        let tags = self
+            .declaration(id)
+            .map(|(tags, _)| tags.to_vec())
+            .unwrap_or_default();
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
-        self.visit_bases(std::iter::once(id), |owner| {
+        let mut actions = IndexMap::new();
+        self.visit_prototypes(std::iter::once(id), |owner| {
             let builtins: &[&str] = match owner {
                 ROOT => &[
                     "root.type",
                     "root.tags",
                     "root.description",
                     "root.show-when-empty",
+                    "root.name",
                 ],
                 TAG => &[
                     "tag.color",
+                    "tag.edit-action",
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
-                PROPERTY => &["property.value-type", "property.visible"],
+                ACTION => &["action.enabled"],
+                PROPERTY => &["property.value-type", "property.inline"],
                 _ => &[],
             };
             properties.extend(builtins.iter().copied().map(String::from));
             children.extend(self.declared_children(owner).cloned());
+            self.declared_actions(owner, |verb, target| {
+                actions
+                    .entry((verb, target.to_owned()))
+                    .or_insert_with(IndexSet::new)
+                    .insert(owner.to_owned());
+            });
             if let Some((_, members)) = self.declaration(owner) {
                 properties.extend(members.keys().map(|name| format!("{owner}.{name}")));
             }
@@ -183,13 +242,23 @@ impl TagDefinitions {
             })
             .unwrap_or_default();
         Some(TagMetadata {
-            bases,
+            type_tag,
+            tags,
             description: self.tag_description(id).map(String::from),
             color: self.custom.get(id).map(|tag| tag.color),
             allow_custom_children,
             allow_custom_properties,
             show_when_empty: self.show_when_empty(id),
+            edit_action: self.edit_action(id),
             children: children.into_iter().collect(),
+            actions: actions
+                .into_iter()
+                .map(|((verb, target), owners)| ActionDeclaration {
+                    verb,
+                    target,
+                    granted_by: owners.into_iter().collect(),
+                })
+                .collect(),
             properties: properties.into_iter().collect(),
         })
     }

@@ -145,10 +145,10 @@ disappeared.
 
 ### Requirement: Leave the terminal usable
 
-The browser SHALL give the shortcut footer’s space to the panes. From Explorer, Source or an outline node, q SHALL quit.
-From property navigation, q SHALL close all inspection levels and return to the same node with its inline expansion
-preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve the draft in Vim Normal
-mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
+Navigation hints SHALL start hidden. When enabled, hints SHALL appear in the focused pane. From Explorer, Source or an
+outline node, q SHALL quit. From property navigation, q SHALL close all inspection levels and return to the same node
+with its inline expansion preserved. In a value editor, q SHALL enter text in standard or Vim Insert mode and preserve
+the draft in Vim Normal mode. Ardent SHALL restore the terminal on quit, interruption or a reported terminal error.
 
 #### Scenario: Quit from the outline
 
@@ -159,6 +159,20 @@ mode. Ardent SHALL restore the terminal on quit, interruption or a reported term
 
 - **WHEN** a reader follows two property declarations from an inline row or the property modal, then presses q
 - **THEN** the browser shows the same outline node and accepts outline navigation immediately
+
+#### Scenario: Switch focus between panes
+
+- **WHEN** the reader enables hints and moves focus from Outline to Source
+- **THEN** the outline hints disappear and Source shows its own configured shortcuts
+- **AND** focusing Explorer or opening a modal hides both pane hints
+- **AND** hints wrap inside a narrow pane and leave at least one content row for reading
+
+#### Scenario: Toggle shortcut hints across views
+
+- **WHEN** the reader presses the configured hint key (default `?`) during navigation
+- **THEN** hints toggle together for Outline, Source, property views and the action list for this browser session
+- **AND** each visible hint line begins one cell inside the left content edge
+- **AND** hidden hints reserve no content rows and typing `?` into a text field leaves the setting unchanged
 
 ### Requirement: Open the browser by default
 
@@ -320,7 +334,8 @@ preview scroll and child expansion.
 
 #### Scenario: Compare two nodes
 
-- **WHEN** the reader opens properties on one node, moves Down to the next visible node, and presses Tab again
+- **WHEN** the reader opens properties on one node, presses Esc, moves Down to the next visible node, and presses Tab
+  again
 - **THEN** both nodes show their own properties and the preview shows the second node
 - **AND** pressing Tab again hides only the second node’s rows
 
@@ -346,30 +361,28 @@ preview scroll and child expansion.
 - **WHEN** the reader consults the reader guide
 - **THEN** the guide identifies Tab for properties and Shift+Tab for switching panes
 
+#### Scenario: Identify editable inline properties
+
+- **WHEN** a node has at least one editable property that Tab can reveal
+- **THEN** the subdued gray marker after its label and tags shows `▼` while its inline list is closed and `▲` while it
+  is open
+- **AND** nodes with only read-only or modal-only properties omit the marker
+
 ### Requirement: Select a property row
 
-With the outline focused, pressing `e` on a node with inline properties SHALL open them and select the first row. On a
-node with no inline properties, the browser SHALL keep outline mode and preserve the row expansion state. In property
-mode, Up/k and Down/j SHALL move among that node’s rows by default, including read-only rows. Ardent SHALL draw
-read-only rows in gray and writable rows in the main text color. Esc SHALL return to outline mode on the same node with
-its properties open.
+With the outline focused, Tab SHALL open inline properties and select the first displayed row. Up/k and Down/j SHALL
+navigate that node’s property rows. Read-only rows SHALL appear gray and writable rows in the main text color. Esc SHALL
+return to the same outline node with its properties open. Tab on an inline row SHALL collapse the list.
 
 #### Scenario: Select a deadline below a source property
 
-- **WHEN** the reader presses `e` on a checkbox with hidden properties and an existing deadline
-- **THEN** the cursor appears on the gray `checked` row and pressing `e` there leaves its value intact
-- **AND** `j` selects the deadline in the main text color and Esc returns to the checkbox
-
-#### Scenario: Reuse open rows
-
-- **WHEN** the reader uses Tab to show properties before pressing `e`
-- **THEN** the rows stay open and the cursor selects the first row
+- **WHEN** the reader presses Tab on a checkbox with an existing deadline
+- **THEN** the cursor selects the read-only `checked` row and `j` selects the writable deadline
 
 #### Scenario: Keep navigating on a node without inline rows
 
-- **WHEN** the reader presses `e` on a node without inline properties
-- **THEN** the selection stays on that node and the next outline navigation key works immediately
-- **AND** the same behavior applies when a plugin supplies only non-inline properties
+- **WHEN** a reader presses Tab on a node without inline properties
+- **THEN** the node stays selected and the next outline navigation key works immediately
 
 ### Requirement: Edit the selected value
 
@@ -556,9 +569,9 @@ a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordina
 
 The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
 `e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
-The browser SHALL center the formula editor, apply the configured property editing preset, and show editing shortcuts in
-its bottom border. Saving SHALL persist only that definition on that node and refresh its values. Canceling SHALL
-discard the draft.
+The browser SHALL center the formula editor, apply the configured property editing preset, and show enabled shortcut
+hints on its last content line. Saving SHALL persist only that definition on that node and refresh its values. Canceling
+SHALL discard the draft.
 
 #### Scenario: Edit a heading name in place
 
@@ -570,15 +583,15 @@ discard the draft.
 
 - **WHEN** a configured count has a CEL error and the reader presses `e` on its row
 - **THEN** a floating editor opens with the formula that failed and only the property name in its title
-- **AND** in Vim, the bottom border shows one dash after the left corner, then `NORMAL` or `INSERT` before the shortcuts
+- **AND** in Vim, with hints enabled the last content line shows `NORMAL` or `INSERT` before the shortcuts
 - **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
 
-On a node, `p` SHALL open the full list of supplied values with the immutable type selected. Unfolding a type or tag
-SHALL also show the values it contributes. A shared inherited value SHALL have one top-level row and one grouped row
-under its first contributing tag in type-then-assignment order. Both rows SHALL show and edit the same value. Closing
-the viewer SHALL preserve the outline selection, folds and source reading position.
+On a node, `p` SHALL select its type and list its properties. The full viewer SHALL show every declared property,
+including missing and empty values, regardless of `inline` or `show-when-empty`. An inherited value SHALL appear once at
+the top level and once under its first contributing tag, in type-then-assignment order. Both rows SHALL share the value
+and edit target. Closing SHALL preserve selection, folds and source position.
 
 #### Scenario: Inspect hidden properties with inline rows closed
 
@@ -597,6 +610,14 @@ the viewer SHALL preserve the outline selection, folds and source reading positi
 - **THEN** the type contributes its checkbox state, `urgent` contributes the shared issue priority, and `review`
   contributes its separately declared review priority
 - **AND** the stored deadline remains available and an edit to one priority preserves the other
+
+#### Scenario: Inspect from Source
+
+- **WHEN** Source has focus and the reader presses `p`
+- **THEN** the selected outline node’s property list opens and closing it returns to Source
+- **AND** when hints are enabled, the focused pane shows the configured keys for inline properties, the property list
+  and resize, by default `Tab properties · p property list · m resize`
+- **AND** Tab toggles the node’s inline rows in Outline, or returns to a suspended inline draft
 
 ### Requirement: Navigate and edit properties in the modal
 
@@ -619,7 +640,7 @@ return to its row in the modal when the target still exists.
 
 #### Scenario: Read a long property
 
-- **WHEN** the reader selects a property whose name and value are wider than the modal
+- **WHEN** the reader selects a scalar property whose name and value are wider than the modal
 - **THEN** the selected row wraps so the reader can see its text
 - **AND** if the text fills the modal, Page Down and Page Up reveal the rest and return to the start without moving the
   selection
@@ -646,6 +667,19 @@ return to its row in the modal when the target still exists.
 - **WHEN** the formula editor rejects a draft opened from the property list
 - **THEN** the reason appears once in the formula editor
 
+#### Scenario: Select a list summary
+
+- **WHEN** the selected property contains a list wider than the modal
+- **THEN** its summary occupies one row and unfolding it reveals the individual entries
+
+#### Scenario: Discover the property window controls
+
+- **WHEN** a reader opens the property list or a nested inspection with hints enabled
+- **THEN** the window groups its configured primary bindings on the last content lines. The default footer reads
+  `jk move · hl fold · p property · t tag · q/Esc close`
+- **AND** during value entry it shows the active editor’s controls
+- **AND** short windows give priority to property values and diagnostics
+
 ### Requirement: Colored additional tag labels
 
 The browser SHALL append each additional tag once after the displayed node label in its own color, in assignment order.
@@ -660,10 +694,10 @@ the theme's node label color and the selection marker.
 
 ### Requirement: Distinguishable property labels
 
-Property rows SHALL show the local name when it uniquely identifies a declaration on the node. For a collision they
-SHALL use the shortest trailing segments of the declaration-qualified paths that distinguish the properties. Selection,
-refresh and saves SHALL use the declaration identity even when a label changes. The modal SHALL allow edits to existing
-writable custom values and show the type and tag assignments read-only.
+Rows SHALL use the shortest unique suffix of each declaration path, down to its local name. Selection, refresh and saves
+SHALL follow the declaration identity when labels change. The viewer SHALL allow edits to declared writable instance
+properties, including fields without a stored value. It SHALL show their inherited values and keep the type and tag
+assignments read-only.
 
 #### Scenario: Two declarations share a name
 
@@ -682,6 +716,18 @@ writable custom values and show the type and tag assignments read-only.
 - **WHEN** a node inherits only `issue.priority` through two tags
 - **THEN** the editor shows one row labeled `priority`
 
+#### Scenario: Write independent priorities on a reviewed trait method
+
+- **WHEN** a reader fills the description and both empty priority rows on `fn observe #review`
+- **THEN** the function retains each typed value and its existing reviewer after reopening
+- **AND** a stale or invalid draft leaves the stored values intact
+
+#### Scenario: Write the first property on an untagged node
+
+- **WHEN** a reader saves a changed, valid description on a node with no tag entry
+- **THEN** Ardent creates one entry for the node and preserves the source and other entries
+- **AND** saving an unchanged draft leaves the tag file untouched
+
 ### Requirement: Inspect a selected property declaration
 
 The show-properties action SHALL open the selected row's declaration from inline property selection or the property
@@ -694,17 +740,17 @@ restore the preceding selection. Repeated inspection SHALL terminate when it wou
 - **THEN** they see its Integer declaration metadata and return to the same review.priority row
 - **AND** inspection preserves the value on the node
 
-### Requirement: Show the inspection path
+### Requirement: Identify the subject of property inspection
 
-The property viewer SHALL show the selected outline label and each opened property in navigation order on its bottom
-border. When the path exceeds the available width, the viewer SHALL indicate its depth and prioritize the most recent
-part of the path.
+The property viewer SHALL title each level with the selected subject followed by `properties`. It SHALL display the node
+label for a concrete node, `⁘` before a qualified property name and `#` before a tag name. Esc SHALL restore the
+preceding selection without a breadcrumb on screen.
 
 #### Scenario: Follow a property through two levels
 
-- **WHEN** a reader inspects `review.priority` on `item.2`, then inspects its `value-type`
-- **THEN** the bottom border reads `item.2 › review.priority › value-type`
-- **AND** pressing Esc removes the last segment and returns to the preceding list
+- **WHEN** a reader inspects the type of a Rust function and then its tag definition
+- **THEN** the respective titles are `⁘root.type properties` and `#rust.fn properties`
+- **AND** returning restores the previous selection and folds
 
 ### Requirement: Omit empty rows from outline navigation
 
@@ -716,7 +762,7 @@ references, computed inputs and source ranges.
 #### Scenario: Navigate a function containing only a return type
 
 - **WHEN** a reader unfolds a function with a written return type, empty parameter list and empty body
-- **THEN** the first visible child is `return` and sibling navigation skips the hidden parts
+- **THEN** no part rows appear and the reader can inspect `return-type` on the function
 
 #### Scenario: Reach a project contribution on an empty part
 
@@ -741,7 +787,7 @@ arrow for its fold state. A leaf SHALL display one circle.
 
 - **WHEN** a reader unfolds the assigned tags and selects `review` on a node with `review.reviewer` set to `Ada`
 - **THEN** the viewer shows `reviewer: Ada` at the top level and under `review` once unfolded. Unset declarations supply
-  no value row
+  an empty row in the viewer
 - **AND** folding the list returns to one tags row without changing the selected outline node
 
 ### Requirement: Inspect children contributed by a node’s tags
@@ -771,7 +817,8 @@ children under `children`. A matching child SHALL give access to its own type, p
 
 The `properties.show_tag` action (default `t`) SHALL open the definition of the selected type or individual tag,
 including tags with no values on the node. The definition SHALL show its description when present, extension
-permissions, and declared properties and children. Esc SHALL restore the selection and folds.
+permissions, and declared properties and children. The children, properties and actions lists SHALL name their entries
+directly. Esc SHALL restore the selection and folds.
 
 #### Scenario: Switch between a value and its tag definition
 
@@ -814,13 +861,14 @@ the displayed text and its original bytes.
 
 ### Requirement: Edit inline visibility on a project-declared property
 
-The browser SHALL allow the reader to edit the Boolean `visible` field when inspecting a property declared in the
-project's tag definitions or tag extensions. It SHALL resolve inherited properties by their declaring tag. Built-in and
-plugin declarations SHALL remain read-only.
+The browser SHALL allow the reader to edit the Boolean `inline` and `show-when-empty` fields when inspecting a property
+declared in the project's tag definitions or tag extensions. It SHALL resolve inherited properties by their declaring
+tag. The viewer SHALL allow a project override for a format property’s `show-when-empty`. The plugin owns the remaining
+declaration fields.
 
 #### Scenario: Show a project property inline
 
-- **WHEN** the reader presses `p` on a project-declared property, selects `visible`, edits it to true and saves
+- **WHEN** the reader presses `p` on a project-declared property, selects `inline`, edits it to true and saves
 - **THEN** the browser shows that property's existing values inline wherever the declaration applies, including after
   reopening the project
 - **AND** the declaration retains its value type and other metadata and the stored node values are preserved
@@ -833,7 +881,7 @@ plugin declarations SHALL remain read-only.
 
 #### Scenario: Hide a property while inspecting it
 
-- **WHEN** the reader changes `visible` to false
+- **WHEN** the reader changes `inline` to false
 - **THEN** the browser removes the affected inline rows, keeps the property accessible in the full viewer and retains a
   valid selection
 
@@ -843,6 +891,19 @@ plugin declarations SHALL remain read-only.
   visibility
 - **THEN** the browser leaves the project configuration untouched by that draft and reports any validation or save
   conflict
+
+#### Scenario: Change the presentation of a plugin property
+
+- **WHEN** a reader opens `⁘rust.fn.visibility properties` and sets `show-when-empty` to false
+- **THEN** the inline list omits the row on functions without a written modifier and shows it on functions with one
+- **AND** the full viewer keeps the visibility row, and a reader can fill it when the function grants that action
+
+#### Scenario: Hide an empty property
+
+- **WHEN** a project declaration has `show-when-empty: false`
+- **THEN** the inline list omits unset values, empty strings and empty lists. Zero and false remain eligible for inline
+  display
+- **AND** the full viewer shows each declared property, and changing the display setting does not write a property value
 
 ### Requirement: Edit tag presentation in the declaration viewer
 
@@ -906,10 +967,11 @@ creation progress, validation errors and refresh failures.
 
 ### Requirement: Create a child through an inline draft
 
-Create child SHALL open a temporary draft row beneath the selected parent when at least one child type is permitted. The
-row SHALL select the sole available type automatically or offer an inline choice among permitted types. It SHALL show
-the arguments for the chosen type and focus the first required field, if any. The draft SHALL stay local to the browser
-until the reader submits a complete request with Enter.
+The default outline key for Create child SHALL be `o`. Create child SHALL open a temporary draft row beneath the
+selected parent when at least one child type is permitted. The row SHALL select the sole available type automatically or
+offer an inline choice among permitted types. It SHALL show the arguments for the chosen type and focus the first
+required field, if any. The draft SHALL stay local to the browser until the reader submits a complete request with
+Enter.
 
 #### Scenario: Name the function before committing the edit
 
@@ -983,3 +1045,139 @@ and clear the confirmation at expiry even without further input. Errors and acti
 
 - **WHEN** the reader sets `browser.message_hold_ms` to 2000 and creates a child
 - **THEN** the idle browser displays the confirmation for two seconds
+
+### Requirement: Invoke source property actions from the outline
+
+The inline and modal property editors SHALL issue the same revision-checked `set` action as the agent when the selected
+source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return type or
+visibility on a Rust function. An inapplicable source property SHALL remain read-only. The description of
+`rust.fn.visibility` SHALL identify the visibility modifier written on the declaration.
+
+#### Scenario: Set a hidden return child
+
+- **WHEN** a reader inspects the available actions on a function with hidden empty parts
+- **THEN** the return-type action targets the function itself and lists no descendant target
+
+#### Scenario: Set an omitted return type
+
+- **WHEN** a reader selects `fn reset` with no written return annotation and invokes `set return-type u32`
+- **THEN** Ardent edits the function, syncs and shows its `return-type` property as `u32`
+- **AND** other empty rows retain the reader's display settings
+
+#### Scenario: Edit from either property list
+
+- **WHEN** a reader selects an empty writable `return-type` row in the inline list or property viewer and submits `u32`
+- **THEN** the set action produces `fn reset() -> u32 {}` and both lists reflect the written value
+- **AND** if the observed revision changed, the host rejects the write and the editor reports the conflict
+
+#### Scenario: Human and agent use the same permission
+
+- **WHEN** the current target lacks either the tag grant or plugin support for a property edit
+- **THEN** the outline omits that action and the project host rejects a direct request for it
+
+#### Scenario: Understand trait visibility
+
+- **WHEN** a reader inspects a method in a trait implementation
+- **THEN** its visibility property is present and its inherited `set visibility` action has `enabled` set to false
+- **AND** the type's action grants still include `set visibility`
+
+### Requirement: Edit defaults on a child in the tag catalog
+
+In a tag definition’s `children` list, `p` on a named child SHALL open its property defaults. The title SHALL identify
+the parent tag with `#`, followed by the child name. The editor SHALL show the effective Boolean for `show-when-empty`,
+including the default inherited from the declared child type. Saving a field SHALL persist the value on that tag and
+named child. Clearing a field SHALL remove its local default. Editing a stale field SHALL preserve the newer value and
+report the conflict.
+
+#### Scenario: Show empty function parameters from the tag definition
+
+- **WHEN** the reader opens `#rust.fn properties`, expands `children`, selects `params`, presses `p` and saves
+  `show-when-empty` as true
+- **THEN** the empty parameter lists appear under matching functions with no explicit override, including after
+  reopening the project
+- **AND** Esc returns to the selected child
+
+#### Scenario: Inspect and restore the inherited Boolean
+
+- **WHEN** a reader opens `#rust.fn → generic-params properties` on a project with the bundled Rust defaults
+- **THEN** the editor shows `show-when-empty: false`
+- **AND** setting it to true shows empty generic parameter lists under matching functions that inherit this setting
+- **AND** clearing the override shows false again and hides those empty lists
+
+### Requirement: Distinguish declaration editors by their borders
+
+A bordered property viewer SHALL use distinguishable border colors for a concrete node, a tag definition and a property
+declaration. A child-default editor SHALL use the tag-definition color. During an edit the color SHALL reflect the
+definition being edited. The title SHALL continue to identify the subject.
+
+#### Scenario: Navigate between editing scopes
+
+- **WHEN** a reader opens a function’s properties, inspects its tag, then inspects a property declaration
+- **THEN** the border changes at each level and going back restores the previous color
+
+### Requirement: Edit a source node with its primary action
+
+On an outline node, the edit binding SHALL open the current source value with the argument editor declared by the
+applicable `edit-action`. The tag viewer SHALL identify that action. The action list SHALL describe its argument editor.
+Nodes without an applicable action SHALL stay selected. A selected property row SHALL keep its own edit behavior.
+
+#### Scenario: Edit a parameter declaration
+
+- **WHEN** a reader presses `e` on `count` in `mut count: u32`, replaces the name and saves
+- **THEN** the browser selects the resulting parameter and preserves its modifier and type
+- **AND** editing its `declared-type` row changes only the written type
+
+#### Scenario: Fill an empty function body
+
+- **WHEN** a reader selects a visible `body` in the outline and presses `e`
+- **THEN** a multiline editor opens with its contents, including an empty draft for `{}`
+- **AND** saving replaces only the contents inside the braces
+
+#### Scenario: Inspect a concrete child in the property viewer
+
+- **WHEN** a reader presses the edit binding on a concrete child label inside a node's property viewer
+- **THEN** the child stays selected, with its source intact
+- **AND** the reader can expand the child and edit its writable properties
+- **AND** setting `show-when-empty` to true on a hidden empty body reveals that body in the outline
+
+#### Scenario: Keep layout names fixed
+
+- **WHEN** a reader presses `e` on the function’s `params` container or a receiver without a name edit
+- **THEN** the browser keeps the selection and source intact
+
+### Requirement: Scope editable defaults to the named child
+
+Both the expanded child in a tag definition and its dedicated property viewer SHALL list the editable defaults declared
+by the child's type or its bases and any other property with a configured default for that parent and child. Configured
+defaults SHALL include defaults inherited through the parent tag. Unrelated project properties SHALL be absent.
+
+#### Scenario: An ordinary parameter list in a project with review tags
+
+- **WHEN** a reader inspects the defaults for `#rust.fn → params` in a project that declares `review.priority`
+- **THEN** the list includes `show-when-empty` and omits the unconfigured `review.priority`
+
+#### Scenario: Clear a conditional default
+
+- **WHEN** a reader clears a locally configured conditional default
+- **THEN** the row shows the inherited value if one exists
+- **AND** the row disappears if the child type does not declare the property and no inherited value exists
+
+### Requirement: Inspect properties by contributor
+
+The instance property viewer SHALL show root values first and group other rows by contributor. Each subsequent group
+SHALL begin with a labelled dotted divider. Dividers SHALL be outside keyboard selection. The viewer SHALL show the
+concrete children and inherited actions of the selected node, including disabled ones, as expandable lists where entries
+exist.
+
+#### Scenario: Inspect a reviewed Rust function
+
+- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **THEN** its root name and type precede the divider for `#rust.fn`, followed by the divider for `#review`
+- **AND** the review group includes both `issue.priority` and `review.priority`
+- **AND** the first and last groups have no outside divider
+
+#### Scenario: Inspect the method’s available actions
+
+- **WHEN** the reader expands the trait method’s actions
+- **THEN** the list shows `set return-type` enabled and `set visibility` disabled
+- **AND** expanding its children reveals the actual parameter list and body

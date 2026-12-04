@@ -1,4 +1,4 @@
-//! Draw a node's CEL expression above the browser panes.
+//! Draw a multiline argument or formula above the browser panes.
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
@@ -17,6 +17,7 @@ pub(super) fn draw(
     draft: &Draft,
     name: &str,
     cursor: &PropertyCursor,
+    show_key_hints: bool,
 ) -> Paging {
     let width = (screen.width - (screen.width / 8).min(16))
         .div_ceil(2)
@@ -37,14 +38,20 @@ pub(super) fn draw(
     let body = if area.height >= min_height && area.width >= 3 {
         let block = Block::bordered()
             .border_style(Style::default().fg(Color::Cyan))
-            .title(format!("─ {} ", printable(name)))
-            .title_bottom(format!(
-                "─{}",
-                draft.formula_status(area.width.saturating_sub(3).into())
-            ));
+            .title(format!("─ {} ", printable(name)));
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        inner
+        if show_key_hints {
+            let status = draft.edit_status(inner.width.saturating_sub(1).into());
+            super::pane_hints::footer(
+                frame,
+                inner,
+                [status],
+                if cursor.error.is_some() { 2 } else { 1 },
+            )
+        } else {
+            inner
+        }
     } else {
         area
     };
@@ -117,12 +124,12 @@ mod tests {
             assert_eq!(screen[7].chars().nth(56), Some('┐'));
             assert_eq!(screen[15].chars().nth(22), Some('└'));
             assert_eq!(screen[15].chars().nth(56), Some('┘'));
-            screen[15]
+            screen[14]
                 .chars()
                 .skip(23)
                 .take(33)
                 .collect::<String>()
-                .trim_end_matches('─')
+                .trim_end()
                 .to_owned()
         };
         for preset in [PropertyEditor::Standard, PropertyEditor::Vim] {
@@ -130,20 +137,31 @@ mod tests {
             browser.property_editor = preset;
             browser.enter(&load);
             let press = |browser: &mut Browser, key| browser.key(key, 4, false, &load);
-            for key in [Down, Char('e'), Down, Char('e')] {
+            for key in [Char('?'), Down, KeyCode::Tab, Down, Char('e')] {
                 press(&mut browser, key);
             }
             if preset == PropertyEditor::Standard {
-                assert_eq!(footer(&browser), "─Enter save | Esc cancel");
+                assert_eq!(footer(&browser), " Enter save | Esc cancel");
+                press(&mut browser, Char('?'));
+                assert!(browser.show_key_hints);
+                assert!(
+                    browser
+                        .property_cursor()
+                        .and_then(|c| c.draft.as_ref())
+                        .expect("formula draft")
+                        .text
+                        .contains('?')
+                );
+                press(&mut browser, KeyCode::Backspace);
                 press(&mut browser, Char('3'));
             } else {
-                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), " NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'k', 'A', '3'] {
                     press(&mut browser, Char(c));
                 }
-                assert_eq!(footer(&browser), "─INSERT | Enter save");
+                assert_eq!(footer(&browser), " INSERT | Enter save");
                 press(&mut browser, Esc);
-                assert_eq!(footer(&browser), "─NORMAL | Esc cancel | Enter save");
+                assert_eq!(footer(&browser), " NORMAL | Esc cancel | Enter save");
                 for c in ['j', 'I', '4'] {
                     press(&mut browser, Char(c));
                 }
@@ -181,7 +199,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('e'), Down, Char('e'), BackTab] {
+        for key in [Down, KeyCode::Tab, Down, Char('e'), BackTab] {
             browser.key(key, 4, false, &load);
         }
         assert_eq!(browser.focus, Focus::Outline);

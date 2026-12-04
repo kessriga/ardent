@@ -2,7 +2,7 @@ use ardent_core::actions::CreateSignature;
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) struct Arguments {
+pub(crate) struct Arguments {
     pub values: Vec<String>,
     pub focus: usize,
     pub caret: usize,

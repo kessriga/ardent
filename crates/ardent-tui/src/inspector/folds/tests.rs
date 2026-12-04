@@ -8,6 +8,34 @@ use ardent_core::theme::Rgb;
 use super::*;
 use crate::tests::scanned_document;
 
+#[test]
+fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
+    use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration};
+    use ardent_core::tags::{MemberDefinition, ValueType};
+
+    let mut definitions = TagDefinitions::default();
+    let tag = FormatTag {
+        properties: [("name".into(), MemberDefinition::Type(ValueType::String))]
+            .into_iter()
+            .collect(),
+        edit_action: Some(NodeEditDeclaration {
+            action: PrimaryAction::SetProperty("sample.param.name".into()),
+            editor: ArgumentEditor::SingleLine,
+        }),
+        ..Default::default()
+    };
+    definitions.extend_format_metadata([("sample.param".into(), tag)].into());
+    let metadata = definitions
+        .inspect_tag("sample.param")
+        .expect("parameter tag");
+    let fields = tag_fields("sample.param", metadata, &definitions);
+    let (_, edit, _, _) = fields
+        .iter()
+        .find(|(id, ..)| id == "edit-action")
+        .expect("primary edit");
+    assert_eq!(edit.value, "set-property param.name");
+}
+
 fn scanned(kind: &str, name: &str, children: Vec<ScannedNode>) -> ScannedNode {
     ScannedNode {
         kind: kind.into(),
@@ -32,18 +60,18 @@ fn function_document(show_where: bool) -> Document {
         String::new(),
         &[scanned("fn", "outer", children)],
     );
-    let schema = |bases: &[&str], children: &[&str]| FormatTag {
-        base: bases.iter().copied().map(String::from).collect(),
+    let schema = |prototypes: &[&str], children: &[&str]| FormatTag {
+        tags: prototypes.iter().copied().map(String::from).collect(),
         children: children.iter().copied().map(String::from).collect(),
         ..FormatTag::default()
     };
     doc.tag_definitions.extend_format_metadata(
         [
-            ("rust.base".into(), schema(&["root"], &["where"])),
+            ("rust.base".into(), schema(&[], &["where"])),
             ("rust.fn".into(), schema(&["rust.base"], &["helper"])),
-            ("rust.where".into(), schema(&["root"], &[])),
-            ("layout".into(), schema(&["tag"], &["note"])),
-            ("review".into(), schema(&["tag"], &["helper"])),
+            ("rust.where".into(), schema(&[], &[])),
+            ("layout".into(), schema(&[], &["note"])),
+            ("review".into(), schema(&[], &["helper"])),
         ]
         .into(),
     );
@@ -129,13 +157,124 @@ fn function_view(show_where: bool) -> io::Result<Page> {
 }
 
 #[test]
+fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
+    use crate::{Browser, Screen, tests::files};
+    use ardent_core::config::Config;
+
+    fn page(browser: &mut Browser) -> &mut Page {
+        let Screen::Outline(page) = &mut browser.opened.as_mut().expect("open file").screen else {
+            unreachable!()
+        };
+        page
+    }
+    fn focus(page: &mut Page, path: &[&str]) {
+        let visible = rows(page);
+        let target = visible
+            .iter()
+            .position(|row| row.path == path)
+            .expect("visible row");
+        let cursor = page.cursor.as_ref().expect("open viewer");
+        let current = cursor.folds.position(&visible, cursor.row);
+        for _ in 0..current.abs_diff(target) {
+            page.navigate_property(if current < target {
+                Action::Next
+            } else {
+                Action::Previous
+            });
+        }
+    }
+    fn unfold(page: &mut Page, path: &[&str]) {
+        focus(page, path);
+        page.navigate_property(Action::Unfold);
+    }
+    let load = |_: &str| {
+        let mut doc = function_document(false);
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  layout: {color: '#123456', actions: [[create, rust.fn]]}",
+        ).expect("project tag").tag_definitions;
+        doc.tag_definitions.extend_format_metadata(
+            ["rust.fn", "rust.where"]
+                .map(|tag| (tag.into(), FormatTag::default()))
+                .into(),
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    page(&mut browser).tree.navigate(Action::Next);
+    page(&mut browser).show_properties();
+    assert!(browser.poll_instance_actions());
+    let subject = page(&mut browser);
+    unfold(subject, &["root.type"]);
+    unfold(subject, &["root.tags"]);
+    unfold(subject, &["root.tags", "layout"]);
+    let selected_path = &subject.document.outline.nodes[1].path;
+    let name = format!("set-property root.name on {selected_path}");
+    let create = format!("create rust.fn on {selected_path}");
+    for (prefix, section, action, grantor) in [
+        (vec!["root.type"], "@actions/rust.fn", name.as_str(), "root"),
+        (
+            vec!["root.tags", "layout"],
+            "@actions/layout",
+            create.as_str(),
+            "layout",
+        ),
+    ] {
+        for mut path in [prefix, vec![]] {
+            path.push(section);
+            let mut item_path = path.clone();
+            item_path.push(action);
+            assert!(!rows(subject).iter().any(|row| row.path == item_path));
+            unfold(subject, &path);
+            path.push(action);
+            unfold(subject, &path);
+            path.push("granted-by");
+            let visible = rows(subject);
+            let row = visible
+                .iter()
+                .find(|row| row.path == path)
+                .expect("grantor row");
+            assert_eq!(row.property.value, grantor);
+        }
+    }
+    let child = subject.document.outline.nodes[2].path.clone();
+    let mut child_path = vec!["@children/rust.fn"];
+    unfold(subject, &child_path);
+    child_path.push(&child);
+    unfold(subject, &child_path);
+    child_path.push("root.type");
+    unfold(subject, &child_path);
+    assert!(browser.poll_instance_actions());
+    child_path.push("@actions/rust.where");
+    unfold(page(&mut browser), &child_path);
+    let child_name = format!("set-property root.name on {child}");
+    child_path.push(&child_name);
+    unfold(page(&mut browser), &child_path);
+    child_path.push("enabled");
+    focus(page(&mut browser), &child_path);
+    browser.refresh(files(None), &load);
+    assert!(browser.poll_instance_actions());
+    assert!(browser.poll_instance_actions());
+    assert_eq!(
+        page(&mut browser)
+            .cursor
+            .as_ref()
+            .expect("restored viewer")
+            .folds
+            .selected,
+        child_path
+    );
+    assert!(!browser.poll_instance_actions());
+}
+
+#[test]
 fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Result<()> {
     let mut page = function_view(false)?;
     page.tree.navigate(Action::Unfold);
     assert!(!page.tree.visible().any(|i| i == 2));
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
-    select(&mut page, "child", "where");
+    select(&mut page, "", "where");
     page.navigate_property(Action::Unfold);
     select(&mut page, "type", "rust.where");
     page.navigate_property(Action::Unfold);
@@ -157,7 +296,8 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.key.as_str()),
+            .map(|e| e.subject.title())
+            .as_deref(),
         Some("root.show-when-empty")
     );
     refreshed.cursor.as_mut().expect("cursor").inspections.pop();
@@ -168,9 +308,31 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.key.as_str()),
+            .map(|e| e.subject.title())
+            .as_deref(),
         Some("legacy.owner")
     );
+    Ok(())
+}
+
+#[test]
+fn direct_children_keep_concrete_paths_and_values_on_refresh() -> io::Result<()> {
+    let mut page = Page::new(function_document(false))?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    select(&mut page, "children", "where, helper.1, helper.2");
+    page.navigate_property(Action::Unfold);
+    select(&mut page, "", "where");
+    page.navigate_property(Action::Unfold);
+    select(&mut page, "show-when-empty", "false");
+    let mut refreshed = Page::new(function_document(true))?;
+    refreshed.restore(page);
+    let cursor = refreshed.cursor.as_ref().expect("viewer");
+    let visible = rows(&refreshed);
+    let selected = &visible[cursor.folds.position(&visible, cursor.row)];
+    assert_eq!(selected.path[0], "@children/rust.fn");
+    assert_eq!(selected.node_property, Some((2, 2)));
+    assert_eq!(selected.property.value, "true");
     Ok(())
 }
 
@@ -187,7 +349,7 @@ fn repeated_children_keep_their_own_rows_without_tag_definition_metadata() -> io
         (3, "helper.1", "first helper"),
         (4, "helper.2", "second helper"),
     ] {
-        select(&mut page, "child", helper);
+        select(&mut page, "", helper);
         page.navigate_property(Action::Unfold);
         select(&mut page, "type", "rust.fn");
         page.navigate_property(Action::Unfold);
@@ -208,7 +370,7 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
         ("tags", "#layout"),
         ("tag", "layout"),
         ("children", "note"),
-        ("child", "note"),
+        ("", "note"),
         ("tags", "#review"),
         ("tag", "review"),
     ] {
@@ -231,7 +393,9 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
     use ardent_core::properties::EditKind;
     let document = |order: [&str; 2]| {
         let mut doc = function_document(false);
-        doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {base: [tag], color: '#dddddd', properties: {priority: integer}}\n  urgent: {base: [issue], color: '#ff0000'}\n  review: {base: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
+        doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {color: '#dddddd', properties: {priority: integer}}\n  urgent: {tags: [issue], color: '#ff0000'}\n  review: {tags: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
+        doc.tag_definitions
+            .extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
         doc.tags
             .insert(1, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
         let properties = Arc::make_mut(&mut doc.properties)
@@ -279,9 +443,26 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
             "tags",
             "show-when-empty",
             "visibility",
+            "children",
+            "actions",
             "issue.priority",
             "review.priority",
             "deadline"
+        ]
+    );
+    assert_eq!(
+        rows(&page)
+            .iter()
+            .filter_map(|row| row
+                .section
+                .as_deref()
+                .map(|section| (section, row.property.name.as_str())))
+            .collect::<Vec<_>>(),
+        [
+            ("#rust.fn", "visibility"),
+            ("#urgent", "issue.priority"),
+            ("#review", "review.priority"),
+            ("Computed", "deadline")
         ]
     );
     page.navigate_property(Action::Unfold);
@@ -291,7 +472,7 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
             .filter(|row| row.root == 0)
             .map(|row| row.property.value.as_str())
             .collect::<Vec<_>>(),
-        ["rust.fn", "true", "pub"]
+        ["rust.fn", "true", "pub", "Loading…"]
     );
     for (name, value) in [
         ("tags", "#urgent #review"),
@@ -311,10 +492,10 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
         assert_eq!(matches[0].path, ["root.tags", owner, key]);
         assert_eq!(matches[1].path, [key]);
         let target = matches[0]
-            .edit_target(&page.document, 1)
+            .edit_target(&page.document)
             .expect("editable grouped value");
         assert_eq!(target.field, key);
-        assert_eq!(matches[1].edit_target(&page.document, 1), Some(target));
+        assert_eq!(matches[1].edit_target(&page.document), Some(target));
     }
     page.navigate_property(Action::Previous);
     assert_eq!(
@@ -366,7 +547,6 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
     let document = |order: [&str; 2]| {
         let mut doc = function_document(false);
         let shared = FormatTag {
-            base: vec!["tag".into()],
             properties: [(
                 "priority".into(),
                 MemberDefinition::Type(ValueType::Integer),
@@ -376,7 +556,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
             ..FormatTag::default()
         };
         let inheritor = FormatTag {
-            base: vec!["shared".into()],
+            tags: vec!["shared".into()],
             ..FormatTag::default()
         };
         doc.tag_definitions.extend_format_metadata(
@@ -404,7 +584,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
     for (name, value) in [
         ("type", "rust.fn"),
         ("children", "where, helper.1, helper.2"),
-        ("child", "where"),
+        ("", "where"),
         ("tags", "#urgent #later"),
         ("tag", "urgent"),
     ] {
@@ -461,16 +641,8 @@ fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Resu
         page.navigate_property(Action::Unfold);
     }
     let mut doc = function_document(false);
-    doc.tag_definitions.extend_format_metadata(
-        [(
-            "layout".into(),
-            FormatTag {
-                base: vec!["tag".into()],
-                ..FormatTag::default()
-            },
-        )]
-        .into(),
-    );
+    doc.tag_definitions
+        .extend_format_metadata([("layout".into(), FormatTag::default())].into());
     let mut refreshed = Page::new(doc)?;
     refreshed.restore(page);
     let cursor = refreshed.cursor.as_ref().expect("selected tag");
@@ -496,13 +668,14 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
 
     let mut doc = function_document(false);
     doc.tag_definitions = Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  helper: {base: [tag], color: '#123456', children: ['🍎, note', helper]}",
-    ).map_err(io::Error::other)?.tag_definitions;
+        "schema: 1\ntag-definitions:\n  helper: {color: '#123456', children: ['🍎, note', helper]}",
+    )
+    .map_err(io::Error::other)?
+    .tag_definitions;
     doc.tag_definitions.extend_format_metadata(
         [(
             "rust.fn".into(),
             FormatTag {
-                base: vec!["root".into()],
                 children: vec!["where".into(), "helper".into()],
                 ..Default::default()
             },
@@ -524,8 +697,8 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
     assert!(colored(&page, "children", "where, helper.1, helper.2").is_empty());
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
-    assert!(colored(&page, "child", "helper.2").is_empty());
-    select(&mut page, "child", "helper.2");
+    assert!(colored(&page, "", "helper.2").is_empty());
+    select(&mut page, "", "helper.2");
     page.navigate_property(Action::Unfold);
     assert!(colored(&page, "description", "second helper").is_empty());
 

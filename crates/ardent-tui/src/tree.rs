@@ -171,6 +171,13 @@ impl Tree {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return false;
         };
+        let mut index = index;
+        while !self.rows[index].shown {
+            let Some(parent) = self.rows[index].parent else {
+                return false;
+            };
+            index = parent;
+        }
         self.selected = index;
         let mut parent = self.rows[index].parent;
         while let Some(index) = parent {
@@ -235,7 +242,7 @@ mod tests {
             "a.rs#fn a",
             "a.rs#fn a/generic-params",
             "a.rs#fn a/params",
-            "a.rs#fn a/return",
+            "a.rs#fn a/review",
             "a.rs#fn a/where",
             "a.rs#fn a/body",
             "a.rs#fn a/body/review",
