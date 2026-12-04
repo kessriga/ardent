@@ -49,6 +49,9 @@
 - [x] 4.6 Preserve quoted list peer bytes and support removal of the only written Rust where predicate.
 - [x] 4.7 Select the surviving parent after a hosted deletion and start a fresh confirmation after a completed log.
 
+- [x] 4.8 Preserve paragraph separators after a final list item and comments before a sole where predicate. Hide the
+      newly empty parent as soon as selection moves.
+
 ## 5. Verify the integrated change
 
 - [ ] 5.1 During implementation and review, run `just check-fast` after code or input changes. At finalization verify

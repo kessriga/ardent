@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 20:08'
+updated_date: '2026-12-04 21:02'
 labels: []
 milestone: m-4
 dependencies:
@@ -59,6 +59,10 @@ Finish PR review. Represent Rust attributes and doc comments as ordered children
 inside the owner only between its first annotation and declaration. Preserve quoted Markdown peer bytes, support
 deletion of a lone where predicate, select the surviving parent after hosted deletion, and make d target the current
 selection after a prior deletion completes. Verify through guest and CLI tests, then push the review fixes to PR 54.
+
+Address the second PR review. Preserve the blank line after the final Markdown list item, allow a surviving where clause
+to shed an untouched comment from its preview, and restore the empty-node visibility preference as soon as selection
+leaves the deletion parent. Verify the packaged CLI and outline navigation before pushing.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -81,4 +85,9 @@ ordinary comments. Deleting an annotation preserves those comments. The review a
 boundaries, deletion of a sole Rust where predicate, hosted parent selection and repeated use of d. The fast gate passed
 all 286 tests using the committed example fixtures. The local gauge example omits the method that one integration test
 opens. Guest and packaging tests and strict OpenSpec validation passed. The full just check remains for the maintainer.
+
+The second review fixes preserve paragraph separators when deleting the final item of a plain, indented, nested or
+quoted Markdown list. Removing a sole Rust where predicate preserves preceding block and line comments. The outline
+hides an empty deletion parent as soon as selection leaves it. All 288 fast tests passed with the committed examples,
+along with the guest and packaging suites and strict OpenSpec validation. The maintainer’s full gate remains pending.
 <!-- SECTION:NOTES:END -->
