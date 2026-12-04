@@ -1,0 +1,55 @@
+---
+id: TASK-42
+title: 'Inspect actions as #action and choose permitted properties and node types'
+status: To Do
+assignee: []
+created_date: '2026-12-04 21:18'
+updated_date: '2026-12-04 21:22'
+labels: []
+dependencies: []
+references:
+  - openspec/specs/source-actions/spec.md
+  - openspec/specs/node-tags/spec.md
+  - openspec/specs/hosted-agent/spec.md
+  - decision-12
+type: feature
+ordinal: 42000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+A Rust function can inherit permission to set its name and visibility and gain permission to set its return type from
+its own tag. Each property takes up a separate action row. The same list grows for every child type a tag permits users
+to create.
+
+The built-in `#action` extends `#root` and declares `enabled`. The property viewer shows granting tags and arguments
+when an action row unfolds, but pressing `p` on that row does not open the action’s properties. The viewer should show
+the root properties, the common action properties and the properties specific to the action type. Readers and agents
+must keep the same choices and per-node restrictions when existing grants are grouped.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 `p` on an action opens its properties. Closing the viewer returns to the selected action.
+- [ ] #2 `#action` extends `#root` with `enabled` (Boolean), `granted-by` (tags) and `arguments` (ordered strings).
+- [ ] #3 Each tag’s `set-property` declares `allowed-properties`. Its `create-node` declares `allowed-types`.
+- [ ] #4 Effective lists include inherited choices once and retain the declaring tags for each choice.
+- [ ] #5 The picker shows one foldable row per grouped action. Unfolding lists its permitted properties or child types.
+- [ ] #6 Enter on a group does nothing, even with one choice. Enter on a choice starts that specific action.
+- [ ] #7 Each choice identifies its node path, ordered arguments and constraints. Other actions keep their behavior.
+- [ ] #8 Agents can read both lists as structured data and submit a permitted choice with its required arguments.
+- [ ] #9 Disabled choices stay inspectable. The picker, agent and direct invocation enforce each choice’s permissions.
+- [ ] #10 Every Rust and Markdown tag lists all properties it permits setting in `set-property.allowed-properties`.
+- [ ] #11 Every Rust and Markdown tag lists all child types it permits creating in `create-node.allowed-types`.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+      when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
+      passed.
+- [ ] #2 Changed Markdown is formatted with rumdl
+- [ ] #3 README and specs match the new behavior
+- [ ] #4 OpenSpec change archived in the same PR when the task has one
+<!-- DOD:END -->
