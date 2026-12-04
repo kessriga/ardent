@@ -42,6 +42,8 @@ impl Guest for Component {
             "params",
             "where",
             "where-predicate",
+            "attribute",
+            "doc-comment",
             "body",
         ] {
             declarations.push(tags::declaration(kind, &[]));
@@ -151,6 +153,14 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             (
                 "where-predicate",
                 "A predicate in the where clause of a function.",
+            ),
+            (
+                "attribute",
+                "A Rust attribute on this declaration or scope.",
+            ),
+            (
+                "doc-comment",
+                "A Rust documentation comment on this declaration or scope.",
             ),
             ("body", "The body of a function."),
             ("generic", "A generic parameter of a function."),

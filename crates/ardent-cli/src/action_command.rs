@@ -28,15 +28,20 @@ pub(crate) enum Command {
 
 #[derive(Subcommand)]
 pub(crate) enum Action {
+    /// Remove the selected node and all its descendants.
+    #[command(alias = "delete")]
+    DeleteNode,
     /// Replace the selected node's editable contents.
-    EditContents {
+    #[command(alias = "edit-contents")]
+    SetContents {
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
     /// Set a granted source property on this node.
     SetProperty { property: String, value: String },
     /// Create a child of this type using the format plugin's arguments.
-    Create {
+    #[command(alias = "create")]
+    CreateNode {
         child_type: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<String>,
@@ -58,7 +63,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 writeln!(output, "revision {}", actions.revision).map_err(|e| e.to_string())?;
             }
             for signature in actions.create {
-                let mut line = format!("create {}", signature.child_type);
+                let mut line = format!("create-node {}", signature.child_type);
                 for arg in signature.arguments {
                     if arg.required {
                         line.push_str(&format!(" <{}>", arg.name));
@@ -73,6 +78,13 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     output,
                     "set-property {} <value> on {} ({})",
                     action.property, action.node_path, action.constraint
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            if let Some(target) = actions.delete {
+                writeln!(
+                    output,
+                    "delete-node on {target} (this node and all its descendants)"
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -94,7 +106,13 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
         } => {
             let revision = revision.as_deref();
             let (changed, operation) = match action {
-                Action::Create {
+                Action::DeleteNode => (
+                    project
+                        .delete_at(&node_path, revision, None)
+                        .map(|result| result.0),
+                    "Deleted subtree. Surviving parent:",
+                ),
+                Action::CreateNode {
                     child_type,
                     arguments,
                 } => (
@@ -107,9 +125,9 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                         .map(|r| r.0),
                     "Updated",
                 ),
-                Action::EditContents { value } => (
+                Action::SetContents { value } => (
                     project
-                        .edit_node_at(&node_path, revision, NodeAction::EditContents, &value, None)
+                        .edit_node_at(&node_path, revision, NodeAction::SetContents, &value, None)
                         .map(|r| r.0),
                     "Updated",
                 ),

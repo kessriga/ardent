@@ -11,7 +11,7 @@ fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Err
     let text = "schema: 1
 formats: {rust: {}}
 tag-definitions:
-  make: {color: '#110000', actions: [[create, rust.fn]]}
+  make: {color: '#110000', actions: [[create-node, rust.fn]]}
   review: {tags: [make], color: '#001100'}
 ";
     let tags = Config::from_yaml(text)?.tag_definitions;
@@ -21,17 +21,24 @@ tag-definitions:
         BTreeSet::from(["rust.fn"])
     );
     assert!(tags.create_grants("rust.impl", &[])?.is_empty());
+    let legacy = Config::from_yaml(&text.replace("[create-node,", "[create,"))?;
+    assert_eq!(
+        legacy
+            .tag_definitions
+            .create_grants("rust.impl", &assigned)?,
+        BTreeSet::from(["rust.fn"])
+    );
     for invalid in [
-        "[create, rust.fn, reset]",
-        "[delete, rust.fn]",
-        "[create, fn]",
+        "[create-node, rust.fn, reset]",
+        "[delete-node, rust.fn]",
+        "[create-node, fn]",
         "[set-property, visibility]",
         "[set-property, rust.visibility]",
         "[set-property, unknown.fn.visibility]",
         "[set-property, rust.fn.]",
         "[set-property, rust.fn.visibility, pub]",
     ] {
-        let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
+        let error = Config::from_yaml(&text.replace("[create-node, rust.fn]", invalid))
             .expect_err("invalid declaration")
             .to_string();
         assert!(error.contains("make"), "{error}");
@@ -40,7 +47,8 @@ tag-definitions:
 }
 
 #[test]
-fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>> {
+fn root_grants_name_and_deletion_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>>
+{
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
@@ -62,7 +70,10 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
     assert_eq!(inherited.edit_action.as_ref(), Some(&edit));
-    assert_eq!(inherited.actions.len(), 1);
+    assert_eq!(inherited.actions.len(), 2);
+    assert!(defs.grants_delete("demo.item")?);
+    assert_eq!(inherited.actions[1].verb, ActionVerb::DeleteNode);
+    assert_eq!(inherited.actions[1].granted_by, ["root"]);
     assert_eq!(inherited.actions[0].target, "root.name");
     assert_eq!(inherited.actions[0].granted_by, ["root"]);
     assert!(defs.grants_property("demo.item", &[], "root.name")?);
@@ -95,7 +106,7 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
     let config = "schema: 1
 formats: {example: {}}
 tag-definitions:
-  edit: {color: '#110000', actions: [[set-property, example.item.name], [create, example.item]]}
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item]]}
   review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
@@ -126,12 +137,17 @@ tag-definitions:
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {
+                verb: ActionVerb::DeleteNode,
+                target: "subtree".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
                 verb: ActionVerb::SetProperty,
                 target: "example.item.name".into(),
                 granted_by: vec!["edit".into(), "review".into()]
             },
             ActionDeclaration {
-                verb: ActionVerb::Create,
+                verb: ActionVerb::CreateNode,
                 target: "example.item".into(),
                 granted_by: vec!["edit".into()]
             }
@@ -1064,6 +1080,11 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
+                granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::DeleteNode,
+                target: "subtree".into(),
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {

@@ -5,6 +5,7 @@
 use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
 
+mod deletion;
 mod highlight;
 mod properties;
 mod tags;

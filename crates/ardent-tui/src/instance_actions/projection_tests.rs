@@ -39,6 +39,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     doc.tags.insert(node, vec![("review".into(), Rgb(0, 0, 0))]);
     let snapshot = InspectedActions {
         supported: AvailableActions {
+            delete: Some(path.clone()),
             create: vec![CreateSignature {
                 child_type: "rust.comment".into(),
                 arguments: vec![],
@@ -55,7 +56,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
             path,
             [
                 "set-property rust.fn.return-type".into(),
-                "create rust.obsolete".into(),
+                "create-node rust.obsolete".into(),
             ]
             .into(),
         )]
@@ -78,10 +79,11 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         states,
         [
             ("rust.fn", "set-property name", false, false, false),
+            ("rust.fn", "delete-node", true, true, true),
             ("rust.fn", "set-property visibility", false, false, false),
             ("rust.fn", "set-property return-type", true, false, true),
-            ("review", "create rust.comment", true, true, true),
-            ("rust.fn", "create rust.obsolete", false, false, true),
+            ("review", "create-node rust.comment", true, true, true),
+            ("rust.fn", "create-node rust.obsolete", false, false, true),
         ]
     );
     let grants = rows
@@ -103,6 +105,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         grants,
         [
             Some(("root.name", vec!["root"])),
+            Some(("subtree", vec!["root"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),
@@ -117,7 +120,7 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
     let mut doc = editing_document("")?;
     let node = 1;
     let primary_edit = |editor| NodeEditDeclaration {
-        action: PrimaryAction::EditContents,
+        action: PrimaryAction::SetContents,
         editor,
     };
     let base = FormatTag {
@@ -154,20 +157,20 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
             supported: AvailableActions {
                 node_edits: vec![NodeActionOffer {
                     node_path: path.clone(),
-                    action: NodeAction::EditContents,
+                    action: NodeAction::SetContents,
                     editor: ArgumentEditor::Multiline,
                 }],
                 ..Default::default()
             },
             disabled: if disabled {
-                [(path.clone(), ["edit-contents".into()].into())].into()
+                [(path.clone(), ["set-contents".into()].into())].into()
             } else {
                 BTreeMap::new()
             },
         };
         let actions: Vec<_> = describe_instance(&doc, node, snapshot)
             .into_iter()
-            .filter(|row| row.key == "edit-contents")
+            .filter(|row| row.key == "set-contents")
             .collect();
         assert_eq!(actions.len(), 3);
         for (row, target) in actions
@@ -178,7 +181,7 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
             assert_eq!(grant.target, target);
             assert_eq!(grant.granted_by, [target]);
             let effective = target == "demo.derived";
-            assert_eq!(row.key, "edit-contents");
+            assert_eq!(row.key, "set-contents");
             assert_eq!(row.can_change_enabled, effective);
             assert_eq!(row.supported, effective);
             assert_eq!(row.enabled, effective && !disabled);

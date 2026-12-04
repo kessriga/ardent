@@ -78,13 +78,14 @@ pub struct PropertyAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeAction {
-    EditContents,
+    #[serde(alias = "edit-contents")]
+    SetContents,
 }
 
 impl NodeAction {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::EditContents => "edit-contents",
+            Self::SetContents => "set-contents",
         }
     }
 }
@@ -111,13 +112,14 @@ impl ArgumentEditor {
 pub enum PrimaryAction {
     #[serde(alias = "set")]
     SetProperty(String),
-    EditContents,
+    #[serde(alias = "edit-contents")]
+    SetContents,
 }
 
 impl From<NodeAction> for PrimaryAction {
     fn from(action: NodeAction) -> Self {
         match action {
-            NodeAction::EditContents => Self::EditContents,
+            NodeAction::SetContents => Self::SetContents,
         }
     }
 }
@@ -147,6 +149,8 @@ pub struct NodeActionOffer {
 pub struct AvailableActions {
     pub revision: String,
     pub create: Vec<CreateSignature>,
+    /// Target whose entire source subtree can be removed.
+    pub delete: Option<String>,
     pub set_property: Vec<PropertyAction>,
     pub node_edits: Vec<NodeActionOffer>,
 }
@@ -174,6 +178,7 @@ pub trait SourceActions {
     ) -> io::Result<AvailableActions> {
         Ok(AvailableActions {
             revision: revision.to_owned(),
+            delete: None,
             create: self.list(node, revision)?,
             set_property: self.properties(node, revision)?,
             node_edits: Vec::new(),
@@ -214,6 +219,10 @@ pub trait SourceActions {
         _value: &str,
     ) -> io::Result<Created> {
         Err(io::Error::other("no node edit is available"))
+    }
+
+    fn delete(&mut self, _node: &str, _revision: &str) -> io::Result<Created> {
+        Err(io::Error::other("no deletion is available"))
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>>;

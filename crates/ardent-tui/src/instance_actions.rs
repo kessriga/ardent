@@ -59,7 +59,7 @@ impl InspectorAction {
             entries.push(Self::offer(
                 target,
                 target,
-                format!("create {}", action.child_type),
+                format!("create-node {}", action.child_type),
                 Signature {
                     bound_target: Some(format!(
                         "child_type (required text): {}",
@@ -91,6 +91,17 @@ impl InspectorAction {
                     bound_target: None,
                     arguments: vec!["value (required text)".into()],
                     editor: Some(action.editor),
+                },
+            ));
+        }
+        if let Some(path) = actions.delete {
+            entries.push(Self::offer(
+                target,
+                &path,
+                "delete-node".into(),
+                Signature {
+                    bound_target: Some("scope: selected node and all its descendants".into()),
+                    ..Default::default()
                 },
             ));
         }
@@ -228,8 +239,8 @@ fn describe_instance(
             own.remove(&key)
                 .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden))
         } else {
-            let mut action = InspectorAction::unavailable(path, "edit-contents".into(), false);
-            action.label = format!("edit-contents (#{})", declaration.target);
+            let mut action = InspectorAction::unavailable(path, "set-contents".into(), false);
+            action.label = format!("set-contents (#{})", declaration.target);
             action
         };
         action.declaration = Some(declaration);
@@ -308,10 +319,11 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
+                    ActionVerb::DeleteNode => Some("delete-node".into()),
                     ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
-                    ActionVerb::Create => Some(format!("create {}", grant.target)),
-                    ActionVerb::EditContents => {
-                        (edit_owner == Some(grant.target.as_str())).then(|| "edit-contents".into())
+                    ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),
+                    ActionVerb::SetContents => {
+                        (edit_owner == Some(grant.target.as_str())).then(|| "set-contents".into())
                     }
                 };
                 rows.push((tag.to_owned(), key, grant));

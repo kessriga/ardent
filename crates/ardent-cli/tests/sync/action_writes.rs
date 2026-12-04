@@ -16,7 +16,7 @@ fn competing_creates_preserve_both_inserts_in_source_and_structure() -> TestResu
     lock.lock()?;
     let spawn = |name| {
         common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
-            .args(["action", "run", parent, "create", "rust.fn", name])
+            .args(["action", "run", parent, "create-node", "rust.fn", name])
             .current_dir(project.root())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -71,7 +71,7 @@ fn create_preserves_binary_and_empty_source_extended_attributes() -> TestResult 
             "action",
             "run",
             "src/metadata.rs#impl Engine",
-            "create",
+            "create-node",
             "rust.fn",
             "start",
         ])
@@ -108,7 +108,7 @@ fn create_preserves_windows_named_stream_and_creation_time() -> TestResult {
             "action",
             "run",
             "src/metadata.rs#impl Engine",
-            "create",
+            "create-node",
             "rust.fn",
             "start",
         ])
@@ -143,7 +143,7 @@ fn create_obeys_a_write_acl_when_unix_write_bits_are_clear() -> TestResult {
                 "action",
                 "run",
                 "src/access.rs#impl Engine",
-                "create",
+                "create-node",
                 "rust.fn",
                 "start",
             ])

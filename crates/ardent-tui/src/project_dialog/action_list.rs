@@ -1,4 +1,4 @@
-//! Read-only action signatures for the selected outline node.
+//! Action signatures for the selected outline node.
 
 use std::collections::BTreeSet;
 
@@ -22,6 +22,7 @@ pub(super) struct ActionList {
 struct Entry {
     label: String,
     arguments: Vec<String>,
+    delete: bool,
 }
 
 impl ActionList {
@@ -30,6 +31,7 @@ impl ActionList {
             entries: InspectorAction::explain(target, actions)
                 .into_iter()
                 .map(|action| Entry {
+                    delete: action.key == "delete-node" && action.node_path == target,
                     label: action.label,
                     arguments: action
                         .signature
@@ -52,6 +54,12 @@ impl ActionList {
             };
             (0..=last).map(move |field| (index, field))
         })
+    }
+
+    pub(super) fn delete_selected(&self) -> bool {
+        self.rows()
+            .nth(self.selected)
+            .is_some_and(|(index, field)| field == 0 && self.entries[index].delete)
     }
 
     pub(super) fn navigate(&mut self, action: Action) {
@@ -150,6 +158,7 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            delete: None,
             node_edits: Vec::new(),
             revision: "r1".into(),
             create: vec![CreateSignature {
@@ -176,7 +185,7 @@ mod tests {
         let mut list = ActionList::new(target, actions);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ create rust.fn"));
+        assert!(rows.contains("> ▸ create-node rust.fn"));
         assert!(rows.contains("▸ set-property visibility on /body/fn nested"));
         assert!(
             rows.contains("▸ set-property visibility on engine.rs#fn resetting/body/fn nested")
@@ -200,19 +209,20 @@ mod tests {
     fn explains_the_live_node_edit_and_its_argument_editor() {
         let target = "example#block";
         let actions = AvailableActions {
+            delete: None,
             revision: String::new(),
             create: Vec::new(),
             set_property: Vec::new(),
             node_edits: vec![NodeActionOffer {
                 node_path: target.into(),
-                action: NodeAction::EditContents,
+                action: NodeAction::SetContents,
                 editor: ArgumentEditor::Multiline,
             }],
         };
         let mut list = ActionList::new(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ edit-contents"));
+        assert!(rows.contains("▾ set-contents"));
         assert!(rows.contains("⚬ value (required text)"));
         assert!(rows.contains("⚬ editor: multiline"));
     }
@@ -221,6 +231,7 @@ mod tests {
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            delete: None,
             node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],

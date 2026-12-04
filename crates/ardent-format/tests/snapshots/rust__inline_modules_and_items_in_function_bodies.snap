@@ -8,6 +8,18 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.file
   range: 0..721
   fingerprint: 13951973c06a6888
+- path: modules.rs#doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 0..72
+  fingerprint: 23eba226d7761273
+- path: modules.rs#attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 72..92
+  fingerprint: f9f3b0d583c626e9
 - path: modules.rs#mod config
   label: mod config
   kind: mod
@@ -20,6 +32,12 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.const
   range: 107..188
   fingerprint: c70dfa6d482f0537
+- path: modules.rs#const MAX_FILES/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 107..152
+  fingerprint: 2d4484cfa9d41deb
 - path: modules.rs#static SCANS
   label: static SCANS
   kind: static
@@ -38,6 +56,18 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.fn
   range: 286..457
   fingerprint: 4f42649ee5473773
+- path: modules.rs#fn run/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 286..303
+  fingerprint: 2ca6706ec24f6a16
+- path: modules.rs#fn run/attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 303..312
+  fingerprint: af4414cff91956d7
 - path: modules.rs#fn run/generic-params
   label: generic-params
   kind: generic-params
@@ -110,6 +140,12 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.mod
   range: 459..720
   fingerprint: 5307e21a7b33e67d
+- path: modules.rs#mod walk/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 478..501
+  fingerprint: d52982870e177874
 - path: modules.rs#mod walk/type Depth
   label: type Depth
   kind: type
@@ -158,12 +194,24 @@ expression: "outline_yaml(\"modules.rs\")?"
   type: rust.mod
   range: 591..718
   fingerprint: cb337fd616a0a7ea
+- path: modules.rs#mod walk/mod tests/attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 591..603
+  fingerprint: 1d4e7187039aa652
 - path: modules.rs#mod walk/mod tests/fn walks
   label: fn walks
   kind: fn
   type: rust.fn
   range: 651..712
   fingerprint: 3dfdbab197cb166e
+- path: modules.rs#mod walk/mod tests/fn walks/attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 651..658
+  fingerprint: d04e5bf61b5a0d72
 - path: modules.rs#mod walk/mod tests/fn walks/generic-params
   label: generic-params
   kind: generic-params

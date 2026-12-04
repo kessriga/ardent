@@ -16,6 +16,7 @@ use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
+mod deletion;
 mod discovery;
 mod node_edits;
 mod properties;
@@ -41,7 +42,8 @@ impl Selection {
             .index
             .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
         self.signatures.iter().filter(move |signature| {
-            disabled.is_none_or(|keys| !keys.contains(&format!("create {}", signature.child_type)))
+            disabled
+                .is_none_or(|keys| !keys.contains(&format!("create-node {}", signature.child_type)))
         })
     }
 }
@@ -335,7 +337,9 @@ impl Project {
                     .any(|s| s.child_type == child_type)
             })
             .ok_or_else(|| {
-                io::Error::other(format!("create {child_type} is not permitted on {parent}"))
+                io::Error::other(format!(
+                    "create-node {child_type} is not permitted on {parent}"
+                ))
             })?;
         let insertion = selection
             .plugin
@@ -416,6 +420,11 @@ impl SourceActions for Project {
         Ok(self
             .edit_node_at(node, Some(revision), action, value, None)?
             .0)
+    }
+
+    fn delete(&mut self, node: &str, revision: &str) -> io::Result<Created> {
+        self.delete_at(node, Some(revision), None)
+            .map(|result| result.0)
     }
 
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {

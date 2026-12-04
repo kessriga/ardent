@@ -10,7 +10,7 @@ use super::{Plan, ReviewedNode, Step};
 use crate::sync::Project;
 
 fn create() -> Value {
-    json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
+    json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
 }
 
 fn set_property(step: usize, property: &str) -> Value {
@@ -30,7 +30,7 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     let review = plan.review(&project, &mut revisions, &|| true)?;
     assert!(review[2].ends_with("on the result of step 2"));
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read_to_string(dir.path().join("a.rs"))?,
         "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
@@ -46,7 +46,7 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
     let mut extra = set_property(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
     let mut wrong_verb = set_property(1, "visibility");
-    wrong_verb["verb"] = json!("create");
+    wrong_verb["verb"] = json!("create-node");
     for action in [
         set_property(0, "visibility"),
         set_property(2, "return-type"),
@@ -200,7 +200,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let rename =
         json!({"verb":"set-property","target":{"node_path":original},"arguments":["name","fresh"]});
     let body = "\n    fn nested() {}\n";
-    let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
+    let edit = json!({"verb":"set-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
     let set_type =
         json!({"verb":"set-property","target":{"step":1},"arguments":["declared-type","u32"]});
     let function = json!({"node_path":"a.rs#fn sample"});
@@ -216,20 +216,20 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     assert_eq!(summary.len(), 5);
     assert_eq!(fs::read(&file)?, source);
     assert!(
-        plan.execute(&project, revisions, &|| false, &|_| {})
+        plan.execute(&project, revisions, &|| false, &|_, _| {})
             .is_err()
     );
     assert_eq!(fs::read(&file)?, source);
     let stale = serde_json::from_value::<Plan>(json!({"steps":[rename,rename]}))?;
     assert!(stale.review(&project, &mut reviews(), &|| true).is_err());
     let refused = serde_json::from_value::<Plan>(
-        json!({"steps":[{"verb":"edit-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
+        json!({"steps":[{"verb":"set-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
     )?;
     assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
     let mut revisions = reviews();
     let plan = serde_json::from_value::<Plan>(steps)?;
     plan.review(&project, &mut revisions, &|| true)?;
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read_to_string(&file)?,
         format!("pub fn sample(fresh: u32) -> u32 {{{body}}}\n")
@@ -289,7 +289,7 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     }
     assert_eq!(review(json!([change_type, rename(sibling)]))?.len(), 2);
     assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
-    let body = json!({"verb":"edit-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
+    let body = json!({"verb":"set-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
     for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
         let signature = json!({"verb":"set-property","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
         assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
@@ -321,7 +321,10 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             function.path, function.fingerprint,
         ),
     )?;
-    assert!(plan.execute(&project, observed, &|| true, &|_| {}).is_err());
+    assert!(
+        plan.execute(&project, observed, &|| true, &|_, _| {})
+            .is_err()
+    );
     let mut current = BTreeMap::from([("a.rs".into(), revision)]);
     assert!(
         serde_json::from_value::<Plan>(request)?
@@ -338,9 +341,10 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     let (dir, project) = rust_project(source)?;
     let mut plans = Vec::new();
     for step in [
-        json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
+        json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
         json!({"verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
-        json!({"verb":"edit-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+        json!({"verb":"set-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+        json!({"verb":"delete-node","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":[]}),
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
@@ -350,7 +354,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     fs::create_dir(dir.path().join(".gitignore"))?;
     for (plan, revisions) in plans {
         let error = plan
-            .execute(&project, revisions, &|| true, &|_| {})
+            .execute(&project, revisions, &|| true, &|_, _| {})
             .expect_err("unreadable ignore rules");
         assert!(
             error.to_string().contains("rejected after 0 completed"),
@@ -358,6 +362,71 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
         );
         assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     }
+    Ok(())
+}
+
+#[test]
+fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
+    let source = b"impl Engine {\n    fn old() {}\n}\n";
+    let (dir, project) = rust_project(source)?;
+    let target = "a.rs#impl Engine/fn old";
+    let offers = super::super::action_signatures(
+        target,
+        project.available_actions(target, None, Some(&|| true))?,
+    );
+    assert!(offers.contains(&json!({
+        "verb": "delete-node", "node_path": target, "scope": "subtree", "parameters": []
+    })));
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"delete-node","target":{"node_path":target},"arguments":[]},
+        {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","fresh"]}
+    ]}))?;
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(
+        review[0],
+        format!("delete-node {target:?} and all its descendants")
+    );
+    let file = dir.path().join("a.rs");
+    assert_eq!(fs::read(&file)?, source);
+    let parents = std::cell::RefCell::new(Vec::new());
+    plan.execute(&project, revisions, &|| true, &|_, parent| {
+        parents.borrow_mut().push(parent.map(str::to_owned));
+    })?;
+    assert_eq!(
+        parents.into_inner(),
+        [Some("a.rs#impl Engine".into()), None]
+    );
+    let current = fs::read(file)?;
+    let (outline, _) = project.agent_outline("a.rs", &current, &|| true)?;
+    assert!(!outline.nodes.iter().any(|n| n.path == target));
+    assert!(
+        outline
+            .nodes
+            .iter()
+            .any(|n| n.path == "a.rs#impl Engine/fn fresh")
+    );
+    Ok(())
+}
+
+#[test]
+fn review_rejects_excess_delete_arguments_and_reassigned_sibling_paths() -> io::Result<()> {
+    let source = b"fn twin(a: u8) {}\nfn twin(b: u8) {}\nfn twin(c: u8) {}\n";
+    let (dir, project) = rust_project(source)?;
+    let first = "a.rs#fn twin.1";
+    let delete = |target, arguments: Value| json!({"verb":"delete-node","target":{"node_path":target},"arguments":arguments});
+    let review = |steps| -> io::Result<Vec<String>> {
+        let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+        plan.review(&project, &mut revisions, &|| true)
+    };
+    assert!(review(json!([delete(first, json!(["extra"]))])).is_err());
+    for path in [first, "a.rs#fn twin.1/params/a", "a.rs#fn twin.2"] {
+        let error = review(json!([delete(first, json!([])), delete(path, json!([]))]))
+            .expect_err("the first deletion invalidates the reviewed path");
+        assert!(error.to_string().contains("prior action"), "{error}");
+    }
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }
 
@@ -373,7 +442,7 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
     assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);
     let path = dir.path().join("a.rs");
     assert_eq!(fs::read(&path)?, source);
-    plan.execute(&project, revisions, &|| true, &|_| {})?;
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read(path)?,
         b"impl Gauge { fn read(&mut self, mut out: &mut Vec<u8>) {} }\n"

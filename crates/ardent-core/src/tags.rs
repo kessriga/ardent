@@ -37,12 +37,14 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
     };
     if let FieldValue::Texts(keys) = value
         && keys.iter().all(|key| {
-            key == "edit-contents"
-                || key.split_once(' ').is_some_and(|(verb, name)| {
-                    matches!(verb, "set-property" | "set" | "create")
-                        && name.contains('.')
-                        && name.split('.').all(valid_property_name)
-                })
+            matches!(
+                key.as_str(),
+                "set-contents" | "edit-contents" | "delete-node" | "delete"
+            ) || key.split_once(' ').is_some_and(|(verb, name)| {
+                matches!(verb, "set-property" | "set" | "create-node" | "create")
+                    && name.contains('.')
+                    && name.split('.').all(valid_property_name)
+            })
         })
     {
         return Ok(keys);
@@ -101,11 +103,14 @@ pub struct FormatTag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionVerb {
-    Create,
+    #[serde(alias = "create")]
+    CreateNode,
     #[serde(alias = "set")]
     SetProperty,
     #[serde(skip)]
-    EditContents,
+    SetContents,
+    #[serde(skip)]
+    DeleteNode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -464,7 +469,7 @@ impl TagDefinitions {
             extensions::validate_children(id, &tag.children)?;
             for (verb, target) in &tag.actions {
                 match verb {
-                    ActionVerb::Create if !is_format_reference(target, &formats) => {
+                    ActionVerb::CreateNode if !is_format_reference(target, &formats) => {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::SetProperty
@@ -539,6 +544,7 @@ impl TagDefinitions {
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
             visit(ActionVerb::SetProperty, "root.name");
+            visit(ActionVerb::DeleteNode, "subtree");
         } else if let Some(tag) = self.custom.get(owner) {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
@@ -547,12 +553,12 @@ impl TagDefinitions {
             if tag
                 .edit_action
                 .as_ref()
-                .is_some_and(|decl| decl.action == PrimaryAction::EditContents)
+                .is_some_and(|decl| decl.action == PrimaryAction::SetContents)
             {
-                visit(ActionVerb::EditContents, owner);
+                visit(ActionVerb::SetContents, owner);
             }
             for grant in &tag.actions {
-                visit(ActionVerb::Create, grant.child_type());
+                visit(ActionVerb::CreateNode, grant.child_type());
             }
             for property in &tag.set_properties {
                 visit(ActionVerb::SetProperty, property);
@@ -572,7 +578,7 @@ impl TagDefinitions {
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
             |id| {
                 self.declared_actions(id, |verb, target| {
-                    if verb == ActionVerb::Create {
+                    if verb == ActionVerb::CreateNode {
                         allowed.insert(target);
                     }
                 });
@@ -591,12 +597,28 @@ impl TagDefinitions {
         if !self.is_format_member(type_tag, key) {
             return Ok(false);
         }
+        self.grants_action(type_tag, tags, |verb, target| {
+            verb == ActionVerb::SetProperty && target == key
+        })
+    }
+
+    /// The root grant covers the selected source node and its descendants.
+    pub fn grants_delete(&self, type_tag: &str) -> Result<bool, AssignmentError> {
+        self.grants_action(type_tag, &[], |verb, _| verb == ActionVerb::DeleteNode)
+    }
+
+    fn grants_action(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        matches: impl Fn(ActionVerb, &str) -> bool,
+    ) -> Result<bool, AssignmentError> {
         let mut allowed = false;
         self.visit_prototypes(
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
             |id| {
                 self.declared_actions(id, |verb, target| {
-                    allowed |= verb == ActionVerb::SetProperty && target == key;
+                    allowed |= matches(verb, target);
                 });
             },
         )?;

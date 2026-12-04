@@ -15,7 +15,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
             .current_dir(project.root())
             .output()
     };
-    let created = action(&["run", parent, "create", "rust.fn", "reset"])?;
+    let created = action(&["run", parent, "create-node", "rust.fn", "reset"])?;
     assert!(
         created.status.success(),
         "{}",
@@ -57,7 +57,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     let before = fs::read(project.path(file))?;
     for (node, args) in [
         (function.as_str(), ["set-property", "visibility", "pub"]),
-        (parent, ["create", "rust.fn", "stale"]),
+        (parent, ["create-node", "rust.fn", "stale"]),
     ] {
         let rejected = action(&[
             "run",
@@ -212,19 +212,17 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         "src/example.rs#fn sample/params/new_name"
     );
     assert!(
-        !action(&[
-            "run",
-            "--revision",
-            revision,
-            body,
-            "edit-contents",
-            "stale"
-        ])?
-        .status
-        .success()
+        !action(&["run", "--revision", revision, body, "set-contents", "stale"])?
+            .status
+            .success()
     );
+    let offered = action(&["list", body])?;
+    assert!(offered.status.success());
+    let offered = String::from_utf8(offered.stdout)?;
+    assert!(offered.contains("set-contents <value>"));
+    assert!(!offered.contains("edit-contents"));
     let text = "\n    fn nested() {}\n    let x = 1;\n";
-    let changed = action(&["run", body, "edit-contents", text])?;
+    let changed = action(&["run", body, "set-contents", text])?;
     assert!(
         changed.status.success(),
         "{}",
@@ -264,7 +262,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine",
             "create rust.fn",
-            &["create", "rust.fn", "unexpected"],
+            &["create-node", "rust.fn", "unexpected"],
         ),
         (
             "engine.rs#impl Engine/fn reset",
@@ -279,7 +277,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine/fn reset/body",
             "edit-contents",
-            &["edit-contents", "42"],
+            &["set-contents", "42"],
         ),
     ];
     for &(path, key, _) in cases {

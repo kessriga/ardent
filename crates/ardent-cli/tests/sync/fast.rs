@@ -1,5 +1,8 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "deletion.rs"]
+mod deletion;
+
 #[path = "action_writes.rs"]
 mod action_writes;
 
@@ -21,7 +24,7 @@ fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let parent = "engine.md#impl Engine";
     for args in [
         vec!["list", parent],
-        vec!["run", parent, "create", "rust.fn", "reset"],
+        vec!["run", parent, "create-node", "rust.fn", "reset"],
     ] {
         let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
             .arg("action")
@@ -61,16 +64,22 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "set-property visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
     );
     let name = format!("set-property name <value> on {parent} (One Rust identifier)");
+    let delete = format!("delete-node on {parent} (this node and all its descendants)");
     assert_eq!(
         String::from_utf8(listed.stdout)?
             .lines()
             .collect::<Vec<_>>(),
-        ["create rust.fn <name>", visibility.as_str(), name.as_str()]
+        [
+            "create-node rust.fn <name>",
+            visibility.as_str(),
+            name.as_str(),
+            delete.as_str()
+        ]
     );
-    let clash = action(&["run", parent, "create", "rust.fn", "EAST_LADDER"])?;
+    let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
     assert_eq!(std::fs::read_to_string(project.path(file))?, source);
-    let created = action(&["run", parent, "create", "rust.fn", "calibrate"])?;
+    let created = action(&["run", parent, "create-node", "rust.fn", "calibrate"])?;
     assert!(
         created.status.success(),
         "{}",
@@ -96,10 +105,10 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8(listed.stdout)?
             .lines()
             .collect::<Vec<_>>(),
-        [visibility, name]
+        [visibility, name, delete]
     );
     assert!(
-        !action(&["run", parent, "create", "rust.fn", "calibrate"])?
+        !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
             .status
             .success()
     );
@@ -134,26 +143,31 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     );
     assert_eq!(
         String::from_utf8(list.stdout)?.trim(),
-        "create rust.fn <name>"
+        format!(
+            "create-node rust.fn <name>\ndelete-node on {parent} (this node and all its descendants)"
+        )
     );
     assert!(!project.structure_path(file).exists());
     assert!(!project.structure_path("docs/spec.md").exists());
     assert_eq!(std::fs::read_to_string(project.path(stored))?, view);
     let denied = action(&["list", other])?;
     assert!(denied.status.success());
-    assert!(denied.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(denied.stdout)?.trim(),
+        format!("delete-node on {other} (this node and all its descendants)")
+    );
     for (node, trailing, expected) in [
         (other, vec!["reset"], "not permitted"),
         (parent, vec![], "name"),
     ] {
-        let mut args = vec!["run", node, "create", "rust.fn"];
+        let mut args = vec!["run", node, "create-node", "rust.fn"];
         args.extend(trailing);
         let rejected = action(&args)?;
         assert!(!rejected.status.success());
         assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected));
         assert_eq!(std::fs::read(project.path(file))?, original.as_bytes());
     }
-    let create = ["run", parent, "create", "rust.fn", "reset"];
+    let create = ["run", parent, "create-node", "rust.fn", "reset"];
     let result = action(&create)?;
     assert!(
         result.status.success(),
@@ -178,7 +192,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     assert!(!action(&create)?.status.success());
     assert_eq!(std::fs::read(project.path(file))?, written);
     project.write("src/unrelated.rs", "fn (")?;
-    let result = action(&["run", parent, "create", "rust.fn", "start"])?;
+    let result = action(&["run", parent, "create-node", "rust.fn", "start"])?;
     let diagnostic = String::from_utf8(result.stderr)?;
     assert!(!result.status.success());
     assert!(

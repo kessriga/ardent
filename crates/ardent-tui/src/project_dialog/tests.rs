@@ -17,13 +17,17 @@ fn press(browser: &mut Browser, key: KeyCode) {
 }
 
 fn finish(browser: &mut Browser) {
+    finish_with(browser, &load);
+}
+
+fn finish_with(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Document>) {
     let deadline = Instant::now() + Duration::from_secs(3);
     while browser
         .dialog
         .as_ref()
         .is_some_and(|dialog| dialog.worker.is_some())
     {
-        browser.poll_dialog(&load);
+        browser.poll_dialog(load);
         assert!(Instant::now() < deadline, "worker did not finish");
         thread::yield_now();
     }
@@ -41,7 +45,7 @@ impl HostedAgent for Agent {
         let applied = Arc::clone(&self.0);
         AgentPlan::new(
             vec![
-                "create rust.fn reset on notes.md".into(),
+                "create-node rust.fn reset on notes.md".into(),
                 "set-property return-type u32 on step 1".into(),
             ],
             move |progress| {
@@ -68,7 +72,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
-        assert!(rows.contains("• create rust.fn reset"));
+        assert!(rows.contains("• create-node rust.fn reset"));
         assert!(rows.contains("• set-property return-type u32"));
         assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
         press(&mut browser, Enter);
@@ -112,7 +116,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     let (rows, paging) = snapshot(&browser, 40, 4);
     let text = rows.join("\n");
     assert!(
-        text.contains("• create rust.fn reset") && text.contains("Accept? Y/N"),
+        text.contains("• create-node rust.fn reset") && text.contains("Accept? Y/N"),
         "{text}"
     );
     let mut paging = paging;
@@ -224,6 +228,269 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     assert!(after.contains("Step 1 completed: notes.md#fn reset"));
     assert!(after.contains("Synced notes.md#fn reset"));
     assert_eq!(writes.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn hosted_delete_selects_the_parent_after_sync_retry_or_a_later_failure() -> io::Result<()> {
+    for (retry, later_failure) in [(false, false), (true, false), (false, true)] {
+        let mut browser = Browser::new(files(None));
+        browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+        browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
+        browser.enter(&load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('g'));
+        let parent = if retry {
+            "notes.md#fn reset"
+        } else {
+            "notes.md"
+        };
+        browser.dialog.as_mut().expect("agent").stage = Stage::Review(AgentPlan::new(
+            vec!["delete-node on the selected node and its descendants".into()],
+            move |feedback| {
+                if retry {
+                    return Err(io::Error::other(CommittedAgentEdit {
+                        step: 1,
+                        node_path: parent.into(),
+                        error: "busy".into(),
+                    }));
+                }
+                feedback.report("Step 1 completed".into(), Some(parent));
+                if later_failure {
+                    return Err(io::Error::other("Step 2 rejected"));
+                }
+                Ok(())
+            },
+        )?);
+        press(&mut browser, Char('y'));
+        let reload = |file: &str| {
+            let mut doc = load(file)?;
+            if retry {
+                doc.outline.nodes[1].path = parent.into();
+                doc.hidden_empty_nodes.insert(1);
+            }
+            Ok(doc)
+        };
+        finish_with(&mut browser, &reload);
+        if retry {
+            press(&mut browser, Enter);
+            finish_with(&mut browser, &reload);
+        }
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            return Err(io::Error::other("expected an open outline"));
+        };
+        assert_eq!(page.document.outline.nodes[page.tree.selected].path, parent);
+    }
+    Ok(())
+}
+
+struct Deletion {
+    current_revision: String,
+    deleted: Vec<String>,
+}
+
+impl SourceActions for Deletion {
+    fn available(
+        &mut self,
+        node: &str,
+        revision: &str,
+        _: &dyn Fn() -> bool,
+    ) -> io::Result<ardent_core::actions::AvailableActions> {
+        assert_eq!(revision, self.current_revision);
+        Ok(ardent_core::actions::AvailableActions {
+            delete: node.contains('#').then(|| node.into()),
+            revision: revision.into(),
+            ..Default::default()
+        })
+    }
+
+    fn delete(&mut self, node: &str, revision: &str) -> io::Result<Created> {
+        if revision != self.current_revision {
+            return Err(io::Error::other("Source changed"));
+        }
+        self.deleted.push(node.into());
+        Ok(Created {
+            node_path: "notes.md".into(),
+            refresh_error: None,
+        })
+    }
+
+    fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
+        Ok(vec![])
+    }
+
+    fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
+        Err(io::Error::other("unexpected create"))
+    }
+
+    fn refresh(&mut self, _: &str) -> io::Result<()> {
+        Err(io::Error::other("unexpected sync retry"))
+    }
+}
+
+#[test]
+fn delete_requires_confirmation_of_the_reviewed_subtree_and_selects_its_parent() -> io::Result<()> {
+    let doc = load("notes.md")?;
+    let revision = doc.action_revision;
+    let target = &doc.outline.nodes[1].path;
+    let host = Arc::new(Mutex::new(Deletion {
+        current_revision: revision.clone(),
+        deleted: Vec::new(),
+    }));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(host.clone());
+    browser.enter(&load);
+    press(&mut browser, Char('d'));
+    finish(&mut browser);
+    assert!(
+        snapshot(&browser, 100, 20)
+            .0
+            .join("\n")
+            .contains("cannot be deleted")
+    );
+    press(&mut browser, Char('y'));
+    assert!(host.lock().expect("deletion host").deleted.is_empty());
+    press(&mut browser, Esc);
+    press(&mut browser, Down);
+    for decision in [Char('n'), Esc, Char('q'), Char('y')] {
+        if decision == Char('n') {
+            press(&mut browser, Char('a'));
+            finish(&mut browser);
+            assert!(
+                snapshot(&browser, 100, 20)
+                    .0
+                    .join("\n")
+                    .contains("delete-node")
+            );
+            press(&mut browser, Enter);
+        } else {
+            press(&mut browser, Char('d'));
+            finish(&mut browser);
+        }
+        let rows = snapshot(&browser, 100, 20).0.join("\n");
+        assert!(rows.contains(&format!("Delete {target} and all its descendants?")));
+        assert!(rows.contains("Delete? Y/N"));
+        press(&mut browser, Enter);
+        assert!(host.lock().expect("deletion host").deleted.is_empty());
+        if decision == Char('y') {
+            host.lock().expect("deletion host").current_revision = "new".into();
+        }
+        press(&mut browser, decision);
+        finish(&mut browser);
+        assert!(host.lock().expect("deletion host").deleted.is_empty());
+        if decision == Char('y') {
+            assert!(
+                snapshot(&browser, 100, 20)
+                    .0
+                    .join("\n")
+                    .contains("Source changed")
+            );
+            press(&mut browser, Esc);
+        }
+    }
+    host.lock().expect("deletion host").current_revision = revision;
+    press(&mut browser, Char('d'));
+    finish(&mut browser);
+    for key in [Char('Y'), Char('Y')] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    assert_eq!(
+        host.lock().expect("deletion host").deleted,
+        [target.as_str()]
+    );
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        return Err(io::Error::other("expected an open outline"));
+    };
+    assert_eq!(
+        page.document.outline.nodes[page.tree.selected].path,
+        "notes.md"
+    );
+    Ok(())
+}
+
+#[test]
+fn delete_shortcut_restores_pending_work_then_targets_the_current_selection() -> io::Result<()> {
+    let doc = load("notes.md")?;
+    let target = doc.outline.nodes[1].path.clone();
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Deletion {
+        current_revision: doc.action_revision,
+        deleted: Vec::new(),
+    })));
+    browser.enter(&load);
+    press(&mut browser, Char('a'));
+    finish(&mut browser);
+    let (release, waiting) = mpsc::channel();
+    browser
+        .dialog
+        .as_mut()
+        .expect("actions")
+        .work(true, "Deleting", move |_| {
+            waiting
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(io::Error::other)?;
+            Ok(Stage::Updated("notes.md".into()))
+        });
+    press(&mut browser, Char('q'));
+    press(&mut browser, Char('d'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("pending deletion").stage,
+        Stage::Waiting
+    ));
+    press(&mut browser, Char('q'));
+    release.send(()).map_err(io::Error::other)?;
+    finish(&mut browser);
+    press(&mut browser, Down);
+    press(&mut browser, Char('d'));
+    finish(&mut browser);
+    let dialog = browser.dialog.as_ref().expect("new confirmation");
+    assert!(matches!(dialog.stage, Stage::ConfirmDelete));
+    assert_eq!(dialog.request.node_path, target);
+    press(&mut browser, Esc);
+    assert!(browser.dialog.is_none());
+    Ok(())
+}
+
+#[test]
+fn narrow_delete_confirmation_requires_paging_to_the_end_even_with_hints_hidden() {
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
+    browser.show_key_hints = false;
+    press(&mut browser, Char('a'));
+    finish(&mut browser);
+    let dialog = browser.dialog.as_mut().expect("action dialog");
+    dialog.request.node_path = format!("guide.md#{}end", "parent/".repeat(32));
+    dialog.stage = Stage::ConfirmDelete;
+    let (_, too_small) = snapshot(&browser, 12, 4);
+    browser.dialog_key(Char('y').into(), &too_small);
+    for (width, height) in [(42, 6), (64, 6), (38, 6)] {
+        let (rows, paging) = snapshot(&browser, width, height);
+        assert!(paging.more);
+        assert!(rows.join("\n").contains("PgDn: more"));
+        browser.dialog_key(Char('y').into(), &paging);
+        assert!(matches!(
+            browser.dialog.as_ref().map(|d| &d.stage),
+            Some(Stage::ConfirmDelete)
+        ));
+        browser.dialog_key(KeyCode::PageDown.into(), &paging);
+    }
+    let (mut rows, mut paging) = snapshot(&browser, 80, 6);
+    while paging.more {
+        browser.dialog_key(KeyCode::PageDown.into(), &paging);
+        (rows, paging) = snapshot(&browser, 80, 6);
+    }
+    let last = rows.join("\n");
+    assert!(last.contains("descendants?") && last.contains("Delete? Y/N"));
+    browser.dialog_key(KeyCode::PageUp.into(), &paging);
+    assert!(snapshot(&browser, 80, 6).1.more);
+    browser.dialog.as_mut().expect("action dialog").stage = Stage::Refresh("guide.md".into());
+    assert!(
+        snapshot(&browser, 80, 12)
+            .0
+            .join("\n")
+            .contains("Enter retry sync")
+    );
 }
 
 struct WaitingAgent(Mutex<mpsc::Receiver<()>>);
@@ -498,6 +765,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::new(
         target,
         AvailableActions {
+            delete: None,
             node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],
@@ -561,6 +829,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::new(
             path,
             AvailableActions {
+                delete: None,
                 node_edits: Vec::new(),
                 revision: String::new(),
                 create: vec![],

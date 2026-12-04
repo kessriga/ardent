@@ -124,6 +124,17 @@ function returns each editable node’s zero-based scanner index and the qualifi
 The browser checks those keys against effective grants before marking a row editable. Saving performs the usual
 per-target discovery and revision checks.
 
+### Subtree deletion
+
+Export the optional `source-deletion` world to support the inherited `delete-node` action. Its `removal` function
+receives the current source and a zero-based scanner index. Return the complete removal extent, or `none` for an
+unsupported node. Start from the full scan range, including annotations and section content. Extend it only over
+adjacent line padding and a required list separator. A nested section can share its final line ending with its enclosing
+list or quote. Preserve that whole LF or CRLF and any continuation prefix of the next block so the surviving lines
+retain their original markers and indentation. When a final list item includes blank lines before the next block, leave
+those lines in place. The host checks these boundaries and rescans the candidate to verify that the parent and all
+unrelated nodes survive. Existing scanner components can omit this export.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format
@@ -171,11 +182,12 @@ expose `root.name` through `source-property-edits` and return the exact range of
 edit out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
 editor. For example, Rust can change the name in `fn observe` while keeping the function body and its references intact.
 
-Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies `edit-contents`
-with the `multiline` editor. For content edits, return the scanner index and the exact byte range for each applicable
-node. A zero-length range can identify an empty body. During preparation, return the requested text at that same range.
-The host checks the range against the reviewed revision, verifies the resulting outline and publishes the change. Use
-`source-property-edits` for writable properties such as a parameter’s `declared-type`.
+Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies the WIT
+operation `edit-contents` (exposed to callers as `set-contents`) with the `multiline` editor. For content edits, return
+the scanner index and the exact byte range for each applicable node. A zero-length range can identify an empty body.
+During preparation, return the requested text at that same range. The host checks the range against the reviewed
+revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties
+such as a parameter’s `declared-type`.
 
 Export `primary-property-edits` to make the outline edit key open a source property. Each declaration pairs a local tag
 with the qualified property it owns or inherits. The normal property grant, per-node offer and revision checks still

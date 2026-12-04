@@ -25,22 +25,17 @@ struct Step {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Verb {
-    Create,
+    #[serde(alias = "create")]
+    CreateNode,
     SetProperty,
-    EditContents,
-}
-
-impl Verb {
-    fn node_edit(self) -> Option<NodeAction> {
-        match self {
-            Self::EditContents => Some(NodeAction::EditContents),
-            _ => None,
-        }
-    }
+    #[serde(alias = "edit-contents")]
+    SetContents,
+    #[serde(alias = "delete")]
+    DeleteNode,
 }
 
 enum Displaced {
-    Property(BTreeSet<String>),
+    Paths(BTreeSet<String>),
     Contents(String),
 }
 
@@ -48,11 +43,11 @@ enum Displaced {
 struct ChangedTargets(Vec<(usize, Displaced)>);
 
 impl ChangedTargets {
-    fn record(&mut self, index: usize, verb: Verb, path: &str, properties: BTreeSet<String>) {
-        if matches!(verb, Verb::EditContents) {
+    fn record(&mut self, index: usize, verb: Verb, path: &str, paths: BTreeSet<String>) {
+        if matches!(verb, Verb::SetContents) {
             self.0.push((index, Displaced::Contents(path.to_owned())));
-        } else if !properties.is_empty() {
-            self.0.push((index, Displaced::Property(properties)));
+        } else if !paths.is_empty() {
+            self.0.push((index, Displaced::Paths(paths)));
         }
     }
 
@@ -62,7 +57,7 @@ impl ChangedTargets {
             .rev()
             .take_while(|(step, _)| *step >= since)
             .any(|(_, changed)| match changed {
-                Displaced::Property(paths) => paths.contains(path),
+                Displaced::Paths(paths) => paths.contains(path),
                 Displaced::Contents(target) => {
                     std::iter::successors(outline::parent_path(path), |p| outline::parent_path(p))
                         .any(|p| p == target)
@@ -91,9 +86,9 @@ impl Target {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum ReviewedNode<'a> {
-    Existing(&'a str),
+    Existing(String),
     Created { child_type: &'a str },
 }
 
@@ -103,7 +98,9 @@ impl Step {
         results: &[ReviewedNode<'a>],
     ) -> io::Result<(ReviewedNode<'a>, usize)> {
         let step = match &self.target {
-            Target::Node { node_path } => return Ok((ReviewedNode::Existing(node_path), 0)),
+            Target::Node { node_path } => {
+                return Ok((ReviewedNode::Existing(node_path.clone()), 0));
+            }
             Target::Result { step } => *step,
         };
         let target = step
@@ -120,37 +117,33 @@ impl Step {
                 )));
             }
         }
-        Ok((*target, step))
+        Ok((target.clone(), step))
     }
 
     fn check_offer(&self, available: &AvailableActions, path: &str) -> io::Result<()> {
-        let first = &self.arguments[0];
-        let permitted = match self.verb {
-            Verb::Create => available.create.iter().any(|s| {
-                s.child_type == *first
-                    && self.arguments.len() - 1 <= s.arguments.len()
-                    && !s
-                        .arguments
-                        .iter()
-                        .skip(self.arguments.len() - 1)
-                        .any(|a| a.required)
+        let permitted = match (self.verb, self.arguments.as_slice()) {
+            (Verb::CreateNode, [child, args @ ..]) => available.create.iter().any(|s| {
+                s.child_type == *child
+                    && args.len() <= s.arguments.len()
+                    && !s.arguments.iter().skip(args.len()).any(|a| a.required)
             }),
-            Verb::SetProperty => available
+            (Verb::SetProperty, [property, _]) => available
                 .set_property
                 .iter()
-                .any(|p| p.node_path == path && p.property == *first),
-            Verb::EditContents => {
+                .any(|p| p.node_path == path && p.property == *property),
+            (Verb::SetContents, [value]) => {
                 let offer = available
                     .node_edits
                     .iter()
-                    .find(|p| p.node_path == path && Some(p.action) == self.verb.node_edit());
+                    .find(|p| p.node_path == path && p.action == NodeAction::SetContents);
                 if offer.is_some_and(|p| p.editor == ArgumentEditor::SingleLine)
-                    && first.contains(['\r', '\n'])
+                    && value.contains(['\r', '\n'])
                 {
                     return Err(io::Error::other("this action requires one line of text"));
                 }
                 offer.is_some()
             }
+            _ => false,
         };
         if !permitted {
             return Err(io::Error::other(format!(
@@ -163,9 +156,10 @@ impl Step {
 
     fn verb(&self) -> &'static str {
         match self.verb {
-            Verb::Create => "create",
+            Verb::CreateNode => "create-node",
             Verb::SetProperty => "set-property",
-            Verb::EditContents => NodeAction::EditContents.as_str(),
+            Verb::SetContents => NodeAction::SetContents.as_str(),
+            Verb::DeleteNode => "delete-node",
         }
     }
 
@@ -174,6 +168,9 @@ impl Step {
             Target::Node { node_path } => format!("{node_path:?}"),
             Target::Result { step } => format!("the result of step {step}"),
         };
+        if matches!(self.verb, Verb::DeleteNode) {
+            return format!("delete-node {target} and all its descendants");
+        }
         let arguments = self
             .arguments
             .iter()
@@ -197,20 +194,31 @@ impl Plan {
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
         for (index, action) in self.steps.iter().enumerate() {
-            if action.arguments.is_empty()
-                || matches!(action.verb, Verb::SetProperty) && action.arguments.len() != 2
-                || action.verb.node_edit().is_some() && action.arguments.len() != 1
-            {
-                return Err(io::Error::other("incomplete action arguments"));
+            if !matches!(
+                (action.verb, action.arguments.as_slice()),
+                (Verb::DeleteNode, [])
+                    | (Verb::CreateNode, [_, ..])
+                    | (Verb::SetProperty, [_, _])
+                    | (Verb::SetContents, [_])
+            ) {
+                return Err(io::Error::other("invalid action arguments"));
             }
             let (target, since) = action.review_target(&results)?;
-            if let ReviewedNode::Existing(path) = target {
+            if let ReviewedNode::Existing(path) = &target {
                 if rewritten.includes(since, path) {
                     return Err(io::Error::other(
                         "A prior action changes this target. Review the new outline first.",
                     ));
                 }
                 expected(revisions, path)?;
+                if matches!(action.verb, Verb::DeleteNode) {
+                    let (parent, revision, displaced) =
+                        project.review_delete(path, None, Some(active))?;
+                    super::observe(revisions, &actions::source_file(path), &revision)?;
+                    rewritten.record(index, action.verb, path, displaced);
+                    results.push(ReviewedNode::Existing(parent));
+                    continue;
+                }
                 let property =
                     matches!(action.verb, Verb::SetProperty).then(|| action.arguments[0].as_str());
                 let (available, displaced) =
@@ -220,10 +228,10 @@ impl Plan {
                 rewritten.record(index, action.verb, path, displaced);
             }
             results.push(match action.verb {
-                Verb::Create => ReviewedNode::Created {
+                Verb::CreateNode => ReviewedNode::Created {
                     child_type: &action.arguments[0],
                 },
-                Verb::SetProperty | Verb::EditContents => target,
+                _ => target,
             });
         }
         Ok(self.steps.iter().map(Step::describe).collect())
@@ -234,7 +242,7 @@ impl Plan {
         project: &Project,
         mut revisions: BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
-        status: &dyn Fn(String),
+        report: &dyn Fn(String, Option<&str>),
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
@@ -255,7 +263,7 @@ impl Plan {
             let revision = expected(&revisions, &target)?;
             let mut displaced = BTreeSet::new();
             let result = match (&action.verb, action.arguments.as_slice()) {
-                (Verb::Create, [child_type, args @ ..]) => {
+                (Verb::CreateNode, [child_type, args @ ..]) => {
                     project.create_at(&target, Some(revision), child_type, args, Some(active))
                 }
                 (Verb::SetProperty, [property, value]) => project
@@ -270,13 +278,19 @@ impl Plan {
                         displaced = paths;
                         (changed, revision)
                     }),
-                (Verb::EditContents, [value]) => project.edit_node_at(
+                (Verb::SetContents, [value]) => project.edit_node_at(
                     &target,
                     Some(revision),
-                    NodeAction::EditContents,
+                    NodeAction::SetContents,
                     value,
                     Some(active),
                 ),
+                (Verb::DeleteNode, []) => project
+                    .delete_at(&target, Some(revision), Some(active))
+                    .map(|(changed, revision, paths)| {
+                        displaced = paths;
+                        (changed, revision)
+                    }),
                 _ => Err(io::Error::other("invalid arguments")),
             };
             let number = index + 1;
@@ -292,7 +306,10 @@ impl Plan {
                     error,
                 }));
             }
-            status(format!("Step {number} completed: {}", changed.node_path));
+            report(
+                format!("Step {number} completed: {}", changed.node_path),
+                matches!(action.verb, Verb::DeleteNode).then_some(changed.node_path.as_str()),
+            );
             revisions.insert(actions::source_file(&target), new_revision);
             rewritten.record(index, action.verb, &target, displaced);
             results.push(changed.node_path);

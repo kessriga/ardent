@@ -174,7 +174,7 @@ byte offset and the bytes to insert, or a diagnostic. The host SHALL retain excl
 
 #### Scenario: Forward arguments without interactive input
 
-- **WHEN** a caller requests `create rust.fn reset` on an eligible Rust node
+- **WHEN** a caller requests `create-node rust.fn reset` on an eligible Rust node
 - **THEN** the Rust plugin receives `rust.fn` and the single argument `reset` and can prepare an insertion using only
   those inputs, the parent and the source bytes
 
@@ -227,3 +227,21 @@ optional interface SHALL retain their existing scan and create behavior.
 
 - **WHEN** the installed component implements the existing create interface and omits the property-edit interface
 - **THEN** its prior create requests still work and the outline and agent discover no set action for that component
+
+### Requirement: Describe an atomic subtree removal
+
+A format plugin MAY expose deletion support. For each eligible concrete node in a source revision, it SHALL identify the
+complete source extent to remove, including attached syntax and required boundary separators. A plugin that cannot
+identify such an extent SHALL omit the offer. The host SHALL accept only a removal confined to the selected tracked
+file.
+
+#### Scenario: Load an existing component
+
+- **WHEN** a project uses a scanner component without deletion support
+- **THEN** it continues to produce its outline and discovery offers no delete action for its nodes
+
+#### Scenario: Reject an invalid extent
+
+- **WHEN** a component reports an empty or out-of-bounds extent for a written node, or one that consumes an unrelated
+  sibling
+- **THEN** Ardent rejects the deletion and the source bytes stay intact

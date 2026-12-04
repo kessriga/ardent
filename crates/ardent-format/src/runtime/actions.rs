@@ -164,12 +164,13 @@ mod tests {
             "../../../ardent-cli/tests/components/test-scanner.wasm"
         ))?;
         assert!(scanner.create_signatures("demo", b"sample", 0)?.is_empty());
+        assert!(scanner.deletion_extent(b"sample", 1, 0..6)?.is_none());
         assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
         assert!(scanner.node_edits(b"sample")?.is_empty());
         assert!(
             scanner
-                .prepare_node_edit(b"sample", 1, NodeAction::EditContents, "name")
+                .prepare_node_edit(b"sample", 1, NodeAction::SetContents, "name")
                 .is_err()
         );
         assert!(

@@ -249,6 +249,17 @@ world source-node-edits {
     export node-edits;
 }
 
+/// Remove a complete written subtree at its zero-based scanner index.
+interface subtree-deletion {
+    record extent { start: u32, end: u32 }
+    /// Include the scanner span and its separators. Preserve shared line endings, container prefixes and blank lines between blocks.
+    removal: func(source: list<u8>, node: u32) -> result<option<extent>, string>;
+}
+
+world source-deletion {
+    export subtree-deletion;
+}
+
 /// Prefer the named source property's set-property action when the reader edits an outline node.
 interface primary-property-edits {
     /// The local tag and the qualified property declaration it inherits or owns.

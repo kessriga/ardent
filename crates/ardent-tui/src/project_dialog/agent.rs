@@ -16,13 +16,26 @@ pub struct AgentRequest {
 
 /// A worker can report progress and check whether the reader still wants this operation.
 pub struct AgentFeedback {
-    pub(super) messages: mpsc::Sender<String>,
+    pub(super) messages: mpsc::Sender<Progress>,
     pub(super) lifetime: Weak<()>,
+}
+
+pub(super) struct Progress {
+    pub message: String,
+    pub surviving_parent: Option<String>,
 }
 
 impl AgentFeedback {
     pub fn status(&self, message: impl Into<String>) {
-        let _ = self.messages.send(message.into());
+        self.report(message.into(), None);
+    }
+
+    /// A completed deletion selects its surviving parent in the open outline.
+    pub fn report(&self, message: String, surviving_parent: Option<&str>) {
+        let _ = self.messages.send(Progress {
+            message,
+            surviving_parent: surviving_parent.map(str::to_owned),
+        });
     }
 
     pub fn active(&self) -> bool {

@@ -190,7 +190,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     let load = |_: &str| {
         let mut doc = function_document(false);
         doc.tag_definitions = Config::from_yaml(
-            "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  layout: {color: '#123456', actions: [[create, rust.fn]]}",
+            "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  layout: {color: '#123456', actions: [[create-node, rust.fn]]}",
         ).expect("project tag").tag_definitions;
         doc.tag_definitions.extend_format_metadata(
             ["rust.fn", "rust.where"]
@@ -210,7 +210,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(subject, &["root.tags", "layout"]);
     let selected_path = &subject.document.outline.nodes[1].path;
     let name = format!("set-property root.name on {selected_path}");
-    let create = format!("create rust.fn on {selected_path}");
+    let create = format!("create-node rust.fn on {selected_path}");
     for (prefix, section, action, grantor) in [
         (vec!["root.type"], "@actions/rust.fn", name.as_str(), "root"),
         (

@@ -31,14 +31,20 @@ pub struct QueryEngine {
 
 type DeclaredChildren = fn(&str, Node<'_>) -> Vec<(&'static str, usize)>;
 
-type LeadingAnnotation = for<'tree> fn(&str, Node<'tree>) -> Option<Node<'tree>>;
+/// Syntax before a declaration that belongs to it, including any independently addressable children.
+pub struct LeadingSyntax<'tree> {
+    pub start: usize,
+    pub children: Vec<(&'static str, Node<'tree>)>,
+}
+
+type ReadLeadingSyntax = for<'tree> fn(&str, Node<'tree>) -> LeadingSyntax<'tree>;
 
 struct CompiledQuery {
     query: Query,
     node_capture: u32,
     label_capture: Option<u32>,
     annotation_capture: Option<u32>,
-    leading_annotation: Option<LeadingAnnotation>,
+    leading_syntax: Option<ReadLeadingSyntax>,
     /// The `kind` and `level` properties of each pattern, by pattern index.
     patterns: Vec<PatternProperties>,
 }
@@ -162,9 +168,9 @@ impl QueryEngine {
         })
     }
 
-    /// Let the format find the first leading annotation of a matched declaration before nesting it.
-    pub fn with_leading_annotation(mut self, find: LeadingAnnotation) -> Self {
-        self.query.leading_annotation = Some(find);
+    /// Let the format attach leading syntax to a declaration before the outline is nested.
+    pub fn with_leading_syntax(mut self, find: ReadLeadingSyntax) -> Self {
+        self.query.leading_syntax = Some(find);
         self
     }
 
@@ -220,20 +226,10 @@ impl QueryEngine {
         read: impl Fn(u32, &str, Node<'_>, Option<u32>) -> Option<T>,
     ) -> Result<Vec<T>, ScanError> {
         let tree = self.parse(source)?;
-        let mut pending = self.outline(tree.root_node(), source);
-        pending.reverse();
-        let mut groups = Vec::new();
-        let mut index = 0;
-        while let Some(node) = pending.pop() {
-            if let Some(syntax) = node.syntax
-                && let Some(group) = read(index, &node.kind, syntax, node.level)
-            {
-                groups.push(group);
-            }
-            index += 1;
-            pending.extend(node.children.into_iter().rev());
-        }
-        Ok(groups)
+        Ok(preorder(self.outline(tree.root_node(), source))
+            .enumerate()
+            .filter_map(|(index, node)| read(index as u32, &node.kind, node.syntax?, node.level))
+            .collect())
     }
 
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
@@ -248,6 +244,24 @@ impl QueryEngine {
         Ok(tree)
     }
 
+    /// Locate a written node using the scanner's preorder and its full nested, annotated span.
+    pub fn removal(
+        &self,
+        source: &[u8],
+        index: u32,
+        extent: impl FnOnce(Node<'_>, Range<usize>) -> Option<Range<usize>>,
+    ) -> Result<Option<crate::deletion::Extent>, ScanError> {
+        let tree = self.parse(source)?;
+        let range = preorder(self.outline(tree.root_node(), source))
+            .nth(index as usize)
+            .filter(|node| !node.range.is_empty())
+            .and_then(|node| extent(node.syntax?, node.range));
+        Ok(range.map(|range| crate::deletion::Extent {
+            start: range.start as u32,
+            end: range.end as u32,
+        }))
+    }
+
     fn outline<'tree>(&self, root: Node<'tree>, source: &[u8]) -> Vec<Candidate<'tree>> {
         let candidates = self.query.candidates(root, source);
         nest_by_level(
@@ -256,6 +270,15 @@ impl QueryEngine {
             self.declared_children,
         )
     }
+}
+
+fn preorder(mut pending: Vec<Candidate<'_>>) -> impl Iterator<Item = Candidate<'_>> {
+    pending.reverse();
+    iter::from_fn(move || {
+        let mut node = pending.pop()?;
+        pending.extend(node.children.drain(..).rev());
+        Some(node)
+    })
 }
 
 impl CompiledQuery {
@@ -274,7 +297,7 @@ impl CompiledQuery {
             node_capture,
             label_capture,
             annotation_capture,
-            leading_annotation: None,
+            leading_syntax: None,
             patterns,
         })
     }
@@ -335,16 +358,34 @@ impl CompiledQuery {
             .kind
             .clone()
             .unwrap_or_else(|| node.kind().to_string());
-        let range = found
+        let mut range = found
             .captures()
             .iter()
             .filter(|c| Some(c.index) == self.annotation_capture)
             .map(|c| c.node)
-            .chain(self.leading_annotation.and_then(|find| find(&kind, node)))
             .map(|annotation| annotation.byte_range())
             .fold(node.byte_range(), |range, annotation| {
                 range.start.min(annotation.start)..range.end.max(annotation.end)
             });
+        let depth = iter::successors(node.parent(), |node| node.parent()).count();
+        let mut children = Vec::new();
+        if let Some(read) = self.leading_syntax {
+            let leading = read(&kind, node);
+            range.start = range.start.min(leading.start);
+            for (kind, syntax) in leading.children {
+                children.push(Candidate {
+                    syntax: Some(syntax),
+                    declared_name: false,
+                    label: kind.into(),
+                    kind: kind.into(),
+                    range: syntax.byte_range(),
+                    label_ranges: Vec::new(),
+                    level: None,
+                    depth: depth + 1,
+                    children: Vec::new(),
+                });
+            }
+        }
         Some(Candidate {
             syntax: Some(node),
             declared_name: false,
@@ -353,8 +394,8 @@ impl CompiledQuery {
             range,
             label_ranges,
             level: properties.level,
-            depth: iter::successors(node.parent(), |node| node.parent()).count(),
-            children: Vec::new(),
+            depth,
+            children,
         })
     }
 }

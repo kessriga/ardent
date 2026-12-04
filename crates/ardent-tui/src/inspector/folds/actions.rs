@@ -17,7 +17,7 @@ pub(super) fn instance(action: &InspectorAction, definitions: &TagDefinitions) -
 
 fn instance_field(action: &InspectorAction, fields: Vec<Field>) -> Field {
     let key = match &action.declaration {
-        Some(declaration) if declaration.verb == ActionVerb::EditContents => {
+        Some(declaration) if declaration.verb == ActionVerb::SetContents => {
             format!("{} {}", action.key, declaration.target)
         }
         _ => action.key.clone(),
@@ -72,6 +72,7 @@ pub(super) fn declared(
     instance: Option<&InspectorAction>,
 ) -> Field {
     let (label, target_name, target_contents) = match action.verb {
+        ActionVerb::DeleteNode => ("delete-node".into(), "scope", Contents::Scalar),
         ActionVerb::SetProperty => {
             let name = action.target.rsplit('.').next().unwrap_or(&action.target);
             (
@@ -80,13 +81,13 @@ pub(super) fn declared(
                 Contents::Declaration(action.target.clone()),
             )
         }
-        ActionVerb::EditContents => (
-            "edit-contents".into(),
+        ActionVerb::SetContents => (
+            "set-contents".into(),
             "type",
             Contents::Tag(action.target.clone(), None),
         ),
-        ActionVerb::Create => (
-            format!("create {}", action.target),
+        ActionVerb::CreateNode => (
+            format!("create-node {}", action.target),
             "child-type",
             Contents::Tag(action.target.clone(), None),
         ),
@@ -108,7 +109,7 @@ pub(super) fn declared(
         ),
         arguments(action.verb, instance),
     ];
-    if action.verb == ActionVerb::EditContents
+    if action.verb == ActionVerb::SetContents
         && let Some(editor) = instance
             .and_then(|instance| instance.signature.editor)
             .or_else(|| {
@@ -136,12 +137,13 @@ fn arguments(verb: ActionVerb, instance: Option<&InspectorAction>) -> Field {
         .filter(|action| action.supported)
         .map(|action| action.signature.arguments.as_slice());
     let summary = match (verb, offered) {
-        (ActionVerb::Create, Some([])) => "child type".into(),
+        (ActionVerb::DeleteNode, _) => "none".into(),
+        (ActionVerb::CreateNode, Some([])) => "child type".into(),
         (_, Some(args)) if !args.is_empty() => args.join(", "),
-        (ActionVerb::Create, _) => {
+        (ActionVerb::CreateNode, _) => {
             "child type, then arguments supplied for the selected node".into()
         }
-        (ActionVerb::SetProperty | ActionVerb::EditContents, _) => "value (required text)".into(),
+        (ActionVerb::SetProperty | ActionVerb::SetContents, _) => "value (required text)".into(),
     };
     let contents = match offered {
         Some(args) if args.len() > 1 => {

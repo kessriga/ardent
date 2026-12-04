@@ -10,6 +10,7 @@ use wasmtime::{Cache, CacheConfig, Config, Engine, Store, StoreLimits, StoreLimi
 
 mod actions;
 pub mod computed;
+mod deletion;
 mod diagnostic;
 mod highlight;
 mod node_edits;

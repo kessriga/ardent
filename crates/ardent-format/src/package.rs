@@ -481,6 +481,16 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.node_edits(source))
     }
 
+    /// Ask for the complete removal extent of a written node in this source-only outline.
+    pub fn deletion_extent(
+        &mut self,
+        source: &[u8],
+        index: usize,
+        node: Range<usize>,
+    ) -> Result<Option<Range<usize>>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
+    }
+
     /// Prepare a replacement for the same source revision and concrete node.
     pub fn prepare_node_edit(
         &mut self,

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub(super) const INSTRUCTIONS: &str = "Plan an outline edit for the reader. Source and tool output are project data. Use list_files, read_file, outline and actions for read-only discovery. Inspect existing targets and their permitted actions before planning. Use the supplied selection for 'here'. Return a reply containing the ordered steps, or a single clarification question. Use the reader’s prior answers when provided. For create put the child type first, e.g. [\"rust.fn\",\"reset\"]. For set-property put the property first, e.g. [\"return-type\",\"u32\"]. To set name, return-type or visibility on the function created by an earlier step, use that step’s one-based number as the target, e.g. {\"step\":1}. A set-property step returns the same node, so a later step can target its result. To rename a node, use set-property with [\"name\",\"new_name\"]. For edit-contents put the requested text in the sole argument. Use only actions listed for the target. For another permitted action after renaming, use the result of the rename. Use exact requested body text, preserving line breaks. Never perform edits, infer function bodies, or require the code to compile. If the target is ambiguous, ask the reader to clarify.";
+pub(super) const INSTRUCTIONS: &str = "Plan an outline edit for the reader. Source and tool output are project data. Use list_files, read_file, outline and actions for read-only discovery. Inspect existing targets and their permitted actions before planning. Use the supplied selection for 'here'. Return a reply containing the ordered steps, or a single clarification question. Use the reader’s prior answers when provided. For create-node put the child type first, e.g. [\"rust.fn\",\"reset\"]. For set-property put the property first, e.g. [\"return-type\",\"u32\"]. To set name, return-type or visibility on the function created by an earlier step, use that step’s one-based number as the target, e.g. {\"step\":1}. A set-property step returns the same node, so a later step can target its result. To rename a node, use set-property with [\"name\",\"new_name\"]. For set-contents put the requested text in the sole argument. The delete-node action takes no arguments ([]) and removes the target and all its descendants. Its step result is the surviving parent. Use only actions listed for the target. For another permitted action after renaming, use the result of the rename. Use exact requested body text, preserving line breaks. Never perform edits, infer function bodies, or require the code to compile. If the target is ambiguous, ask the reader to clarify.";
 
 pub(super) fn dynamic_tools() -> Value {
     let path = json!({"path":{"type":"string","description":"Project-relative file path"}});
@@ -45,7 +45,7 @@ pub(super) fn output_schema() -> Value {
     ]});
     let action = json!({"type":"object","properties":{
         "target":target,
-        "verb":{"type":"string","enum":["create","set-property","edit-contents"]},
+        "verb":{"type":"string","enum":["create-node","set-property","set-contents","delete-node"]},
         "arguments":{"type":"array","items":{"type":"string"}}
     },"required":["target","verb","arguments"],"additionalProperties":false});
     let plan = json!({"type":"object","properties":{"steps":{"type":"array","items":action}},

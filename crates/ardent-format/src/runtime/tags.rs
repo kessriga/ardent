@@ -559,7 +559,7 @@ mod tests {
         assert!(select("absent", "root.name").is_err());
         let mut tags = [("demo.derived".into(), FormatTag::default())].into();
         let body = NodeEditDeclaration {
-            action: PrimaryAction::EditContents,
+            action: PrimaryAction::SetContents,
             editor: ArgumentEditor::Multiline,
         };
         node_edits::install_primary_edit(&mut tags, "demo.derived", body.clone())?;

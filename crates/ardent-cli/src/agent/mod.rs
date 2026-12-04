@@ -91,9 +91,12 @@ impl HostedAgent for Project {
         let revisions = tools.revisions;
         let project = self.clone();
         AgentPlan::new(descriptions, move |feedback| {
-            plan.execute(&project, revisions, &|| feedback.active(), &|message| {
-                feedback.status(message)
-            })
+            plan.execute(
+                &project,
+                revisions,
+                &|| feedback.active(),
+                &|message, parent| feedback.report(message, parent),
+            )
         })
         .map(AgentReply::Plan)
     }
@@ -132,13 +135,18 @@ fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str)
 
 fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
     let mut actions = Vec::new();
+    if let Some(target) = available.delete {
+        actions.push(
+            json!({"verb":"delete-node","node_path":target,"parameters":[],"scope":"subtree"}),
+        );
+    }
     for signature in available.create {
         let mut parameters = vec![
             json!({"name":"child_type","type":"string","required":true,"allowed":[signature.child_type]}),
         ];
         parameters.extend(signature.arguments.iter().map(|arg|
                 json!({"name":arg.name,"type":"string","required":arg.required,"constraint":arg.constraint})));
-        actions.push(json!({"verb":"create","node_path":node,"parameters":parameters}));
+        actions.push(json!({"verb":"create-node","node_path":node,"parameters":parameters}));
     }
     for action in available.set_property {
         actions.push(
