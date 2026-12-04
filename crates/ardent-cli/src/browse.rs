@@ -226,7 +226,7 @@ fn load(
         );
     }
     edits.extend(presentation.edits);
-    let (tags, diagnostics, custom_members) = sync::views::tag_properties(
+    let tag_rows = sync::views::tag_properties(
         &root.join(ARDENT_DIR),
         path,
         &structure,
@@ -235,10 +235,11 @@ fn load(
         &mut edits,
         &mut declarations,
     );
-    presentation.diagnostics.extend(diagnostics);
+    presentation.diagnostics.extend(tag_rows.diagnostics);
     presentation.diagnostics.extend(metadata_error);
     presentation.diagnostics.extend(details.edit_error.take());
-    let defaults = properties::Defaults::resolve(&tag_definitions, &structure.outline, &tags);
+    let tags = tag_rows.labels;
+    let defaults = sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tags);
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
@@ -250,7 +251,7 @@ fn load(
     let property_definitions = properties::finish(
         &structure,
         &details,
-        &custom_members,
+        &tag_rows.members,
         &defaults,
         Arc::make_mut(&mut properties),
         &mut declarations,
@@ -276,6 +277,7 @@ fn load(
         outline: structure.outline,
         bytes,
     };
+    properties::attach_unset(&mut document, path, &tag_rows.writable_entries);
     if let Err(error) = plugins.source_edit_targets(&mut document, &structure.stamp) {
         document
             .diagnostics

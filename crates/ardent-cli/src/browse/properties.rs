@@ -1,99 +1,14 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use ardent_core::outline::{self, Outline};
-use ardent_core::properties::{EditTargets, NodeProperties, Property};
+use crate::sync::views::Defaults;
+use ardent_core::outline::Outline;
+use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{self, PropertyDefinition, TagDefinitions};
-use ardent_core::theme::Rgb;
-use ardent_core::view::Fields;
+use ardent_core::tags::{self, PropertyDefinition};
+use ardent_tui::Document;
 
 use super::details::Details;
-
-/// Defaults resolved on actual children of the tags present in this outline.
-pub(super) struct Defaults<'a> {
-    schema: &'a TagDefinitions,
-    children: BTreeMap<usize, BTreeMap<String, String>>,
-}
-
-impl<'a> Defaults<'a> {
-    pub(super) fn resolve(
-        schema: &'a TagDefinitions,
-        outline: &Outline,
-        tags: &BTreeMap<usize, Vec<(String, Rgb)>>,
-    ) -> Self {
-        let mut defaults = Self {
-            schema,
-            children: BTreeMap::new(),
-        };
-        if !schema.has_child_defaults() {
-            return defaults;
-        }
-        let mut direct = BTreeMap::<&str, Vec<usize>>::new();
-        for (index, node) in outline.nodes.iter().enumerate() {
-            if let Some(parent) = outline::parent_path(&node.path) {
-                direct.entry(parent).or_default().push(index);
-            }
-        }
-        let assigned = |index: usize| -> Vec<String> {
-            tags.get(&index)
-                .into_iter()
-                .flatten()
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for (parent, node) in outline.nodes.iter().enumerate() {
-            let Some(indices) = direct.remove(node.path.as_str()) else {
-                continue;
-            };
-            let Ok(rules) = schema.effective_child_defaults(&node.type_tag, &assigned(parent))
-            else {
-                continue;
-            };
-            if rules.is_empty() {
-                continue;
-            }
-            for (name, children) in outline.named_children(parent, indices) {
-                let Some(fields) = rules.get(name) else {
-                    continue;
-                };
-                for child in children {
-                    defaults.apply(
-                        child,
-                        &outline.nodes[child].type_tag,
-                        &assigned(child),
-                        fields,
-                    );
-                }
-            }
-        }
-        defaults
-    }
-
-    fn apply(&mut self, node: usize, type_tag: &str, tags: &[String], fields: &Fields) {
-        for (key, value) in fields {
-            if let Ok(Some((kind, _))) = self.schema.writable_child_property(type_tag, tags, key)
-                && let Some(value) = kind.display(value)
-            {
-                self.children
-                    .entry(node)
-                    .or_default()
-                    .insert(key.clone(), value);
-            }
-        }
-    }
-
-    fn value(&self, node: usize, key: &str) -> Option<&str> {
-        self.children.get(&node)?.get(key).map(String::as_str)
-    }
-
-    fn show_when_empty(&self, node: usize, type_tag: &str) -> bool {
-        self.value(node, "root.show-when-empty").map_or_else(
-            || self.schema.show_when_empty(type_tag),
-            |setting| setting == "true",
-        )
-    }
-}
 
 /// Only authored declarations are present here. Source properties and intrinsic type rows are joined in `finish`.
 pub(super) fn hidden_empty_nodes(
@@ -282,6 +197,48 @@ pub(super) fn finish(
         }
     }
     definitions
+}
+
+/// Attach typed write targets after placeholder rows have acquired their effective display values.
+pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<usize, String>) {
+    let mut member_cache = BTreeMap::new();
+    for (&node, entry) in entries {
+        let item = &doc.outline.nodes[node];
+        let assigned = doc
+            .tags
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let members = member_cache
+            .entry((&item.type_tag, assigned))
+            .or_insert_with_key(|(kind, assigned)| {
+                doc.tag_definitions
+                    .writable_instance_members(kind, assigned)
+                    .ok()
+            });
+        let Some(members) = members else { continue };
+        for (&position, key) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
+            let Some(&declaration) = members.get(key) else {
+                continue;
+            };
+            doc.edits.entry(position).or_insert_with(|| EditTarget {
+                kind: EditKind::UnsetTag {
+                    type_tag: item.type_tag.clone(),
+                    declaration,
+                    fingerprint: item.fingerprint.clone(),
+                },
+                file: file.into(),
+                node: item.path.clone(),
+                plugin: tags::TAG_VIEW.into(),
+                entry: entry.clone(),
+                row_name: key.clone(),
+                field: key.clone(),
+                original: doc.properties[&node][position.1].value.clone(),
+            });
+        }
+    }
 }
 
 #[cfg(test)]

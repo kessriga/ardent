@@ -240,6 +240,11 @@ shows the value type `Integer`, the `inline` setting and the description. Press 
 selected. Expand `children`, `properties` or `actions` to read the individual entries. Use Page Down and Page Up to read
 long scalar values.
 
+On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
+`review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept
+integers and are independent. Ardent stores these values in the node's `@tags.yaml` entry. If you give an untagged node
+its first description, Ardent creates its entry on save.
+
 In the gauge example, press Tab on `fn observe #review` to see `reviewer: Ada` inline. To hide it, select the reviewer
 in the property viewer, press `p`, then edit `inline` to `false` with `e` and Enter. This updates `review.reviewer`
 everywhere it is used. To hide the inline row only when it has no value, change `show-when-empty` to `false` on its
@@ -485,16 +490,17 @@ to close the list. To change the shortcut, bind `outline.show_actions` in your k
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
 same way. The editor uses the same granted `set` action as an approved agent plan. A trait method inherits its
-visibility, so its visibility row is read-only.
+visibility, so its visibility row is read-only. Press `p` on `visibility` to read this rule in its declaration.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
 source name. Changing it updates the declaration. References in the body keep their spelling. To change the type, press
 `p` on the parameter, select `declared-type` and press `e`. Receivers such as `self` and patterns such as `(x, y)` have
 no single-name edit.
 
-On a written function’s `body`, `e` opens a multiline editor containing the text inside its braces. If the empty body is
-hidden, open the function’s property viewer, expand `children`, select the concrete `body` row and press `e`. Alt+Enter
-inserts a newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
+In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
+hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
+property to true. Close the viewer, select the newly visible `body` in the outline and press `e`. Alt+Enter inserts a
+newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
 agent sees the same `set-name`, `set declared-type` and `edit-contents` actions for applicable nodes.

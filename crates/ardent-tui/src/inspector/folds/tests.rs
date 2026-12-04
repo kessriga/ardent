@@ -313,10 +313,10 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
         assert_eq!(matches[0].path, ["root.tags", owner, key]);
         assert_eq!(matches[1].path, [key]);
         let target = matches[0]
-            .edit_target(&page.document, 1)
+            .edit_target(&page.document)
             .expect("editable grouped value");
         assert_eq!(target.field, key);
-        assert_eq!(matches[1].edit_target(&page.document, 1), Some(target));
+        assert_eq!(matches[1].edit_target(&page.document), Some(target));
     }
     page.navigate_property(Action::Previous);
     assert_eq!(

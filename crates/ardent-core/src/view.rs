@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::outline::Outline;
+use crate::outline::{Node, Outline};
 use crate::yaml::{self, ReadError};
 pub use resolve::{AnchorIndex, ParentMoves};
 
@@ -195,6 +195,20 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Anchor a new view entry to the selected node in the current outline.
+    pub fn for_node(node: &Node) -> Self {
+        Self {
+            link: Reference {
+                path: node.path.clone(),
+                fingerprint: node.fingerprint.clone(),
+                status: Status::Confirmed,
+                was: None,
+            },
+            quote: None,
+            lines: None,
+        }
+    }
+
     pub fn has_quote(&self) -> bool {
         self.quote.is_some()
     }
@@ -299,7 +313,6 @@ impl Anchor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::Node;
 
     const FIXTURE: &str =
         include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");

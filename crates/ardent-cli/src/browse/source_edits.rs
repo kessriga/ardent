@@ -290,7 +290,9 @@ mod tests {
         let load =
             |plugins: &mut browse::DocumentPlugins| browse::load(root, "lib.rs", plugins, |_| {});
         let mut doc = load(&mut plugins)?;
-        let batched = std::mem::take(&mut doc.edits);
+        let batched = doc.edits.clone();
+        doc.edits
+            .retain(|_, edit| !matches!(edit.kind, EditKind::Source { .. }));
         let mut per_owner = EditableProperties::PerOwner(BTreeMap::new());
         attach(&mut doc, &mut plugins.formats[0], &mut per_owner)?;
         assert_eq!(doc.edits, batched);

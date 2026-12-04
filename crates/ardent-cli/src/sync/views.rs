@@ -19,6 +19,8 @@ mod action_tags;
 pub(crate) mod children;
 pub(super) use action_tags::discovered_tags;
 mod context;
+mod defaults;
+pub(crate) use defaults::Defaults;
 mod edit;
 pub(super) use edit::commit;
 #[cfg(test)]

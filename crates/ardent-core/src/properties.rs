@@ -72,6 +72,11 @@ pub enum EditKind {
         declaration: ValueType,
         local: Option<String>,
     },
+    UnsetTag {
+        type_tag: String,
+        declaration: ValueType,
+        fingerprint: String,
+    },
     Tag {
         declaration: ValueType,
         original: FieldValue,

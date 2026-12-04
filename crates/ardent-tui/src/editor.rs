@@ -47,6 +47,12 @@ pub(super) struct PropertyCursor {
 }
 
 impl PropertyCursor {
+    fn field_unavailable(&mut self) {
+        self.draft = None;
+        self.error = Some("The selected field is no longer available.".into());
+        self.error_scroll = 0;
+    }
+
     pub(super) fn row_error(&self) -> Option<&str> {
         if self
             .draft
@@ -57,6 +63,35 @@ impl PropertyCursor {
             return None;
         }
         self.error.as_deref()
+    }
+}
+
+/// A stored tag row takes over the same declaration after its first instance value is saved.
+fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
+    if old.file != new.file
+        || old.node != new.node
+        || old.plugin != new.plugin
+        || old.field != new.field
+        || old.row_name != new.row_name
+    {
+        return false;
+    }
+    match (&old.kind, &new.kind) {
+        (
+            EditKind::UnsetTag {
+                declaration: was, ..
+            },
+            EditKind::Tag {
+                declaration: now, ..
+            }
+            | EditKind::UnsetTag {
+                declaration: now, ..
+            },
+        ) => was == now && (old.entry.is_empty() || old.entry == new.entry),
+        _ => {
+            old.entry == new.entry
+                && std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
+        }
     }
 }
 
@@ -291,20 +326,8 @@ impl Page {
                 .declaration_edit_target(&self.document, self.tree.selected)
                 .map(Cow::Owned);
         }
-        if cursor.list == PropertyList::Modal {
-            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
-            if let Some(node) = rows
-                .get(cursor.folds.position(&rows, cursor.row))?
-                .concrete_child()
-            {
-                return self.document.node_edit_target(node).map(Cow::Owned);
-            }
-        }
         let position = self.selected_node_property(cursor)?;
-        (position.0 == self.tree.selected)
-            .then(|| self.document.edits.get(&position))
-            .flatten()
-            .map(Cow::Borrowed)
+        self.document.edits.get(&position).map(Cow::Borrowed)
     }
 
     fn read_only_named<'a>(
@@ -346,18 +369,27 @@ impl Page {
         let selected = self.tree.selected;
         let concrete = previous.selected_node_property(&cursor);
         let selected_field = concrete.filter(|&(node, _)| node == previous.tree.selected);
-        let child_restored = concrete
-            .filter(|&(node, _)| node != previous.tree.selected)
-            .and_then(|(node, index)| {
-                let key = previous.document.declarations.get(&(node, index))?;
-                self.restore_child_property(
-                    &mut cursor,
-                    &previous.document.outline.nodes[node].path,
-                    key,
-                )
-            })
-            .is_some();
-        if !child_restored {
+        if let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected) {
+            let path = &previous.document.outline.nodes[position.0].path;
+            let target = previous.document.edits.get(&position);
+            let restored = self.restore_child_property(&mut cursor, path, |new| {
+                if let Some(target) = target {
+                    return self
+                        .document
+                        .edits
+                        .get(&new)
+                        .is_some_and(|field| same_field(target, field));
+                }
+                previous
+                    .document
+                    .declarations
+                    .get(&position)
+                    .is_some_and(|key| self.document.declarations.get(&new) == Some(key))
+            });
+            if restored.is_none() && target.is_some() {
+                cursor.field_unavailable();
+            }
+        } else {
             // An inspected value may have just been hidden inline. Its modal row still anchors the declaration.
             if cursor.list == PropertyList::Inline
                 && !cursor.inspections.is_empty()
@@ -450,23 +482,12 @@ impl Page {
                     self.document
                         .edits
                         .get(&(selected, index))
-                        .is_some_and(|new| {
-                            std::mem::discriminant(&new.kind)
-                                == std::mem::discriminant(&target.kind)
-                                && new.file == target.file
-                                && new.node == target.node
-                                && new.plugin == target.plugin
-                                && new.entry == target.entry
-                                && new.field == target.field
-                                && new.row_name == target.row_name
-                        })
+                        .is_some_and(|new| same_field(target, new))
                 });
             if let Some(row) = row {
                 self.select_node_property(cursor, row);
             } else {
-                cursor.draft = None;
-                cursor.error = Some("The selected field is no longer available.".into());
-                cursor.error_scroll = 0;
+                cursor.field_unavailable();
             }
         } else if let Some(old_index) = selected_field.map(|(_, i)| i).or_else(|| {
             previous
@@ -601,10 +622,6 @@ impl Browser {
             if cursor.list == PropertyList::Node {
                 page.created_path = saved_path;
                 page.cursor = None;
-            } else if let Some(path) = saved_path
-                && let Some(child) = cursor.folds.selected.last_mut()
-            {
-                *child = path;
             }
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);

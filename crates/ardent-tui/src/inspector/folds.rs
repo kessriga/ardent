@@ -41,7 +41,6 @@ enum Contents {
     Children(Vec<usize>),
     Tag(String, Option<usize>),
     Node(usize),
-    NodeLeaf(usize),
     List(Items, Vec<String>),
     Declaration(String),
 }
@@ -118,16 +117,8 @@ impl Row<'_> {
         }
     }
 
-    pub(crate) fn concrete_child(&self) -> Option<usize> {
-        match self.contents {
-            Contents::Node(node) | Contents::NodeLeaf(node) => Some(node),
-            _ => None,
-        }
-    }
-
-    pub fn edit_target<'d>(&self, doc: &'d Document, selected: usize) -> Option<&'d EditTarget> {
-        let position = self.node_property.filter(|&(node, _)| node == selected)?;
-        doc.edits.get(&position)
+    pub fn edit_target<'d>(&self, doc: &'d Document) -> Option<&'d EditTarget> {
+        doc.edits.get(&self.node_property?)
     }
 
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
@@ -186,7 +177,6 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
-                | Contents::NodeLeaf(_)
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
                 | Contents::TagLeaf(..)
@@ -370,7 +360,7 @@ impl Page {
         &self,
         cursor: &mut PropertyCursor,
         node_path: &str,
-        key: &str,
+        matching_row: impl Fn((usize, usize)) -> bool,
     ) -> Option<()> {
         let nodes = &self.document.outline.nodes;
         let mut parent = self.tree.selected;
@@ -394,18 +384,8 @@ impl Page {
             path.push(child_path.to_owned());
             parent = child;
         }
-        let index = self
-            .properties(parent)
-            .iter()
-            .enumerate()
-            .find_map(|(index, _)| {
-                (self
-                    .document
-                    .declarations
-                    .get(&(parent, index))
-                    .is_some_and(|decl| decl == key))
-                .then_some(index)
-            })?;
+        let index =
+            (0..self.properties(parent).len()).find(|&index| matching_row((parent, index)))?;
         self.reveal_value(cursor, parent, index, outer_root, path);
         Some(())
     }
@@ -531,7 +511,7 @@ impl<'a> Projection<'a, '_> {
             Contents::Node(node) => {
                 let node = *node;
                 if self.page.properties(node).is_empty() {
-                    row.contents = Contents::NodeLeaf(node);
+                    row.contents = Contents::Scalar;
                 }
                 self.rows.push(row);
                 if open {

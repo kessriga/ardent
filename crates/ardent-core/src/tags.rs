@@ -605,6 +605,20 @@ impl TagDefinitions {
         Ok(members)
     }
 
+    /// Writable instance fields retain the qualified key of the tag that declared them.
+    pub fn writable_instance_members(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<BTreeMap<String, ValueType>, AssignmentError> {
+        Ok(self
+            .node_members(Some(type_tag), tags)?
+            .into_iter()
+            .filter(|(key, _)| !self.is_format_member(type_tag, key))
+            .map(|(key, decl)| (key, decl.settings().0))
+            .collect())
+    }
+
     /// Resolve an assignment in display order. Member keys retain the declaring tag through every base.
     pub fn assignment(&self, fields: &Fields) -> Result<TagAssignment, AssignmentError> {
         self.assignment_for_type(None, fields)

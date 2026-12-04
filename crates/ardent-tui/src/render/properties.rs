@@ -94,10 +94,7 @@ pub(super) fn draw(
         if inspection.is_some() {
             row.declaration_edit_target(&open.document, node).is_some()
         } else {
-            row.edit_target(&open.document, node).is_some()
-                || row
-                    .concrete_child()
-                    .is_some_and(|child| open.document.node_edits.contains_key(&child))
+            row.edit_target(&open.document).is_some()
         }
     };
     let body = if browser.show_key_hints {

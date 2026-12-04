@@ -9,6 +9,7 @@ use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties,
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
 use ardent_core::theme::Rgb;
+use ardent_core::view::ViewFile;
 use ardent_core::view::{AnchorIndex, Fields, ViewEntry};
 
 use super::{Candidates, parse, read_regular, view_path};
@@ -80,6 +81,15 @@ pub(super) fn duplicate(node: &str) -> String {
 type TagLabels = BTreeMap<usize, Vec<(String, Rgb)>>;
 type MemberKeys = BTreeMap<usize, Vec<String>>;
 
+/// Existing entry IDs, keyed by node. An empty ID permits the first entry on an unassigned node.
+#[derive(Default)]
+pub(crate) struct TagRows {
+    pub labels: TagLabels,
+    pub diagnostics: Vec<String>,
+    pub members: MemberKeys,
+    pub writable_entries: BTreeMap<usize, String>,
+}
+
 pub(crate) fn tag_properties(
     root: &Path,
     path: &str,
@@ -88,17 +98,16 @@ pub(crate) fn tag_properties(
     properties: &mut Arc<NodeProperties>,
     edits: &mut EditTargets,
     declarations: &mut BTreeMap<(usize, usize), String>,
-) -> (TagLabels, Vec<String>, MemberKeys) {
+) -> TagRows {
     let relative = view_path(path, TAG_VIEW);
     let file = match read_regular(root, &relative).and_then(|bytes| parse(&bytes)) {
         Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Default::default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => ViewFile::default(),
         Err(e) => {
-            return (
-                BTreeMap::new(),
-                vec![format!("{}: {e}", relative.display())],
-                BTreeMap::new(),
-            );
+            return TagRows {
+                diagnostics: vec![format!("{}: {e}", relative.display())],
+                ..TagRows::default()
+            };
         }
     };
     let mut assignments = BTreeMap::<usize, Vec<ViewEntry>>::new();
@@ -107,24 +116,27 @@ pub(crate) fn tag_properties(
             assignments.entry(node).or_default().push(entry);
         }
     }
-    let mut labels = BTreeMap::new();
-    let mut diagnostics = Vec::new();
-    let mut member_keys = BTreeMap::new();
-    for (node, entries) in assignments {
-        let target = &structure.outline.nodes[node];
+    let mut result = TagRows::default();
+    for (node, target) in structure.outline.nodes.iter().enumerate() {
         let node_path = &target.path;
         if conflicts.contains(node_path) {
-            diagnostics.push(duplicate(node_path));
+            result.diagnostics.push(duplicate(node_path));
             continue;
         }
+        let Some(entries) = assignments.get(&node) else {
+            result.writable_entries.insert(node, String::new());
+            continue;
+        };
         let [entry] = entries.as_slice() else {
-            diagnostics.push(duplicate(node_path));
+            result.diagnostics.push(duplicate(node_path));
             continue;
         };
         let assignment = match assignment(definitions, Some(&target.type_tag), &entry.fields) {
             Ok(assignment) => assignment,
             Err(error) => {
-                diagnostics.push(format!("{}: {node_path}: {error}", relative.display()));
+                result
+                    .diagnostics
+                    .push(format!("{}: {node_path}: {error}", relative.display()));
                 continue;
             }
         };
@@ -143,8 +155,11 @@ pub(crate) fn tag_properties(
                 inline: false,
             });
         }
-        labels.insert(node, assignment.tags);
-        member_keys.insert(node, assignment.member_keys);
+        if let Some(id) = &entry.id {
+            result.writable_entries.insert(node, id.clone());
+        }
+        result.labels.insert(node, assignment.tags);
+        result.members.insert(node, assignment.member_keys);
         for property in assignment.properties {
             declarations.insert((node, rows.len()), property.key.clone());
             if let Some(id) = &entry.id {
@@ -172,5 +187,5 @@ pub(crate) fn tag_properties(
             });
         }
     }
-    (labels, diagnostics, member_keys)
+    result
 }

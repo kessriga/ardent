@@ -397,7 +397,7 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
 }
 
 #[test]
-fn edits_a_parameter_and_the_contents_of_a_hidden_body() -> io::Result<()> {
+fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["rust"])?;
@@ -425,17 +425,136 @@ fn edits_a_parameter_and_the_contents_of_a_hidden_body() -> io::Result<()> {
     session.keys(b"qkkpl")?;
     session.wait_for("fn reset properties")?;
     session.select_lower_property_row("> ▾ type:", "▸ children:")?;
-    session.keys(b"ljjjje")?;
+    session.keys(b"ljjjjel")?;
+    session.wait_screen(
+        &["fn reset properties", "type: rust.body"],
+        &["─ edit-contents "],
+    )?;
+    session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
+    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.wait_screen(
+        &["fn reset properties", "⚬ show-when-empty: true"],
+        &[
+            "⚬ show-when-empty: false",
+            "no longer available",
+            "Editing",
+            "Saving…",
+        ],
+    )?;
+    session.keys(b"qjjje")?;
     session.wait_for("─ edit-contents ")?;
     session.keys(b"\x1b\r    let copy = total;\x1b\r\r")?;
-    session.wait_until("save the hidden function body", |_| {
+    session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path)
             .is_ok_and(|s| s == "fn reset(mut total: u64) {\n    let copy = total;\n}\n")
     })?;
-    session.wait_screen(&["fn reset properties"], &["─ edit-contents ", "Saving…"])?;
+    session.wait_screen(
+        &["body"],
+        &["fn reset properties", "─ edit-contents ", "Saving…"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<()> {
+    use ardent_core::view::{FieldValue, ViewFile};
+
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".ardent/config.yaml"))?
+        .write_all(
+            b"tag-definitions:
+  issue: {base: [tag], color: '#888888', properties: {priority: integer}}
+  review: {base: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer}}
+",
+        )?;
+    let source = include_str!("../../../examples/rust/gauge.rs");
+    let path = root.join("gauge.rs");
+    fs::write(&path, source)?;
+    let dir = root.join(".ardent/views/gauge.rs");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    fs::write(
+        &tags,
+        include_str!("../../../examples/.ardent/views/rust/gauge.rs/@tags.yaml")
+            .replace("rust/gauge.rs#", "gauge.rs#"),
+    )?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("gauge.rs")?;
+        session.open_selected_file()?;
+        session.keys(b"jljjjjjljjjp")?;
+        session.wait_screen(
+            &[
+                "fn observe properties",
+                "reviewer: Ada",
+                "issue.priority:",
+                "review.priority:",
+            ],
+            &[],
+        )?;
+        Ok(session)
+    };
+
+    let mut session = open()?;
+    let mut selected = "> ▸ type:".to_owned();
+    for (field, value) in [
+        ("description", "Sensor reading"),
+        ("issue.priority", "3"),
+        ("review.priority", "1"),
+    ] {
+        session.select_lower_property_row(&selected, &format!("⚬ {field}:"))?;
+        session.keys(format!("e{value}\r").as_bytes())?;
+        selected = format!("> ⚬ {field}: {value}");
+        session.wait_screen(&[&selected], &["no longer available", "Editing", "Saving…"])?;
+    }
     session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&tags)?).map_err(io::Error::other)?;
+    assert_eq!(saved.entries.len(), 1);
+    let fields = &saved.entries[0].fields;
+    for (key, value) in [
+        (
+            "root.description",
+            FieldValue::Text("Sensor reading".into()),
+        ),
+        ("issue.priority", FieldValue::Integer(3)),
+        ("review.priority", FieldValue::Integer(1)),
+        ("review.reviewer", FieldValue::Text("Ada".into())),
+    ] {
+        assert_eq!(fields.get(key), Some(&value));
+    }
+    assert_eq!(fs::read_to_string(path)?, source);
+
+    let mut reopened = open()?;
+    reopened.wait_screen(
+        &[
+            "⚬ description: Sensor reading",
+            "⚬ issue.priority: 3",
+            "⚬ review.priority: 1",
+        ],
+        &[],
+    )?;
+    reopened.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
+    reopened.keys(b"ep")?;
+    reopened.wait_screen(
+        &[
+            "⁘rust.fn.visibility properties",
+            "Trait methods inherit visibility",
+        ],
+        &["Editing"],
+    )?;
+    reopened.keys(b"qq")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
     Ok(())
 }
 

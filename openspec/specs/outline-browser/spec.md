@@ -694,10 +694,10 @@ the theme's node label color and the selection marker.
 
 ### Requirement: Distinguishable property labels
 
-Property rows SHALL show the local name when it uniquely identifies a declaration on the node. For a collision they
-SHALL use the shortest trailing segments of the declaration-qualified paths that distinguish the properties. Selection,
-refresh and saves SHALL use the declaration identity even when a label changes. The modal SHALL allow edits to existing
-writable custom values and show the type and tag assignments read-only.
+Rows SHALL use the shortest unique suffix of each declaration path, down to its local name. Selection, refresh and saves
+SHALL follow the declaration identity when labels change. The viewer SHALL allow edits to declared writable instance
+properties, including fields without a stored value. It SHALL show their inherited values and keep the type and tag
+assignments read-only.
 
 #### Scenario: Two declarations share a name
 
@@ -715,6 +715,18 @@ writable custom values and show the type and tag assignments read-only.
 
 - **WHEN** a node inherits only `issue.priority` through two tags
 - **THEN** the editor shows one row labeled `priority`
+
+#### Scenario: Write independent priorities on a reviewed trait method
+
+- **WHEN** a reader fills the description and both empty priority rows on `fn observe #review`
+- **THEN** the function retains each typed value and its existing reviewer after reopening
+- **AND** a stale or invalid draft leaves the stored values intact
+
+#### Scenario: Write the first property on an untagged node
+
+- **WHEN** a reader saves a changed, valid description on a node with no tag entry
+- **THEN** Ardent creates one entry for the node and preserves the source and other entries
+- **AND** saving an unchanged draft leaves the tag file untouched
 
 ### Requirement: Inspect a selected property declaration
 
@@ -1038,7 +1050,8 @@ and clear the confirmation at expiry even without further input. Errors and acti
 
 The inline and modal property editors SHALL issue the same revision-checked `set` action as the agent when the selected
 source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return type or
-visibility on a Rust function. An inapplicable source property SHALL remain read-only.
+visibility on a Rust function. An inapplicable source property SHALL remain read-only. The declaration of
+`rust.fn.visibility` SHALL explain which kinds of Rust functions can set their own visibility.
 
 #### Scenario: Set a hidden return child
 
@@ -1061,6 +1074,12 @@ visibility on a Rust function. An inapplicable source property SHALL remain read
 
 - **WHEN** the current target lacks either the tag grant or plugin support for a property edit
 - **THEN** the outline omits that action and the project host rejects a direct request for it
+
+#### Scenario: Understand trait visibility
+
+- **WHEN** the reader opens the visibility declaration from a method in a trait implementation
+- **THEN** the description explains that methods in trait declarations and implementations inherit visibility
+- **AND** free functions and inherent methods can set it
 
 ### Requirement: Edit defaults on a child in the tag catalog
 
@@ -1098,10 +1117,9 @@ definition being edited. The title SHALL continue to identify the subject.
 
 ### Requirement: Edit a source node with its primary action
 
-On an outline node or a concrete child row, the edit binding SHALL open the current source value with the argument
-editor declared by the applicable `edit-action`. The tag viewer SHALL identify that action. The action list SHALL
-describe its argument editor. Nodes without an applicable action SHALL stay selected. A selected property row SHALL keep
-its own edit behavior.
+On an outline node, the edit binding SHALL open the current source value with the argument editor declared by the
+applicable `edit-action`. The tag viewer SHALL identify that action. The action list SHALL describe its argument editor.
+Nodes without an applicable action SHALL stay selected. A selected property row SHALL keep its own edit behavior.
 
 #### Scenario: Edit a parameter declaration
 
@@ -1111,10 +1129,16 @@ its own edit behavior.
 
 #### Scenario: Fill an empty function body
 
-- **WHEN** a reader selects the concrete `body` row inside a function’s property viewer and presses `e`
+- **WHEN** a reader selects a visible `body` in the outline and presses `e`
 - **THEN** a multiline editor opens with its contents, including an empty draft for `{}`
-- **AND** saving replaces only the contents inside the braces and restores the viewer
-- **AND** an ordinary outline `body` row offers the same action
+- **AND** saving replaces only the contents inside the braces
+
+#### Scenario: Inspect a concrete child in the property viewer
+
+- **WHEN** a reader presses the edit binding on a concrete child label inside a node's property viewer
+- **THEN** the child stays selected, with its source intact
+- **AND** the reader can expand the child and edit its writable properties
+- **AND** setting `show-when-empty` to true on a hidden empty body reveals that body in the outline
 
 #### Scenario: Keep layout names fixed
 

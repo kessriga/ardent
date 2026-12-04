@@ -68,6 +68,8 @@ pub(crate) fn save_edit_with_result(
     .map_err(|err| io::Error::other(err.to_string()))
 }
 
+mod unset;
+
 fn stale() -> io::Error {
     io::Error::other(
         "This property changed or is no longer editable. Reopen it to edit the current value.",
@@ -88,6 +90,14 @@ pub(in crate::sync) fn commit(
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let index = context.index();
     let path = view_path(&target.file, &target.plugin);
+    let project = root.parent().ok_or_else(stale)?;
+    let bytes = read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
+        return Err(stale());
+    }
+    if let EditKind::UnsetTag { .. } = target.kind {
+        return unset::save(root, report, &mut files, &context, target, draft, active);
+    }
     let mut owners = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -108,11 +118,6 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    let project = root.parent().ok_or_else(stale)?;
-    let bytes = read_regular(project, Path::new(&target.file))?;
-    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
-        return Err(stale());
-    }
     if target.plugin == TAG_VIEW {
         replace_tag_field(&report.tag_definitions, entry, target, draft, &index)?;
     } else {
@@ -188,7 +193,9 @@ fn snapshot(
     if super::blocked(root, &path, &unreadable) {
         return Err(stale());
     }
-    if target.plugin == TAG_VIEW {
+    if matches!(target.kind, EditKind::UnsetTag { .. }) {
+        unset::validate(report, &context, &files, target)?;
+    } else if target.plugin == TAG_VIEW {
         let mut assignments = files
             .iter()
             .filter(|(path, _)| tags::is_tag_file(path))

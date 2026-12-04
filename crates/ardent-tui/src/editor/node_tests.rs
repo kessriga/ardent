@@ -134,11 +134,93 @@ fn edit_node_name_uses_the_exported_range_and_follows_the_saved_path() {
 }
 
 #[test]
-fn edit_hidden_child_contents_from_its_concrete_row_and_return_there() {
+fn hidden_child_row_in_the_property_viewer_is_read_only() {
     let load = |_: &str| Ok(document("x"));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
     for key in [Char('p'), Right, Down, Right, Down, Char('e')] {
+        browser.key(key, 6, false, &load);
+    }
+    assert!(!browser.typing());
+    let rows = snapshot(&browser, 100, 30).0.join("\n");
+    assert!(rows.contains(">     ⚬ body"), "{rows}");
+}
+
+#[test]
+fn losing_a_nested_property_cancels_its_pending_save() {
+    use ardent_core::properties::EditTarget;
+    use std::cell::Cell;
+
+    let available = Cell::new(true);
+    let load = |_: &str| {
+        let mut doc = document("x");
+        Arc::make_mut(&mut doc.properties).insert(
+            2,
+            vec![Property {
+                name: "description".into(),
+                value: "old".into(),
+                inline: false,
+            }],
+        );
+        doc.declarations.insert((2, 0), "root.description".into());
+        if available.get() {
+            doc.edits.insert(
+                (2, 0),
+                EditTarget {
+                    kind: EditKind::Stored,
+                    file: "src/#test.txt".into(),
+                    node: doc.outline.nodes[2].path.clone(),
+                    plugin: "@tags".into(),
+                    entry: "original".into(),
+                    field: "root.description".into(),
+                    row_name: "root.description".into(),
+                    original: "old".into(),
+                },
+            );
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char('p'), Right, Down, Right, Down, Right, Down, Char('e')] {
+        browser.key(key, 6, false, &load);
+    }
+    assert!(browser.typing());
+    let mut lifetime = std::sync::Weak::new();
+    let (send, receive) = mpsc::channel();
+    browser.handle_key(
+        Enter.into(),
+        &Paging::default(),
+        &load,
+        |target, _, active| {
+            assert_eq!(target.node, document("x").outline.nodes[2].path);
+            lifetime = active;
+            Ok(receive)
+        },
+    );
+    available.set(false);
+    browser.refresh(files(None), &load);
+    assert!(lifetime.upgrade().is_none());
+    assert!(send.send(Ok(None)).is_err());
+    assert!(!browser.typing());
+    assert!(
+        snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains("field is no longer available")
+    );
+}
+
+#[test]
+fn edit_body_contents_in_the_outline_and_return_to_the_body() {
+    let load = |_: &str| {
+        let mut doc = document("x");
+        doc.hidden_empty_nodes.clear();
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, Down, Char('e')] {
         browser.key(key, 6, false, &load);
     }
     let rows = snapshot(&browser, 100, 30).0.join("\n");
@@ -167,9 +249,8 @@ fn edit_hidden_child_contents_from_its_concrete_row_and_return_there() {
     );
     assert!(browser.poll_save(&load));
     assert!(!browser.typing());
-    assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 0));
-    let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains(">     ⚬ body"), "{rows}");
+    assert!(matches!(browser.screen(), Some(Screen::Outline(page)) if page.tree.selected == 2));
+    assert!(browser.property_cursor().is_none());
 }
 
 #[test]

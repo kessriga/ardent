@@ -322,6 +322,9 @@ fn run_with_lock(
     report.tag_definitions = config.tag_definitions;
     // A first visibility override can target a format tag the project has never referenced.
     let edited_format_tag = match &mode {
+        Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
+            Some(type_tag.as_str()).filter(|id| id.contains('.'))
+        }
         Run::Edit { target, .. } if let EditKind::ChildDefault { owner, .. } = &target.kind => {
             Some(owner.as_str())
         }
@@ -377,7 +380,7 @@ fn run_with_lock(
             EditKind::Source { .. } | EditKind::NodeSource { .. } | EditKind::RefreshSource => Err(
                 io::Error::other("Source properties require a source action"),
             ),
-            EditKind::Stored | EditKind::Tag { .. } => views::commit(
+            EditKind::Stored | EditKind::Tag { .. } | EditKind::UnsetTag { .. } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
