@@ -471,7 +471,7 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
     let (available, choices) = project.agent_action_choices(target, &|| true)?;
     let offers = super::super::action_signatures(target, available, choices);
     assert!(offers.contains(&json!({
-        "verb": "delete-node", "node_path": target, "scope": "subtree", "parameters": []
+        "verb": "delete-node", "node_path": target, "description": ardent_core::actions::DELETE_NODE_DESCRIPTION, "parameters": []
     })));
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = serde_json::from_value::<Plan>(json!({"steps":[

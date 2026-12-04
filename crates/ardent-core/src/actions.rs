@@ -6,6 +6,10 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+/// Describes the extent of deletion in interactive and hosted action discovery.
+pub const DELETE_NODE_DESCRIPTION: &str =
+    "Deletes the selected node and all its descendants from the source file.";
+
 mod choices;
 pub use CreateArgument as ActionParameter;
 pub use choices::ActionChoice;

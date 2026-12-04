@@ -22,3 +22,9 @@ arguments. Only a permitted choice can execute after approval.
 - **THEN** it can distinguish the disabled visibility choice from an enabled return type choice in the structured list
 - **AND** the host refuses a request to set visibility, including one submitted without discovery or disabled after
   review
+
+#### Scenario: Discover subtree deletion
+
+- **WHEN** the agent discovers `delete-node` on an eligible node
+- **THEN** its description states that deletion removes the selected node and all its descendants from the source file
+- **AND** the action has an empty parameter list and no separate `scope` field

@@ -2,7 +2,9 @@
 
 use crate::instance_actions::{self, InspectorAction};
 use crate::keymap::Action;
-use ardent_core::actions::{ActionChoice, AvailableActions, CreateSignature};
+use ardent_core::actions::{
+    ActionChoice, AvailableActions, CreateSignature, DELETE_NODE_DESCRIPTION,
+};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -99,8 +101,20 @@ impl ActionList {
                 Invocation::Close
             };
             entries.push(Entry::branch(0, action.label, Some(invocation)));
-            for line in action.signature.lines() {
-                let mut row = Entry::detail(1, line.into_owned());
+            let details = action
+                .signature
+                .arguments
+                .iter()
+                .map(instance_actions::parameter_label)
+                .chain(
+                    action
+                        .signature
+                        .editor
+                        .map(|editor| format!("editor: {}", editor.as_str())),
+                )
+                .chain((action.key == "delete-node").then(|| DELETE_NODE_DESCRIPTION.to_owned()));
+            for line in details {
+                let mut row = Entry::detail(1, line);
                 row.invocation = Some(Invocation::Close);
                 entries.push(row);
             }

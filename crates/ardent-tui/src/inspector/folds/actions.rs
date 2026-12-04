@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use ardent_core::actions::DELETE_NODE_DESCRIPTION;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{Contents, Field, Items, property};
@@ -256,7 +257,7 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
 
 fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<Field> {
     let description = match name {
-        "delete-node" => "Deletes the selected node and all its descendants from the source file.",
+        "delete-node" => DELETE_NODE_DESCRIPTION,
         "set-contents" => "Replaces the editable contents of the selected node.",
         _ => definitions.tag_description(type_tag).unwrap_or_default(),
     };

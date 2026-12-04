@@ -3,7 +3,6 @@
 #[cfg(test)]
 mod projection_tests;
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, Weak};
@@ -30,7 +29,6 @@ pub(crate) struct InspectorAction {
 
 #[derive(Default)]
 pub(crate) struct Signature {
-    pub(crate) scope: Option<&'static str>,
     pub(crate) arguments: Vec<ActionParameter>,
     pub(crate) editor: Option<ArgumentEditor>,
 }
@@ -43,23 +41,6 @@ pub(crate) fn parameter_label(arg: &ActionParameter) -> String {
         text.push_str(constraint);
     }
     text
-}
-
-impl Signature {
-    pub(crate) fn lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
-        self.scope
-            .into_iter()
-            .map(Cow::Borrowed)
-            .chain(
-                self.arguments
-                    .iter()
-                    .map(|arg| Cow::Owned(parameter_label(arg))),
-            )
-            .chain(
-                self.editor
-                    .map(|editor| Cow::Owned(format!("editor: {}", editor.as_str()))),
-            )
-    }
 }
 
 impl InspectorAction {
@@ -95,7 +76,6 @@ impl InspectorAction {
                 &action.node_path,
                 action.action.as_str().into(),
                 Signature {
-                    scope: None,
                     arguments: vec![ActionParameter::required("value", None)],
                     editor: Some(action.editor),
                 },
@@ -106,10 +86,7 @@ impl InspectorAction {
                 target,
                 &path,
                 "delete-node".into(),
-                Signature {
-                    scope: Some("scope: selected node and all its descendants"),
-                    ..Default::default()
-                },
+                Signature::default(),
             ));
         }
         entries

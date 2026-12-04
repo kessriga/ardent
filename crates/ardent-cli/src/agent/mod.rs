@@ -5,7 +5,7 @@ mod plan;
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::actions::{ActionChoice, AvailableActions};
+use ardent_core::actions::{ActionChoice, AvailableActions, DELETE_NODE_DESCRIPTION};
 use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
@@ -142,7 +142,7 @@ fn action_signatures(
     let mut actions = Vec::new();
     if let Some(target) = available.delete {
         actions.push(
-            json!({"verb":"delete-node","node_path":target,"parameters":[],"scope":"subtree"}),
+            json!({"verb":"delete-node","node_path":target,"parameters":[],"description":DELETE_NODE_DESCRIPTION}),
         );
     }
     for (verb, list, kind) in [
