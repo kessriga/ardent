@@ -16,8 +16,14 @@ pub(super) fn instance(action: &InspectorAction, definitions: &TagDefinitions) -
 }
 
 fn instance_field(action: &InspectorAction, fields: Vec<Field>) -> Field {
+    let key = match &action.declaration {
+        Some(declaration) if declaration.verb == ActionVerb::EditContents => {
+            format!("{} {}", action.key, declaration.target)
+        }
+        _ => action.key.clone(),
+    };
     (
-        format!("{} on {}", action.key, action.node_path),
+        format!("{key} on {}", action.node_path),
         property("", action.label.clone()),
         None,
         Contents::Fields(fields),

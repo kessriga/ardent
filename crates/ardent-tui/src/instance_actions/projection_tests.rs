@@ -1,4 +1,8 @@
-use ardent_core::actions::{CreateGrant, CreateSignature, PropertyAction};
+use ardent_core::actions::{
+    CreateGrant, CreateSignature, NodeAction, NodeActionOffer, NodeEditDeclaration, PrimaryAction,
+    PropertyAction,
+};
+use ardent_core::config::Config;
 use ardent_core::tags::FormatTag;
 use ardent_core::theme::Rgb;
 
@@ -103,6 +107,78 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
             None,
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result<()> {
+    let mut doc = editing_document("")?;
+    let node = 1;
+    let primary_edit = |editor| NodeEditDeclaration {
+        action: PrimaryAction::EditContents,
+        editor,
+    };
+    let base = FormatTag {
+        edit_action: Some(primary_edit(ArgumentEditor::SingleLine)),
+        ..Default::default()
+    };
+    let derived = FormatTag {
+        tags: vec!["demo.base".into()],
+        edit_action: Some(primary_edit(ArgumentEditor::Multiline)),
+        ..Default::default()
+    };
+    let note = FormatTag {
+        edit_action: Some(primary_edit(ArgumentEditor::Multiline)),
+        ..Default::default()
+    };
+    doc.tag_definitions = Config::from_yaml(
+        "schema: 1\nformats: {demo: {}}\ntag-definitions:\n  review: {color: '#123456', tags: [demo.base, demo.note]}",
+    )
+    .expect("project tag contributing two prototypes")
+    .tag_definitions;
+    doc.tag_definitions.extend_format_metadata(
+        [
+            ("demo.base".into(), base),
+            ("demo.derived".into(), derived),
+            ("demo.note".into(), note),
+        ]
+        .into(),
+    );
+    doc.tags.insert(node, vec![("review".into(), Rgb(0, 0, 0))]);
+    doc.outline.nodes[node].type_tag = "demo.derived".into();
+    let path = doc.outline.nodes[node].path.clone();
+    for disabled in [false, true] {
+        let snapshot = InspectedActions {
+            supported: AvailableActions {
+                node_edits: vec![NodeActionOffer {
+                    node_path: path.clone(),
+                    action: NodeAction::EditContents,
+                    editor: ArgumentEditor::Multiline,
+                }],
+                ..Default::default()
+            },
+            disabled: if disabled {
+                [(path.clone(), ["edit-contents".into()].into())].into()
+            } else {
+                BTreeMap::new()
+            },
+        };
+        let actions = describe_instance(&doc, node, snapshot);
+        assert_eq!(actions.len(), 3);
+        for (row, target) in actions
+            .iter()
+            .zip(["demo.base", "demo.derived", "demo.note"])
+        {
+            let grant = row.declaration.as_ref().expect("contents declaration");
+            assert_eq!(grant.target, target);
+            assert_eq!(grant.granted_by, [target]);
+            let effective = target == "demo.derived";
+            assert_eq!(row.key, "edit-contents");
+            assert_eq!(row.can_change_enabled, effective);
+            assert_eq!(row.supported, effective);
+            assert_eq!(row.enabled, effective && !disabled);
+        }
+    }
     Ok(())
 }
 

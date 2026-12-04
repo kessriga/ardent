@@ -87,10 +87,17 @@ impl TagDefinitions {
 
     /// Primary source edit from the node type and its contributing tags. Per-node discovery verifies applicability.
     pub fn edit_action(&self, type_tag: &str) -> Option<NodeEditDeclaration> {
+        self.edit_action_source(type_tag).map(|(_, action)| action)
+    }
+
+    /// The tag whose primary edit applies to instances of this type.
+    pub fn edit_action_source(&self, type_tag: &str) -> Option<(&str, NodeEditDeclaration)> {
         let mut action = None;
         self.visit_prototypes(std::iter::once(type_tag), |id| {
-            if let Some(declaration) = self.formats.get(id).and_then(|tag| tag.edit_action) {
-                action = Some(declaration);
+            if let Some((owner, tag)) = self.formats.get_key_value(id)
+                && let Some(declaration) = tag.edit_action
+            {
+                action = Some((owner.as_str(), declaration));
             }
         })
         .ok()?;

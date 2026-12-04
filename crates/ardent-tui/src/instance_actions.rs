@@ -4,7 +4,7 @@
 mod projection_tests;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
@@ -192,10 +192,15 @@ fn describe_instance(
     let mut overrides = snapshot.disabled.remove(path).unwrap_or_default();
     let mut rows = Vec::new();
     for (owner, key, declaration) in inherited_grants(doc, node) {
-        let overridden = overrides.remove(&key);
-        let mut action = own
-            .remove(&key)
-            .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden));
+        let mut action = if let Some(key) = key {
+            let overridden = overrides.remove(&key);
+            own.remove(&key)
+                .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden))
+        } else {
+            let mut action = InspectorAction::unavailable(path, "edit-contents".into(), false);
+            action.label = format!("edit-contents (#{})", declaration.target);
+            action
+        };
         action.declaration = Some(declaration);
         action.owner = owner;
         rows.push(action);
@@ -228,7 +233,7 @@ fn attach_descendant_grants(doc: &Document, descendants: &mut [InspectorAction])
         if let Some(actions) = targets.remove(&descendant.path) {
             let mut grants: BTreeMap<_, _> = inherited_grants(doc, index)
                 .into_iter()
-                .map(|(_, key, declaration)| (key, declaration))
+                .filter_map(|(_, key, declaration)| Some((key?, declaration)))
                 .collect();
             for action in actions {
                 action.declaration = grants.remove(&action.key);
@@ -238,27 +243,31 @@ fn attach_descendant_grants(doc: &Document, descendants: &mut [InspectorAction])
 }
 
 /// Keep the first contribution group and every distinct grantor of the same action.
-fn inherited_grants(doc: &Document, node: usize) -> Vec<(String, String, ActionDeclaration)> {
-    let routes = std::iter::once(&doc.outline.nodes[node].type_tag).chain(
+fn inherited_grants(
+    doc: &Document,
+    node: usize,
+) -> Vec<(String, Option<String>, ActionDeclaration)> {
+    let type_tag = &doc.outline.nodes[node].type_tag;
+    let edit_owner = doc
+        .tag_definitions
+        .edit_action_source(type_tag)
+        .map(|(owner, _)| owner);
+    let routes = std::iter::once(type_tag).chain(
         doc.tags
             .get(&node)
             .into_iter()
             .flatten()
             .map(|(tag, _)| tag),
     );
-    let mut rows: Vec<(String, String, ActionDeclaration)> = Vec::new();
-    let mut indices = BTreeMap::<String, usize>::new();
+    let mut rows: Vec<(String, Option<String>, ActionDeclaration)> = Vec::new();
+    let mut indices = HashMap::<_, usize>::new();
     for tag in routes {
         let Some(metadata) = doc.tag_definitions.inspect_tag(tag) else {
             continue;
         };
         for grant in metadata.actions {
-            let key = match grant.verb {
-                ActionVerb::Set => format!("set {}", grant.target),
-                ActionVerb::Create => format!("create {}", grant.target),
-                ActionVerb::EditContents => "edit-contents".to_owned(),
-            };
-            if let Some(index) = indices.get(&key) {
+            let identity = (grant.verb, grant.target.clone());
+            if let Some(index) = indices.get(&identity) {
                 let origins = &mut rows[*index].2.granted_by;
                 for owner in grant.granted_by {
                     if !origins.contains(&owner) {
@@ -266,7 +275,14 @@ fn inherited_grants(doc: &Document, node: usize) -> Vec<(String, String, ActionD
                     }
                 }
             } else {
-                indices.insert(key.clone(), rows.len());
+                indices.insert(identity, rows.len());
+                let key = match grant.verb {
+                    ActionVerb::Set => Some(format!("set {}", grant.target)),
+                    ActionVerb::Create => Some(format!("create {}", grant.target)),
+                    ActionVerb::EditContents => {
+                        (edit_owner == Some(grant.target.as_str())).then(|| "edit-contents".into())
+                    }
+                };
                 rows.push((tag.to_owned(), key, grant));
             }
         }
