@@ -51,9 +51,9 @@ those comments and the owner. Inner annotations belong to the enclosing scope.
 Use the existing project lock, tracked-file selection, revision binding and action restrictions. Recheck format
 ownership, support and the target's effective permission. Reject file roots, absent source and extra arguments. In
 `ardent-format`, validate offsets against the reviewed bytes. Require the extent to cover the selected node, except for
-a shared line ending and any container prefix on the surviving line. Constrain extra bytes to adjacent separators and
-reject boundary claims that consume unrelated text. A successful parse alone cannot detect deletion of an unrelated
-comment.
+shared blank lines, a shared line ending and any container prefix on the surviving line. Constrain extra bytes to
+adjacent separators and reject boundary claims that consume unrelated text. A successful parse alone cannot detect
+deletion of an unrelated comment.
 
 In the shared CLI action host, rescan the candidate before publishing. Compare its outline with the original after
 excluding exactly the target and its descendants. Match survivors in order by parent correspondence, type, kind,

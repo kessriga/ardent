@@ -50,18 +50,20 @@ impl Selection {
             Err(RuntimeError::Syntax { .. }) => return Ok(None),
             Err(error) => return Err(io::Error::other(error)),
         };
-        Ok(
-            survivors(&self.outline, index, &range, &after, &self.bytes, |gap| {
-                self.plugin
-                    .highlight(&self.bytes)
-                    .is_ok_and(|spans| only_comments_and_space(&self.bytes, gap, &spans))
+        Ok(survivors(&self.outline, index, &range, &after, |gap| {
+            self.bytes.get(gap.clone()).is_some_and(|bytes| {
+                bytes.iter().all(u8::is_ascii_whitespace)
+                    || self
+                        .plugin
+                        .highlight(&self.bytes)
+                        .is_ok_and(|spans| only_comments_and_space(&self.bytes, gap, &spans))
             })
-            .map(|(parent, displaced)| Deletion {
-                candidate,
-                parent,
-                displaced,
-            }),
-        )
+        })
+        .map(|(parent, displaced)| Deletion {
+            candidate,
+            parent,
+            displaced,
+        }))
     }
 
     fn require_deletion(&mut self) -> io::Result<Deletion> {
@@ -96,8 +98,7 @@ fn survivors(
     index: usize,
     range: &Range<usize>,
     after: &Outline,
-    source: &[u8],
-    mut comments_only: impl FnMut(Range<usize>) -> bool,
+    mut is_trivia: impl FnMut(Range<usize>) -> bool,
 ) -> Option<(String, BTreeSet<String>)> {
     let node = before.nodes.get(index)?;
     let target = &node.path;
@@ -107,7 +108,8 @@ fn survivors(
     // The guest can retain the final newline and the next block's marker inside the selected scan range.
     let shared_end = (range.end < node.range.end).then(|| shift(node.range.end));
     let matches_endpoint = |old: usize, new: usize| {
-        new == shift(old) || (old == range.start && shared_end == Some(new))
+        new == shift(old)
+            || ((old == range.start || old == node.range.start) && shared_end == Some(new))
     };
     let mut paths = HashMap::new();
     let mut displaced = BTreeSet::new();
@@ -141,23 +143,18 @@ fn survivors(
                 return None;
             }
             let gap = range.end..new.range.start.checked_add(range.len())?;
-            if !source.get(gap.clone())?.iter().all(u8::is_ascii_whitespace) && !comments_only(gap)
-            {
+            if !is_trivia(gap) {
                 return None;
             }
         }
-        if !matches_endpoint(old.range.end, new.range.end) {
-            // A parent's final child can leave whitespace after its last remaining token (e.g. Rust `where`).
-            if !is_parent
+        // A trailing child's removal can leave comments outside the parent's rescanned range.
+        if !matches_endpoint(old.range.end, new.range.end)
+            && (!is_parent
                 || old.range.end > range.end
                 || old.range.end < node.range.end
-                || source
-                    .get(new.range.end..range.start)?
-                    .iter()
-                    .any(|b| !b.is_ascii_whitespace())
-            {
-                return None;
-            }
+                || !is_trivia(new.range.end..range.start))
+        {
+            return None;
         }
         paths.insert(old.path.as_str(), new.path.as_str());
         if old.path != new.path {
@@ -271,7 +268,7 @@ mod tests {
         let last = item("last", 2..3, vec![]);
         let valid = build(&[item("outer", 0..5, vec![last.clone()])]);
         assert_eq!(
-            survivors(&before, 2, &(1..2), &valid, b"abcdef", |_| false),
+            survivors(&before, 2, &(1..2), &valid, |_| false),
             Some(("doc#outer".into(), ["doc#outer/first".into()].into()))
         );
         for invalid in [
@@ -279,7 +276,7 @@ mod tests {
             build(&[item("outer", 0..5, vec![]), last]),
             build(&[item("outer", 0..5, vec![item("last", 1..2, vec![])])]),
         ] {
-            assert!(survivors(&before, 2, &(1..2), &invalid, b"abcdef", |_| false).is_none());
+            assert!(survivors(&before, 2, &(1..2), &invalid, |_| false).is_none());
         }
     }
 }

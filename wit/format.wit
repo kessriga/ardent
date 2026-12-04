@@ -252,7 +252,7 @@ world source-node-edits {
 /// Remove a complete written subtree at its zero-based scanner index.
 interface subtree-deletion {
     record extent { start: u32, end: u32 }
-    /// Include the scanner span and its separators. A shared LF or CRLF and the next line's container prefix may survive.
+    /// Include the scanner span and its separators. Preserve shared line endings, container prefixes and blank lines between blocks.
     removal: func(source: list<u8>, node: u32) -> result<option<extent>, string>;
 }
 

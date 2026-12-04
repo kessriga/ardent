@@ -24,6 +24,11 @@ container.
 - **WHEN** a caller deletes the middle item from a three-item bullet list
 - **THEN** the list survives with the first and last items in their original order and with their original text
 
+#### Scenario: Remove the last item before a paragraph
+
+- **WHEN** a reader deletes the final item from a list with multiple items followed by blank lines and a paragraph
+- **THEN** the remaining list and the paragraph stay separate, and the blank lines keep their original bytes
+
 #### Scenario: Preserve the enclosing list item
 
 - **WHEN** a caller deletes the heading in the first item of a two-item bullet list and the heading shares its final

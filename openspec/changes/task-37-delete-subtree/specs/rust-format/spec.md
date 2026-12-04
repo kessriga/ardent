@@ -27,6 +27,7 @@ by the outline and any separators needed at the deletion boundary.
 
 - **WHEN** a reader deletes the only predicate from a written function `where` clause
 - **THEN** the `where` node survives as an empty clause and any trailing predicate comma disappears
+- **AND** any ordinary comment between the keyword and predicate keeps its original bytes
 
 ## MODIFIED Requirements
 

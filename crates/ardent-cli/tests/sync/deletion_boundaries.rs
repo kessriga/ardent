@@ -26,12 +26,59 @@ fn quoted_list_peers_keep_their_markers_after_deletion() -> TestResult {
 }
 
 #[test]
+fn deleting_the_final_list_item_preserves_the_following_paragraph() -> TestResult {
+    let project = Project::new()?;
+    let file = "guide.md";
+    for (before, parent, after) in [
+        ("- one\n- two\n\nend\n", "guide.md#list.1", "- one\n\nend\n"),
+        (
+            "- one\r\n- two\r\n \t\r\n\r\nend\r\n",
+            "guide.md#list.1",
+            "- one\r\n \t\r\n\r\nend\r\n",
+        ),
+        (
+            "  - one\n  - two\n\nend\n",
+            "guide.md#list.1",
+            "  - one\n\nend\n",
+        ),
+        (
+            "> - one\n> - two\n>\n> end\n",
+            "guide.md#quote.1/list.1",
+            "> - one\n>\n> end\n",
+        ),
+        (
+            "- outer\n  - one\n  - two\n\n  end\n",
+            "guide.md#list.1/item.1/list.1",
+            "- outer\n  - one\n\n  end\n",
+        ),
+    ] {
+        let target = format!("{parent}/item.2");
+        project.write(file, before)?;
+        assert!(successful(action(&project, &["list", &target])?)?.contains("delete-node"));
+        assert_eq!(
+            successful(action(&project, &["run", &target, "delete-node"])?)?,
+            parent
+        );
+        assert_eq!(fs::read_to_string(project.path(file))?, after);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_written_where_clause_can_lose_its_only_predicate() -> TestResult {
     let project = Project::new()?;
     let parent = "engine.rs#fn f/where";
     for (before, after) in [
         ("fn f<T>() where T: Copy {}\n", "fn f<T>() where {}\n"),
         ("fn f<T>() where T: Copy, {}\n", "fn f<T>() where {}\n"),
+        (
+            "fn f<T>() where /*keep*/ T: Copy {}\n",
+            "fn f<T>() where /*keep*/  {}\n",
+        ),
+        (
+            "fn f<T>() where // keep\r\n    T: Copy,\r\n{}\r\n",
+            "fn f<T>() where // keep\r\n{}\r\n",
+        ),
         (
             "fn f<T>()\nwhere\n    T: Copy,\n{}\n",
             "fn f<T>()\nwhere\n{}\n",

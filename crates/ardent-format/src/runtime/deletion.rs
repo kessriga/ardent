@@ -52,31 +52,22 @@ fn checked(
     if extent.is_empty() || splits_crlf(extent.start) || splits_crlf(extent.end) {
         return Err(invalid);
     }
+    let Some(left) = source.get(extent.start..node.start) else {
+        return Err(invalid);
+    };
+    let horizontal = |b: &u8| matches!(b, b' ' | b'\t');
     if extent.end < node.end {
-        let continuation = source.get(extent.end..node.end).and_then(|tail| {
-            tail.strip_prefix(b"\r\n")
-                .or_else(|| tail.strip_prefix(b"\n"))
-        });
-        if extent.start == node.start
-            && continuation.is_some_and(|prefix| {
-                prefix.iter().all(|b| matches!(b, b' ' | b'\t' | b'>'))
-                    && (prefix.is_empty()
-                        || source
-                            .get(node.end)
-                            .is_some_and(|b| !matches!(b, b'\r' | b'\n')))
-            })
+        if extent.end > node.start
+            && left.iter().all(horizontal)
+            && shared_tail(source, &node, &extent)
         {
             return Ok(extent);
         }
         return Err(invalid);
     }
-    let Some(left) = source.get(extent.start..node.start) else {
-        return Err(invalid);
-    };
     let Some(right) = source.get(node.end..extent.end) else {
         return Err(invalid);
     };
-    let horizontal = |b: &u8| matches!(b, b' ' | b'\t');
     let (left_padding, right_padding) = match (
         left.iter().position(|b| *b == b','),
         right.iter().position(|b| *b == b','),
@@ -98,6 +89,49 @@ fn checked(
     Ok(extent)
 }
 
+/// A scan span may include blank separator lines and the next block's continuation prefix.
+fn shared_tail(source: &[u8], node: &Range<usize>, extent: &Range<usize>) -> bool {
+    let Some(tail) = source.get(extent.end..node.end) else {
+        return false;
+    };
+    let line_prefix = |offset: usize| {
+        source[..offset]
+            .rsplit(|&b| b == b'\n')
+            .next()
+            .unwrap_or_default()
+    };
+    let marker = |b: &u8| matches!(b, b' ' | b'\t' | b'>');
+    let prefix = line_prefix(node.start);
+    let quoted = prefix.iter().all(marker) && prefix.contains(&b'>');
+    let blank = |line: &[u8]| {
+        line.iter()
+            .all(|b| matches!(b, b' ' | b'\t') || (quoted && *b == b'>'))
+    };
+
+    // Outside a blank line, only a shared line ending can separate the node from retained bytes.
+    let tail = if blank(line_prefix(extent.end)) {
+        tail
+    } else if extent.start == node.start {
+        let Some(rest) = tail
+            .strip_prefix(b"\r\n")
+            .or_else(|| tail.strip_prefix(b"\n"))
+        else {
+            return false;
+        };
+        rest
+    } else {
+        return false;
+    };
+    let mut lines = tail.split(|&b| b == b'\n');
+    let last = lines.next_back().unwrap_or_default();
+    lines.all(|line| blank(line.strip_suffix(b"\r").unwrap_or(line)))
+        && (last.is_empty()
+            || (last.iter().all(marker)
+                && source
+                    .get(node.end)
+                    .is_some_and(|b| !matches!(b, b'\r' | b'\n'))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +150,20 @@ mod tests {
         assert!(checked(b"field", 0..5, 1..5).is_err());
         assert!(checked(b"field", 0..5, 0..6).is_err());
         assert!(checked(b"field", 0..0, 0..0).is_err());
+    }
+
+    #[test]
+    fn allows_complete_blank_lines_at_the_end_of_a_node() {
+        let source = b"- item\n \t\r\n\nnext";
+        assert_eq!(checked(source, 0..12, 0..7).ok(), Some(0..7));
+        let quoted = b"> - one\n> - two\n>\n> end\n";
+        assert_eq!(checked(quoted, 10..20, 9..17).ok(), Some(9..17));
+        assert!(checked(quoted, 10..20, 8..16).is_err()); // The preceding quote marker belongs to its container.
+        for tail in [b" \r\r\n".as_slice(), b" >\n", b" \n ", b"text\n"] {
+            let source = [b"- item\n".as_slice(), tail].concat();
+            assert!(checked(&source, 0..source.len(), 0..7).is_err());
+        }
+        assert!(checked(b"- item \n", 0..8, 0..6).is_err());
     }
 
     #[test]

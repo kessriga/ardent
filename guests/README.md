@@ -131,8 +131,9 @@ receives the current source and a zero-based scanner index. Return the complete 
 unsupported node. Start from the full scan range, including annotations and section content. Extend it only over
 adjacent line padding and a required list separator. A nested section can share its final line ending with its enclosing
 list or quote. Preserve that whole LF or CRLF and any continuation prefix of the next block so the surviving lines
-retain their original markers and indentation. The host checks these boundaries and rescans the candidate to verify that
-the parent and all unrelated nodes survive. Existing scanner components can omit this export.
+retain their original markers and indentation. When a final list item includes blank lines before the next block, leave
+those lines in place. The host checks these boundaries and rescans the candidate to verify that the parent and all
+unrelated nodes survive. Existing scanner components can omit this export.
 
 ### Tag declarations and values
 
