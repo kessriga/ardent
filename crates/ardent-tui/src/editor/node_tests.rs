@@ -54,7 +54,7 @@ fn document(name: &str) -> Document {
             (
                 "sample.block".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: PrimaryAction::EditContents,
+                    action: PrimaryAction::SetContents,
                     editor: ArgumentEditor::Multiline,
                 })),
             ),
@@ -64,7 +64,7 @@ fn document(name: &str) -> Document {
     doc.node_edits.insert(
         2,
         NodeEditRange {
-            action: NodeAction::EditContents,
+            action: NodeAction::SetContents,
             range: body..body,
         },
     );
@@ -278,7 +278,7 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
         browser.key(key, 6, false, &load);
     }
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains("─ edit-contents "), "{rows}");
+    assert!(rows.contains("─ set-contents "), "{rows}");
     browser.key(Char('q'), 6, false, &load);
     browser.handle_key(
         KeyEvent::new(Enter, KeyModifiers::ALT),
@@ -362,7 +362,7 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
                 "rust.body".into(),
                 FormatTag {
                     edit_action: Some(NodeEditDeclaration {
-                        action: PrimaryAction::EditContents,
+                        action: PrimaryAction::SetContents,
                         editor: ArgumentEditor::Multiline,
                     }),
                     ..Default::default()
@@ -373,7 +373,7 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
         doc.node_edits.insert(
             1,
             NodeEditRange {
-                action: NodeAction::EditContents,
+                action: NodeAction::SetContents,
                 range: edit.clone(),
             },
         );

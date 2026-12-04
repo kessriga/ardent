@@ -263,7 +263,7 @@ impl Selection {
 
 impl Selection {
     pub(super) fn offered_action(&mut self, project: &Project, key: &str) -> io::Result<bool> {
-        if let Some(child) = key.strip_prefix("create ") {
+        if let Some(child) = key.strip_prefix("create-node ") {
             return Ok(self
                 .create_offers()
                 .any(|action| action.child_type == child));

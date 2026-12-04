@@ -102,7 +102,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     assert_eq!(
         tags["rust.body"].edit_action,
         Some(NodeEditDeclaration {
-            action: PrimaryAction::EditContents,
+            action: PrimaryAction::SetContents,
             editor: ArgumentEditor::Multiline
         })
     );
@@ -127,7 +127,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let edits = rust.node_edits(source)?;
     assert_eq!(edits.len(), 1);
     for (index, edit) in edits {
-        assert_eq!(edit.action, NodeAction::EditContents);
+        assert_eq!(edit.action, NodeAction::SetContents);
         assert_eq!(outline.nodes[index].label, "body");
         let (original, value) = ("", "\n // braces stay in source\n");
         assert_eq!(&source[edit.range.clone()], original.as_bytes());

@@ -539,7 +539,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"el")?;
     session.wait_screen(
         &["fn reset properties", "type: rust.body"],
-        &["─ edit-contents "],
+        &["─ set-contents "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
     session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
@@ -553,7 +553,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         ],
     )?;
     session.keys(b"qjjje")?;
-    session.wait_for("─ edit-contents ")?;
+    session.wait_for("─ set-contents ")?;
     session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path).is_ok_and(|s| {
@@ -562,7 +562,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(
         &["body"],
-        &["fn reset properties", "─ edit-contents ", "Saving…"],
+        &["fn reset properties", "─ set-contents ", "Saving…"],
     )?;
     session.keys(b"q")?;
     session.wait_restored()?;

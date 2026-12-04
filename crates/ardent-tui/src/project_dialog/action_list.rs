@@ -176,7 +176,7 @@ mod tests {
         let mut list = ActionList::new(target, actions);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ create rust.fn"));
+        assert!(rows.contains("> ▸ create-node rust.fn"));
         assert!(rows.contains("▸ set-property visibility on /body/fn nested"));
         assert!(
             rows.contains("▸ set-property visibility on engine.rs#fn resetting/body/fn nested")
@@ -205,14 +205,14 @@ mod tests {
             set_property: Vec::new(),
             node_edits: vec![NodeActionOffer {
                 node_path: target.into(),
-                action: NodeAction::EditContents,
+                action: NodeAction::SetContents,
                 editor: ArgumentEditor::Multiline,
             }],
         };
         let mut list = ActionList::new(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ edit-contents"));
+        assert!(rows.contains("▾ set-contents"));
         assert!(rows.contains("⚬ value (required text)"));
         assert!(rows.contains("⚬ editor: multiline"));
     }

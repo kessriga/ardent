@@ -41,7 +41,7 @@ impl HostedAgent for Agent {
         let applied = Arc::clone(&self.0);
         AgentPlan::new(
             vec![
-                "create rust.fn reset on notes.md".into(),
+                "create-node rust.fn reset on notes.md".into(),
                 "set-property return-type u32 on step 1".into(),
             ],
             move |progress| {
@@ -68,7 +68,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
-        assert!(rows.contains("• create rust.fn reset"));
+        assert!(rows.contains("• create-node rust.fn reset"));
         assert!(rows.contains("• set-property return-type u32"));
         assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
         press(&mut browser, Enter);
@@ -112,7 +112,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     let (rows, paging) = snapshot(&browser, 40, 4);
     let text = rows.join("\n");
     assert!(
-        text.contains("• create rust.fn reset") && text.contains("Accept? Y/N"),
+        text.contains("• create-node rust.fn reset") && text.contains("Accept? Y/N"),
         "{text}"
     );
     let mut paging = paging;

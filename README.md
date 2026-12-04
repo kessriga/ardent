@@ -334,7 +334,7 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create, rust.fn], [set-property, rust.vis-item.visibility]]`. For
+Project tags can grant source actions with `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For
 `set-property`, use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The
 active format plugin determines which granted actions it supports on that node.
 
@@ -443,14 +443,14 @@ Scripts and agents can discover and run the same action in the example project:
 ```sh
 cd examples
 ardent action list 'rust/shift_log.rs#mod log/mod morning'
-ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
+ardent action run 'rust/shift_log.rs#mod log/mod morning' create-node rust.fn report
 ```
 
 Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
 prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set-property visibility pub` or to
-a `create` action. Ardent rejects the edit if the source, owning format, or installed component changed.
+a `create-node` action. Ardent rejects the edit if the source, owning format, or installed component changed.
 
-The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
+The list prints `create-node rust.fn <name>`. Listing reads the current source and tag assignments without updating project
 structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
 preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
 external editor can still write between that final check and replacement.
@@ -528,7 +528,7 @@ Start top-level statements at the left margin and indent nested blocks normally.
 indentation in the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `edit-contents` actions for applicable nodes.
+agent sees the same `set-property name`, `set-property declared-type` and `set-contents` actions for applicable nodes.
 
 ### Show progress beside a heading
 

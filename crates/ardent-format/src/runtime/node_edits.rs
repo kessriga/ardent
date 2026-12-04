@@ -16,7 +16,7 @@ use exports::ardent::format::node_edits::{Action, Editor, PrimaryAction as Guest
 impl From<Action> for NodeAction {
     fn from(action: Action) -> Self {
         match action {
-            Action::EditContents => Self::EditContents,
+            Action::EditContents => Self::SetContents,
         }
     }
 }
@@ -24,7 +24,7 @@ impl From<Action> for NodeAction {
 impl From<NodeAction> for Action {
     fn from(action: NodeAction) -> Self {
         match action {
-            NodeAction::EditContents => Self::EditContents,
+            NodeAction::SetContents => Self::EditContents,
         }
     }
 }
@@ -63,7 +63,7 @@ impl Runtime {
                     GuestPrimaryAction::SetNameProperty => {
                         PrimaryAction::SetProperty("root.name".into())
                     }
-                    GuestPrimaryAction::EditContents => PrimaryAction::EditContents,
+                    GuestPrimaryAction::EditContents => PrimaryAction::SetContents,
                 },
                 editor: match entry.argument_editor {
                     Editor::SingleLine => ArgumentEditor::SingleLine,

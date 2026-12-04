@@ -11,7 +11,7 @@ fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Err
     let text = "schema: 1
 formats: {rust: {}}
 tag-definitions:
-  make: {color: '#110000', actions: [[create, rust.fn]]}
+  make: {color: '#110000', actions: [[create-node, rust.fn]]}
   review: {tags: [make], color: '#001100'}
 ";
     let tags = Config::from_yaml(text)?.tag_definitions;
@@ -21,17 +21,24 @@ tag-definitions:
         BTreeSet::from(["rust.fn"])
     );
     assert!(tags.create_grants("rust.impl", &[])?.is_empty());
+    let legacy = Config::from_yaml(&text.replace("[create-node,", "[create,"))?;
+    assert_eq!(
+        legacy
+            .tag_definitions
+            .create_grants("rust.impl", &assigned)?,
+        BTreeSet::from(["rust.fn"])
+    );
     for invalid in [
-        "[create, rust.fn, reset]",
+        "[create-node, rust.fn, reset]",
         "[delete, rust.fn]",
-        "[create, fn]",
+        "[create-node, fn]",
         "[set-property, visibility]",
         "[set-property, rust.visibility]",
         "[set-property, unknown.fn.visibility]",
         "[set-property, rust.fn.]",
         "[set-property, rust.fn.visibility, pub]",
     ] {
-        let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
+        let error = Config::from_yaml(&text.replace("[create-node, rust.fn]", invalid))
             .expect_err("invalid declaration")
             .to_string();
         assert!(error.contains("make"), "{error}");
@@ -95,7 +102,7 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
     let config = "schema: 1
 formats: {example: {}}
 tag-definitions:
-  edit: {color: '#110000', actions: [[set-property, example.item.name], [create, example.item]]}
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item]]}
   review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
@@ -131,7 +138,7 @@ tag-definitions:
                 granted_by: vec!["edit".into(), "review".into()]
             },
             ActionDeclaration {
-                verb: ActionVerb::Create,
+                verb: ActionVerb::CreateNode,
                 target: "example.item".into(),
                 granted_by: vec!["edit".into()]
             }

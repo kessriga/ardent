@@ -37,9 +37,9 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
     };
     if let FieldValue::Texts(keys) = value
         && keys.iter().all(|key| {
-            key == "edit-contents"
+            matches!(key.as_str(), "set-contents" | "edit-contents")
                 || key.split_once(' ').is_some_and(|(verb, name)| {
-                    matches!(verb, "set-property" | "set" | "create")
+                    matches!(verb, "set-property" | "set" | "create-node" | "create")
                         && name.contains('.')
                         && name.split('.').all(valid_property_name)
                 })
@@ -101,11 +101,12 @@ pub struct FormatTag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionVerb {
-    Create,
+    #[serde(alias = "create")]
+    CreateNode,
     #[serde(alias = "set")]
     SetProperty,
     #[serde(skip)]
-    EditContents,
+    SetContents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -464,7 +465,7 @@ impl TagDefinitions {
             extensions::validate_children(id, &tag.children)?;
             for (verb, target) in &tag.actions {
                 match verb {
-                    ActionVerb::Create if !is_format_reference(target, &formats) => {
+                    ActionVerb::CreateNode if !is_format_reference(target, &formats) => {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::SetProperty
@@ -547,12 +548,12 @@ impl TagDefinitions {
             if tag
                 .edit_action
                 .as_ref()
-                .is_some_and(|decl| decl.action == PrimaryAction::EditContents)
+                .is_some_and(|decl| decl.action == PrimaryAction::SetContents)
             {
-                visit(ActionVerb::EditContents, owner);
+                visit(ActionVerb::SetContents, owner);
             }
             for grant in &tag.actions {
-                visit(ActionVerb::Create, grant.child_type());
+                visit(ActionVerb::CreateNode, grant.child_type());
             }
             for property in &tag.set_properties {
                 visit(ActionVerb::SetProperty, property);
@@ -572,7 +573,7 @@ impl TagDefinitions {
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
             |id| {
                 self.declared_actions(id, |verb, target| {
-                    if verb == ActionVerb::Create {
+                    if verb == ActionVerb::CreateNode {
                         allowed.insert(target);
                     }
                 });

@@ -13,6 +13,12 @@ use crate::sync::CacheNames;
 /// Resolve persisted verb and property names before checking or changing an instance restriction.
 fn current_action_key(key: &str, type_tag: &str, definitions: &TagDefinitions) -> String {
     const VISIBILITY: &str = "rust.vis-item.visibility";
+    if key == "edit-contents" {
+        return "set-contents".into();
+    }
+    if let Some(child) = key.strip_prefix("create ") {
+        return format!("create-node {child}");
+    }
     let Some(property) = key
         .strip_prefix("set-property ")
         .or_else(|| key.strip_prefix("set "))
@@ -352,7 +358,7 @@ mod tests {
             refs: vec![],
             fields: Fields::from([(
                 DISABLED_ACTIONS.into(),
-                FieldValue::Texts(vec!["edit-contents".into()]),
+                FieldValue::Texts(vec!["set-contents".into()]),
             )]),
         });
         let path = project.path().join(view_path(file, TAG_VIEW));
@@ -361,7 +367,7 @@ mod tests {
         let keys = disabled_actions(project.path(), file, &outline, &TagDefinitions::default())?;
         assert_eq!(keys.len(), 2);
         for i in [1, 2] {
-            assert!(keys[&outline.nodes[i].path].contains("edit-contents"));
+            assert!(keys[&outline.nodes[i].path].contains("set-contents"));
         }
         Ok(())
     }
@@ -402,7 +408,7 @@ mod tests {
         )?;
         let keys = disabled_actions(root, file, &outline, &schema)?;
         assert!(keys[&node.path].contains("set-property root.name"));
-        set("create rust.fn", false, true)?;
+        set("create-node rust.fn", false, true)?;
         let stored = fs::read_to_string(&path)?;
         assert!(stored.contains("set-property root.name") && !stored.contains("set root.name"));
         assert!(set("set-property root.name", false, true).is_err());
@@ -410,10 +416,14 @@ mod tests {
         let keys = disabled_actions(root, file, &outline, &schema)?;
         assert_eq!(
             keys[&node.path],
-            ["create rust.fn".to_owned(), "set-property root.name".into()].into()
+            [
+                "create-node rust.fn".to_owned(),
+                "set-property root.name".into()
+            ]
+            .into()
         );
         set("set-property root.name", true, true)?;
-        set("create rust.fn", true, true)?;
+        set("create-node rust.fn", true, true)?;
         assert_eq!(view::ViewFile::from_yaml(&fs::read_to_string(path)?)?, view);
         Ok(())
     }

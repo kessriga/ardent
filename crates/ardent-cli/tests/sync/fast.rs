@@ -21,7 +21,7 @@ fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let parent = "engine.md#impl Engine";
     for args in [
         vec!["list", parent],
-        vec!["run", parent, "create", "rust.fn", "reset"],
+        vec!["run", parent, "create-node", "rust.fn", "reset"],
     ] {
         let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
             .arg("action")
@@ -65,12 +65,16 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8(listed.stdout)?
             .lines()
             .collect::<Vec<_>>(),
-        ["create rust.fn <name>", visibility.as_str(), name.as_str()]
+        [
+            "create-node rust.fn <name>",
+            visibility.as_str(),
+            name.as_str()
+        ]
     );
-    let clash = action(&["run", parent, "create", "rust.fn", "EAST_LADDER"])?;
+    let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
     assert_eq!(std::fs::read_to_string(project.path(file))?, source);
-    let created = action(&["run", parent, "create", "rust.fn", "calibrate"])?;
+    let created = action(&["run", parent, "create-node", "rust.fn", "calibrate"])?;
     assert!(
         created.status.success(),
         "{}",
@@ -99,7 +103,7 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         [visibility, name]
     );
     assert!(
-        !action(&["run", parent, "create", "rust.fn", "calibrate"])?
+        !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
             .status
             .success()
     );
@@ -134,7 +138,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     );
     assert_eq!(
         String::from_utf8(list.stdout)?.trim(),
-        "create rust.fn <name>"
+        "create-node rust.fn <name>"
     );
     assert!(!project.structure_path(file).exists());
     assert!(!project.structure_path("docs/spec.md").exists());
@@ -146,14 +150,14 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         (other, vec!["reset"], "not permitted"),
         (parent, vec![], "name"),
     ] {
-        let mut args = vec!["run", node, "create", "rust.fn"];
+        let mut args = vec!["run", node, "create-node", "rust.fn"];
         args.extend(trailing);
         let rejected = action(&args)?;
         assert!(!rejected.status.success());
         assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected));
         assert_eq!(std::fs::read(project.path(file))?, original.as_bytes());
     }
-    let create = ["run", parent, "create", "rust.fn", "reset"];
+    let create = ["run", parent, "create-node", "rust.fn", "reset"];
     let result = action(&create)?;
     assert!(
         result.status.success(),
@@ -178,7 +182,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     assert!(!action(&create)?.status.success());
     assert_eq!(std::fs::read(project.path(file))?, written);
     project.write("src/unrelated.rs", "fn (")?;
-    let result = action(&["run", parent, "create", "rust.fn", "start"])?;
+    let result = action(&["run", parent, "create-node", "rust.fn", "start"])?;
     let diagnostic = String::from_utf8(result.stderr)?;
     assert!(!result.status.success());
     assert!(

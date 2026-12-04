@@ -227,17 +227,17 @@ mod tests {
             },
             InspectorAction {
                 declaration: Some(ActionDeclaration {
-                    verb: ActionVerb::Create,
+                    verb: ActionVerb::CreateNode,
                     target: "comment".into(),
                     granted_by: vec!["review".into()],
                 }),
                 owner: "review".into(),
-                key: "create comment".into(),
+                key: "create-node comment".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: false,
                 supported: false,
                 can_change_enabled: false,
-                label: "create comment".into(),
+                label: "create-node comment".into(),
                 signature: Signature::default(),
             },
         ];

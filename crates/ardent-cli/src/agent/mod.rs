@@ -138,7 +138,7 @@ fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
         ];
         parameters.extend(signature.arguments.iter().map(|arg|
                 json!({"name":arg.name,"type":"string","required":arg.required,"constraint":arg.constraint})));
-        actions.push(json!({"verb":"create","node_path":node,"parameters":parameters}));
+        actions.push(json!({"verb":"create-node","node_path":node,"parameters":parameters}));
     }
     for action in available.set_property {
         actions.push(

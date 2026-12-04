@@ -78,13 +78,14 @@ pub struct PropertyAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeAction {
-    EditContents,
+    #[serde(alias = "edit-contents")]
+    SetContents,
 }
 
 impl NodeAction {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::EditContents => "edit-contents",
+            Self::SetContents => "set-contents",
         }
     }
 }
@@ -111,13 +112,14 @@ impl ArgumentEditor {
 pub enum PrimaryAction {
     #[serde(alias = "set")]
     SetProperty(String),
-    EditContents,
+    #[serde(alias = "edit-contents")]
+    SetContents,
 }
 
 impl From<NodeAction> for PrimaryAction {
     fn from(action: NodeAction) -> Self {
         match action {
-            NodeAction::EditContents => Self::EditContents,
+            NodeAction::SetContents => Self::SetContents,
         }
     }
 }

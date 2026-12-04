@@ -10,7 +10,7 @@ use super::{Plan, ReviewedNode, Step};
 use crate::sync::Project;
 
 fn create() -> Value {
-    json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
+    json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
 }
 
 fn set_property(step: usize, property: &str) -> Value {
@@ -46,7 +46,7 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
     let mut extra = set_property(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
     let mut wrong_verb = set_property(1, "visibility");
-    wrong_verb["verb"] = json!("create");
+    wrong_verb["verb"] = json!("create-node");
     for action in [
         set_property(0, "visibility"),
         set_property(2, "return-type"),
@@ -200,7 +200,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let rename =
         json!({"verb":"set-property","target":{"node_path":original},"arguments":["name","fresh"]});
     let body = "\n    fn nested() {}\n";
-    let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
+    let edit = json!({"verb":"set-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
     let set_type =
         json!({"verb":"set-property","target":{"step":1},"arguments":["declared-type","u32"]});
     let function = json!({"node_path":"a.rs#fn sample"});
@@ -223,7 +223,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let stale = serde_json::from_value::<Plan>(json!({"steps":[rename,rename]}))?;
     assert!(stale.review(&project, &mut reviews(), &|| true).is_err());
     let refused = serde_json::from_value::<Plan>(
-        json!({"steps":[{"verb":"edit-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
+        json!({"steps":[{"verb":"set-contents","target":{"node_path":original},"arguments":["wrong"]}]}),
     )?;
     assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
     let mut revisions = reviews();
@@ -289,7 +289,7 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     }
     assert_eq!(review(json!([change_type, rename(sibling)]))?.len(), 2);
     assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
-    let body = json!({"verb":"edit-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
+    let body = json!({"verb":"set-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
     for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
         let signature = json!({"verb":"set-property","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
         assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
@@ -338,9 +338,9 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     let (dir, project) = rust_project(source)?;
     let mut plans = Vec::new();
     for step in [
-        json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
+        json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
         json!({"verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
-        json!({"verb":"edit-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+        json!({"verb":"set-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);

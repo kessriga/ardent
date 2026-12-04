@@ -25,15 +25,17 @@ struct Step {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Verb {
-    Create,
+    #[serde(alias = "create")]
+    CreateNode,
     SetProperty,
-    EditContents,
+    #[serde(alias = "edit-contents")]
+    SetContents,
 }
 
 impl Verb {
     fn node_edit(self) -> Option<NodeAction> {
         match self {
-            Self::EditContents => Some(NodeAction::EditContents),
+            Self::SetContents => Some(NodeAction::SetContents),
             _ => None,
         }
     }
@@ -49,7 +51,7 @@ struct ChangedTargets(Vec<(usize, Displaced)>);
 
 impl ChangedTargets {
     fn record(&mut self, index: usize, verb: Verb, path: &str, properties: BTreeSet<String>) {
-        if matches!(verb, Verb::EditContents) {
+        if matches!(verb, Verb::SetContents) {
             self.0.push((index, Displaced::Contents(path.to_owned())));
         } else if !properties.is_empty() {
             self.0.push((index, Displaced::Property(properties)));
@@ -126,7 +128,7 @@ impl Step {
     fn check_offer(&self, available: &AvailableActions, path: &str) -> io::Result<()> {
         let first = &self.arguments[0];
         let permitted = match self.verb {
-            Verb::Create => available.create.iter().any(|s| {
+            Verb::CreateNode => available.create.iter().any(|s| {
                 s.child_type == *first
                     && self.arguments.len() - 1 <= s.arguments.len()
                     && !s
@@ -139,7 +141,7 @@ impl Step {
                 .set_property
                 .iter()
                 .any(|p| p.node_path == path && p.property == *first),
-            Verb::EditContents => {
+            Verb::SetContents => {
                 let offer = available
                     .node_edits
                     .iter()
@@ -163,9 +165,9 @@ impl Step {
 
     fn verb(&self) -> &'static str {
         match self.verb {
-            Verb::Create => "create",
+            Verb::CreateNode => "create-node",
             Verb::SetProperty => "set-property",
-            Verb::EditContents => NodeAction::EditContents.as_str(),
+            Verb::SetContents => NodeAction::SetContents.as_str(),
         }
     }
 
@@ -220,10 +222,10 @@ impl Plan {
                 rewritten.record(index, action.verb, path, displaced);
             }
             results.push(match action.verb {
-                Verb::Create => ReviewedNode::Created {
+                Verb::CreateNode => ReviewedNode::Created {
                     child_type: &action.arguments[0],
                 },
-                Verb::SetProperty | Verb::EditContents => target,
+                Verb::SetProperty | Verb::SetContents => target,
             });
         }
         Ok(self.steps.iter().map(Step::describe).collect())
@@ -255,7 +257,7 @@ impl Plan {
             let revision = expected(&revisions, &target)?;
             let mut displaced = BTreeSet::new();
             let result = match (&action.verb, action.arguments.as_slice()) {
-                (Verb::Create, [child_type, args @ ..]) => {
+                (Verb::CreateNode, [child_type, args @ ..]) => {
                     project.create_at(&target, Some(revision), child_type, args, Some(active))
                 }
                 (Verb::SetProperty, [property, value]) => project
@@ -270,10 +272,10 @@ impl Plan {
                         displaced = paths;
                         (changed, revision)
                     }),
-                (Verb::EditContents, [value]) => project.edit_node_at(
+                (Verb::SetContents, [value]) => project.edit_node_at(
                     &target,
                     Some(revision),
-                    NodeAction::EditContents,
+                    NodeAction::SetContents,
                     value,
                     Some(active),
                 ),

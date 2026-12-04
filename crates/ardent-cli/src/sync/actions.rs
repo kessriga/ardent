@@ -41,7 +41,8 @@ impl Selection {
             .index
             .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
         self.signatures.iter().filter(move |signature| {
-            disabled.is_none_or(|keys| !keys.contains(&format!("create {}", signature.child_type)))
+            disabled
+                .is_none_or(|keys| !keys.contains(&format!("create-node {}", signature.child_type)))
         })
     }
 }
@@ -335,7 +336,9 @@ impl Project {
                     .any(|s| s.child_type == child_type)
             })
             .ok_or_else(|| {
-                io::Error::other(format!("create {child_type} is not permitted on {parent}"))
+                io::Error::other(format!(
+                    "create-node {child_type} is not permitted on {parent}"
+                ))
             })?;
         let insertion = selection
             .plugin
