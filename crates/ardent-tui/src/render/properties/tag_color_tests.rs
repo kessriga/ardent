@@ -108,8 +108,8 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     }
     let expanded = modal(&browser, 100)?;
     for (prefix, value, color) in [
-        ("tag: ", "urgent", RED),
-        ("tag: ", "review", BLUE),
+        ("⚬ ", "#urgent", RED),
+        ("▾ ", "#review", BLUE),
         ("children: ", "review", Color::DarkGray),
         ("▸ ", "review", Color::DarkGray),
     ] {
@@ -196,7 +196,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
     }
     press(&mut browser, Right);
     let expanded = modal(&browser, 24)?;
-    assert_eq!(value_colors(&expanded, "tag: ", "urgent"), vec![RED; 6]);
-    assert_eq!(value_colors(&expanded, "tag: ", "review"), vec![GREEN; 6]);
+    assert_eq!(value_colors(&expanded, "⚬ ", "#urgent"), vec![RED; 7]);
+    assert_eq!(value_colors(&expanded, "▸ ", "#review"), vec![GREEN; 7]);
     Ok(())
 }

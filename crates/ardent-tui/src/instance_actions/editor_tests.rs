@@ -61,7 +61,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     press(&mut browser, &[Char('p'), Down, Char('l'), Down, Char('p')]);
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(
-        screen.contains("set-property properties")
+        screen.contains("@set-property properties")
             && screen.contains("allowed-properties: visibility"),
         "{screen}"
     );

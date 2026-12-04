@@ -65,7 +65,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
         .iter()
         .find(|(id, ..)| id == "edit-action")
         .expect("primary edit");
-    assert_eq!(edit.value, "set-property param.name");
+    assert_eq!(edit.value, "@set-property param.name");
 }
 
 #[test]
@@ -437,11 +437,11 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
     page.navigate_property(Action::Fold);
     for (name, value) in [
         ("tags", "#layout"),
-        ("tag", "layout"),
+        ("", "#layout"),
         ("children", "note"),
         ("", "note"),
         ("tags", "#review"),
-        ("tag", "review"),
+        ("", "#review"),
     ] {
         select(&mut page, name, value);
         page.navigate_property(Action::Unfold);
@@ -545,8 +545,8 @@ fn shared_values_follow_the_first_owning_tag_and_keep_their_edit_target_across_r
     );
     for (name, value) in [
         ("tags", "#urgent #review"),
-        ("tag", "urgent"),
-        ("tag", "review"),
+        ("", "#urgent"),
+        ("", "#review"),
     ] {
         select(&mut page, name, value);
         page.navigate_property(Action::Unfold);
@@ -655,7 +655,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
         ("children", "where, helper.1, helper.2"),
         ("", "where"),
         ("tags", "#urgent #later"),
-        ("tag", "urgent"),
+        ("", "#urgent"),
     ] {
         select(&mut page, name, value);
         page.navigate_property(Action::Unfold);
@@ -705,7 +705,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
 #[test]
 fn folding_a_tag_that_lost_its_last_value_returns_to_the_tags_list() -> io::Result<()> {
     let mut page = function_view(false)?;
-    for (name, value) in [("tags", "#layout"), ("tag", "layout")] {
+    for (name, value) in [("tags", "#layout"), ("", "#layout")] {
         select(&mut page, name, value);
         page.navigate_property(Action::Unfold);
     }
@@ -761,7 +761,7 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
             .iter()
             .find(|row| row.property.name == name && row.property.value == value)
             .expect("visible row");
-        row.value_tag_colors(&page.document)
+        row.value_tag_colors(&page.document, value)
     };
     assert!(colored(&page, "children", "where, helper.1, helper.2").is_empty());
     select(&mut page, "children", "where, helper.1, helper.2");
@@ -780,6 +780,10 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
         .iter()
         .find(|row| row.property.name == "children")
         .expect("required child names");
-    assert!(children.value_tag_colors(&page.document).is_empty());
+    assert!(
+        children
+            .value_tag_colors(&page.document, &children.property.value)
+            .is_empty()
+    );
     Ok(())
 }

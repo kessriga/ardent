@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use ardent_core::actions::{NodeAction, PrimaryAction};
+use ardent_core::actions::PrimaryAction;
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
 use ardent_core::tags::{self, ChildDefaultField, TagDefinitions, TagMetadata};
@@ -61,7 +61,14 @@ pub(crate) enum Items {
 impl Items {
     fn field(&self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
-            Self::Tags(owner) => ("tag", None, Contents::Tag(id.into(), *owner)),
+            Self::Tags(owner) => {
+                return (
+                    id.into(),
+                    property("", format!("#{id}")),
+                    None,
+                    Contents::Tag(id.into(), *owner),
+                );
+            }
             Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
             Self::Children(owner) => ("", None, Contents::DeclaredChild(owner.clone(), id.into())),
         };
@@ -783,11 +790,11 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some(PrimaryAction::SetProperty(key)) => {
             let labels = tags::distinct_labels(&meta.properties);
             format!(
-                "set-property {}",
+                "@set-property {}",
                 labels.get(key.as_str()).copied().unwrap_or(key)
             )
         }
-        Some(PrimaryAction::SetContents) => NodeAction::SetContents.as_str().into(),
+        Some(PrimaryAction::SetContents) => "@set-contents".into(),
         None => String::new(),
     };
     let mut fields = Vec::new();

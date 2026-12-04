@@ -11,7 +11,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
-use super::property_style::{PropertyStyle, tag_label};
+use super::property_style::{PropertyStyle, display_property, tag_label};
 use super::source::{self, RowIndex};
 
 mod controls;
@@ -67,11 +67,14 @@ pub(super) fn draw(
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
             Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
-            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::Magenta,
+            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
                 Some(InspectionSubject::Property(_)) => Color::Yellow,
-                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => Color::Magenta,
-                Some(InspectionSubject::Action(_)) | None => Color::Cyan,
+                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
+                    Color::LightBlue
+                }
+                Some(InspectionSubject::Action(_)) => Color::Magenta,
+                None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
@@ -164,7 +167,7 @@ pub(super) fn draw(
                 DisplayRow::Property(index) => index,
             };
             let row = &rows[index];
-            let property = &row.property;
+            let property = &display_property(&row.property, row.declaration.as_deref());
             let prefix = row.prefix(folds);
             let draft = cursor.draft.as_ref().filter(|draft| {
                 index == selected
@@ -173,7 +176,7 @@ pub(super) fn draw(
             });
             let read_only = !writable(index);
             let value_tags = if draft.is_none() {
-                row.value_tag_colors(&open.document)
+                row.value_tag_colors(&open.document, &property.value)
             } else {
                 Vec::new()
             };

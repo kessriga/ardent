@@ -213,7 +213,7 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
     ));
     (
         name.into(),
-        property("", name.into()),
+        property("", format!("@{name}")),
         None,
         Contents::Action(fields),
     )
@@ -249,7 +249,7 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     }
     (
         key,
-        property("", label.into()),
+        property("", format!("@{label}")),
         None,
         Contents::Action(fields),
     )
@@ -268,7 +268,7 @@ fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<
             Some("root.type".into()),
             Contents::Tag(type_tag.into(), None),
         ),
-        scalar("name", name, Some("root.name")),
+        scalar("name", &format!("@{name}"), Some("root.name")),
         (
             "tags".into(),
             property("tags", String::new()),

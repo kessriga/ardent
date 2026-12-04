@@ -250,7 +250,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     )?;
     session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
     session.keys(b"l")?;
-    session.select_lower_property_row("> ▾ actions:", "▸ create-node")?;
+    session.select_lower_property_row("> ▾ actions:", "▸ @create-node")?;
     session.keys(b"p")?;
     session.select_lower_property_row("> ▸ type:", "▸ allowed-types:")?;
     session.keys(b"ljp")?;
@@ -258,15 +258,15 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ rust.fn")?;
     session.keys(b"\x1b")?;
-    session.wait_selected_property("▸ create-node")?;
+    session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
     session.wait_for("name:")?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["impl Engine"], &["+ rust.fn"])?;
     session.keys(b"a")?;
-    session.select_lower_property_row("> ▸", "▸ create-node")?;
+    session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["> ▸ create-node"], &["+ rust.fn"])?;
+    session.wait_screen(&["> ▸ @create-node"], &["+ rust.fn"])?;
     session.keys(b"lj\r")?;
     session.wait_screen(&["+ rust.fn", "name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
@@ -339,12 +339,12 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     )?;
     session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
     session.keys(b"l")?;
-    session.select_lower_property_row("> ▾ actions:", "▸ set-property")?;
+    session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
-            "set-property properties",
-            "name: set-property",
+            "@set-property properties",
+            "name: @set-property",
             "allowed-properties:",
             "arguments: property, value",
         ],
@@ -361,14 +361,14 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ visibility")?;
     session.keys(b"\x1b")?;
-    session.wait_selected_property("▸ set-property")?;
+    session.wait_selected_property("▸ @set-property")?;
     session.keys(b"q")?;
     session.keys(b"a")?;
     session.wait_screen(
         &[
             "┌ Actions: engine.rs#fn reset ",
             "│ jk move · hl fold · q/Esc close",
-            "▸ set-property",
+            "▸ @set-property",
         ],
         &[
             "▸ visibility",
@@ -379,10 +379,10 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         ],
     )?;
     session.keys(b"?")?;
-    session.wait_screen(&["▸ set-property"], &["q/Esc close"])?;
-    session.select_lower_property_row("> ▸", "▸ set-property")?;
+    session.wait_screen(&["▸ @set-property"], &["q/Esc close"])?;
+    session.select_lower_property_row("> ▸", "▸ @set-property")?;
     session.keys(b"l")?;
-    session.select_lower_property_row("> ▾ set-property", "▸ return-type")?;
+    session.select_lower_property_row("> ▾ @set-property", "▸ return-type")?;
     session.keys(b"l")?;
     session.wait_screen(&["▾ return-type", "value (required text)"], &[])?;
     session.keys(b"h")?;
@@ -415,7 +415,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         )?;
         session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
         session.keys(b"l")?;
-        session.select_lower_property_row("> ▾ actions:", "▸ set-property")?;
+        session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
         session.keys(b"p")?;
         session.select_lower_property_row("> ▸ type:", "▸ allowed-properties:")?;
         session.keys(b"l")?;
@@ -432,14 +432,14 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.keys(format!("{after}\r").as_bytes())?;
         session.wait_screen(&[&format!("⚬ enabled: {after}")], &["Editing", "Saving…"])?;
         session.keys(b"qa")?;
-        session.select_lower_property_row("> ▸", "▸ set-property")?;
+        session.select_lower_property_row("> ▸", "▸ @set-property")?;
         session.keys(b"l")?;
         if after == "false" {
-            session.select_lower_property_row("> ▾ set-property", "▸ visibility (disabled)")?;
+            session.select_lower_property_row("> ▾ @set-property", "▸ visibility (disabled)")?;
             session.keys(b"\r")?;
             session.wait_screen(&["Actions:", "▸ visibility (disabled)"], &["Editing"])?;
             session.keys(b"qja")?;
-            session.select_lower_property_row("> ▸", "▸ set-property")?;
+            session.select_lower_property_row("> ▸", "▸ @set-property")?;
             session.keys(b"l")?;
         }
         session.wait_screen(&["▸ visibility"], &["visibility (disabled)", "Loading…"])?;
@@ -504,7 +504,11 @@ fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()
     })?;
     session.keys(b"p")?;
     session.wait_screen(
-        &["fn reset properties", "> ▸ type: rust.fn", "⚬ return-type:"],
+        &[
+            "fn reset properties",
+            "> ▸ type: #rust.fn",
+            "⚬ return-type:",
+        ],
         &[],
     )?;
     session.select_lower_property_row("> ▸ type:", "⚬ return-type:")?;
@@ -541,10 +545,10 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"jljlj")?;
     session.wait_for("count")?;
     session.keys(b"a")?;
-    session.select_lower_property_row("> ▸", "▸ set-property")?;
+    session.select_lower_property_row("> ▸", "▸ @set-property")?;
     session.keys(b"l")?;
     session.wait_screen(&["Actions:", "▸ name", "▸ declared-type"], &[])?;
-    session.select_lower_property_row("> ▾ set-property", "▸ name")?;
+    session.select_lower_property_row("> ▾ @set-property", "▸ name")?;
     session.keys(b"\r")?;
     session.wait_screen(&["count properties", "name: count"], &["Actions:"])?;
     session.keys(b"\x1b")?;
@@ -579,8 +583,8 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.select_lower_property_row("> ▾ children:", "▸ body")?;
     session.keys(b"el")?;
     session.wait_screen(
-        &["fn reset properties", "type: rust.body"],
-        &["─ set-contents "],
+        &["fn reset properties", "type: #rust.body"],
+        &["─ @set-contents "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
     session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
@@ -594,7 +598,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         ],
     )?;
     session.keys(b"qjjje")?;
-    session.wait_for("─ set-contents ")?;
+    session.wait_for("─ @set-contents ")?;
     session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path).is_ok_and(|s| {
@@ -603,7 +607,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(
         &["body"],
-        &["fn reset properties", "─ set-contents ", "Saving…"],
+        &["fn reset properties", "─ @set-contents ", "Saving…"],
     )?;
     session.keys(b"q")?;
     session.wait_restored()?;
@@ -756,7 +760,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     assert!(sections[0].contains("#rust.fn") && sections[1].contains("#review"));
     reopened.select_lower_property_row("> ▸ type:", "▸ actions:")?;
     reopened.keys(b"l")?;
-    reopened.select_lower_property_row("> ▾ actions:", "▸ set-property")?;
+    reopened.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     reopened.keys(b"p")?;
     reopened.select_lower_property_row("> ▸ type:", "▸ allowed-properties:")?;
     reopened.keys(b"l")?;
@@ -1805,7 +1809,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
                 "review.priority:",
             ],
             &[
-                "type: markdown.checkbox",
+                "type: #markdown.checkbox",
                 "tags: #urgent",
                 "item.2 properties",
             ],
@@ -1813,7 +1817,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"\t")?;
         session.wait_screen(&["Send the report"], &["review.priority:"])?;
         session.keys(b"p")?;
-        session.wait_for("> ▸ type: markdown.checkbox")?;
+        session.wait_for("> ▸ type: #markdown.checkbox")?;
         session.wait_screen(
             &[
                 "tags: #urgent #review",
@@ -1823,11 +1827,11 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &[],
         )?;
         session.keys(b"jljj")?;
-        session.wait_for(">   ▸ tag: review")?;
+        session.wait_for(">   ▸ #review")?;
         session.keys(b"t")?;
         session.wait_for("allow-custom-properties: true")?;
         session.keys(b"\x1b")?;
-        session.wait_for(">   ▸ tag: review")?;
+        session.wait_for(">   ▸ #review")?;
         session.keys(b"ljj")?;
         session.wait_for(">     ⚬ review.priority:")?;
         Ok(session)
@@ -1840,7 +1844,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     session.keys(b"p")?;
     session.wait_screen(
         &[
-            "type: property",
+            "type: #property",
             "description: Priority of the review.",
             "value-type: Integer",
             "inline: true",

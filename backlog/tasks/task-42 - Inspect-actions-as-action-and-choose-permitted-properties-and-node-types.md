@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 23:03'
+updated_date: '2026-12-04 23:10'
 labels: []
 dependencies: []
 references:
@@ -77,4 +77,11 @@ validation passed all 16 items. Hosted-plan regressions and the full suite await
 The delete-node inspector now explains subtree removal in its description. It takes no arguments. The action list, CLI
 and hosted agent still report subtree scope. After this review fix, just check-fast passed all 293 tests and strict
 OpenSpec validation passed all 16 items.
+
+Review additions: display # on type values and individual assigned tags, prefix action labels with @, and distinguish
+action and tag borders. Deletion discovery now shares the action description with the viewer and picker. No executor
+consumes a scope field.
+
+After the display and discovery updates, just check-fast passed 294 tests (90 core, 164 TUI, 40 CLI), and all 16
+OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 
 use ardent_core::properties::Property;
@@ -6,6 +7,17 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use super::{display, rgb};
+
+pub(super) fn display_property<'a>(
+    property: &'a Property,
+    declaration: Option<&str>,
+) -> Cow<'a, Property> {
+    let mut display = Cow::Borrowed(property);
+    if declaration == Some("root.type") && !property.value.is_empty() {
+        display.to_mut().value.insert(0, '#');
+    }
+    display
+}
 
 #[derive(Default)]
 pub(super) struct PropertyStyle {

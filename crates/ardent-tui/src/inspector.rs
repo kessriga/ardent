@@ -444,7 +444,7 @@ mod tests {
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
-            "type: tag",
+            "type: #tag",
             "tags: #rust.vis-item",
             "allow-custom-children: false",
             "allow-custom-properties: false",
@@ -457,7 +457,7 @@ mod tests {
         press(&mut browser, Char('g'));
         let tag = screen(&browser);
         assert!(
-            tag.contains("#tag properties") && tag.contains("type: root"),
+            tag.contains("#tag properties") && tag.contains("type: #root"),
             "{tag}"
         );
         press(&mut browser, Char('g'));
@@ -483,7 +483,7 @@ mod tests {
         }
         let tags = screen(&browser);
         assert!(
-            tags.contains("tag: urgent") && tags.contains("tag: review"),
+            tags.contains("⚬ #urgent") && tags.contains(">   ⚬ #review"),
             "{tags}"
         );
         press(&mut browser, Char('g'));
@@ -563,7 +563,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: rust.fn") && open.contains("actions: Loading…"),
+            open.contains("> ▾ type: #rust.fn") && open.contains("actions: Loading…"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -572,7 +572,7 @@ mod tests {
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
         assert!(
-            missing.contains("> ⚬ type: rust.fn") && !missing.contains("#rust.fn properties"),
+            missing.contains("> ⚬ type: #rust.fn") && !missing.contains("#rust.fn properties"),
             "{missing}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -729,7 +729,7 @@ mod tests {
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
-                "type: property",
+                "type: #property",
                 "When the task is due.",
                 "value-type: String",
                 "inline: true",

@@ -853,7 +853,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         snapshot(&browser, 120, 22)
             .0
             .join("\n")
-            .contains("▸ set-property")
+            .contains("▸ @set-property")
     );
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),

@@ -86,7 +86,7 @@ impl ActionList {
                 .filter(|choice| choice.declaration.verb == verb)
                 .peekable();
             if choices.peek().is_some() {
-                entries.push(Entry::branch(0, label.into(), None));
+                entries.push(Entry::branch(0, format!("@{label}"), None));
             }
             for choice in choices {
                 Self::push_choice(&mut entries, target, choice);
@@ -100,7 +100,11 @@ impl ActionList {
             } else {
                 Invocation::Close
             };
-            entries.push(Entry::branch(0, action.label, Some(invocation)));
+            entries.push(Entry::branch(
+                0,
+                format!("@{}", action.label),
+                Some(invocation),
+            ));
             let details = action
                 .signature
                 .arguments
@@ -352,8 +356,8 @@ mod tests {
         let mut list = ActionList::new(target, snapshot.supported, choices);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ create-node"));
-        assert!(rows.contains("▸ set-property"));
+        assert!(rows.contains("> ▸ @create-node"));
+        assert!(rows.contains("▸ @set-property"));
         assert!(!rows.contains("rust.fn"));
         assert!(list.selected_invocation().is_none());
         list.navigate(Action::Unfold);
@@ -403,7 +407,7 @@ mod tests {
         let mut list = ActionList::from_offers(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ set-contents"));
+        assert!(rows.contains("▾ @set-contents"));
         assert!(rows.contains("⚬ value (required text)"));
         assert!(rows.contains("⚬ editor: multiline"));
     }

@@ -54,9 +54,73 @@ a disabled choice, SHALL identify its target, arguments and declaring tags.
 
 - **WHEN** the reader expands the trait method’s actions
 - **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
-- **AND** expanding `type: rust.fn → actions` on that method also shows both grants, their arguments and each action’s
+- **AND** expanding `type: #rust.fn → actions` on that method also shows both grants, their arguments and each action’s
   enabled value for the method
 - **AND** expanding its children reveals the actual parameter list and body
+
+### Requirement: Unfold values in the property viewer
+
+Right or `l` SHALL unfold a type or assigned tag to show its values and concrete children on this node. The declaration
+catalog and extension permissions SHALL appear only in definition inspection. Left or `h` SHALL fold an open row or move
+to its parent. A value in a group SHALL retain its declaration and edit target. An expandable row SHALL display one
+arrow for its fold state. A leaf SHALL display one circle. The type value and each entry in the unfolded tags list SHALL
+display the tag name prefixed with `#`. Each list entry SHALL show only that tag reference.
+
+#### Scenario: Inspect the value of the type property
+
+- **WHEN** a reader unfolds `type: #rust.fn` on a public function
+- **THEN** the viewer shows `visibility: pub`, the effective visibility of empty nodes and the function's contributed
+  children
+- **AND** pressing `p` on the type row opens the declaration of `root.type`
+
+#### Scenario: Follow two applied tags
+
+- **WHEN** a reader unfolds the assigned tags and selects the `#review` row on a node with `review.reviewer` set to
+  `Ada`
+- **THEN** the viewer shows `reviewer: Ada` at the top level and under `#review` once unfolded. Unset declarations
+  supply an empty row in the viewer
+- **AND** folding the list returns to one tags row without changing the selected outline node
+
+### Requirement: Inspect children contributed by a node’s tags
+
+When the reader unfolds a node's type or an assigned tag, the property viewer SHALL provide its concrete required
+children under `children`. A matching child SHALL give access to its own type, property values and effective
+`show-when-empty`, including when the outline hides it. Selection and source preview SHALL stay on the original node.
+
+#### Scenario: Inspect an omitted Rust clause
+
+- **WHEN** a reader follows `type: #rust.fn` through `children` to `where` on `fn ping() {}`
+- **THEN** the child has type `rust.where` and its type group shows `show-when-empty: false`
+- **AND** a project override for this child changes the displayed effective value
+
+#### Scenario: Inspect a project contribution
+
+- **WHEN** a function carries `review` and the reader follows that assigned tag to its source-less `review` child
+- **THEN** the reader can inspect the child's type `root` and its own visibility value
+
+#### Scenario: Match a child by its declared name
+
+- **WHEN** the outline identifies a numbered group of direct siblings as satisfying a required name
+- **THEN** the reader can distinguish those nodes by their numbered labels and inspect each one's properties
+- **AND** a group whose members all have anonymous fallback labels does not satisfy the declaration
+
+### Requirement: Distinguish declaration editors by their borders
+
+Property viewers SHALL use cyan borders for concrete nodes, light blue for tag definitions, yellow for property
+declarations and magenta for actions. A child-default editor SHALL use the tag-definition color. During an edit the
+color SHALL reflect the definition being edited. Action names in the list and viewer SHALL start with `@`, including
+summaries, titles, name properties and `edit-action` values.
+
+#### Scenario: Navigate between editing scopes
+
+- **WHEN** a reader opens a function’s properties, inspects its tag, then inspects a property declaration
+- **THEN** the border changes at each level and going back restores the previous color
+
+#### Scenario: Follow an action from a tag
+
+- **WHEN** a reader inspects `@set-property` in a tag’s action list
+- **THEN** the action has a magenta border and the title `@set-property properties`
+- **AND** going back restores the tag’s light blue border
 
 ## ADDED Requirements
 
