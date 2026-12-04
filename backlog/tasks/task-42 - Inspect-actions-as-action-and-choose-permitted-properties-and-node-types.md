@@ -4,6 +4,7 @@ title: 'Inspect actions as #action and choose permitted properties and node type
 status: To Do
 assignee: []
 created_date: '2026-12-04 21:18'
+updated_date: '2026-12-04 21:22'
 labels: []
 dependencies: []
 references:
@@ -39,6 +40,8 @@ must keep the same choices and per-node restrictions when existing grants are gr
 - [ ] #7 Each choice identifies its node path, ordered arguments and constraints. Other actions keep their behavior.
 - [ ] #8 Agents can read both lists as structured data and submit a permitted choice with its required arguments.
 - [ ] #9 Disabled choices stay inspectable. The picker, agent and direct invocation enforce each choice’s permissions.
+- [ ] #10 Every Rust and Markdown tag lists all properties it permits setting in `set-property.allowed-properties`.
+- [ ] #11 Every Rust and Markdown tag lists all child types it permits creating in `create-node.allowed-types`.
 <!-- AC:END -->
 
 ## Definition of Done
