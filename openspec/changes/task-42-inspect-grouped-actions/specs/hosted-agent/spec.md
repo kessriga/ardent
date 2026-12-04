@@ -10,7 +10,7 @@ arguments. Only a permitted choice can execute after approval.
 #### Scenario: Create a function and set its return type
 
 - **WHEN** the agent inspects an eligible impl
-- **THEN** the `rust.fn` choice advertises the child type first, followed by the required name and its identifier
+- **THEN** the `rust.fn` choice advertises `child-type` first, followed by the required name and its identifier
   constraint
 - **WHEN** the reader approves a valid plan that submits `create-node` with `["rust.fn", "reset"]` and `set-property`
   with `["return-type", "u32"]` on the first step's result

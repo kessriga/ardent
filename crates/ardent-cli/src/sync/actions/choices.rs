@@ -93,7 +93,7 @@ fn unavailable(path: &str, declaration: ActionDeclaration) -> Option<ActionChoic
             ActionParameter::required("value", None),
         ],
         ActionVerb::CreateNode => vec![ActionParameter::required(
-            "child_type",
+            "child-type",
             Some(target.clone()),
         )],
         _ => return None,

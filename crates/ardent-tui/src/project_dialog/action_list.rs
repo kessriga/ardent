@@ -367,7 +367,7 @@ mod tests {
         );
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("⚬ child_type (required text): rust.fn"));
+        assert!(rows.contains("⚬ child-type (required text): rust.fn"));
         assert!(rows.contains("⚬ name (required text): identifier"));
         for action in [
             Action::Fold,

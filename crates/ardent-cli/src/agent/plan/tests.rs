@@ -400,7 +400,7 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     assert_eq!(args.len(), 2);
     assert_eq!(
         args[0],
-        json!({"name":"child_type", "required":true, "type":"string", "allowed":["rust.fn"]})
+        json!({"name":"child-type", "required":true, "type":"string", "allowed":["rust.fn"]})
     );
     assert_eq!(args[1]["name"], "name");
     assert_eq!(args[1]["required"], true);

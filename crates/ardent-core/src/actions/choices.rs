@@ -38,7 +38,7 @@ impl InspectedActions {
         };
         let creates = self.supported.create.iter().map(|offer| {
             let mut arguments = vec![ActionParameter::required(
-                "child_type",
+                "child-type",
                 Some(offer.child_type.clone()),
             )];
             arguments.extend_from_slice(&offer.arguments);

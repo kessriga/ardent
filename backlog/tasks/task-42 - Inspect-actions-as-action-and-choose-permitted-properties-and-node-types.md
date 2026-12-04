@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 23:47'
+updated_date: '2026-12-04 23:56'
 labels: []
 dependencies: []
 references:
@@ -87,4 +87,8 @@ OpenSpec items passed strict validation.
 
 All actions now have type #action. Its tag declaration defines both permitted list properties. Each action instance
 exposes only the list for its verb. Following the type opens #action; inspecting a list opens its property declaration.
+
+The inspector now shows parameter requirements and constraints under arguments for allowed properties and child types.
+Create-node advertises its first argument as child-type in the property viewer, action list, CLI help and hosted
+discovery.
 <!-- SECTION:NOTES:END -->

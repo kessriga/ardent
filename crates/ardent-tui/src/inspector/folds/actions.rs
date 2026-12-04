@@ -302,7 +302,7 @@ fn arguments(verb: ActionVerb, parameters: &[ActionParameter]) -> Field {
     let entries: Vec<Field> = if parameters.is_empty() {
         let names: &[&str] = match verb {
             ActionVerb::SetProperty => &["property", "value"],
-            ActionVerb::CreateNode => &["child_type"],
+            ActionVerb::CreateNode => &["child-type"],
             ActionVerb::SetContents => &["value"],
             ActionVerb::DeleteNode => &[],
         };

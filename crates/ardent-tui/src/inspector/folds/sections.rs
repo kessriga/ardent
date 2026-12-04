@@ -242,7 +242,7 @@ mod tests {
                 label: "create-node comment".into(),
                 signature: Signature {
                     arguments: vec![
-                        ActionParameter::required("child_type", Some("comment".into())),
+                        ActionParameter::required("child-type", Some("comment".into())),
                         ActionParameter {
                             name: "name".into(),
                             required: false,
@@ -299,9 +299,9 @@ mod tests {
             };
             let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
                 "comment" => (
-                    "child_type, name",
+                    "child-type, name",
                     &[
-                        "child_type (required text): comment",
+                        "child-type (required text): comment",
                         "name (optional text): identifier",
                     ],
                 ),
