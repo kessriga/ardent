@@ -9,6 +9,38 @@ use super::*;
 use crate::tests::scanned_document;
 
 #[test]
+fn delete_properties_explain_the_subtree_once() {
+    use crate::instance_actions::InspectorAction;
+    use ardent_core::actions::AvailableActions;
+
+    let target = "book.md#Chapter";
+    let offered = InspectorAction::explain(
+        target,
+        AvailableActions {
+            delete: Some(target.into()),
+            ..Default::default()
+        },
+    );
+    let rows = actions::instances(offered.iter(), &TagDefinitions::default());
+    let Contents::Action(fields) = &rows[0].3 else {
+        unreachable!()
+    };
+    let value = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.0 == name)
+            .map(|f| f.1.value.as_str())
+    };
+    assert_eq!(
+        value("description"),
+        Some("Deletes the selected node and all its descendants from the source file.")
+    );
+    assert_eq!(value("arguments"), Some(""));
+    assert_eq!(value("signature"), None);
+    assert_eq!(value("scope"), None);
+}
+
+#[test]
 fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
     use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration};
     use ardent_core::tags::{MemberDefinition, ValueType};

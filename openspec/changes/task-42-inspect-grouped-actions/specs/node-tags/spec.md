@@ -53,3 +53,5 @@ allowed lists SHALL reference qualified property declarations and child type tag
 
 - **WHEN** the reader inspects the properties of `delete-node`
 - **THEN** its `arguments` value is an empty list
+- **AND** its description explains that deletion removes the selected node and all its descendants from the source file,
+  without separate `signature` or `scope` rows

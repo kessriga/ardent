@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 22:47'
+updated_date: '2026-12-04 23:03'
 labels: []
 dependencies: []
 references:
@@ -73,4 +73,8 @@ The final just check-fast passed 292 tests (90 core, 162 TUI, 40 CLI). A live te
 rust.fn to their declarations, restored the selected rows with Esc, set a function's return type to u32 and created a
 named function under an impl. The packaged Rust and Markdown inventory test covered every format tag. Strict OpenSpec
 validation passed all 16 items. Hosted-plan regressions and the full suite await finalization.
+
+The delete-node inspector now explains subtree removal in its description. It takes no arguments. The action list, CLI
+and hosted agent still report subtree scope. After this review fix, just check-fast passed all 293 tests and strict
+OpenSpec validation passed all 16 items.
 <!-- SECTION:NOTES:END -->

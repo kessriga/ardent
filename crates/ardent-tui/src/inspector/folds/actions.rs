@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{Contents, Field, Items, property};
-use crate::instance_actions::InspectorAction;
+use crate::instance_actions::{self, InspectorAction};
 
 struct Grant<'a> {
     verb: ActionVerb,
@@ -74,7 +74,12 @@ impl<'a> Grant<'a> {
         ];
         if let Some(action) = self.instance {
             fields.push(scalar("node-path", &action.node_path, None));
-            let lines: Vec<_> = action.signature.lines().map(|s| s.into_owned()).collect();
+            let lines: Vec<_> = action
+                .signature
+                .arguments
+                .iter()
+                .map(instance_actions::parameter_label)
+                .collect();
             if !lines.is_empty() {
                 fields.push(strings("signature", lines, None));
             }
@@ -220,13 +225,7 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     };
     let mut fields = root_fields(name, "action", definitions);
     fields.extend(grant.details());
-    if grant.verb == ActionVerb::DeleteNode {
-        fields.push(scalar(
-            "scope",
-            "selected node and all its descendants",
-            None,
-        ));
-    } else if !grant.target.is_empty() {
+    if grant.verb == ActionVerb::SetContents && !grant.target.is_empty() {
         fields.push((
             "target-type".into(),
             property("target-type", grant.target.into()),
@@ -256,7 +255,11 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
 }
 
 fn root_fields(name: &str, type_tag: &str, definitions: &TagDefinitions) -> Vec<Field> {
-    let description = definitions.tag_description(type_tag).unwrap_or_default();
+    let description = match name {
+        "delete-node" => "Deletes the selected node and all its descendants from the source file.",
+        "set-contents" => "Replaces the editable contents of the selected node.",
+        _ => definitions.tag_description(type_tag).unwrap_or_default(),
+    };
     vec![
         (
             "type".into(),
