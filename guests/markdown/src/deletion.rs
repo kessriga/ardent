@@ -26,9 +26,9 @@ impl Guest for Component {
 }
 
 fn removal(source: &[u8], syntax: Node<'_>, span: Range<usize>) -> Range<usize> {
-    let Some(container) = std::iter::successors(syntax.parent(), |n| n.parent())
-        .find(|n| matches!(n.kind(), "list_item" | "block_quote"))
-    else {
+    if !std::iter::successors(syntax.parent(), |n| n.parent())
+        .any(|n| matches!(n.kind(), "list_item" | "block_quote"))
+    {
         return span;
     };
     let line = source[..span.start]
@@ -45,8 +45,9 @@ fn removal(source: &[u8], syntax: Node<'_>, span: Range<usize>) -> Range<usize> 
     };
     let continuation = &source[lf + 1..span.end];
     if !continuation.is_empty()
-        && (!matches!(syntax.kind(), "atx_heading" | "setext_heading")
-            || span.end >= container.end_byte()
+        && (source
+            .get(span.end)
+            .is_none_or(|b| matches!(b, b'\r' | b'\n'))
             || !continuation
                 .iter()
                 .all(|b| matches!(b, b' ' | b'\t' | b'>')))
@@ -59,7 +60,7 @@ fn removal(source: &[u8], syntax: Node<'_>, span: Range<usize>) -> Range<usize> 
     if continuation.is_empty() && prefix.iter().all(|b| matches!(b, b' ' | b'\t')) {
         return line..span.end;
     }
-    // Keep the existing container marker on its own line and the next heading's physical prefix.
+    // Keep the existing container marker on its own line and the following block's physical prefix.
     let crlf = lf > span.start && source[lf - 1] == b'\r';
     span.start..lf - usize::from(crlf)
 }

@@ -705,8 +705,11 @@ ends a `### Details` section. The text of a list item is part of the item, so it
 The outline of a Rust file holds its items and their members. Items are modules, impl blocks, traits, functions,
 structs, enums, unions, constants, statics, type aliases, `macro_rules!` macros, and extern blocks. Members are fields,
 enum variants, and the functions, constants, and types of traits and impl blocks. The label of an item is its keyword
-and its name, such as `fn run` or `impl Display for Engine`. The doc comments and attributes above an item are part of
-its node. `use` declarations, macro calls, and the statements in a function body are not nodes.
+and its name, such as `fn run` or `impl Display for Engine`. Expand an item to see its outer attributes and doc comments
+as `attribute` and `doc-comment` children. You can delete one child or delete the whole item. Deleting the item removes
+ordinary comments between its first annotation and the declaration. Ordinary comments above the first annotation
+survive. Inner attributes and doc comments appear under their enclosing scope. `use` declarations, macro calls, and the
+statements in a function body are not nodes.
 
 Format support (how to parse Rust, Markdown, and so on) and views (complexity, comments) come from **plugins**. A format
 plugin receives source bytes and returns outline nodes or an error position. Query-based plugins package tree-sitter, a

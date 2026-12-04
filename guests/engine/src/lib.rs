@@ -5,7 +5,7 @@ use std::ops::Range;
 use ardent_core::outline::ScannedNode;
 
 mod engine;
-pub use engine::{PluginError, QueryEngine, ScanError as QueryScanError};
+pub use engine::{LeadingSyntax, PluginError, QueryEngine, ScanError as QueryScanError};
 
 wit_bindgen::generate!({ path: "../../wit", world: "format-plugin", pub_export_macro: true });
 

@@ -23,30 +23,42 @@ impl Guest for Component {
 ardent_format_guest::deletion::export!(Component with_types_in ardent_format_guest::deletion);
 
 fn removal(source: &[u8], syntax: Node<'_>, mut span: Range<usize>) -> Range<usize> {
-    if let Some(comma) = syntax
-        .next_sibling()
-        .filter(|sibling| sibling.kind() == ",")
-        && source
-            .get(span.end..comma.start_byte())
-            .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+    // Attributes and doc comments are siblings of list entries and never own the entry's comma.
+    if !matches!(
+        syntax.kind(),
+        "attribute_item" | "line_comment" | "block_comment"
+    ) && syntax.parent().is_some_and(|parent| {
+        matches!(
+            parent.kind(),
+            "field_declaration_list"
+                | "ordered_field_declaration_list"
+                | "enum_variant_list"
+                | "type_parameters"
+                | "parameters"
+                | "where_clause"
+        )
+    }) {
+        span = with_separator(source, syntax, span);
+    }
+    let indent = |b: &u8| matches!(b, b' ' | b'\t');
+    if syntax.kind() == "where_predicate"
+        && syntax
+            .parent()
+            .is_some_and(|clause| clause.end_byte() == span.end)
+        && let Some(keyword) = syntax.prev_sibling().filter(|n| n.kind() == "where")
+        && source[keyword.end_byte()..span.start].iter().all(indent)
     {
-        span.end = comma.end_byte();
-    } else if let Some(comma) = std::iter::successors(syntax.prev_sibling(), |n| n.prev_sibling())
-        .find(|n| n.end_byte() <= span.start)
-        .filter(|n| n.kind() == ",")
-        && source[comma.end_byte()..span.start]
-            .iter()
-            .all(u8::is_ascii_whitespace)
-    {
-        span.start = comma.start_byte();
+        return keyword.end_byte()..span.end;
     }
     let start = source[..span.start]
         .iter()
         .rposition(|b| *b == b'\n')
         .map_or(0, |i| i + 1);
-    let indent = |b: &u8| matches!(b, b' ' | b'\t');
     let tail = span.end + source[span.end..].iter().take_while(|b| indent(b)).count();
     if source[start..span.start].iter().all(indent) {
+        if source[span.clone()].ends_with(b"\n") {
+            return start..span.end;
+        }
         let rest = &source[tail..];
         if rest.starts_with(b"\r\n") {
             return start..tail + 2;
@@ -63,6 +75,27 @@ fn removal(source: &[u8], syntax: Node<'_>, mut span: Range<usize>) -> Range<usi
         && indent(&source[span.start - 1])
     {
         span.end = tail;
+    }
+    span
+}
+
+fn with_separator(source: &[u8], syntax: Node<'_>, mut span: Range<usize>) -> Range<usize> {
+    if let Some(comma) = syntax
+        .next_sibling()
+        .filter(|sibling| sibling.kind() == ",")
+        && source
+            .get(span.end..comma.start_byte())
+            .is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+    {
+        span.end = comma.end_byte();
+    } else if let Some(comma) = std::iter::successors(syntax.prev_sibling(), |n| n.prev_sibling())
+        .find(|n| n.end_byte() <= span.start)
+        .filter(|n| n.kind() == ",")
+        && source[comma.end_byte()..span.start]
+            .iter()
+            .all(u8::is_ascii_whitespace)
+    {
+        span.start = comma.start_byte();
     }
     span
 }

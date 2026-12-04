@@ -229,7 +229,11 @@ fn receiver_form_and_binding_marker_preserve_the_parameter_paths() -> Result<(),
         .iter()
         .position(|node| node.type_tag == "rust.receiver")
         .ok_or("missing receiver")?;
-    let binding = index + 1;
+    let binding = before
+        .nodes
+        .iter()
+        .position(|node| node.type_tag == "rust.parameter" && node.label == "arg")
+        .ok_or("missing arg parameter")?;
     let (range, value) =
         rust.prepare_property(source, index, "receiver-form", "self: Box<Self>")?;
     let mut after = source.to_vec();
@@ -323,19 +327,47 @@ fn packaged_syntax_spans() -> Result<(), Box<dyn Error>> {
 #[test]
 fn long_signature_annotations_fit_the_scan_and_property_budgets() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
+    let definitions = rust.tag_definitions()?;
+    for tag in ["rust.doc-comment", "rust.attribute"] {
+        assert!(
+            definitions
+                .get(tag)
+                .and_then(|d| d.description.as_deref())
+                .is_some_and(|s| !s.is_empty()),
+            "{tag}"
+        );
+    }
     let docs = "/// T is a value.\n".repeat(256);
     let src = format!("pub fn f<\n{docs}T: Copy>(arg: T) {{}}");
     let outline = rust.outline("api.rs", src.as_bytes())?;
     let generic = &outline.nodes[3];
     assert_eq!(generic.label, "T");
     assert_eq!(&src[generic.range.clone()], format!("{docs}T: Copy"));
+    assert_eq!(
+        outline
+            .nodes
+            .iter()
+            .filter(|n| n.type_tag == "rust.doc-comment")
+            .count(),
+        256
+    );
     let props = rust.properties(src.as_bytes(), outline.nodes.len())?;
     assert_eq!(props[&3][0].value, "Copy");
 
     let inputs = vec!["_"; 1024].join(", ");
     let src = format!("#[cfg(any())] trait Legacy {{ fn f(#[cfg(any())] _, {inputs}); }}");
     let roots = rust.scan("legacy.rs", src.as_bytes())?;
-    let parameters = &roots[0].children[0].children[1].children;
+    let method = roots[0]
+        .children
+        .iter()
+        .find(|node| node.kind == "fn")
+        .ok_or("missing trait method")?;
+    let parameters = &method
+        .children
+        .iter()
+        .find(|node| node.kind == "params")
+        .ok_or("missing parameter list")?
+        .children;
     assert_eq!(parameters.len(), 1025);
     assert_eq!(&src[parameters[0].range.clone()], "#[cfg(any())] _");
     assert!(parameters[1..].iter().all(|p| &src[p.range.clone()] == "_"));

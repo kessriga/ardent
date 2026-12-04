@@ -14,12 +14,30 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.struct
   range: 39..181
   fingerprint: 3a7e478852794735
+- path: types.rs#struct Entry/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 39..59
+  fingerprint: 7c92de38b4719c79
+- path: types.rs#struct Entry/attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 59..82
+  fingerprint: 37da6f20d688fae1
 - path: types.rs#struct Entry/path
   label: path
   kind: field
   type: rust.field
   range: 106..163
   fingerprint: 47217b92a9667e3f
+- path: types.rs#struct Entry/path/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 106..142
+  fingerprint: ab05aeabd13d2574
 - path: types.rs#struct Entry/size
   label: size
   kind: field
@@ -39,6 +57,12 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.field
   range: 197..221
   fingerprint: d58045fd357edbe8
+- path: types.rs#struct Id/field.1/attribute.1
+  label: attribute
+  kind: attribute
+  type: rust.attribute
+  range: 197..213
+  fingerprint: 3c05de9f9514cf56
 - path: types.rs#struct Id/field.2
   label: field.2
   kind: field
@@ -51,6 +75,12 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.enum
   range: 230..367
   fingerprint: 59b3c2eb91f9586b
+- path: types.rs#enum Kind/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 230..257
+  fingerprint: 9c26c7f02a7cff94
 - path: types.rs#enum Kind/File
   label: File
   kind: variant
@@ -63,6 +93,12 @@ expression: "outline_yaml(\"types.rs\")?"
   type: rust.variant
   range: 287..339
   fingerprint: ada5e78fecfe1135
+- path: types.rs#enum Kind/Dir/doc-comment.1
+  label: doc-comment
+  kind: doc-comment
+  type: rust.doc-comment
+  range: 287..318
+  fingerprint: 74bb885bf027c20a
 - path: types.rs#enum Kind/Dir/depth
   label: depth
   kind: field

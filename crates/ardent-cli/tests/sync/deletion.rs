@@ -1,3 +1,6 @@
+#[path = "deletion_boundaries.rs"]
+mod boundaries;
+
 use std::fs;
 use std::io;
 use std::process::{Output, Stdio};
@@ -20,6 +23,35 @@ fn successful(output: Output) -> Result<String, Box<dyn std::error::Error>> {
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+#[test]
+fn deleting_a_rust_function_removes_its_annotations_and_intervening_comments() -> TestResult {
+    let project = Project::new()?;
+    let file = "lib.rs";
+    let before = "// Keep.\n";
+    let after = "fn public() {}\n";
+    project.write(
+        file,
+        &format!("{before}#[cfg(any())]\n// Between.\n/// Hidden.\nfn hidden() {{}}\n{after}"),
+    )?;
+    let owner = "lib.rs#fn hidden";
+    for child in ["attribute.1", "doc-comment.1"] {
+        let path = format!("{owner}/{child}");
+        assert!(
+            successful(action(&project, &["list", &path])?)?
+                .contains(&format!("delete-node on {path}"))
+        );
+    }
+    assert_eq!(
+        successful(action(&project, &["run", owner, "delete-node"])?)?,
+        file
+    );
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        format!("{before}{after}")
+    );
+    Ok(())
 }
 
 #[test]

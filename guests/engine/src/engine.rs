@@ -31,14 +31,20 @@ pub struct QueryEngine {
 
 type DeclaredChildren = fn(&str, Node<'_>) -> Vec<(&'static str, usize)>;
 
-type LeadingAnnotation = for<'tree> fn(&str, Node<'tree>) -> Option<Node<'tree>>;
+/// Syntax before a declaration that belongs to it, including any independently addressable children.
+pub struct LeadingSyntax<'tree> {
+    pub start: usize,
+    pub children: Vec<(&'static str, Node<'tree>)>,
+}
+
+type ReadLeadingSyntax = for<'tree> fn(&str, Node<'tree>) -> LeadingSyntax<'tree>;
 
 struct CompiledQuery {
     query: Query,
     node_capture: u32,
     label_capture: Option<u32>,
     annotation_capture: Option<u32>,
-    leading_annotation: Option<LeadingAnnotation>,
+    leading_syntax: Option<ReadLeadingSyntax>,
     /// The `kind` and `level` properties of each pattern, by pattern index.
     patterns: Vec<PatternProperties>,
 }
@@ -162,9 +168,9 @@ impl QueryEngine {
         })
     }
 
-    /// Let the format find the first leading annotation of a matched declaration before nesting it.
-    pub fn with_leading_annotation(mut self, find: LeadingAnnotation) -> Self {
-        self.query.leading_annotation = Some(find);
+    /// Let the format attach leading syntax to a declaration before the outline is nested.
+    pub fn with_leading_syntax(mut self, find: ReadLeadingSyntax) -> Self {
+        self.query.leading_syntax = Some(find);
         self
     }
 
@@ -291,7 +297,7 @@ impl CompiledQuery {
             node_capture,
             label_capture,
             annotation_capture,
-            leading_annotation: None,
+            leading_syntax: None,
             patterns,
         })
     }
@@ -352,16 +358,34 @@ impl CompiledQuery {
             .kind
             .clone()
             .unwrap_or_else(|| node.kind().to_string());
-        let range = found
+        let mut range = found
             .captures()
             .iter()
             .filter(|c| Some(c.index) == self.annotation_capture)
             .map(|c| c.node)
-            .chain(self.leading_annotation.and_then(|find| find(&kind, node)))
             .map(|annotation| annotation.byte_range())
             .fold(node.byte_range(), |range, annotation| {
                 range.start.min(annotation.start)..range.end.max(annotation.end)
             });
+        let depth = iter::successors(node.parent(), |node| node.parent()).count();
+        let mut children = Vec::new();
+        if let Some(read) = self.leading_syntax {
+            let leading = read(&kind, node);
+            range.start = range.start.min(leading.start);
+            for (kind, syntax) in leading.children {
+                children.push(Candidate {
+                    syntax: Some(syntax),
+                    declared_name: false,
+                    label: kind.into(),
+                    kind: kind.into(),
+                    range: syntax.byte_range(),
+                    label_ranges: Vec::new(),
+                    level: None,
+                    depth: depth + 1,
+                    children: Vec::new(),
+                });
+            }
+        }
         Some(Candidate {
             syntax: Some(node),
             declared_name: false,
@@ -370,8 +394,8 @@ impl CompiledQuery {
             range,
             label_ranges,
             level: properties.level,
-            depth: iter::successors(node.parent(), |node| node.parent()).count(),
-            children: Vec::new(),
+            depth,
+            children,
         })
     }
 }

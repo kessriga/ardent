@@ -16,6 +16,14 @@ the value `()`. Each part keeps its node path and source range. A project can sh
 Both extension permissions on `rust.fn` are false. A project can add a child or a property to a function through an
 additional tag.
 
+## Attributes and documentation
+
+Expand a declaration to see its outer attributes and doc comments in source order. Each is a child you can select and
+delete individually. Inner attributes and doc comments appear under their enclosing scope.
+
+Deleting the declaration also removes ordinary comments between its first attached annotation and the declaration. An
+ordinary comment above the first annotation stays in the file.
+
 ## Create a function
 
 Select an inline module such as `mod engine { ... }` or an inherent implementation such as `impl Engine`.

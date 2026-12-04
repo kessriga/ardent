@@ -3,6 +3,7 @@ use std::io;
 use std::ops::Range;
 
 use ardent_core::actions::Created;
+use ardent_core::highlight::{Category, Highlight};
 use ardent_core::outline::{self, Outline};
 use ardent_core::structure;
 use ardent_format::RuntimeError;
@@ -50,7 +51,12 @@ impl Selection {
             Err(error) => return Err(io::Error::other(error)),
         };
         Ok(
-            survivors(&self.outline, index, &range, &after).map(|(parent, displaced)| Deletion {
+            survivors(&self.outline, index, &range, &after, &self.bytes, |gap| {
+                self.plugin
+                    .highlight(&self.bytes)
+                    .is_ok_and(|spans| only_comments_and_space(&self.bytes, gap, &spans))
+            })
+            .map(|(parent, displaced)| Deletion {
                 candidate,
                 parent,
                 displaced,
@@ -64,17 +70,45 @@ impl Selection {
     }
 }
 
+fn only_comments_and_space(source: &[u8], gap: Range<usize>, highlights: &[Highlight]) -> bool {
+    let mut end = gap.start;
+    for span in highlights
+        .iter()
+        .filter(|span| span.range.start < gap.end && gap.start < span.range.end)
+    {
+        if span.category != Category::Comment
+            || span.range.start < end
+            || span.range.end > gap.end
+            || !source[end..span.range.start]
+                .iter()
+                .all(u8::is_ascii_whitespace)
+        {
+            return false;
+        }
+        end = span.range.end;
+    }
+    source[end..gap.end].iter().all(u8::is_ascii_whitespace)
+}
+
 /// Match by original order and parent correspondence. A sibling can inherit the deleted node's path.
 fn survivors(
     before: &Outline,
     index: usize,
     range: &Range<usize>,
     after: &Outline,
+    source: &[u8],
+    mut comments_only: impl FnMut(Range<usize>) -> bool,
 ) -> Option<(String, BTreeSet<String>)> {
-    let target = &before.nodes.get(index)?.path;
+    let node = before.nodes.get(index)?;
+    let target = &node.path;
     let parent = outline::parent_path(target)?;
     let prefix = format!("{target}/");
     let shift = |offset: usize| offset - offset.saturating_sub(range.start).min(range.len());
+    // The guest can retain the final newline and the next block's marker inside the selected scan range.
+    let shared_end = (range.end < node.range.end).then(|| shift(node.range.end));
+    let matches_endpoint = |old: usize, new: usize| {
+        new == shift(old) || (old == range.start && shared_end == Some(new))
+    };
     let mut paths = HashMap::new();
     let mut displaced = BTreeSet::new();
     let mut remaining = after.nodes.iter();
@@ -92,9 +126,38 @@ fn survivors(
             || old.name() != new.name()
             || old.kind != new.kind
             || old.type_tag != new.type_tag
-            || new.range != (shift(old.range.start)..shift(old.range.end))
         {
             return None;
+        }
+        let is_parent = old.path == parent;
+        if !matches_endpoint(old.range.start, new.range.start) {
+            // Removing the first annotation can uncover indentation and comments before its owner's syntax.
+            if !is_parent
+                || old.range.start != node.range.start
+                || !range.contains(&old.range.start)
+                || new.range.is_empty()
+                || new.range.end != shift(old.range.end)
+            {
+                return None;
+            }
+            let gap = range.end..new.range.start.checked_add(range.len())?;
+            if !source.get(gap.clone())?.iter().all(u8::is_ascii_whitespace) && !comments_only(gap)
+            {
+                return None;
+            }
+        }
+        if !matches_endpoint(old.range.end, new.range.end) {
+            // A parent's final child can leave whitespace after its last remaining token (e.g. Rust `where`).
+            if !is_parent
+                || old.range.end > range.end
+                || old.range.end < node.range.end
+                || source
+                    .get(new.range.end..range.start)?
+                    .iter()
+                    .any(|b| !b.is_ascii_whitespace())
+            {
+                return None;
+            }
         }
         paths.insert(old.path.as_str(), new.path.as_str());
         if old.path != new.path {
@@ -178,6 +241,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_owner_boundary_can_cross_only_whitespace_and_complete_comments() {
+        let source = b" /* a */ ,b";
+        let spans = [Highlight {
+            range: 1..8,
+            category: Category::Comment,
+        }];
+        assert!(only_comments_and_space(source, 0..9, &spans));
+        for invalid in [0..7, 2..9, 0..10] {
+            assert!(!only_comments_and_space(source, invalid, &spans));
+        }
+    }
+
+    #[test]
     fn only_removing_the_selected_subtree_preserves_parent_correspondence() {
         let before = Outline::build(
             "demo",
@@ -195,7 +271,7 @@ mod tests {
         let last = item("last", 2..3, vec![]);
         let valid = build(&[item("outer", 0..5, vec![last.clone()])]);
         assert_eq!(
-            survivors(&before, 2, &(1..2), &valid),
+            survivors(&before, 2, &(1..2), &valid, b"abcdef", |_| false),
             Some(("doc#outer".into(), ["doc#outer/first".into()].into()))
         );
         for invalid in [
@@ -203,7 +279,7 @@ mod tests {
             build(&[item("outer", 0..5, vec![]), last]),
             build(&[item("outer", 0..5, vec![item("last", 1..2, vec![])])]),
         ] {
-            assert!(survivors(&before, 2, &(1..2), &invalid).is_none());
+            assert!(survivors(&before, 2, &(1..2), &invalid, b"abcdef", |_| false).is_none());
         }
     }
 }

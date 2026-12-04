@@ -4,9 +4,9 @@
 
 use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
-use tree_sitter::Node as SyntaxNode;
 
 mod actions;
+mod annotations;
 mod deletion;
 mod functions;
 mod highlight;
@@ -25,44 +25,9 @@ fn plugin() -> Result<QueryEngine, PluginError> {
     )
     .map(|engine| {
         engine
-            .with_leading_annotation(leading_annotation)
+            .with_leading_syntax(annotations::leading)
             .with_declared_children(functions::child_positions)
     })
-}
-
-fn leading_annotation<'tree>(kind: &str, node: SyntaxNode<'tree>) -> Option<SyntaxNode<'tree>> {
-    if kind == "field" && node.parent()?.kind() == "ordered_field_declaration_list" {
-        // The visibility modifier is a sibling of the type and can be separated from it by comments.
-        let mut first = properties::tuple_field_modifier(node)?;
-        while let Some(previous) = first.prev_sibling() {
-            if previous.kind() != "attribute_item"
-                && previous.child_by_field_name("outer").is_none()
-            {
-                break;
-            }
-            first = previous;
-        }
-        return Some(first);
-    }
-    if !matches!(kind, "generic" | "parameter") {
-        return None;
-    }
-    let mut siblings = node.parent()?.walk();
-    siblings.goto_first_child_for_byte(node.start_byte())?;
-    let mut first = None;
-    while siblings.goto_previous_sibling() {
-        let previous = siblings.node();
-        match previous.kind() {
-            "attribute_item" => first = Some(previous),
-            "line_comment" | "block_comment" => {
-                if kind == "generic" && previous.child_by_field_name("outer").is_some() {
-                    first = Some(previous);
-                }
-            }
-            _ => break,
-        }
-    }
-    first
 }
 
 thread_local! {
@@ -638,11 +603,13 @@ fn action<T>() where T: Clone, {}";
             [
                 "src/lib.rs",
                 "src/lib.rs#fn home.1",
+                "src/lib.rs#fn home.1/attribute.1",
                 "src/lib.rs#fn home.1/generic-params",
                 "src/lib.rs#fn home.1/params",
                 "src/lib.rs#fn home.1/where",
                 "src/lib.rs#fn home.1/body",
                 "src/lib.rs#fn home.2",
+                "src/lib.rs#fn home.2/attribute.1",
                 "src/lib.rs#fn home.2/generic-params",
                 "src/lib.rs#fn home.2/params",
                 "src/lib.rs#fn home.2/where",
@@ -1044,11 +1011,23 @@ fn action<T>() where T: Clone, {}";
 
     #[test]
     fn ordinary_comment_between_a_doc_comment_and_its_item() -> TestResult {
-        let text = "/// Runs it.\n// TODO: faster\nfn run() {}\n";
+        let text =
+            "// Keep.\n#[cfg(any())]\n// Between.\n/// Runs it.\nfn run() {}\nfn next() {}\n";
+        let owner = "src/lib.rs#fn run";
+        let outline = outline("src/lib.rs", text)?;
+        let run = node(&outline, owner).ok_or("missing function")?;
         assert_eq!(
-            range("src/lib.rs", text, "src/lib.rs#fn run")?.start,
-            offset(text, "fn run")?
+            &text[run.range.clone()],
+            "#[cfg(any())]\n// Between.\n/// Runs it.\nfn run() {}"
         );
+        for (child, spelling) in [
+            ("attribute.1", "#[cfg(any())]"),
+            ("doc-comment.1", "/// Runs it."),
+        ] {
+            let item = node(&outline, &format!("{owner}/{child}")).ok_or("missing annotation")?;
+            assert_eq!(text[item.range.clone()].trim_end(), spelling);
+        }
+        assert!(outline.nodes.iter().all(|n| n.kind != "comment"));
         Ok(())
     }
 
@@ -1058,6 +1037,14 @@ fn action<T>() where T: Clone, {}";
                     fn run() {}\n}\n";
         let outline = outline("src/lib.rs", text)?;
         let start = |path: &str| node(&outline, path).map(|n| n.range.start);
+        for (path, spelling) in [
+            ("src/lib.rs#doc-comment.1", "//! Crate."),
+            ("src/lib.rs#attribute.1", "#![allow(dead_code)]"),
+            ("src/lib.rs#mod engine/doc-comment.1", "//! Engine."),
+            ("src/lib.rs#mod engine/attribute.1", "#![allow(unused)]"),
+        ] {
+            assert_eq!(start(path), Some(offset(text, spelling)?));
+        }
         assert_eq!(
             start("src/lib.rs#mod engine"),
             Some(offset(text, "mod engine")?)
@@ -1071,16 +1058,38 @@ fn action<T>() where T: Clone, {}";
 
     #[test]
     fn documented_field_and_variant() -> TestResult {
-        let text = "struct S {\n    /// Doc.\n    #[serde(skip)]\n    pub a: u8,\n}\n\nenum K {\n    /// A \
-                    file.\n    File,\n}\n";
-        assert_eq!(
-            range("src/lib.rs", text, "src/lib.rs#struct S/a")?.start,
-            offset(text, "/// Doc.")?
-        );
-        assert_eq!(
-            range("src/lib.rs", text, "src/lib.rs#enum K/File")?.start,
-            offset(text, "/// A")?
-        );
+        let text = "struct S { /// Field.\n #[allow(unused)] /* why */ pub a: u8 }\n\
+                    struct T(#[allow(unused)] /* why */ pub u64);\n\
+                    enum K { /** Variant. */ /* why */ #[cfg(test)] File }";
+        let outline = outline("src/lib.rs", text)?;
+        for (owner, children) in [
+            (
+                "struct S/a",
+                vec![
+                    ("doc-comment.1", "/// Field."),
+                    ("attribute.1", "#[allow(unused)]"),
+                ],
+            ),
+            (
+                "struct T/field.1",
+                vec![("attribute.1", "#[allow(unused)]")],
+            ),
+            (
+                "enum K/File",
+                vec![
+                    ("doc-comment.1", "/** Variant. */"),
+                    ("attribute.1", "#[cfg(test)]"),
+                ],
+            ),
+        ] {
+            let path = format!("src/lib.rs#{owner}");
+            let owner = node(&outline, &path).ok_or("missing declaration")?;
+            assert!(text[owner.range.clone()].starts_with(children[0].1));
+            for (name, spelling) in children {
+                let child = node(&outline, &format!("{path}/{name}")).ok_or("missing child")?;
+                assert_eq!(text[child.range.clone()].trim_end(), spelling);
+            }
+        }
         Ok(())
     }
 
