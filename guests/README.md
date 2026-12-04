@@ -133,10 +133,10 @@ host supplies `markdown.file` on the file root. Generic kinds need no explicit d
 Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
 format tags that contribute properties, children or actions. Use an empty list for a tag with no contributors. The host
 supplies `root` and `tag`. For example, Rust gives `fn` the tag `vis-item`, which declares `visibility` and grants
-`set visibility`. Each member has a local name, a value type and an inline display preference. Return per-node groups
-from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and its
-individual field values. Identify each field by its declaring tag and local name, even when the group inherits it. Each
-field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
+`set-property visibility`. Each member has a local name, a value type and an inline display preference. Return per-node
+groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
+its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
+Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
 
 List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
@@ -166,9 +166,9 @@ The host checks references, inheritance, types and indices before accepting a re
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
 
-Every format type inherits `set name` as its default primary edit from `root`. For a node with a written name, expose
-`root.name` through `source-property-edits` and return the exact range of the name in the declaration. Leave the edit
-out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
+Every format type inherits `set-property name` as its default primary edit from `root`. For a node with a written name,
+expose `root.name` through `source-property-edits` and return the exact range of the name in the declaration. Leave the
+edit out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
 editor. For example, Rust can change the name in `fn observe` while keeping the function body and its references intact.
 
 Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies `edit-contents`

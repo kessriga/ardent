@@ -105,10 +105,10 @@ impl Runtime {
             let owner = format!("{format}.{}", grant.owner);
             let tag = tags
                 .get_mut(&owner)
-                .ok_or(RuntimeError::Invalid("unknown tag in set grant"))?;
+                .ok_or(RuntimeError::Invalid("unknown tag in set-property grant"))?;
             if grant.property != "root.name" && !tag.properties.contains_key(&grant.property) {
                 return Err(RuntimeError::Invalid(
-                    "set grant names an undeclared source property",
+                    "set-property grant names an undeclared source property",
                 ));
             }
             let key = if grant.property == "root.name" {

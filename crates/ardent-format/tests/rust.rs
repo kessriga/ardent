@@ -95,7 +95,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     assert_eq!(
         receiver.edit_action,
         Some(NodeEditDeclaration {
-            action: PrimaryAction::Set("rust.receiver.receiver-form".into()),
+            action: PrimaryAction::SetProperty("rust.receiver.receiver-form".into()),
             editor: ArgumentEditor::SingleLine,
         })
     );

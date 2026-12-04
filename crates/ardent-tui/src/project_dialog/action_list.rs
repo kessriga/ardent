@@ -160,7 +160,7 @@ mod tests {
                     constraint: Some("identifier".into()),
                 }],
             }],
-            set: [
+            set_property: [
                 target,
                 "engine.rs#fn reset/body/fn nested",
                 "engine.rs#fn resetting/body/fn nested",
@@ -177,8 +177,10 @@ mod tests {
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(rows.contains("> ▸ create rust.fn"));
-        assert!(rows.contains("▸ set visibility on /body/fn nested"));
-        assert!(rows.contains("▸ set visibility on engine.rs#fn resetting/body/fn nested"));
+        assert!(rows.contains("▸ set-property visibility on /body/fn nested"));
+        assert!(
+            rows.contains("▸ set-property visibility on engine.rs#fn resetting/body/fn nested")
+        );
         assert!(!rows.contains(" on engine.rs#fn reset "));
         assert!(!rows.contains("required text"));
         list.navigate(Action::Unfold);
@@ -190,7 +192,7 @@ mod tests {
         list.navigate(Action::Fold);
         list.navigate(Action::Next);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ set visibility "));
+        assert!(rows.contains("> ▸ set-property visibility "));
         assert!(!rows.contains("required text"));
     }
 
@@ -200,7 +202,7 @@ mod tests {
         let actions = AvailableActions {
             revision: String::new(),
             create: Vec::new(),
-            set: Vec::new(),
+            set_property: Vec::new(),
             node_edits: vec![NodeActionOffer {
                 node_path: target.into(),
                 action: NodeAction::EditContents,
@@ -222,7 +224,7 @@ mod tests {
             node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],
-            set: (0..20)
+            set_property: (0..20)
                 .map(|index| PropertyAction {
                     node_path: target.into(),
                     declaration: format!("demo.field-{index}"),
@@ -235,7 +237,11 @@ mod tests {
         for _ in 1..20 {
             list.navigate(Action::Next);
         }
-        assert!(view(&list, 25, 3, 0).0.contains("> ▸ set field-19"));
+        assert!(
+            view(&list, 25, 3, 0)
+                .0
+                .contains("> ▸ set-property field-19")
+        );
         list.navigate(Action::Unfold);
         list.navigate(Action::Next);
         list.navigate(Action::Next);

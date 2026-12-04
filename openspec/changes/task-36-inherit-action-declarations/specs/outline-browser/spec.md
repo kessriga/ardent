@@ -75,9 +75,9 @@ declaration fields.
 
 ### Requirement: Invoke source property actions from the outline
 
-The inline and modal property editors SHALL issue the same revision-checked `set` action as the agent when the selected
-source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return type or
-visibility on a Rust function. An inapplicable source property SHALL remain read-only. The description of
+The inline and modal property editors SHALL issue the same revision-checked `set-property` action as the agent when the
+selected source property has a grant and plugin support. An authorized reader SHALL be able to enter a missing return
+type or visibility on a Rust function. An inapplicable source property SHALL remain read-only. The description of
 `rust.vis-item.visibility` SHALL identify the visibility modifier written on the declaration.
 
 #### Scenario: Set a hidden return child
@@ -87,14 +87,14 @@ visibility on a Rust function. An inapplicable source property SHALL remain read
 
 #### Scenario: Set an omitted return type
 
-- **WHEN** a reader selects `fn reset` with no written return annotation and invokes `set return-type u32`
+- **WHEN** a reader selects `fn reset` with no written return annotation and invokes `set-property return-type u32`
 - **THEN** Ardent edits the function, syncs and shows its `return-type` property as `u32`
 - **AND** other empty rows retain the reader's display settings
 
 #### Scenario: Edit from either property list
 
 - **WHEN** a reader selects an empty writable `return-type` row in the inline list or property viewer and submits `u32`
-- **THEN** the set action produces `fn reset() -> u32 {}` and both lists reflect the written value
+- **THEN** the `set-property` action produces `fn reset() -> u32 {}` and both lists reflect the written value
 - **AND** if the observed revision changed, the host rejects the write and the editor reports the conflict
 
 #### Scenario: Human and agent use the same permission
@@ -105,8 +105,9 @@ visibility on a Rust function. An inapplicable source property SHALL remain read
 #### Scenario: Understand trait visibility
 
 - **WHEN** a reader inspects a method in a trait implementation
-- **THEN** its visibility property is present and its inherited `set visibility` action has `enabled` set to false
-- **AND** the type's action grants still include `set visibility`
+- **THEN** its visibility property is present and its inherited `set-property visibility` action has `enabled` set to
+  false
+- **AND** the type's action grants still include `set-property visibility`
 
 ### Requirement: Inspect properties by contributor
 
@@ -127,7 +128,7 @@ the same contextual state and fields as in its contributor section.
 #### Scenario: Inspect the method’s available actions
 
 - **WHEN** the reader expands the trait method’s actions
-- **THEN** the list shows `set return-type` enabled and `set visibility` disabled
+- **THEN** the list shows `set-property return-type` enabled and `set-property visibility` disabled
 - **AND** expanding `type: rust.fn → actions` on that method also shows both grants, their arguments and each action’s
   enabled value for the method
 - **AND** expanding its children reveals the actual parameter list and body

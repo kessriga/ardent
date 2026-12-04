@@ -13,6 +13,8 @@
 - [x] 2.5 Preserve the original candidates of an ambiguous action restriction until confirmation.
 - [x] 2.6 Set the written receiver form as its primary property and toggle a simple binding’s mutability through the
       shared action host.
+- [x] 2.7 Rename the public property action to `set-property` and recognize existing project grants and stored
+      restrictions.
 
 ## 3. Verify
 

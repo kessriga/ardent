@@ -42,7 +42,7 @@ impl HostedAgent for Agent {
         AgentPlan::new(
             vec![
                 "create rust.fn reset on notes.md".into(),
-                "set return-type u32 on step 1".into(),
+                "set-property return-type u32 on step 1".into(),
             ],
             move |progress| {
                 applied.fetch_add(1, Ordering::SeqCst);
@@ -69,7 +69,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
         assert!(rows.contains("• create rust.fn reset"));
-        assert!(rows.contains("• set return-type u32"));
+        assert!(rows.contains("• set-property return-type u32"));
         assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
         press(&mut browser, Enter);
         assert_eq!(writes.load(Ordering::SeqCst), 0);
@@ -122,7 +122,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
         browser.dialog_key(PageDown.into(), &paging);
         let (rows, next) = snapshot(&browser, 40, 4);
         paging = next;
-        if rows.join("\n").contains("• set return-type u32") {
+        if rows.join("\n").contains("• set-property return-type u32") {
             second_step = true;
             break;
         }
@@ -363,7 +363,11 @@ impl HostedAgent for ClarifyingAgent {
         }
         assert_eq!(request.clarifications, [(question.into(), "q".into())]);
         assert_eq!(request.observed_revisions["other.rs"], "observed");
-        AgentPlan::new(vec!["set visibility pub on one".into()], |_| Ok(())).map(AgentReply::Plan)
+        AgentPlan::new(
+            vec!["set-property visibility pub on one".into()],
+            |_| Ok(()),
+        )
+        .map(AgentReply::Plan)
     }
 }
 
@@ -485,7 +489,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     let dialog = browser.dialog.as_mut().expect("action list");
     let target = "notes.md";
     dialog.request.node_path = target.into();
-    let set = vec![PropertyAction {
+    let set_property = vec![PropertyAction {
         node_path: target.into(),
         declaration: "rust.fn.property".into(),
         property: "property".into(),
@@ -497,7 +501,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
             node_edits: Vec::new(),
             revision: String::new(),
             create: vec![],
-            set,
+            set_property,
         },
     ));
     let prefs = BrowserPreferences::from_yaml(
@@ -519,7 +523,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         snapshot(&browser, 120, 22)
             .0
             .join("\n")
-            .contains("▸ set property")
+            .contains("▸ set-property property")
     );
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
@@ -560,7 +564,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
                 node_edits: Vec::new(),
                 revision: String::new(),
                 create: vec![],
-                set: vec![],
+                set_property: vec![],
             },
         )),
         Stage::Done,

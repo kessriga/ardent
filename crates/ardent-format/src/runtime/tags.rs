@@ -550,7 +550,7 @@ mod tests {
         for key in ["root.name", "demo.base.priority", "demo.derived.priority"] {
             assert_eq!(
                 select("derived", key)?.action,
-                PrimaryAction::Set(key.into())
+                PrimaryAction::SetProperty(key.into())
             );
         }
         for key in ["priority", "demo.other.priority", "demo.base.missing"] {

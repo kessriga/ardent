@@ -47,7 +47,7 @@ fn document(name: &str) -> Document {
             (
                 "sample.param".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: PrimaryAction::Set("root.name".into()),
+                    action: PrimaryAction::SetProperty("root.name".into()),
                     editor: ArgumentEditor::SingleLine,
                 })),
             ),
@@ -117,7 +117,7 @@ fn outline_edit_opens_only_the_declared_source_property() {
             "sample.param".into(),
             FormatTag {
                 edit_action: Some(NodeEditDeclaration {
-                    action: PrimaryAction::Set(key.into()),
+                    action: PrimaryAction::SetProperty(key.into()),
                     editor: ArgumentEditor::SingleLine,
                 }),
                 ..Default::default()
@@ -319,7 +319,7 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         for key in [Char('p'), Char('t')] {
             browser.key(key, 6, false, &load);
         }
-        let selected = "> ⚬ edit-action: set name";
+        let selected = "> ⚬ edit-action: set-property name";
         for _ in 0..15 {
             if snapshot(&browser, 100, 40)
                 .0

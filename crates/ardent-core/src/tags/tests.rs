@@ -25,11 +25,11 @@ tag-definitions:
         "[create, rust.fn, reset]",
         "[delete, rust.fn]",
         "[create, fn]",
-        "[set, visibility]",
-        "[set, rust.visibility]",
-        "[set, unknown.fn.visibility]",
-        "[set, rust.fn.]",
-        "[set, rust.fn.visibility, pub]",
+        "[set-property, visibility]",
+        "[set-property, rust.visibility]",
+        "[set-property, unknown.fn.visibility]",
+        "[set-property, rust.fn.]",
+        "[set-property, rust.fn.visibility, pub]",
     ] {
         let error = Config::from_yaml(&text.replace("[create, rust.fn]", invalid))
             .expect_err("invalid declaration")
@@ -44,9 +44,16 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
-        action: PrimaryAction::Set("root.name".into()),
+        action: PrimaryAction::SetProperty("root.name".into()),
         editor: ArgumentEditor::SingleLine,
     };
+    let cached_edit = yaml::to_string(&edit)?;
+    assert!(cached_edit.contains("set-property"));
+    let legacy_edit = cached_edit.replace("set-property", "set");
+    assert_eq!(
+        serde_saphyr::from_str::<NodeEditDeclaration>(&legacy_edit)?,
+        edit
+    );
     let tag = FormatTag::default();
     let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
     let mut defs = Config::from_yaml(
@@ -72,9 +79,13 @@ fn root_grants_name_once_through_cached_and_project_tags() -> Result<(), Box<dyn
     let live = defs
         .inspect_tag("entry")
         .expect("derived tag with a live grant");
-    assert!(live.actions.iter().any(|a| a.verb == ActionVerb::Set
-        && a.target == "root.name"
-        && a.granted_by == ["root", "demo.item"]));
+    assert!(
+        live.actions
+            .iter()
+            .any(|a| a.verb == ActionVerb::SetProperty
+                && a.target == "root.name"
+                && a.granted_by == ["root", "demo.item"])
+    );
     assert_eq!(defs.edit_action_source("root"), Some(("root", edit)));
     Ok(())
 }
@@ -84,10 +95,12 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
     let config = "schema: 1
 formats: {example: {}}
 tag-definitions:
-  edit: {color: '#110000', actions: [[set, example.item.name], [create, example.item]]}
-  review: {tags: [edit], color: '#001100', actions: [[set, example.item.name]]}
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create, example.item]]}
+  review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
+    let legacy = config.replace("[set-property,", "[set,");
+    assert_eq!(Config::from_yaml(&legacy)?.tag_definitions, defs);
     let item = FormatTag {
         properties: [("name".into(), MemberDefinition::Type(ValueType::String))]
             .into_iter()
@@ -108,12 +121,12 @@ tag-definitions:
         inspected.actions,
         [
             ActionDeclaration {
-                verb: ActionVerb::Set,
+                verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {
-                verb: ActionVerb::Set,
+                verb: ActionVerb::SetProperty,
                 target: "example.item.name".into(),
                 granted_by: vec!["edit".into(), "review".into()]
             },
@@ -1049,12 +1062,12 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
         review.actions,
         [
             ActionDeclaration {
-                verb: ActionVerb::Set,
+                verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {
-                verb: ActionVerb::Set,
+                verb: ActionVerb::SetProperty,
                 target: "rust.vis-item.visibility".into(),
                 granted_by: vec!["rust.vis-item".into()],
             }

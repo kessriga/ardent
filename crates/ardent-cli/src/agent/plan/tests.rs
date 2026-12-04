@@ -13,8 +13,8 @@ fn create() -> Value {
     json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
 }
 
-fn set(step: usize, property: &str) -> Value {
-    json!({"verb":"set","target":{"step":step},"arguments":[property,"value"]})
+fn set_property(step: usize, property: &str) -> Value {
+    json!({"verb":"set-property","target":{"step":step},"arguments":[property,"value"]})
 }
 
 #[test]
@@ -22,9 +22,9 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     let source = b"impl Engine {}\n";
     let (dir, project) = rust_project(source)?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
-        {"verb":"set","target":{"step":1},"arguments":["return-type","u32"]},
-        {"verb":"set","target":{"step":2},"arguments":["name","clear"]},
-        {"verb":"set","target":{"step":3},"arguments":["visibility","pub"]}
+        {"verb":"set-property","target":{"step":1},"arguments":["return-type","u32"]},
+        {"verb":"set-property","target":{"step":2},"arguments":["name","clear"]},
+        {"verb":"set-property","target":{"step":3},"arguments":["visibility","pub"]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let review = plan.review(&project, &mut revisions, &|| true)?;
@@ -43,14 +43,14 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
     let previous = [ReviewedNode::Created {
         child_type: "rust.fn",
     }];
-    let mut extra = set(1, "visibility");
+    let mut extra = set_property(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
-    let mut wrong_verb = set(1, "visibility");
+    let mut wrong_verb = set_property(1, "visibility");
     wrong_verb["verb"] = json!("create");
     for action in [
-        set(0, "visibility"),
-        set(2, "return-type"),
-        set(1, "declared-type"),
+        set_property(0, "visibility"),
+        set_property(2, "return-type"),
+        set_property(1, "declared-type"),
         extra,
         wrong_verb,
     ] {
@@ -64,7 +64,7 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
         child_type: "rust.mod",
     }];
     assert!(
-        serde_json::from_value::<Step>(set(1, "visibility"))?
+        serde_json::from_value::<Step>(set_property(1, "visibility"))?
             .review_target(&previous)
             .is_err()
     );
@@ -77,9 +77,11 @@ fn rejects_mixed_target_forms_and_unknown_fields() {
     extra_step["command"] = json!("unexpected");
     let mut extra_node = create();
     extra_node["target"]["child"] = json!("return");
-    let mut extra_result = set(1, "visibility");
+    let mut legacy_step = set_property(1, "visibility");
+    legacy_step["verb"] = json!("set");
+    let mut extra_result = set_property(1, "visibility");
     extra_result["target"]["node_path"] = json!("a.rs#fn reset");
-    let mut child_target = set(1, "return-type");
+    let mut child_target = set_property(1, "return-type");
     child_target["target"]["child"] = json!("return");
     for value in [
         json!({"steps":[create(), child_target]}),
@@ -87,6 +89,7 @@ fn rejects_mixed_target_forms_and_unknown_fields() {
         json!({"steps":[extra_step]}),
         json!({"steps":[extra_node]}),
         json!({"steps":[create(), extra_result]}),
+        json!({"steps":[create(), legacy_step]}),
     ] {
         assert!(serde_json::from_value::<Plan>(value).is_err());
     }
@@ -112,7 +115,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     let mut revisions = BTreeMap::from([("a.rs".to_owned(), structure::content_hash(initial))]);
     let proposal = |property, value| {
         serde_json::from_value::<Plan>(json!({"steps":[
-            {"verb":"set","target":{"node_path":"a.rs#fn reset"},"arguments":[property, value]}
+            {"verb":"set-property","target":{"node_path":"a.rs#fn reset"},"arguments":[property, value]}
         ]}))
     };
     let return_type = proposal("return-type", "u32")?;
@@ -143,7 +146,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     fs::write(&component, rebuilt)?;
     let saved = revisions.get("a.rs").expect("reviewed revision");
     let rejected = project
-        .set_at("a.rs#fn reset", Some(saved), "return-type", "u32")
+        .set_property_at("a.rs#fn reset", Some(saved), "return-type", "u32")
         .expect_err("changed format");
     assert!(
         rejected.to_string().contains("Source changed"),
@@ -194,13 +197,17 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let (dir, project) = rust_project(source)?;
     let file = dir.path().join("a.rs");
     let original = "a.rs#fn sample/params/old";
-    let rename = json!({"verb":"set","target":{"node_path":original},"arguments":["name","fresh"]});
+    let rename =
+        json!({"verb":"set-property","target":{"node_path":original},"arguments":["name","fresh"]});
     let body = "\n    fn nested() {}\n";
     let edit = json!({"verb":"edit-contents","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
-    let set_type = json!({"verb":"set","target":{"step":1},"arguments":["declared-type","u32"]});
+    let set_type =
+        json!({"verb":"set-property","target":{"step":1},"arguments":["declared-type","u32"]});
     let function = json!({"node_path":"a.rs#fn sample"});
-    let visibility = json!({"verb":"set","target":function,"arguments":["visibility","pub"]});
-    let return_type = json!({"verb":"set","target":function,"arguments":["return-type","u32"]});
+    let visibility =
+        json!({"verb":"set-property","target":function,"arguments":["visibility","pub"]});
+    let return_type =
+        json!({"verb":"set-property","target":function,"arguments":["return-type","u32"]});
     let steps = json!({"steps":[rename,set_type,visibility,return_type,edit]});
     let reviews = || BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let mut revisions = reviews();
@@ -263,11 +270,10 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     let outer = parameter("original")?;
     let inner = parameter("nested")?;
     let sibling = parameter("sibling")?;
-    let change_type =
-        json!({"verb":"set","target":{"node_path":outer},"arguments":["declared-type","u32"]});
-    let rename =
-        |path| json!({"verb":"set","target":{"node_path":path},"arguments":["name","renamed"]});
-    let use_result = json!({"verb":"set","target":{"step":1},"arguments":["name","again"]});
+    let change_type = json!({"verb":"set-property","target":{"node_path":outer},"arguments":["declared-type","u32"]});
+    let rename = |path| json!({"verb":"set-property","target":{"node_path":path},"arguments":["name","renamed"]});
+    let use_result =
+        json!({"verb":"set-property","target":{"step":1},"arguments":["name","again"]});
     let review = |steps| -> io::Result<Vec<String>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
@@ -285,8 +291,7 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
     let body = json!({"verb":"edit-contents", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
     for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
-        let signature =
-            json!({"verb":"set","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
+        let signature = json!({"verb":"set-property","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
         assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
     }
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
@@ -303,7 +308,7 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
         .iter()
         .find(|node| node.type_tag == "rust.fn")
         .ok_or_else(|| io::Error::other("missing fixture function"))?;
-    let request = json!({"steps":[{"verb":"set","target":{"node_path":function.path},"arguments":["visibility","pub"]}]});
+    let request = json!({"steps":[{"verb":"set-property","target":{"node_path":function.path},"arguments":["visibility","pub"]}]});
     let plan = serde_json::from_value::<Plan>(request.clone())?;
     let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
     plan.review(&project, &mut observed, &|| true)?;
@@ -312,7 +317,7 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     fs::write(
         sidecar.join("@tags.yaml"),
         format!(
-            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['set rust.fn.visibility']}}\n",
+            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['set-property rust.fn.visibility']}}\n",
             function.path, function.fingerprint,
         ),
     )?;
@@ -334,7 +339,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     let mut plans = Vec::new();
     for step in [
         json!({"verb":"create","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
-        json!({"verb":"set","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
+        json!({"verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
         json!({"verb":"edit-contents","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
@@ -361,8 +366,8 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
     let source = b"impl Gauge { fn read(&self, out: &mut Vec<u8>) {} }\n";
     let (dir, project) = rust_project(source)?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
-        {"verb":"set","target":{"node_path":"a.rs#impl Gauge/fn read/params/self"},"arguments":["receiver-form","&mut self"]},
-        {"verb":"set","target":{"node_path":"a.rs#impl Gauge/fn read/params/out"},"arguments":["binding-mutable","true"]}
+        {"verb":"set-property","target":{"node_path":"a.rs#impl Gauge/fn read/params/self"},"arguments":["receiver-form","&mut self"]},
+        {"verb":"set-property","target":{"node_path":"a.rs#impl Gauge/fn read/params/out"},"arguments":["binding-mutable","true"]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);

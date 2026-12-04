@@ -249,7 +249,7 @@ world source-node-edits {
     export node-edits;
 }
 
-/// Prefer the named source property's set action when the reader edits an outline node.
+/// Prefer the named source property's set-property action when the reader edits an outline node.
 interface primary-property-edits {
     /// The local tag and the qualified property declaration it inherits or owns.
     record declaration { tag: string, property: string }

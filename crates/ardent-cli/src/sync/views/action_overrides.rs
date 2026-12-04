@@ -10,19 +10,24 @@ use ardent_core::view::{self, Anchor, AnchorIndex, FieldValue, Fields, Status, V
 use super::{action_tags, blocked, files, view_path};
 use crate::sync::CacheNames;
 
-/// Keep an instance restriction when the Rust format factors visibility out of its concrete tags.
-fn current_action_key<'a>(key: &'a str, type_tag: &str, definitions: &TagDefinitions) -> &'a str {
+/// Resolve persisted verb and property names before checking or changing an instance restriction.
+fn current_action_key(key: &str, type_tag: &str, definitions: &TagDefinitions) -> String {
     const VISIBILITY: &str = "rust.vis-item.visibility";
-    if let Some(property) = key.strip_prefix("set ")
-        && let Some(owner) = property.strip_suffix(".visibility")
+    let Some(property) = key
+        .strip_prefix("set-property ")
+        .or_else(|| key.strip_prefix("set "))
+    else {
+        return key.to_owned();
+    };
+    if let Some(owner) = property.strip_suffix(".visibility")
         && owner.starts_with("rust.")
         && !definitions.is_format_member(owner, property)
         && definitions.is_format_member(owner, VISIBILITY)
         && definitions.is_format_type(type_tag, owner)
     {
-        return "set rust.vis-item.visibility";
+        return format!("set-property {VISIBILITY}");
     }
-    key
+    format!("set-property {property}")
 }
 
 /// Capture the original matches while sync still has their shared fingerprint and every source outline.
@@ -139,7 +144,7 @@ pub(crate) fn disabled_actions(
             if let Some(keys) = result.get_mut(&node.path) {
                 *keys = keys
                     .iter()
-                    .map(|key| current_action_key(key, &node.type_tag, definitions).to_owned())
+                    .map(|key| current_action_key(key, &node.type_tag, definitions))
                     .collect();
             }
         }
@@ -225,7 +230,7 @@ pub(in crate::sync) fn save_action_enabled(
     let mut keys: BTreeSet<_> = tags::disabled_actions(&entry.fields)
         .map_err(io::Error::other)?
         .iter()
-        .map(|key| current_action_key(key, &node.type_tag, definitions).to_owned())
+        .map(|key| current_action_key(key, &node.type_tag, definitions))
         .collect();
     let changed = if enabled {
         keys.remove(key)
@@ -296,16 +301,23 @@ mod tests {
             ]
             .into(),
         );
-        let legacy = "set rust.static.visibility";
-        assert_eq!(
-            current_action_key(legacy, "rust.static", &definitions),
-            "set rust.vis-item.visibility"
-        );
-        assert_eq!(current_action_key(legacy, "rust.fn", &definitions), legacy);
+        for key in [
+            "set rust.static.visibility",
+            "set-property rust.static.visibility",
+        ] {
+            assert_eq!(
+                current_action_key(key, "rust.static", &definitions),
+                "set-property rust.vis-item.visibility"
+            );
+            assert_eq!(
+                current_action_key(key, "rust.fn", &definitions),
+                "set-property rust.static.visibility"
+            );
+        }
         definitions.extend_format_metadata([("rust.static".into(), visibility)].into());
         assert_eq!(
-            current_action_key(legacy, "rust.static", &definitions),
-            legacy
+            current_action_key("set rust.static.visibility", "rust.static", &definitions),
+            "set-property rust.static.visibility"
         );
     }
 
@@ -381,16 +393,26 @@ mod tests {
                 active
             })
         };
+        set("set-property root.name", false, true)?;
+        let stored = fs::read_to_string(&path)?;
+        assert!(stored.contains("set-property root.name"));
+        fs::write(
+            &path,
+            stored.replace("set-property root.name", "set root.name"),
+        )?;
+        let keys = disabled_actions(root, file, &outline, &schema)?;
+        assert!(keys[&node.path].contains("set-property root.name"));
         set("create rust.fn", false, true)?;
-        set("set root.name", false, true)?;
-        assert!(set("set root.name", false, true).is_err());
-        assert!(set("set root.name", true, false).is_err());
+        let stored = fs::read_to_string(&path)?;
+        assert!(stored.contains("set-property root.name") && !stored.contains("set root.name"));
+        assert!(set("set-property root.name", false, true).is_err());
+        assert!(set("set-property root.name", true, false).is_err());
         let keys = disabled_actions(root, file, &outline, &schema)?;
         assert_eq!(
             keys[&node.path],
-            ["create rust.fn".to_owned(), "set root.name".into()].into()
+            ["create rust.fn".to_owned(), "set-property root.name".into()].into()
         );
-        set("set root.name", true, true)?;
+        set("set-property root.name", true, true)?;
         set("create rust.fn", true, true)?;
         assert_eq!(view::ViewFile::from_yaml(&fs::read_to_string(path)?)?, view);
         Ok(())

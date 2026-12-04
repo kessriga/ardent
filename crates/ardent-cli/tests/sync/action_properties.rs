@@ -22,6 +22,9 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         String::from_utf8_lossy(&created.stderr)
     );
     let function = String::from_utf8(created.stdout)?.trim().to_owned();
+    let legacy = action(&["run", &function, "set", "return-type", "u32"])?;
+    assert!(!legacy.status.success());
+    assert!(String::from_utf8_lossy(&legacy.stderr).contains("unrecognized subcommand"));
     let listed = action(&["list", "--with-revision", &function])?;
     assert!(
         listed.status.success(),
@@ -29,8 +32,8 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         String::from_utf8_lossy(&listed.stderr)
     );
     let actions = String::from_utf8(listed.stdout)?;
-    assert!(actions.contains(&format!("set return-type <value> on {function}")));
-    assert!(actions.contains(&format!("set visibility <value> on {function}")));
+    assert!(actions.contains(&format!("set-property return-type <value> on {function}")));
+    assert!(actions.contains(&format!("set-property visibility <value> on {function}")));
     let revision = actions
         .lines()
         .next()
@@ -41,7 +44,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         "--revision",
         revision,
         &function,
-        "set",
+        "set-property",
         "return-type",
         "u32",
     ])?;
@@ -53,7 +56,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     assert_eq!(String::from_utf8(guarded.stdout)?.trim(), function);
     let before = fs::read(project.path(file))?;
     for (node, args) in [
-        (function.as_str(), ["set", "visibility", "pub"]),
+        (function.as_str(), ["set-property", "visibility", "pub"]),
         (parent, ["create", "rust.fn", "stale"]),
     ] {
         let rejected = action(&[
@@ -74,7 +77,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         (function.as_str(), "visibility", "pub(crate)"),
         (function.as_str(), "return-type", "Result<u32, E>"),
     ] {
-        let out = action(&["run", node, "set", property, value])?;
+        let out = action(&["run", node, "set-property", property, value])?;
         assert!(
             out.status.success(),
             "{}",
@@ -90,7 +93,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         (&function, "return-type", "u32; fn other()"),
     ] {
         assert!(
-            !action(&["run", node, "set", property, value])?
+            !action(&["run", node, "set-property", property, value])?
                 .status
                 .success()
         );
@@ -107,7 +110,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         ),
         ("return-type", "u8"),
     ] {
-        let result = action(&["run", node, "set", property, value])?;
+        let result = action(&["run", node, "set-property", property, value])?;
         assert!(
             result.status.success(),
             "{}",
@@ -142,9 +145,10 @@ fn edits_the_visibility_inherited_by_the_gauge_static() -> TestResult {
         String::from_utf8_lossy(&list.stderr)
     );
     assert!(
-        String::from_utf8(list.stdout)?.contains(&format!("set visibility <value> on {target}"))
+        String::from_utf8(list.stdout)?
+            .contains(&format!("set-property visibility <value> on {target}"))
     );
-    let changed = action(&["run", target, "set", "visibility", "pub(crate)"])?;
+    let changed = action(&["run", target, "set-property", "visibility", "pub(crate)"])?;
     assert!(
         changed.status.success(),
         "{}",
@@ -180,13 +184,13 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         String::from_utf8_lossy(&list.stderr)
     );
     let listing = String::from_utf8(list.stdout)?;
-    assert!(listing.contains("set name <value>"));
+    assert!(listing.contains("set-property name <value>"));
     assert!(listing.contains("parameter identifier"));
     let revision = listing
         .lines()
         .find_map(|s| s.strip_prefix("revision "))
         .expect("revision");
-    let conflict = action(&["run", parameter, "set", "name", "kept"])?;
+    let conflict = action(&["run", parameter, "set-property", "name", "kept"])?;
     assert!(!conflict.status.success());
     assert_eq!(fs::read_to_string(project.path(file))?, initial);
     let renamed = action(&[
@@ -194,7 +198,7 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         "--revision",
         revision,
         parameter,
-        "set",
+        "set-property",
         "name",
         "new_name",
     ])?;
@@ -265,12 +269,12 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine/fn reset",
             "set rust.fn.visibility",
-            &["set", "visibility", "pub"],
+            &["set-property", "visibility", "pub"],
         ),
         (
             "engine.rs#impl Engine/fn reset/params/n",
-            "set root.name",
-            &["set", "name", "unexpected"],
+            "set-property root.name",
+            &["set-property", "name", "unexpected"],
         ),
         (
             "engine.rs#impl Engine/fn reset/body",
@@ -319,7 +323,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
     }
     let sibling = action(&["list", "engine.rs#impl Engine/fn stop"])?;
     assert!(sibling.status.success());
-    assert!(String::from_utf8(sibling.stdout)?.contains("set visibility <value>"));
+    assert!(String::from_utf8(sibling.stdout)?.contains("set-property visibility <value>"));
     assert_eq!(fs::read_to_string(project.path(file))?, source);
 
     let sidecar = ".ardent/views/engine.rs/@tags.yaml";
@@ -376,7 +380,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
             "{}",
             String::from_utf8_lossy(&listed.stderr)
         );
-        Ok(String::from_utf8(listed.stdout)?.contains("set visibility <value>"))
+        Ok(String::from_utf8(listed.stdout)?.contains("set-property visibility <value>"))
     };
     for candidate in candidates {
         assert!(
@@ -392,7 +396,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         entry.disabled_action_candidates
     );
     for candidate in candidates {
-        let rejected = action(&["run", candidate, "set", "visibility", "pub"])?;
+        let rejected = action(&["run", candidate, "set-property", "visibility", "pub"])?;
         assert!(
             !rejected.status.success(),
             "{candidate} regained its disabled action"
@@ -443,10 +447,12 @@ fn edit_a_receiver_and_a_binding_through_their_property_actions() -> TestResult 
         String::from_utf8_lossy(&offers.stderr)
     );
     let offers = String::from_utf8(offers.stdout)?;
-    assert!(offers.contains(&format!("set receiver-form <value> on {receiver}")));
-    assert!(!offers.contains("set name") && !offers.contains("set binding-mutable"));
+    assert!(offers.contains(&format!("set-property receiver-form <value> on {receiver}")));
+    assert!(
+        !offers.contains("set-property name") && !offers.contains("set-property binding-mutable")
+    );
     let set = |path: &str, property: &str, value: &str| -> TestResult {
-        let saved = action(&["run", path, "set", property, value])?;
+        let saved = action(&["run", path, "set-property", property, value])?;
         assert!(
             saved.status.success(),
             "{}",
@@ -484,7 +490,7 @@ fn edit_a_receiver_and_a_binding_through_their_property_actions() -> TestResult 
         (&binding, "receiver-form", "self"),
     ] {
         assert!(
-            !action(&["run", path, "set", property, invalid])?
+            !action(&["run", path, "set-property", property, invalid])?
                 .status
                 .success()
         );

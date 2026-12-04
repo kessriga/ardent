@@ -11,9 +11,9 @@ Show the declared action fields on a node alongside its contextual availability.
 visibility modifier a common prototype. Show the type and contributing tags of a tag definition in its property viewer.
 Inset the property editor content one column on the right. Remove the open and closed inline-property triangles from
 outline labels. Show the selected node’s actions when the reader expands its type or an assigned tag. Give `#root` the
-primary `set name` action and let Rust offer it for named declarations. Preserve the original candidate paths when a
-node with disabled actions moves ambiguously. On a receiver, open its written form with the outline edit key. On a
-simple parameter, let the reader or agent toggle its binding’s mutability independently of its type.
+primary `set-property name` action and let Rust offer it for named declarations. Preserve the original candidate paths
+when a node with disabled actions moves ambiguously. On a receiver, open its written form with the outline edit key. On
+a simple parameter, let the reader or agent toggle its binding’s mutability independently of its type.
 
 **Breaking change.** Project and plugin declarations use `tags` for additional prototypes. The structural ancestor is
 implicit. Remove a standalone `base: [tag]` from project YAML and change `base: [issue]` to `tags: [issue]`. Format
@@ -23,6 +23,7 @@ components that export tag declarations need rebuilding against the updated inte
 
 ### Modified Capabilities
 
+- `hosted-agent` uses the public action verb in approved plans.
 - `source-actions` describes inherited grants on an instance.
 - `format-components` defines the plugin tag declaration.
 - `rust-format` supplies the common visibility declaration and implements its source action.

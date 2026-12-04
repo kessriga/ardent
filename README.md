@@ -230,8 +230,8 @@ node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
-`actions` to see `set visibility` and `set return-type`. Press `a` on a function in the outline to see which actions
-apply to that function. Esc takes you back to the row you selected.
+`actions` to see `set-property visibility` and `set-property return-type`. Press `a` on a function in the outline to see
+which actions apply to that function. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
@@ -334,9 +334,9 @@ Set either permission to false in the owner's definition to close that part of t
 to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
 tag entry. The child and value belong to the outline and leave the Rust file untouched.
 
-Project tags can grant source actions with `actions: [[create, rust.fn], [set, rust.vis-item.visibility]]`. For `set`,
-use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The active format
-plugin determines which granted actions it supports on that node.
+Project tags can grant source actions with `actions: [[create, rust.fn], [set-property, rust.vis-item.visibility]]`. For
+`set-property`, use the property’s declaring type and name. A node inherits grants from its type and assigned tags. The
+active format plugin determines which granted actions it supports on that node.
 
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
@@ -447,8 +447,8 @@ ardent action run 'rust/shift_log.rs#mod log/mod morning' create rust.fn report
 ```
 
 Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
-prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set visibility pub` or to a
-`create` action. Ardent rejects the edit if the source, owning format, or installed component changed.
+prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN NODE set-property visibility pub` or to
+a `create` action. Ardent rejects the edit if the source, owning format, or installed component changed.
 
 The list prints `create rust.fn <name>`. Listing reads the current source and tag assignments without updating project
 structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions and
@@ -487,38 +487,38 @@ with their settings for this function. Expand `children` to see its parameters a
 both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
-`set visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the tags
-listed under `granted-by`. The visibility grant comes from `rust.vis-item`, also listed in the function tag’s `tags`.
-The function’s own tag grants `set return-type`. Both declarations keep their target, argument and granting tags when
-inspected on a concrete function.
+`set-property visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the
+tags listed under `granted-by`. The visibility grant comes from `rust.vis-item`, also listed in the function tag’s
+`tags`. The function’s own tag grants `set-property return-type`. Both declarations keep their target, argument and
+granting tags when inspected on a concrete function.
 
 Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
-node path. Select `set return-type` and press Right to see its arguments and constraints. Press Left to fold it or `q`
-to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
+node path. Select `set-property return-type` and press Right to see its arguments and constraints. Press Left to fold it
+or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
-same way. The editor uses the same granted `set` action as an approved agent plan. A trait method inherits its
-visibility, so its visibility row is read-only. Expand `actions → set visibility` in its property viewer to see
+same way. The editor uses the same granted `set-property` action as an approved agent plan. A trait method inherits its
+visibility, so its visibility row is read-only. Expand `actions → set-property visibility` in its property viewer to see
 `enabled` set to `false`. The same action is enabled on a free function and on the static `EAST_LADDER`. On either node,
 select `visibility` in the property viewer and press `e` to change the modifier. To turn it off for the selected node,
 edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and
 agent offer only enabled actions. If sync finds several possible destinations for a moved node, its restrictions apply
 to the original candidates until you confirm the anchor.
 
-The `set name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to change
-its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children such as
-`params` and `body` have no writable name.
+The `set-property name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to
+change its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children
+such as `params` and `body` have no writable name.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
-source name. You can also press `p` on the parameter and edit its `name` property. Both use `set name` to update the
-declaration. References in the body keep their spelling. To change the type, press `p` on the parameter, select
-`declared-type` and press `e`. To allow reassignment of the parameter, set `binding-mutable` to `true`. For example,
-`buffer: &mut Vec<u8>` becomes `mut buffer: &mut Vec<u8>`. The reference type keeps its spelling.
+source name. You can also press `p` on the parameter and edit its `name` property. Both use `set-property name` to
+update the declaration. References in the body keep their spelling. To change the type, press `p` on the parameter,
+select `declared-type` and press `e`. To allow reassignment of the parameter, set `binding-mutable` to `true`. For
+example, `buffer: &mut Vec<u8>` becomes `mut buffer: &mut Vec<u8>`. The reference type keeps its spelling.
 
 On a method, select `params → self` and press `e`. Enter a receiver such as `self`, `&self`, `&mut self`, `&'a self` or
 `self: Box<Self>`. The outline keeps `self` selected. In the property viewer the same edit appears as `receiver-form`.
-An agent can propose `set receiver-form` or `set binding-mutable` on the corresponding parameter.
+An agent can propose `set-property receiver-form` or `set-property binding-mutable` on the corresponding parameter.
 
 In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
 hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
@@ -526,7 +526,7 @@ property to true. Close the viewer, select the newly visible `body` in the outli
 newline in the standard editor or Vim Insert mode. Enter saves. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set name`, `set declared-type` and `edit-contents` actions for applicable nodes.
+agent sees the same `set-property name`, `set-property declared-type` and `edit-contents` actions for applicable nodes.
 
 ### Show progress beside a heading
 

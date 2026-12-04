@@ -752,9 +752,12 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
 
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
     let edit_label = match meta.edit_action.as_ref().map(|edit| &edit.action) {
-        Some(PrimaryAction::Set(key)) => {
+        Some(PrimaryAction::SetProperty(key)) => {
             let labels = tags::distinct_labels(&meta.properties);
-            format!("set {}", labels.get(key.as_str()).copied().unwrap_or(key))
+            format!(
+                "set-property {}",
+                labels.get(key.as_str()).copied().unwrap_or(key)
+            )
         }
         Some(PrimaryAction::EditContents) => NodeAction::EditContents.as_str().into(),
         None => String::new(),

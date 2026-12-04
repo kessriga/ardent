@@ -46,7 +46,7 @@ pub(super) fn attach(
         let path = &doc.outline.nodes[node].path;
         if disabled
             .get(path)
-            .is_some_and(|keys| keys.contains(&format!("set {key}")))
+            .is_some_and(|keys| keys.contains(&format!("set-property {key}")))
         {
             continue;
         }

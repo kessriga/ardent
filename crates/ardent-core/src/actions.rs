@@ -56,7 +56,7 @@ impl PropertyEdit {
         format!("{}.{}", self.target_type, self.property)
     }
 
-    /// The property argument the user or agent supplies to set.
+    /// The property argument the user or agent supplies to set-property.
     pub fn local_name(&self) -> &str {
         self.property
             .rsplit_once('.')
@@ -74,7 +74,7 @@ pub struct PropertyAction {
     pub constraint: String,
 }
 
-/// A source operation on the node itself. Properties use the ordinary set action.
+/// A source operation on the node itself. Properties use the ordinary set-property action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NodeAction {
@@ -109,7 +109,8 @@ impl ArgumentEditor {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(tag = "verb", content = "property", rename_all = "kebab-case")]
 pub enum PrimaryAction {
-    Set(String),
+    #[serde(alias = "set")]
+    SetProperty(String),
     EditContents,
 }
 
@@ -146,7 +147,7 @@ pub struct NodeActionOffer {
 pub struct AvailableActions {
     pub revision: String,
     pub create: Vec<CreateSignature>,
-    pub set: Vec<PropertyAction>,
+    pub set_property: Vec<PropertyAction>,
     pub node_edits: Vec<NodeActionOffer>,
 }
 
@@ -174,7 +175,7 @@ pub trait SourceActions {
         Ok(AvailableActions {
             revision: revision.to_owned(),
             create: self.list(node, revision)?,
-            set: self.properties(node, revision)?,
+            set_property: self.properties(node, revision)?,
             node_edits: Vec::new(),
         })
     }
@@ -195,7 +196,7 @@ pub trait SourceActions {
         Ok(Vec::new())
     }
 
-    fn set(
+    fn set_property(
         &mut self,
         _node: &str,
         _revision: &str,

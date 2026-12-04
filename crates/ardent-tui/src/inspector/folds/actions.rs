@@ -72,10 +72,10 @@ pub(super) fn declared(
     instance: Option<&InspectorAction>,
 ) -> Field {
     let (label, target_name, target_contents) = match action.verb {
-        ActionVerb::Set => {
+        ActionVerb::SetProperty => {
             let name = action.target.rsplit('.').next().unwrap_or(&action.target);
             (
-                format!("set {name}"),
+                format!("set-property {name}"),
                 "property",
                 Contents::Declaration(action.target.clone()),
             )
@@ -97,7 +97,7 @@ pub(super) fn declared(
         (
             target_name.into(),
             property(target_name, action.target.clone()),
-            (action.verb == ActionVerb::Set).then(|| action.target.clone()),
+            (action.verb == ActionVerb::SetProperty).then(|| action.target.clone()),
             target_contents,
         ),
         (
@@ -141,7 +141,7 @@ fn arguments(verb: ActionVerb, instance: Option<&InspectorAction>) -> Field {
         (ActionVerb::Create, _) => {
             "child type, then arguments supplied for the selected node".into()
         }
-        (ActionVerb::Set | ActionVerb::EditContents, _) => "value (required text)".into(),
+        (ActionVerb::SetProperty | ActionVerb::EditContents, _) => "value (required text)".into(),
     };
     let contents = match offered {
         Some(args) if args.len() > 1 => {

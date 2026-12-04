@@ -70,11 +70,11 @@ impl InspectorAction {
                 },
             ));
         }
-        for action in actions.set {
+        for action in actions.set_property {
             entries.push(Self::offer(
                 target,
                 &action.node_path,
-                format!("set {}", action.declaration),
+                format!("set-property {}", action.declaration),
                 Signature {
                     bound_target: Some(format!("property (required text): {}", action.property)),
                     arguments: vec![format!("value (required text): {}", action.constraint)],
@@ -136,9 +136,12 @@ impl InspectorAction {
 }
 
 fn action_name(key: &str) -> String {
-    key.strip_prefix("set ")
+    key.strip_prefix("set-property ")
         .and_then(|property| property.rsplit_once('.'))
-        .map_or_else(|| key.to_owned(), |(_, local)| format!("set {local}"))
+        .map_or_else(
+            || key.to_owned(),
+            |(_, local)| format!("set-property {local}"),
+        )
 }
 
 pub(crate) enum InstanceActions<'a> {
@@ -305,7 +308,7 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
-                    ActionVerb::Set => Some(format!("set {}", grant.target)),
+                    ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
                     ActionVerb::Create => Some(format!("create {}", grant.target)),
                     ActionVerb::EditContents => {
                         (edit_owner == Some(grant.target.as_str())).then(|| "edit-contents".into())

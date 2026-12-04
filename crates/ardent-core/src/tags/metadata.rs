@@ -98,7 +98,7 @@ impl TagDefinitions {
                 action = Some((
                     ROOT,
                     NodeEditDeclaration {
-                        action: PrimaryAction::Set("root.name".into()),
+                        action: PrimaryAction::SetProperty("root.name".into()),
                         editor: ArgumentEditor::SingleLine,
                     },
                 ));

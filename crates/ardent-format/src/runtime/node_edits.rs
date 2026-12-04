@@ -60,7 +60,9 @@ impl Runtime {
         for entry in declarations {
             let edit = NodeEditDeclaration {
                 action: match entry.operation {
-                    GuestPrimaryAction::SetNameProperty => PrimaryAction::Set("root.name".into()),
+                    GuestPrimaryAction::SetNameProperty => {
+                        PrimaryAction::SetProperty("root.name".into())
+                    }
                     GuestPrimaryAction::EditContents => PrimaryAction::EditContents,
                 },
                 editor: match entry.argument_editor {

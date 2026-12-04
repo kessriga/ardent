@@ -39,7 +39,7 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         && keys.iter().all(|key| {
             key == "edit-contents"
                 || key.split_once(' ').is_some_and(|(verb, name)| {
-                    matches!(verb, "set" | "create")
+                    matches!(verb, "set-property" | "set" | "create")
                         && name.contains('.')
                         && name.split('.').all(valid_property_name)
                 })
@@ -48,7 +48,7 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         return Ok(keys);
     }
     Err(AssignmentError::Invalid(
-        "disabled-actions must list qualified actions such as set root.name".into(),
+        "disabled-actions must list qualified actions such as set-property root.name".into(),
     ))
 }
 const ROOT: &str = "root";
@@ -99,10 +99,11 @@ pub struct FormatTag {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ActionVerb {
     Create,
-    Set,
+    #[serde(alias = "set")]
+    SetProperty,
     #[serde(skip)]
     EditContents,
 }
@@ -466,13 +467,13 @@ impl TagDefinitions {
                     ActionVerb::Create if !is_format_reference(target, &formats) => {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
-                    ActionVerb::Set
+                    ActionVerb::SetProperty
                         if target != "root.name"
                             && !target.rsplit_once('.').is_some_and(|(owner, property)| {
                                 is_format_reference(owner, &formats) && format_segment(property)
                             }) =>
                     {
-                        return Err(format!("{id}: invalid set property {target:?}"));
+                        return Err(format!("{id}: invalid set-property target {target:?}"));
                     }
                     _ => {}
                 }
@@ -537,7 +538,7 @@ impl TagDefinitions {
 
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
-            visit(ActionVerb::Set, "root.name");
+            visit(ActionVerb::SetProperty, "root.name");
         } else if let Some(tag) = self.custom.get(owner) {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
@@ -554,7 +555,7 @@ impl TagDefinitions {
                 visit(ActionVerb::Create, grant.child_type());
             }
             for property in &tag.set_properties {
-                visit(ActionVerb::Set, property);
+                visit(ActionVerb::SetProperty, property);
             }
         }
     }
@@ -595,7 +596,7 @@ impl TagDefinitions {
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
             |id| {
                 self.declared_actions(id, |verb, target| {
-                    allowed |= verb == ActionVerb::Set && target == key;
+                    allowed |= verb == ActionVerb::SetProperty && target == key;
                 });
             },
         )?;

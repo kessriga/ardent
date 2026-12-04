@@ -2,12 +2,12 @@
 
 ### Requirement: Set function visibility and return type
 
-The Rust format plugin SHALL declare the visibility property and its set action on `rust.vis-item`. Functions, modules,
-structs, unions, enums, traits, fields, statics, constants and type aliases SHALL inherit it. The plugin SHALL offer the
-edit where the particular declaration permits a modifier. The `rust.fn` tag SHALL grant `set return-type`. A caller
-SHALL be able to insert a missing modifier or return annotation and replace a written value. Each input SHALL describe
-one property value. Ardent SHALL preserve the body and all source outside the requested property edit. A successful edit
-SHALL require neither a compiling function nor an inferred return expression.
+The Rust format plugin SHALL declare the visibility property and its `set-property` action on `rust.vis-item`.
+Functions, modules, structs, unions, enums, traits, fields, statics, constants and type aliases SHALL inherit it. The
+plugin SHALL offer the edit where the particular declaration permits a modifier. The `rust.fn` tag SHALL grant
+`set-property return-type`. A caller SHALL be able to insert a missing modifier or return annotation and replace a
+written value. Each input SHALL describe one property value. Ardent SHALL preserve the body and all source outside the
+requested property edit. A successful edit SHALL require neither a compiling function nor an inferred return expression.
 
 #### Scenario: Write and replace visibility
 
@@ -51,9 +51,9 @@ structural children, tuple field types, receivers and destructuring patterns SHA
 ### Requirement: Edit the method receiver and simple parameter bindings
 
 The Rust format SHALL give a written method receiver the type `rust.receiver` derived from `rust.parameter`. It SHALL
-expose the receiver’s written form as `receiver-form` and select its set action as the primary edit. On simple parameter
-bindings the plugin SHALL expose the Boolean `binding-mutable`. Receivers and destructuring patterns SHALL have no
-binding mutability edit.
+expose the receiver’s written form as `receiver-form` and select its `set-property` action as the primary edit. On
+simple parameter bindings the plugin SHALL expose the Boolean `binding-mutable`. Receivers and destructuring patterns
+SHALL have no binding mutability edit.
 
 #### Scenario: Change a method receiver
 

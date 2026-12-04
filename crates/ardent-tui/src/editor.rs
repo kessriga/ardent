@@ -292,7 +292,7 @@ impl Document {
     fn node_edit_target(&self, index: usize) -> Option<EditTarget> {
         let node = self.outline.nodes.get(index)?;
         let declaration = self.tag_definitions.edit_action(&node.type_tag)?;
-        if let PrimaryAction::Set(property) = &declaration.action {
+        if let PrimaryAction::SetProperty(property) = &declaration.action {
             return self
                 .edits
                 .range((index, 0)..=(index, usize::MAX))

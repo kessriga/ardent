@@ -1,5 +1,30 @@
 ## MODIFIED Requirements
 
+### Requirement: Set a granted source property
+
+Ardent SHALL accept `set-property <property> <value>` for one source-backed property on one node path. Discovery, action
+labels, CLI requests, project grants, saved restrictions and hosted plan verbs SHALL use the spelling `set-property`.
+Existing project grants and restrictions using `set` SHALL keep their effect. For each submission it SHALL resolve the
+target, recheck current ownership, source revision, grants, plugin support and arguments, and restrict the edit to that
+property's source. Success SHALL preserve surrounding bytes, sync and return the affected node path. Source actions
+SHALL support incremental edits without requiring a build or type check.
+
+#### Scenario: Direct submission without a grant
+
+- **WHEN** a caller directly submits a `set-property` action for a different property on a node that grants only
+  visibility
+- **THEN** Ardent rejects the request and all source bytes remain identical
+
+#### Scenario: Selection changed since discovery
+
+- **WHEN** the file revision, grant or format ownership changes after discovery
+- **THEN** execution against the old selection rejects the edit and preserves the current source
+
+#### Scenario: Set an absent return type
+
+- **WHEN** a caller sets `return-type` on a function that has no written return annotation
+- **THEN** sync reports the written value at the same node path and preserves the function body and surrounding source
+
 ### Requirement: Explain action grants and browse available actions from the outline
 
 A tag definition SHALL expose a read-only `actions` field with an expandable entry for each distinct effective action
@@ -10,8 +35,8 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Inspect a Rust function tag
 
 - **WHEN** a reader inspects the `rust.fn` tag
-- **THEN** the actions field describes the set grants for `rust.vis-item.visibility` and `rust.fn.return-type`, each
-  with its value argument and the respective granting tag, `rust.vis-item` or `rust.fn`, under `granted-by`
+- **THEN** the actions field describes the property grants for `rust.vis-item.visibility` and `rust.fn.return-type`,
+  each with its value argument and the respective granting tag, `rust.vis-item` or `rust.fn`, under `granted-by`
 
 #### Scenario: Trace an inherited grant
 
@@ -52,7 +77,7 @@ actions for inspection, including the target, granting tags and required argumen
 
 #### Scenario: Disable and re-enable one function’s action
 
-- **WHEN** a reader sets `enabled` to false for `set visibility` on a free function
+- **WHEN** a reader sets `enabled` to false for `set-property visibility` on a free function
 - **THEN** the setting survives reopening, edits on that function are denied and other functions retain their own
   actions
 - **AND** setting it to true again clears the local disable
@@ -72,15 +97,16 @@ actions for inspection, including the target, granting tags and required argumen
 
 ### Requirement: Edit a source node’s name or contents
 
-The default primary edit SHALL be the single-line `set name` action inherited from `#root`. A format MAY choose a
-granted source property as its primary edit, or choose `edit-contents` with a single-line or multiline editor. Discovery
-SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the requested text
-at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
+The default primary edit SHALL be the single-line `set-property name` action inherited from `#root`. A format MAY choose
+a granted source property as its primary edit, or choose `edit-contents` with a single-line or multiline editor.
+Discovery SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the
+requested text at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node
+path.
 
 #### Scenario: Change a Rust parameter name or type
 
 - **WHEN** a function contains `mut count: u32`
-- **THEN** its parameter offers `set name` and `set declared-type`
+- **THEN** its parameter offers `set-property name` and `set-property declared-type`
 - **AND** changing the name affects only its declaration, including when the function body refers to the old spelling
 - **AND** a receiver or destructuring pattern offers no single-identifier name edit
 
@@ -94,13 +120,13 @@ at the granted range in the reviewed revision, preserve unrelated nodes and retu
 
 #### Scenario: Change a parameter name from its property
 
-- **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same set
-  action
+- **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same
+  `set-property` action
 - **THEN** the host updates the identifier and returns the resulting node path
 
 #### Scenario: Edit the receiver through the outline or an approved plan
 
 - **WHEN** a reader presses the outline edit key on an editable Rust receiver
-- **THEN** the editor opens its current `receiver-form`, and saving applies the same revision-bound set action that an
-  approved agent plan uses
+- **THEN** the editor opens its current `receiver-form`, and saving applies the same revision-bound `set-property`
+  action that an approved agent plan uses
 - **AND** disabling that action on the instance also disables its outline shortcut

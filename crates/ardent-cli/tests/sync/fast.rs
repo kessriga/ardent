@@ -58,9 +58,9 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8_lossy(&listed.stderr)
     );
     let visibility = format!(
-        "set visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
+        "set-property visibility <value> on {parent} (One written Rust visibility modifier, such as pub or pub(crate))"
     );
-    let name = format!("set name <value> on {parent} (One Rust identifier)");
+    let name = format!("set-property name <value> on {parent} (One Rust identifier)");
     assert_eq!(
         String::from_utf8(listed.stdout)?
             .lines()
@@ -893,13 +893,19 @@ fn rename_a_trait_impl_method_without_changing_other_occurrences() -> TestResult
         String::from_utf8_lossy(&list.stderr)
     );
     let offers = String::from_utf8(list.stdout)?;
-    assert!(offers.contains(&format!("set name <value> on {method} (")));
-    assert!(!offers.contains("set visibility"));
+    assert!(offers.contains(&format!("set-property name <value> on {method} (")));
+    assert!(!offers.contains("set-property visibility"));
     for slot in ["params", "body"] {
-        let rejected = action(&["run", &format!("{method}/{slot}"), "set", "name", "changed"])?;
+        let rejected = action(&[
+            "run",
+            &format!("{method}/{slot}"),
+            "set-property",
+            "name",
+            "changed",
+        ])?;
         assert!(!rejected.status.success());
     }
-    let renamed = action(&["run", method, "set", "name", "measure"])?;
+    let renamed = action(&["run", method, "set-property", "name", "measure"])?;
     assert!(
         renamed.status.success(),
         "{}",

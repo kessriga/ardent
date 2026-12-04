@@ -62,7 +62,7 @@ impl Registry<'_> {
             ));
         }
         Ok(NodeEditDeclaration {
-            action: PrimaryAction::Set(property),
+            action: PrimaryAction::SetProperty(property),
             editor: ArgumentEditor::SingleLine,
         })
     }

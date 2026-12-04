@@ -35,9 +35,9 @@ fn set_offers(browser: &mut Browser, supported: bool) {
         vec![InspectorAction {
             declaration: None,
             owner: node.type_tag.clone(),
-            key: "set sample.fn.visibility".into(),
+            key: "set-property sample.fn.visibility".into(),
             node_path: node.path.clone(),
-            label: "set visibility".into(),
+            label: "set-property visibility".into(),
             signature: Signature::default(),
             enabled: supported,
             supported,
@@ -71,7 +71,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
         press(&mut browser, &[Char(letter)]);
     }
     assert!(browser.edit_key(Enter, |target, text, _| {
-        assert_eq!(target.field, "set sample.fn.visibility");
+        assert_eq!(target.field, "set-property sample.fn.visibility");
         assert_eq!(target.original, "true");
         assert_eq!(text, "false");
         let (sender, receiver) = std::sync::mpsc::channel();

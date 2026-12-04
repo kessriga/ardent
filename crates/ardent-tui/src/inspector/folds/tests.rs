@@ -19,7 +19,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
             .into_iter()
             .collect(),
         edit_action: Some(NodeEditDeclaration {
-            action: PrimaryAction::Set("sample.param.name".into()),
+            action: PrimaryAction::SetProperty("sample.param.name".into()),
             editor: ArgumentEditor::SingleLine,
         }),
         ..Default::default()
@@ -33,7 +33,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
         .iter()
         .find(|(id, ..)| id == "edit-action")
         .expect("primary edit");
-    assert_eq!(edit.value, "set param.name");
+    assert_eq!(edit.value, "set-property param.name");
 }
 
 fn scanned(kind: &str, name: &str, children: Vec<ScannedNode>) -> ScannedNode {
@@ -209,7 +209,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(subject, &["root.tags"]);
     unfold(subject, &["root.tags", "layout"]);
     let selected_path = &subject.document.outline.nodes[1].path;
-    let name = format!("set root.name on {selected_path}");
+    let name = format!("set-property root.name on {selected_path}");
     let create = format!("create rust.fn on {selected_path}");
     for (prefix, section, action, grantor) in [
         (vec!["root.type"], "@actions/rust.fn", name.as_str(), "root"),
@@ -247,7 +247,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     assert!(browser.poll_instance_actions());
     child_path.push("@actions/rust.where");
     unfold(page(&mut browser), &child_path);
-    let child_name = format!("set root.name on {child}");
+    let child_name = format!("set-property root.name on {child}");
     child_path.push(&child_name);
     unfold(page(&mut browser), &child_path);
     child_path.push("enabled");

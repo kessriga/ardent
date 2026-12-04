@@ -34,7 +34,7 @@ pub(crate) enum Action {
         value: String,
     },
     /// Set a granted source property on this node.
-    Set { property: String, value: String },
+    SetProperty { property: String, value: String },
     /// Create a child of this type using the format plugin's arguments.
     Create {
         child_type: String,
@@ -68,10 +68,10 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 }
                 writeln!(output, "{line}").map_err(|e| e.to_string())?;
             }
-            for action in actions.set {
+            for action in actions.set_property {
                 writeln!(
                     output,
-                    "set {} <value> on {} ({})",
+                    "set-property {} <value> on {} ({})",
                     action.property, action.node_path, action.constraint
                 )
                 .map_err(|e| e.to_string())?;
@@ -101,9 +101,9 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     project.execute(&node_path, revision, &child_type, &arguments),
                     "Created",
                 ),
-                Action::Set { property, value } => (
+                Action::SetProperty { property, value } => (
                     project
-                        .set_at(&node_path, revision, &property, &value)
+                        .set_property_at(&node_path, revision, &property, &value)
                         .map(|r| r.0),
                     "Updated",
                 ),

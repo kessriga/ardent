@@ -43,7 +43,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
                 child_type: "rust.comment".into(),
                 arguments: vec![],
             }],
-            set: vec![PropertyAction {
+            set_property: vec![PropertyAction {
                 node_path: path.clone(),
                 property: "return-type".into(),
                 declaration: "rust.fn.return-type".into(),
@@ -54,7 +54,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         disabled: [(
             path,
             [
-                "set rust.fn.return-type".into(),
+                "set-property rust.fn.return-type".into(),
                 "create rust.obsolete".into(),
             ]
             .into(),
@@ -77,9 +77,9 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     assert_eq!(
         states,
         [
-            ("rust.fn", "set name", false, false, false),
-            ("rust.fn", "set visibility", false, false, false),
-            ("rust.fn", "set return-type", true, false, true),
+            ("rust.fn", "set-property name", false, false, false),
+            ("rust.fn", "set-property visibility", false, false, false),
+            ("rust.fn", "set-property return-type", true, false, true),
             ("review", "create rust.comment", true, true, true),
             ("rust.fn", "create rust.obsolete", false, false, true),
         ]
@@ -200,7 +200,7 @@ fn descendant_offers_follow_the_target_nodes_grants() -> io::Result<()> {
         .extend_format_metadata([("rust.fn".into(), function)].into());
     let snapshot = InspectedActions {
         supported: AvailableActions {
-            set: vec![PropertyAction {
+            set_property: vec![PropertyAction {
                 node_path: doc.outline.nodes[node].path.clone(),
                 property: "return-type".into(),
                 declaration: "rust.fn.return-type".into(),

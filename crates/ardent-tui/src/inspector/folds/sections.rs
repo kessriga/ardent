@@ -194,17 +194,17 @@ mod tests {
         let actions = [
             InspectorAction {
                 declaration: Some(ActionDeclaration {
-                    verb: ActionVerb::Set,
+                    verb: ActionVerb::SetProperty,
                     target: "rust.fn.return-type".into(),
                     granted_by: vec!["rust.fn".into()],
                 }),
                 owner: "rust.fn".into(),
-                key: "set rust.fn.return-type".into(),
+                key: "set-property rust.fn.return-type".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: true,
                 supported: true,
                 can_change_enabled: true,
-                label: "set return-type".into(),
+                label: "set-property return-type".into(),
                 signature: Signature {
                     arguments: vec!["value (required text): type".into()],
                     ..Signature::default()
@@ -212,17 +212,17 @@ mod tests {
             },
             InspectorAction {
                 declaration: Some(ActionDeclaration {
-                    verb: ActionVerb::Set,
+                    verb: ActionVerb::SetProperty,
                     target: "rust.vis-item.visibility".into(),
                     granted_by: vec!["rust.vis-item".into(), "project-grant".into()],
                 }),
                 owner: "rust.vis-item".into(),
-                key: "set rust.vis-item.visibility".into(),
+                key: "set-property rust.vis-item.visibility".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: false,
                 supported: false,
                 can_change_enabled: false,
-                label: "set visibility".into(),
+                label: "set-property visibility".into(),
                 signature: Signature::default(),
             },
             InspectorAction {
@@ -275,7 +275,7 @@ mod tests {
                 let (_, _, _, catalog) = actions::declared(grant, &definitions, None);
                 let catalog = fields(&catalog).expect("catalog signature");
                 assert_eq!(arguments[3].1.value, catalog[3].1.value);
-                if grant.verb == ActionVerb::Set {
+                if grant.verb == ActionVerb::SetProperty {
                     assert_eq!(arguments[3].1.value, "value (required text)");
                     assert!(
                         matches!(&arguments[1].3, Contents::Declaration(target) if target == &grant.target)

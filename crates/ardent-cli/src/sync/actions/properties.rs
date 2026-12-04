@@ -191,10 +191,9 @@ impl Selection {
         }
         grants.retain(|grant| {
             let path = &nodes[grant.target].path;
-            !self
-                .disabled_actions
-                .get(path)
-                .is_some_and(|disabled| disabled.contains(&format!("set {}", grant.edit.key())))
+            !self.disabled_actions.get(path).is_some_and(|disabled| {
+                disabled.contains(&format!("set-property {}", grant.edit.key()))
+            })
         });
         Ok(grants)
     }
@@ -249,11 +248,11 @@ impl Selection {
             })
             .map(|grant| changed_paths(&self.outline, path, &grant.edit))
             .unwrap_or_default();
-        let set = self.property_actions(grants);
+        let set_property = self.property_actions(grants);
         Ok((
             AvailableActions {
                 revision,
-                set,
+                set_property,
                 node_edits: self.node_action_offers()?,
                 create: self.create_offers().cloned().collect(),
             },
@@ -269,7 +268,7 @@ impl Selection {
                 .create_offers()
                 .any(|action| action.child_type == child));
         }
-        if let Some(declaration) = key.strip_prefix("set ") {
+        if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
                 .property_grants(project)?
                 .iter()
@@ -295,18 +294,18 @@ impl Selection {
 }
 
 impl Project {
-    pub(crate) fn set_at(
+    pub(crate) fn set_property_at(
         &self,
         path: &str,
         revision: Option<&str>,
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        self.set_with_displaced(path, revision, property, value, None)
+        self.set_property_with_displaced(path, revision, property, value, None)
             .map(|(changed, revision, _)| (changed, revision))
     }
 
-    pub(crate) fn set_with_displaced(
+    pub(crate) fn set_property_with_displaced(
         &self,
         path: &str,
         revision: Option<&str>,
@@ -351,7 +350,9 @@ impl Project {
             .into_iter()
             .find(|g| Some(g.target) == selection.index && g.edit.local_name() == property)
             .ok_or_else(|| {
-                io::Error::other(format!("set {property} is not permitted on {path}"))
+                io::Error::other(format!(
+                    "set-property {property} is not permitted on {path}"
+                ))
             })?;
         let key = grant.edit.key();
         if draft.is_some_and(|(saved, _)| saved != key) {

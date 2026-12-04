@@ -33,14 +33,14 @@ type `rust.trait-impl` and offers no function creation. Both types derive from `
 Set `visibility` on a function to insert or replace a written modifier such as `pub` or `pub(crate)`. Functions in a
 trait declaration or a trait implementation inherit their visibility.
 
-Set `return-type` on the function to insert or replace its written return type. For example, `set return-type u32` on
-`fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the function body. Both actions are available by
-default.
+Set `return-type` on the function to insert or replace its written return type. For example,
+`set-property return-type u32` on `fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the function
+body. Both actions are available by default.
 
 ## Edit a parameter
 
 Select `self` and press `e` to edit the receiver as written, for example `&mut self`, `&'a self` or `self: Box<Self>`.
-The `set receiver-form` action preserves the node path and the rest of the method.
+The `set-property receiver-form` action preserves the node path and the rest of the method.
 
 For a simple parameter such as `buffer: &mut Vec<u8>`, set `binding-mutable` to `true` to obtain
 `mut buffer: &mut Vec<u8>`. Set it to `false` to remove the binding’s `mut`. Use `declared-type` to change the borrowed

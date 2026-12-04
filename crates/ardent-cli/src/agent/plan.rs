@@ -26,7 +26,7 @@ struct Step {
 #[serde(rename_all = "kebab-case")]
 enum Verb {
     Create,
-    Set,
+    SetProperty,
     EditContents,
 }
 
@@ -112,7 +112,7 @@ impl Step {
             .ok_or_else(|| io::Error::other(format!("Invalid reference to step {step}")))?;
         if let ReviewedNode::Created { child_type } = target {
             let allowed = *child_type == "rust.fn"
-                && matches!(self.verb, Verb::Set)
+                && matches!(self.verb, Verb::SetProperty)
                 && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "name" | "visibility" | "return-type"));
             if !allowed {
                 return Err(io::Error::other(format!(
@@ -135,8 +135,8 @@ impl Step {
                         .skip(self.arguments.len() - 1)
                         .any(|a| a.required)
             }),
-            Verb::Set => available
-                .set
+            Verb::SetProperty => available
+                .set_property
                 .iter()
                 .any(|p| p.node_path == path && p.property == *first),
             Verb::EditContents => {
@@ -164,7 +164,7 @@ impl Step {
     fn verb(&self) -> &'static str {
         match self.verb {
             Verb::Create => "create",
-            Verb::Set => "set",
+            Verb::SetProperty => "set-property",
             Verb::EditContents => NodeAction::EditContents.as_str(),
         }
     }
@@ -198,7 +198,7 @@ impl Plan {
         let mut results = Vec::new();
         for (index, action) in self.steps.iter().enumerate() {
             if action.arguments.is_empty()
-                || matches!(action.verb, Verb::Set) && action.arguments.len() != 2
+                || matches!(action.verb, Verb::SetProperty) && action.arguments.len() != 2
                 || action.verb.node_edit().is_some() && action.arguments.len() != 1
             {
                 return Err(io::Error::other("incomplete action arguments"));
@@ -212,7 +212,7 @@ impl Plan {
                 }
                 expected(revisions, path)?;
                 let property =
-                    matches!(action.verb, Verb::Set).then(|| action.arguments[0].as_str());
+                    matches!(action.verb, Verb::SetProperty).then(|| action.arguments[0].as_str());
                 let (available, displaced) =
                     project.review_actions(path, None, Some(active), property)?;
                 super::observe(revisions, &actions::source_file(path), &available.revision)?;
@@ -223,7 +223,7 @@ impl Plan {
                 Verb::Create => ReviewedNode::Created {
                     child_type: &action.arguments[0],
                 },
-                Verb::Set | Verb::EditContents => target,
+                Verb::SetProperty | Verb::EditContents => target,
             });
         }
         Ok(self.steps.iter().map(Step::describe).collect())
@@ -258,8 +258,14 @@ impl Plan {
                 (Verb::Create, [child_type, args @ ..]) => {
                     project.create_at(&target, Some(revision), child_type, args, Some(active))
                 }
-                (Verb::Set, [property, value]) => project
-                    .set_with_displaced(&target, Some(revision), property, value, Some(active))
+                (Verb::SetProperty, [property, value]) => project
+                    .set_property_with_displaced(
+                        &target,
+                        Some(revision),
+                        property,
+                        value,
+                        Some(active),
+                    )
                     .map(|(changed, revision, paths)| {
                         displaced = paths;
                         (changed, revision)

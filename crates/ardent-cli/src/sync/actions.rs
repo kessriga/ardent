@@ -395,14 +395,16 @@ impl SourceActions for Project {
         self.discover_properties(node, Some(revision))
     }
 
-    fn set(
+    fn set_property(
         &mut self,
         node: &str,
         revision: &str,
         property: &str,
         value: &str,
     ) -> io::Result<Created> {
-        Ok(self.set_at(node, Some(revision), property, value)?.0)
+        Ok(self
+            .set_property_at(node, Some(revision), property, value)?
+            .0)
     }
     fn edit_node(
         &mut self,
