@@ -71,9 +71,17 @@ impl Tree {
         })
     }
 
+    fn shown(&self, index: usize) -> bool {
+        let row = &self.rows[index];
+        row.shown
+            || self
+                .revealed_parent
+                .is_some_and(|parent| (index..row.end).contains(&parent))
+    }
+
     fn shown_from(&self, mut index: usize, end: usize) -> Option<usize> {
         while index < end {
-            if self.rows[index].shown {
+            if self.shown(index) {
                 return Some(index);
             }
             index = self.rows[index].end;
@@ -164,11 +172,11 @@ impl Tree {
                 .and_then(|parent| self.shown_from(row.end, self.rows[parent].end)),
             Action::PreviousSibling => (0..i)
                 .rev()
-                .find(|&j| self.rows[j].shown && self.rows[j].parent == row.parent),
+                .find(|&j| self.shown(j) && self.rows[j].parent == row.parent),
             _ => None,
         };
         if let Some(next) = next {
-            self.selected = next;
+            self.select(next);
         }
     }
 
@@ -177,35 +185,30 @@ impl Tree {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return;
         };
-        if self.rows[index].shown {
-            return;
-        }
-        self.revealed_parent = Some(index);
-        let mut current = Some(index);
-        while let Some(node) = current {
-            self.rows[node].shown = true;
-            current = self.rows[node].parent;
-        }
+        self.revealed_parent = (!self.rows[index].shown).then_some(index);
     }
 
     pub(crate) fn reveal(&mut self, outline: &Outline, path: &str) -> bool {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return false;
         };
-        let mut index = index;
-        while !self.rows[index].shown {
-            let Some(parent) = self.rows[index].parent else {
-                return false;
-            };
-            index = parent;
-        }
-        self.selected = index;
-        let mut parent = self.rows[index].parent;
+        self.select(index);
+        let mut parent = self.rows[self.selected].parent;
         while let Some(index) = parent {
             self.rows[index].expanded = true;
             parent = self.rows[index].parent;
         }
         true
+    }
+
+    fn select(&mut self, mut index: usize) {
+        if self.revealed_parent != Some(index) {
+            self.revealed_parent = None;
+            while !self.rows[index].shown {
+                index = self.rows[index].parent.unwrap_or(0);
+            }
+        }
+        self.selected = index;
     }
 
     /// Carry expansion and selection across a sync by node path. Row indices belong to one outline.
@@ -229,9 +232,7 @@ impl Tree {
         if old.revealed_parent == Some(old.selected) {
             self.show_deletion_parent(outline, selected);
         }
-        while !self.rows[self.selected].shown {
-            self.selected = self.rows[self.selected].parent.unwrap_or(0);
-        }
+        self.select(self.selected);
     }
 }
 
@@ -274,9 +275,39 @@ mod tests {
         assert_eq!(refreshed.selected, 2);
         refreshed.navigate(Action::NextSibling);
         assert_eq!(refreshed.selected, 3);
+        assert!(!refreshed.visible().any(|i| i == 2));
+        refreshed.navigate(Action::Previous);
+        assert_eq!(refreshed.selected, 1);
         let mut reopened = Tree::new(&outline, &hidden)?;
         reopened.restore(&outline, &refreshed, &outline);
         assert!(!reopened.visible().any(|i| i == 2));
+        Ok(())
+    }
+
+    #[test]
+    fn leaving_the_deletion_parent_hides_its_temporary_ancestors() -> io::Result<()> {
+        let paths = [
+            "a",
+            "a#scope",
+            "a#scope/group",
+            "a#scope/group/item",
+            "a#peer",
+        ];
+        let outline = outline(&paths);
+        let mut tree = Tree::new(&outline, &BTreeSet::from([2, 3]))?;
+        let reveal_item = |tree: &mut Tree| {
+            tree.show_deletion_parent(&outline, paths[3]);
+            assert!(tree.reveal(&outline, paths[3]));
+            assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        };
+        reveal_item(&mut tree);
+        tree.navigate(Action::Parent);
+        assert_eq!(tree.selected, 1);
+        assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
+        reveal_item(&mut tree);
+        assert!(tree.reveal(&outline, paths[4]));
+        assert_eq!(tree.selected, 4);
+        assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4]);
         Ok(())
     }
 

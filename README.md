@@ -509,10 +509,11 @@ or `q` to close the list. To change the shortcut, bind `outline.show_actions` in
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
 key). You can also press `a`, select `delete-node` and press Enter. Review the node path. If the confirmation spans
 several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
-Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. Every
-node type inherits `delete-node` from `#root`. The picker offers it when the format can remove the subtree atomically
-and deletion is enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with
-all its descendants.
+Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. If its
+visibility setting hides empty nodes, it disappears when you move to another node. Every node type inherits
+`delete-node` from `#root`. The picker offers it when the format can remove the subtree atomically and deletion is
+enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with all its
+descendants.
 
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the

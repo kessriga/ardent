@@ -17,6 +17,11 @@ successful deletion and sync the outline SHALL select the surviving parent.
 - **WHEN** the reader confirms deletion of a top-level item and sync succeeds
 - **THEN** the outline selects its file root, including when the file is now empty
 
+#### Scenario: Leave a newly empty parent
+
+- **WHEN** deletion selects an empty parent whose visibility setting hides empty nodes and the reader navigates away
+- **THEN** the outline immediately hides the parent and skips it during subsequent navigation
+
 #### Scenario: Source changes while confirmation is open
 
 - **WHEN** the selected file changes externally before the reader confirms
