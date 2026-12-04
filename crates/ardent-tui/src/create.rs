@@ -38,7 +38,7 @@ enum Step {
 }
 
 impl Draft {
-    fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
+    pub(super) fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
         let mut draft = Self {
             parent,
             revision,

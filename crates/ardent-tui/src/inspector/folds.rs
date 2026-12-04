@@ -33,7 +33,10 @@ pub(crate) struct Row<'a> {
     contents: Contents,
 }
 
-enum Contents {
+#[derive(Clone)]
+pub(crate) enum Contents {
+    Action(Vec<Field>),
+    AllowedType(String, Vec<Field>),
     Scalar,
     ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
@@ -48,7 +51,8 @@ enum Contents {
     Declaration(String),
 }
 
-enum Items {
+#[derive(Clone)]
+pub(crate) enum Items {
     Tags(Option<usize>),
     Properties,
     Children(String),
@@ -109,7 +113,9 @@ impl<'a> Row<'a> {
 impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
-            Contents::Tag(id, _) | Contents::TagLeaf(id, _) => Some(id),
+            Contents::Tag(id, _) | Contents::TagLeaf(id, _) | Contents::AllowedType(id, _) => {
+                Some(id)
+            }
             _ => None,
         }
     }
@@ -117,6 +123,20 @@ impl Row<'_> {
     pub(super) fn declared_child(&self) -> Option<(&str, &str)> {
         match &self.contents {
             Contents::DeclaredChild(owner, child) => Some((owner, child)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn action_fields(&self) -> Option<&[Field]> {
+        match &self.contents {
+            Contents::Action(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    pub(super) fn allowed_type(&self) -> Option<&str> {
+        match &self.contents {
+            Contents::AllowedType(id, _) => Some(id),
             _ => None,
         }
     }
@@ -330,6 +350,11 @@ impl Page {
             rows: Vec::new(),
         };
         match inspection {
+            Some(InspectionRows::Action(fields)) => {
+                for (root, field) in fields.iter().enumerate() {
+                    projection.field(root, &[], field.clone(), None, &mut Vec::new());
+                }
+            }
             Some(InspectionRows::Property(owner, metadata)) => {
                 for (root, field) in metadata.iter().enumerate() {
                     let key = super::metadata_key(&field.name);
@@ -480,7 +505,7 @@ impl Page {
                 &mut entry.row,
                 &mut entry.folds,
                 &mut entry.value,
-                Some(entry.subject.source(&entry.rows)),
+                Some(entry.subject.source(&entry.rows, &entry.action_fields)),
             ),
             None => (&mut cursor.row, &mut cursor.folds, &mut cursor.value, None),
         };
@@ -621,7 +646,10 @@ impl<'a> Projection<'a, '_> {
         }
         let mut new_ancestor = false;
         let fields = match &mut row.contents {
-            Contents::Fields(fields) if open => std::mem::take(fields),
+            Contents::Action(fields) if open => fields.clone(),
+            Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
+                std::mem::take(fields)
+            }
             Contents::Tag(id, None)
                 if !ancestors.contains(id) && doc.tag_definitions.contains_tag(id) =>
             {
@@ -700,7 +728,7 @@ impl<'a> Projection<'a, '_> {
     }
 }
 
-type Field = (String, Property, Option<String>, Contents);
+pub(super) type Field = (String, Property, Option<String>, Contents);
 
 fn property(name: &str, value: String) -> Property {
     Property {
@@ -841,11 +869,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Properties, meta.properties),
     );
-    let actions: Vec<_> = meta
-        .actions
-        .iter()
-        .map(|action| actions::declared(action, definitions, None))
-        .collect();
+    let actions = actions::declarations(&meta.actions, definitions);
     let summary = actions
         .iter()
         .map(|(_, p, _, _)| p.value.as_str())

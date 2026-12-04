@@ -321,6 +321,31 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             function.path, function.fingerprint,
         ),
     )?;
+    let (available, choices) = project.agent_action_choices(&function.path, &|| true)?;
+    let groups = super::super::action_signatures(&function.path, available, choices);
+    let properties = groups
+        .iter()
+        .find_map(|group| group["allowed-properties"].as_array())
+        .expect("property choices");
+    let visibility = properties
+        .iter()
+        .find(|choice| choice["declaration"] == "rust.vis-item.visibility")
+        .expect("disabled visibility remains inspectable");
+    assert_eq!(visibility["enabled"], false);
+    assert_eq!(visibility["node_path"], function.path);
+    assert_eq!(visibility["granted-by"], json!(["rust.vis-item"]));
+    assert_eq!(
+        visibility["parameters"][0]["allowed"],
+        json!(["visibility"])
+    );
+    assert_eq!(visibility["parameters"][1]["name"], "value");
+    assert!(visibility["parameters"][1]["constraint"].is_string());
+    assert!(
+        properties
+            .iter()
+            .any(|choice| choice["declaration"] == "rust.fn.return-type"
+                && choice["enabled"] == true)
+    );
     assert!(
         plan.execute(&project, observed, &|| true, &|_, _| {})
             .is_err()
@@ -329,6 +354,79 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     assert!(
         serde_json::from_value::<Plan>(request)?
             .review(&project, &mut current, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  make: {color: '#112233', actions: [[create, rust.fn]]}\n",
+    )?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let node = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.rs#impl Engine")
+        .expect("impl");
+    let sidecar = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&sidecar)?;
+    fs::write(
+        sidecar.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [make]}}\n",
+            node.path, node.fingerprint,
+        ),
+    )?;
+    let (available, choices) = project.agent_action_choices(&node.path, &|| true)?;
+    assert_eq!(available.revision, revision);
+    let groups = super::super::action_signatures(&node.path, available, choices);
+    let types = groups
+        .iter()
+        .find_map(|group| group["allowed-types"].as_array())
+        .expect("child type choices");
+    assert_eq!(types.len(), 1);
+    let choice = &types[0];
+    assert_eq!(choice["declaration"], "rust.fn");
+    assert_eq!(choice["node_path"], node.path);
+    assert_eq!(choice["granted-by"], json!(["rust.inherent-impl", "make"]));
+    assert_eq!(choice["enabled"], true);
+    let args = choice["parameters"].as_array().expect("ordered parameters");
+    assert_eq!(args.len(), 2);
+    assert_eq!(
+        args[0],
+        json!({"name":"child_type", "required":true, "type":"string", "allowed":["rust.fn"]})
+    );
+    assert_eq!(args[1]["name"], "name");
+    assert_eq!(args[1]["required"], true);
+    assert!(args[1]["constraint"].is_string());
+    Ok(())
+}
+
+#[test]
+fn inherited_visibility_on_a_trait_impl_method_is_inspectable_but_cannot_run() -> io::Result<()> {
+    let source = b"impl Reset for Engine { fn reset() {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let path = "a.rs#impl Reset for Engine/fn reset";
+    let (available, choices) = project.agent_action_choices(path, &|| true)?;
+    let visibility = choices
+        .iter()
+        .find(|choice| {
+            choice.node_path == path && choice.declaration.target == "rust.vis-item.visibility"
+        })
+        .expect("inherited visibility choice");
+    assert!(!visibility.enabled);
+    assert_eq!(visibility.declaration.granted_by, ["rust.vis-item"]);
+    assert_eq!(visibility.arguments[1].name, "value");
+    assert!(visibility.arguments[1].constraint.is_none());
+    assert!(
+        project
+            .set_property_at(path, Some(&available.revision), "visibility", "pub")
             .is_err()
     );
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
@@ -370,10 +468,8 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
     let source = b"impl Engine {\n    fn old() {}\n}\n";
     let (dir, project) = rust_project(source)?;
     let target = "a.rs#impl Engine/fn old";
-    let offers = super::super::action_signatures(
-        target,
-        project.available_actions(target, None, Some(&|| true))?,
-    );
+    let (available, choices) = project.agent_action_choices(target, &|| true)?;
+    let offers = super::super::action_signatures(target, available, choices);
     assert!(offers.contains(&json!({
         "verb": "delete-node", "node_path": target, "scope": "subtree", "parameters": []
     })));

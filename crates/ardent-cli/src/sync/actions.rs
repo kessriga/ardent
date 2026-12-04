@@ -6,8 +6,8 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::{
-    AvailableActions, CreateSignature, Created, InspectedActions, NodeAction, PropertyAction,
-    SourceActions,
+    ActionChoice, AvailableActions, CreateSignature, Created, InspectedActions, NodeAction,
+    PropertyAction, SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
@@ -16,6 +16,7 @@ use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
+mod choices;
 mod deletion;
 mod discovery;
 mod node_edits;
@@ -386,13 +387,18 @@ impl SourceActions for Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
-        let mut selection = self.select_for_inspection(node, revision, active)?;
-        let disabled = std::mem::take(&mut selection.disabled_actions);
-        let (supported, _) = selection.collect_offers(self, node, None)?;
-        Ok(InspectedActions {
-            supported,
-            disabled,
-        })
+        self.select_for_inspection(node, revision, active)?
+            .inspected(self, node)
+    }
+
+    fn action_choices(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
+        self.select_for_inspection(node, revision, active)?
+            .choices(self, node)
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {

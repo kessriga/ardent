@@ -5,7 +5,8 @@ mod plan;
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::actions::AvailableActions;
+use ardent_core::actions::{ActionChoice, AvailableActions};
+use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
 
@@ -133,28 +134,33 @@ fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str)
     ))
 }
 
-fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
+fn action_signatures(
+    node: &str,
+    available: AvailableActions,
+    choices: Vec<ActionChoice>,
+) -> Vec<Value> {
     let mut actions = Vec::new();
     if let Some(target) = available.delete {
         actions.push(
             json!({"verb":"delete-node","node_path":target,"parameters":[],"scope":"subtree"}),
         );
     }
-    for signature in available.create {
-        let mut parameters = vec![
-            json!({"name":"child_type","type":"string","required":true,"allowed":[signature.child_type]}),
-        ];
-        parameters.extend(signature.arguments.iter().map(|arg|
-                json!({"name":arg.name,"type":"string","required":arg.required,"constraint":arg.constraint})));
-        actions.push(json!({"verb":"create-node","node_path":node,"parameters":parameters}));
-    }
-    for action in available.set_property {
-        actions.push(
-            json!({"verb":"set-property","node_path":action.node_path,"parameters":[
-                {"name":"property","type":"string","required":true,"allowed":[action.property]},
-                {"name":"value","type":"string","required":true,"constraint":action.constraint}
-            ]}),
-        );
+    for (verb, list, kind) in [
+        ("create-node", "allowed-types", ActionVerb::CreateNode),
+        (
+            "set-property",
+            "allowed-properties",
+            ActionVerb::SetProperty,
+        ),
+    ] {
+        let entries: Vec<_> = choices
+            .iter()
+            .filter(|choice| choice.declaration.verb == kind)
+            .map(choice_signature)
+            .collect();
+        if !entries.is_empty() {
+            actions.push(json!({"verb":verb,"node_path":node,(list):entries}));
+        }
     }
     for offer in available.node_edits {
         actions.push(
@@ -164,6 +170,29 @@ fn action_signatures(node: &str, available: AvailableActions) -> Vec<Value> {
         );
     }
     actions
+}
+
+fn choice_signature(choice: &ActionChoice) -> Value {
+    let parameters: Vec<_> = choice
+        .arguments
+        .iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            let mut param = json!({"name":arg.name,"type":"string","required":arg.required});
+            if let Some(constraint) = &arg.constraint {
+                if index == 0 {
+                    param["allowed"] = json!([constraint]);
+                } else {
+                    param["constraint"] = json!(constraint);
+                }
+            }
+            param
+        })
+        .collect();
+    json!({
+        "declaration":choice.declaration.target,"node_path":choice.node_path,"enabled":choice.enabled,
+        "granted-by":choice.declaration.granted_by,"parameters":parameters
+    })
 }
 
 impl codex::Tools for ProjectTools<'_> {
@@ -207,10 +236,10 @@ impl codex::Tools for ProjectTools<'_> {
                 let node = argument("node_path")?;
                 let file = actions::source_file(node);
                 let active = || self.feedback.active();
-                let actions = self.project.available_actions(node, None, Some(&active))?;
+                let (actions, choices) = self.project.agent_action_choices(node, &active)?;
                 let revision = actions.revision.clone();
                 observe(&mut self.revisions, &file, &revision)?;
-                let signatures = action_signatures(node, actions);
+                let signatures = action_signatures(node, actions, choices);
                 Ok(json!({"revision":revision,"actions":signatures}))
             }
             _ => Err(io::Error::other("unknown project read tool")),

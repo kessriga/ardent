@@ -34,7 +34,7 @@ fn set_offers(browser: &mut Browser, supported: bool) {
         node.path.clone(),
         vec![InspectorAction {
             declaration: None,
-            owner: node.type_tag.clone(),
+            contributors: vec![node.type_tag.clone()],
             key: "set-property sample.fn.visibility".into(),
             node_path: node.path.clone(),
             label: "set-property visibility".into(),
@@ -58,10 +58,15 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);
     set_offers(&mut browser, true);
-    press(
-        &mut browser,
-        &[Char('p'), Down, Char('l'), Down, Char('l'), Down, Char('e')],
+    press(&mut browser, &[Char('p'), Down, Char('l'), Down, Char('p')]);
+    let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
+    assert!(
+        screen.contains("set-property properties")
+            && screen.contains("allowed-properties: visibility"),
+        "{screen}"
     );
+    press(&mut browser, &[Down; 8]);
+    press(&mut browser, &[Char('l'), Down, Char('l'), Down, Char('e')]);
     let cursor = browser.property_cursor().expect("viewer");
     let draft = cursor.draft.as_ref().expect("enabled editor");
     assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));
@@ -79,6 +84,9 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
         Ok(receiver)
     }));
     assert!(browser.poll_save(&document));
+    // Reload has begun, but the nested viewer still shows its last snapshot.
+    press(&mut browser, &[Char('e')]);
+    assert!(!browser.typing());
     set_offers(&mut browser, false);
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(

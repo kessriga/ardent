@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ACTION, ActionVerb, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{ACTION, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -178,19 +178,47 @@ impl TagDefinitions {
             .eq(spelling.chars())
     }
 
+    /// Effective actions in contribution order, retaining every tag that declared each choice.
+    pub fn action_declarations(
+        &self,
+        type_tag: &str,
+        assigned: &[String],
+    ) -> Result<Vec<ActionDeclaration>, AssignmentError> {
+        let mut actions = IndexMap::new();
+        let tags = std::iter::once(type_tag).chain(assigned.iter().map(String::as_str));
+        self.visit_prototypes(tags, |owner| {
+            self.declared_actions(owner, |verb, target| {
+                actions
+                    .entry((verb, target))
+                    .or_insert_with(IndexSet::new)
+                    .insert(owner.to_owned());
+            });
+        })?;
+        Ok(actions
+            .into_iter()
+            .map(|((verb, target), granted_by)| ActionDeclaration {
+                verb,
+                target: target.to_owned(),
+                granted_by: granted_by.into_iter().collect(),
+            })
+            .collect())
+    }
+
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {
         let type_tag = match id {
             ROOT => None,
             TAG => Some(ROOT.into()),
             _ => Some(TAG.into()),
         };
-        let tags = self
-            .declaration(id)
-            .map(|(tags, _)| tags.to_vec())
-            .unwrap_or_default();
+        let tags = match id {
+            "@action.set-property" | "@action.create-node" => vec![ACTION.into()],
+            _ => self
+                .declaration(id)
+                .map(|(tags, _)| tags.to_vec())
+                .unwrap_or_default(),
+        };
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
-        let mut actions = IndexMap::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
             let builtins: &[&str] = match owner {
                 ROOT => &[
@@ -206,18 +234,14 @@ impl TagDefinitions {
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
-                ACTION => &["action.enabled"],
+                ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
+                "@action.set-property" => &["@action.set-property.allowed-properties"],
+                "@action.create-node" => &["@action.create-node.allowed-types"],
                 PROPERTY => &["property.value-type", "property.inline"],
                 _ => &[],
             };
             properties.extend(builtins.iter().copied().map(String::from));
             children.extend(self.declared_children(owner).cloned());
-            self.declared_actions(owner, |verb, target| {
-                actions
-                    .entry((verb, target.to_owned()))
-                    .or_insert_with(IndexSet::new)
-                    .insert(owner.to_owned());
-            });
             if let Some((_, members)) = self.declaration(owner) {
                 properties.extend(members.keys().map(|name| format!("{owner}.{name}")));
             }
@@ -251,14 +275,7 @@ impl TagDefinitions {
             show_when_empty: self.show_when_empty(id),
             edit_action: self.edit_action(id),
             children: children.into_iter().collect(),
-            actions: actions
-                .into_iter()
-                .map(|((verb, target), owners)| ActionDeclaration {
-                    verb,
-                    target,
-                    granted_by: owners.into_iter().collect(),
-                })
-                .collect(),
+            actions: self.action_declarations(id, &[]).ok()?,
             properties: properties.into_iter().collect(),
         })
     }

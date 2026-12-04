@@ -71,12 +71,13 @@ pub(super) fn draw(
             _ => match inspection.map(|entry| &entry.subject) {
                 Some(InspectionSubject::Property(_)) => Color::Yellow,
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => Color::Magenta,
-                None => Color::Cyan,
+                Some(InspectionSubject::Action(_)) | None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
+                InspectionSubject::Action(_) => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
@@ -92,7 +93,8 @@ pub(super) fn draw(
     let writable = |index: usize| {
         let row = &rows[index];
         if inspection.is_some() {
-            row.declaration_edit_target(&open.document, node).is_some()
+            (row.can_edit_action_enabled() && open.action_restriction_ready(&cursor.folds))
+                || row.declaration_edit_target(&open.document, node).is_some()
         } else {
             row.edit_target(&open.document).is_some() || row.can_edit_action_enabled()
         }

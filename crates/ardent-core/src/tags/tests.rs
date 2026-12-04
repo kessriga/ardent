@@ -7,6 +7,48 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn action_types_expose_typed_references_without_reserving_custom_tag_names()
+-> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml("schema: 1\ntag-definitions: {set-property: {color: '#ffffff'}}")?
+        .tag_definitions;
+    for (tag, field, kind) in [
+        (
+            "@action.set-property",
+            "@action.set-property.allowed-properties",
+            "List<Property>",
+        ),
+        (
+            "@action.create-node",
+            "@action.create-node.allowed-types",
+            "List<Tag>",
+        ),
+    ] {
+        let metadata = defs.inspect_tag(tag).ok_or("missing action type")?;
+        assert_eq!(metadata.tags, ["action"]);
+        for (key, expected) in [
+            ("root.name", "String"),
+            ("action.enabled", "Boolean"),
+            ("action.arguments", "List<String>"),
+            ("action.granted-by", "List<Tag>"),
+            (field, kind),
+        ] {
+            assert!(
+                metadata.properties.iter().any(|name| name == key),
+                "{tag}: {key}"
+            );
+            assert_eq!(
+                defs.property_definition(key)
+                    .ok_or("missing declaration")?
+                    .value_type,
+                expected
+            );
+        }
+    }
+    assert!(defs.tag_color("set-property").is_some());
+    Ok(())
+}
+
+#[test]
 fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Error>> {
     let text = "schema: 1
 formats: {rust: {}}
@@ -106,7 +148,7 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
     let config = "schema: 1
 formats: {example: {}}
 tag-definitions:
-  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item]]}
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item], [create-node, example.item]]}
   review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
@@ -154,6 +196,10 @@ tag-definitions:
         ]
     );
     let assigned = ["review".into()];
+    assert_eq!(
+        defs.action_declarations("example.section", &assigned)?,
+        inspected.actions
+    );
     assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
     assert!(!defs.grants_property("example.section", &[], "example.item.name")?);
     assert!(!defs.grants_property("example.other", &assigned, "example.item.name")?);

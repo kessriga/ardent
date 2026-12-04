@@ -4,7 +4,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
-use super::{Dialog, DialogKind, Stage};
+use super::{Dialog, DialogKind, Invocation, Stage};
 use crate::Browser;
 use crate::render::{self, Paging};
 use ratatui::buffer::CellWidth;
@@ -61,8 +61,14 @@ impl Dialog {
             Stage::Waiting => "Tab return to outline · q/Esc cancel",
             Stage::Available(list) => {
                 let mut hints = browser.keymap.list_hints(&[]);
-                if list.delete_selected() {
-                    hints.insert(0, "Enter delete-node".into());
+                let enter = match list.selected_invocation() {
+                    Some(Invocation::Delete) => Some("Enter delete-node"),
+                    Some(Invocation::Create { .. }) => Some("Enter create-node"),
+                    Some(Invocation::SetProperty { .. }) => Some("Enter set-property"),
+                    _ => None,
+                };
+                if let Some(enter) = enter {
+                    hints.insert(0, enter.into());
                 }
                 list_footer = hints.join(" · ");
                 &list_footer

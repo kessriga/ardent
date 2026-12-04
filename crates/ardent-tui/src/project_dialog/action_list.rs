@@ -1,10 +1,9 @@
-//! Action signatures for the selected outline node.
+//! Inspect action groups and start a specific choice at the reviewed revision.
 
-use std::collections::BTreeSet;
-
-use crate::instance_actions::InspectorAction;
+use crate::instance_actions::{self, InspectorAction};
 use crate::keymap::Action;
-use ardent_core::actions::AvailableActions;
+use ardent_core::actions::{ActionChoice, AvailableActions, CreateSignature};
+use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Text;
@@ -15,70 +14,210 @@ use crate::render::{self, Paging};
 
 pub(super) struct ActionList {
     entries: Vec<Entry>,
-    expanded: BTreeSet<usize>,
     selected: usize,
 }
 
+#[derive(Clone)]
+pub(super) enum Invocation {
+    Create {
+        parent: String,
+        signature: CreateSignature,
+    },
+    SetProperty {
+        node: String,
+        property: String,
+    },
+    Delete,
+    Close,
+}
+
 struct Entry {
+    depth: usize,
     label: String,
-    arguments: Vec<String>,
-    delete: bool,
+    expanded: Option<bool>,
+    invocation: Option<Invocation>,
+}
+
+impl Entry {
+    fn branch(depth: usize, label: String, invocation: Option<Invocation>) -> Self {
+        Self {
+            depth,
+            label,
+            expanded: Some(false),
+            invocation,
+        }
+    }
+
+    fn detail(depth: usize, label: String) -> Self {
+        Self {
+            depth,
+            label,
+            expanded: None,
+            invocation: None,
+        }
+    }
 }
 
 impl ActionList {
-    pub(super) fn new(target: &str, actions: AvailableActions) -> Self {
+    #[cfg(test)]
+    pub(super) fn from_offers(target: &str, actions: AvailableActions) -> Self {
+        let snapshot = ardent_core::actions::InspectedActions {
+            supported: actions,
+            disabled: Default::default(),
+        };
+        let choices = snapshot.choices(target);
+        Self::new(target, snapshot.supported, choices)
+    }
+
+    pub(super) fn new(
+        target: &str,
+        mut actions: AvailableActions,
+        choices: Vec<ActionChoice>,
+    ) -> Self {
+        let mut entries = Vec::new();
+        for (verb, label) in [
+            (ActionVerb::CreateNode, "create-node"),
+            (ActionVerb::SetProperty, "set-property"),
+        ] {
+            let mut choices = choices
+                .iter()
+                .filter(|choice| choice.declaration.verb == verb)
+                .peekable();
+            if choices.peek().is_some() {
+                entries.push(Entry::branch(0, label.into(), None));
+            }
+            for choice in choices {
+                Self::push_choice(&mut entries, target, choice);
+            }
+        }
+        actions.create.clear();
+        actions.set_property.clear();
+        for action in InspectorAction::explain(target, actions) {
+            let invocation = if action.key == "delete-node" && action.node_path == target {
+                Invocation::Delete
+            } else {
+                Invocation::Close
+            };
+            entries.push(Entry::branch(0, action.label, Some(invocation)));
+            for line in action.signature.lines() {
+                let mut row = Entry::detail(1, line.into_owned());
+                row.invocation = Some(Invocation::Close);
+                entries.push(row);
+            }
+        }
         Self {
-            entries: InspectorAction::explain(target, actions)
-                .into_iter()
-                .map(|action| Entry {
-                    delete: action.key == "delete-node" && action.node_path == target,
-                    label: action.label,
-                    arguments: action
-                        .signature
-                        .lines()
-                        .map(|line| line.into_owned())
-                        .collect(),
-                })
-                .collect(),
-            expanded: BTreeSet::new(),
+            entries,
             selected: 0,
         }
     }
 
-    fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.entries.iter().enumerate().flat_map(|(index, entry)| {
-            let last = if self.expanded.contains(&index) {
-                entry.arguments.len()
-            } else {
-                0
-            };
-            (0..=last).map(move |field| (index, field))
-        })
+    fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice) {
+        let declaration = &choice.declaration;
+        let key = &declaration.target;
+        let mut label = if declaration.verb == ActionVerb::SetProperty {
+            key.rsplit('.').next().unwrap_or(key).to_owned()
+        } else {
+            key.clone()
+        };
+        if choice.node_path != target {
+            let relative = choice
+                .node_path
+                .strip_prefix(target)
+                .filter(|suffix| suffix.starts_with(['/', '#']))
+                .unwrap_or(&choice.node_path);
+            label.push_str(" on ");
+            label.push_str(relative);
+        }
+        let invocation = if !choice.enabled {
+            label.push_str(" (disabled)");
+            None
+        } else if declaration.verb == ActionVerb::SetProperty {
+            Some(Invocation::SetProperty {
+                node: choice.node_path.clone(),
+                property: key.clone(),
+            })
+        } else {
+            Some(Invocation::Create {
+                parent: choice.node_path.clone(),
+                signature: CreateSignature {
+                    child_type: key.clone(),
+                    arguments: choice.arguments.iter().skip(1).cloned().collect(),
+                },
+            })
+        };
+        entries.push(Entry::branch(1, label, invocation));
+        entries.push(Entry::detail(2, format!("declaration: {key}")));
+        if !declaration.granted_by.is_empty() {
+            entries.push(Entry::detail(
+                2,
+                format!("granted-by: {}", declaration.granted_by.join(", ")),
+            ));
+        }
+        entries.extend(
+            choice
+                .arguments
+                .iter()
+                .map(|arg| Entry::detail(2, instance_actions::parameter_label(arg))),
+        );
     }
 
-    pub(super) fn delete_selected(&self) -> bool {
-        self.rows()
-            .nth(self.selected)
-            .is_some_and(|(index, field)| field == 0 && self.entries[index].delete)
+    fn visible_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let mut hidden_below = usize::MAX;
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, row)| {
+                if row.depth > hidden_below {
+                    return None;
+                }
+                hidden_below = if row.expanded == Some(false) {
+                    row.depth
+                } else {
+                    usize::MAX
+                };
+                Some(index)
+            })
+    }
+
+    pub(super) fn selected_invocation(&self) -> Option<&Invocation> {
+        match self.entries.get(self.selected) {
+            Some(row) => row.invocation.as_ref(),
+            None => Some(&Invocation::Close),
+        }
     }
 
     pub(super) fn navigate(&mut self, action: Action) {
-        let row = self.rows().nth(self.selected);
-        match (action, row) {
-            (Action::Previous, _) => self.selected = self.selected.saturating_sub(1),
-            (Action::Next, _) => {
-                self.selected = (self.selected + 1).min(self.rows().count().saturating_sub(1));
+        let Some(row) = self.entries.get(self.selected) else {
+            return;
+        };
+        let next = match action {
+            Action::Previous => self
+                .visible_indices()
+                .take_while(|&i| i < self.selected)
+                .last(),
+            Action::Next => self.visible_indices().find(|&i| i > self.selected),
+            Action::Unfold if row.expanded == Some(false) => {
+                self.entries[self.selected].expanded = Some(true);
+                None
             }
-            (Action::Unfold, Some((index, 0))) => {
-                if !self.expanded.insert(index) {
-                    self.selected += 1;
-                }
+            Action::Unfold if row.expanded == Some(true) => {
+                let child = self.selected + 1;
+                self.entries
+                    .get(child)
+                    .filter(|r| r.depth > row.depth)
+                    .map(|_| child)
             }
-            (Action::Fold, Some((index, 0))) => {
-                self.expanded.remove(&index);
+            Action::Fold if row.expanded == Some(true) => {
+                self.entries[self.selected].expanded = Some(false);
+                None
             }
-            (Action::Fold, Some((_, field))) => self.selected -= field,
-            _ => {}
+            Action::Fold => self.entries[..self.selected]
+                .iter()
+                .rposition(|r| r.depth < row.depth),
+            _ => None,
+        };
+        if let Some(next) = next {
+            self.selected = next;
         }
     }
 
@@ -91,35 +230,40 @@ impl ActionList {
             frame.render_widget(Paragraph::new(lines), area);
             return paging;
         }
-        let labels = self.rows().map(|(index, field)| {
-            let entry = &self.entries[index];
-            if field == 0 {
-                let bullet = if self.expanded.contains(&index) {
-                    '▾'
-                } else {
-                    '▸'
-                };
-                format!("{bullet} {}", review_text(&entry.label))
-            } else {
-                format!("  ⚬ {}", review_text(&entry.arguments[field - 1]))
-            }
+        let visible: Vec<_> = self.visible_indices().collect();
+        let selected = visible
+            .iter()
+            .position(|&i| i == self.selected)
+            .unwrap_or(0);
+        let labels = visible.iter().map(|&index| {
+            let row = &self.entries[index];
+            let marker = match row.expanded {
+                Some(true) => '▾',
+                Some(false) => '▸',
+                None => '⚬',
+            };
+            format!(
+                "{}{marker} {}",
+                "  ".repeat(row.depth),
+                review_text(&row.label)
+            )
         });
         let width = usize::from(area.width.saturating_sub(2));
-        let start = (self.selected + 1).saturating_sub(height);
+        let start = (selected + 1).saturating_sub(height);
         let mut selected_page = Paging::default();
         let items = labels
             .enumerate()
             .skip(start)
             .take(height)
             .map(|(index, label)| {
-                let offset = if index == self.selected { scroll } else { 0 };
+                let offset = if index == selected { scroll } else { 0 };
                 let (lines, paging) = display::wrapped_page(&label, width, height, offset);
-                if index == self.selected {
+                if index == selected {
                     selected_page = paging;
                 }
                 Text::from(lines)
             });
-        render::selected_list(frame, area, items, self.selected.saturating_sub(start));
+        render::selected_list(frame, area, items, selected.saturating_sub(start));
         selected_page
     }
 }
@@ -182,27 +326,50 @@ mod tests {
             })
             .into(),
         };
-        let mut list = ActionList::new(target, actions);
+        let mut snapshot = ardent_core::actions::InspectedActions {
+            supported: actions,
+            disabled: Default::default(),
+        };
+        snapshot.disabled.insert(
+            target.into(),
+            ["set-property rust.fn.visibility".into()].into(),
+        );
+        let choices = snapshot.choices(target);
+        let mut list = ActionList::new(target, snapshot.supported, choices);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ create-node rust.fn"));
-        assert!(rows.contains("▸ set-property visibility on /body/fn nested"));
+        assert!(rows.contains("> ▸ create-node"));
+        assert!(rows.contains("▸ set-property"));
+        assert!(!rows.contains("rust.fn"));
+        assert!(list.selected_invocation().is_none());
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Unfold);
         assert!(
-            rows.contains("▸ set-property visibility on engine.rs#fn resetting/body/fn nested")
+            matches!(list.selected_invocation(), Some(Invocation::Create { signature, .. }) if signature.child_type == "rust.fn" && signature.arguments[0].name == "name")
         );
-        assert!(!rows.contains(" on engine.rs#fn reset "));
-        assert!(!rows.contains("required text"));
-        list.navigate(Action::Unfold);
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains(">   ⚬ child_type (required text): rust.fn"));
+        assert!(rows.contains("⚬ child_type (required text): rust.fn"));
         assert!(rows.contains("⚬ name (required text): identifier"));
-        list.navigate(Action::Fold);
-        list.navigate(Action::Fold);
-        list.navigate(Action::Next);
+        for action in [
+            Action::Fold,
+            Action::Fold,
+            Action::Fold,
+            Action::Next,
+            Action::Unfold,
+            Action::Next,
+        ] {
+            list.navigate(action);
+        }
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ set-property visibility "));
-        assert!(!rows.contains("required text"));
+        assert!(rows.contains(">   ▸ visibility (disabled)"));
+        assert!(list.selected_invocation().is_none());
+        assert!(rows.contains("▸ visibility on /body/fn nested"));
+        assert!(rows.contains("▸ visibility on engine.rs#fn resetting/body/fn nested"));
+        list.navigate(Action::Next);
+        assert!(
+            matches!(list.selected_invocation(), Some(Invocation::SetProperty { node, property }) if node == "engine.rs#fn reset/body/fn nested" && property == "rust.fn.visibility")
+        );
     }
 
     #[test]
@@ -219,7 +386,7 @@ mod tests {
                 editor: ArgumentEditor::Multiline,
             }],
         };
-        let mut list = ActionList::new(target, actions);
+        let mut list = ActionList::from_offers(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
         assert!(rows.contains("▾ set-contents"));
@@ -244,20 +411,18 @@ mod tests {
                 })
                 .collect(),
         };
-        let mut list = ActionList::new(target, actions);
-        for _ in 1..20 {
+        let mut list = ActionList::from_offers(target, actions);
+        list.navigate(Action::Unfold);
+        for _ in 0..20 {
             list.navigate(Action::Next);
         }
-        assert!(
-            view(&list, 25, 3, 0)
-                .0
-                .contains("> ▸ set-property field-19")
-        );
+        assert!(view(&list, 25, 3, 0).0.contains(">   ▸ field-19"));
         list.navigate(Action::Unfold);
         list.navigate(Action::Next);
         list.navigate(Action::Next);
+        list.navigate(Action::Next);
         let (first, page) = view(&list, 25, 3, 0);
-        assert!(first.contains(">   ⚬ value"));
+        assert!(first.contains(">     ⚬ value"));
         assert!(page.more);
         let (last, page) = view(&list, 25, 3, page.page_height);
         assert!(last.contains(r"END\u{202e}"));

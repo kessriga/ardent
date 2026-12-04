@@ -24,6 +24,7 @@ pub(crate) enum InspectionKind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
+    Action(&'a [folds::Field]),
     Property(&'a str, &'a [Property]),
     Tag(&'a str),
     Child(&'a str, &'a str),
@@ -31,14 +32,20 @@ pub(crate) enum InspectionRows<'a> {
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Action(String),
     Property(String),
     Tag(String),
     Child { owner: String, child: String },
 }
 
 impl InspectionSubject {
-    fn source<'a>(&'a self, rows: &'a [Property]) -> InspectionRows<'a> {
+    fn source<'a>(
+        &'a self,
+        rows: &'a [Property],
+        fields: &'a [folds::Field],
+    ) -> InspectionRows<'a> {
         match self {
+            Self::Action(_) => InspectionRows::Action(fields),
             Self::Property(key) => InspectionRows::Property(key, rows),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -47,14 +54,14 @@ impl InspectionSubject {
 
     pub(crate) fn title(&self) -> Cow<'_, str> {
         match self {
-            Self::Property(key) | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Action(key) | Self::Property(key) | Self::Tag(key) => Cow::Borrowed(key),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Property(_) | Self::Child { .. } => InspectionKind::Property,
+            Self::Action(_) | Self::Property(_) | Self::Child { .. } => InspectionKind::Property,
             Self::Tag(_) => InspectionKind::Tag,
         }
     }
@@ -71,13 +78,14 @@ pub(super) struct Inspection {
     origin: InspectionOrigin,
     pub folds: Folds,
     pub rows: Vec<Property>,
+    action_fields: Vec<folds::Field>,
     pub row: usize,
     pub value: PropertyValue,
 }
 
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
-        self.subject.source(&self.rows)
+        self.subject.source(&self.rows, &self.action_fields)
     }
 
     pub(crate) fn title_tag_color(
@@ -85,6 +93,7 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
+            InspectionSubject::Action(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -183,7 +192,19 @@ impl Page {
     ) -> Option<Inspection> {
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
+        let mut action_fields = Vec::new();
         let (subject, fields) = match (kind, row.declared_child()) {
+            (InspectionKind::Property, _) if let Some(properties) = row.action_fields() => {
+                action_fields = properties.to_vec();
+                (
+                    InspectionSubject::Action(row.property.value.clone()),
+                    Vec::new(),
+                )
+            }
+            (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
+                self.document.tag_definitions.inspect_tag(id)?;
+                (InspectionSubject::Tag(id.into()), Vec::new())
+            }
             (InspectionKind::Property, Some((owner, child))) => (
                 InspectionSubject::Child {
                     owner: owner.into(),
@@ -221,6 +242,7 @@ impl Page {
             origin,
             folds: Folds::default(),
             rows: fields,
+            action_fields,
             row: 0,
             value: PropertyValue::default(),
         })
@@ -300,7 +322,10 @@ impl Page {
                 }
                 inspection.rows = current.rows;
             }
-            let metadata = inspection.subject.source(&inspection.rows);
+            inspection.action_fields = current.action_fields;
+            let metadata = inspection
+                .subject
+                .source(&inspection.rows, &inspection.action_fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
             let selected = rows
                 .iter()

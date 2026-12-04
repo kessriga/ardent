@@ -23,6 +23,8 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
         ROOT => Some((&[], "The common prototype for all nodes.")),
         TAG => Some((&[ROOT], "Describes a tag definition.")),
         ACTION => Some((&[ROOT], "Describes an action on a node.")),
+        "@action.set-property" => Some((&[ACTION], "Sets a source property on a node.")),
+        "@action.create-node" => Some((&[ACTION], "Creates a child under a node.")),
         PROPERTY => Some((&[ROOT], "Describes a property declaration.")),
         _ => None,
     }
@@ -31,6 +33,15 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
         "action.enabled" => ("Boolean", "Whether this action can run on this node."),
+        "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
+        "action.arguments" => ("List<String>", "Argument names in invocation order."),
+        "@action.set-property.allowed-properties" => (
+            "List<Property>",
+            "The property declarations this action permits setting.",
+        ),
+        "@action.create-node.allowed-types" => {
+            ("List<Tag>", "The child types this action permits creating.")
+        }
         "root.name" => ("String", "The name of this entity."),
         "root.type" => ("Tag", "The tag that defines this entity's type."),
         "root.tags" => (

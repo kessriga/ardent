@@ -67,7 +67,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         .iter()
         .map(|action| {
             (
-                action.owner.as_str(),
+                action.contributors[0].as_str(),
                 action.label.as_str(),
                 action.supported,
                 action.enabled,
@@ -86,6 +86,11 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
             ("rust.fn", "create-node rust.obsolete", false, false, true),
         ]
     );
+    let visibility = rows
+        .iter()
+        .find(|row| row.key == "set-property rust.fn.visibility")
+        .expect("visibility");
+    assert_eq!(visibility.contributors, ["rust.fn", "review"]);
     let grants = rows
         .iter()
         .map(|row| {
@@ -217,7 +222,7 @@ fn descendant_offers_follow_the_target_nodes_grants() -> io::Result<()> {
     let [action] = rows.as_slice() else {
         return Err(io::Error::other("expected one descendant action"));
     };
-    assert_eq!(action.owner, doc.outline.nodes[0].type_tag);
+    assert_eq!(action.contributors, [doc.outline.nodes[0].type_tag.clone()]);
     assert!(!action.can_change_enabled);
     assert_eq!(
         action

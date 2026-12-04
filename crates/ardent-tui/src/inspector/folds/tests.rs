@@ -36,6 +36,37 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
     assert_eq!(edit.value, "set-property param.name");
 }
 
+#[test]
+fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
+    for id in ["rust.body", "markdown.heading"] {
+        let mut definitions = TagDefinitions::default();
+        definitions.extend_format_metadata([(id.into(), FormatTag::default())].into());
+        let tag = definitions.inspect_tag(id).expect("format tag");
+        let fields = tag_fields(id, tag, &definitions);
+        let actions = fields.iter().find(|f| f.0 == "actions").expect("actions");
+        let Contents::Fields(groups) = &actions.3 else {
+            unreachable!()
+        };
+        let create = groups
+            .iter()
+            .find(|f| f.0 == "create-node")
+            .expect("create-node");
+        let Contents::Action(properties) = &create.3 else {
+            unreachable!()
+        };
+        let allowed = properties
+            .iter()
+            .find(|f| f.0 == "allowed-types")
+            .expect("allowed types");
+        assert_eq!(
+            allowed.2.as_deref(),
+            Some("@action.create-node.allowed-types")
+        );
+        assert!(allowed.1.value.is_empty());
+        assert!(matches!(allowed.3, Contents::Scalar));
+    }
+}
+
 fn scanned(kind: &str, name: &str, children: Vec<ScannedNode>) -> ScannedNode {
     ScannedNode {
         kind: kind.into(),
@@ -208,15 +239,17 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(subject, &["root.type"]);
     unfold(subject, &["root.tags"]);
     unfold(subject, &["root.tags", "layout"]);
-    let selected_path = &subject.document.outline.nodes[1].path;
-    let name = format!("set-property root.name on {selected_path}");
-    let create = format!("create-node rust.fn on {selected_path}");
     for (prefix, section, action, grantor) in [
-        (vec!["root.type"], "@actions/rust.fn", name.as_str(), "root"),
+        (
+            vec!["root.type"],
+            "@actions/rust.fn",
+            "set-property",
+            "root",
+        ),
         (
             vec!["root.tags", "layout"],
             "@actions/layout",
-            create.as_str(),
+            "create-node",
             "layout",
         ),
     ] {
@@ -247,7 +280,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     assert!(browser.poll_instance_actions());
     child_path.push("@actions/rust.where");
     unfold(page(&mut browser), &child_path);
-    let child_name = format!("set-property root.name on {child}");
+    child_path.push("set-property");
+    unfold(page(&mut browser), &child_path);
+    child_path.push("allowed-properties");
+    unfold(page(&mut browser), &child_path);
+    let child_name = format!("root.name on {child}");
     child_path.push(&child_name);
     unfold(page(&mut browser), &child_path);
     child_path.push("enabled");

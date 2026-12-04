@@ -190,7 +190,7 @@ impl Browser {
         false
     }
 
-    fn set_focus(&mut self, target: Focus) {
+    pub(super) fn set_focus(&mut self, target: Focus) {
         if self.focus == target
             || self.opened.is_none()
             || (target == Focus::Source && !matches!(self.screen(), Some(Screen::Outline(_))))

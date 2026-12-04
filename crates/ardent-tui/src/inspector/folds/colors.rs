@@ -27,6 +27,7 @@ impl Row<'_> {
                     .map(|(_, color)| (id.len(), *color));
                 assigned.or_else(|| tag(id))
             }
+            Contents::AllowedType(id, _) => tag(id),
             Contents::Declaration(id) => {
                 return definitions
                     .property_owner_color(id, value)
@@ -72,6 +73,7 @@ impl Row<'_> {
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
             | Contents::Definition(..)
+            | Contents::Action(_)
             | Contents::Fields(_)
             | Contents::ActionEnabled { .. }
             | Contents::Scalar => None,

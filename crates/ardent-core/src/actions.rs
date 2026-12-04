@@ -6,6 +6,10 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+mod choices;
+pub use CreateArgument as ActionParameter;
+pub use choices::ActionChoice;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Verb {
@@ -195,6 +199,18 @@ pub trait SourceActions {
             supported: self.available(node, revision, active)?,
             disabled: BTreeMap::new(),
         })
+    }
+
+    /// Inspect grouped choices and standalone actions against the same source revision.
+    fn action_choices(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
+        let snapshot = self.inspect_actions(node, revision, active)?;
+        let choices = snapshot.choices(node);
+        Ok((snapshot.into_available(node), choices))
     }
 
     fn properties(&mut self, _node: &str, _revision: &str) -> io::Result<Vec<PropertyAction>> {
