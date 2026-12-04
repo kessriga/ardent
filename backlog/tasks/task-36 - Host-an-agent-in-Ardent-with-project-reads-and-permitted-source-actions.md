@@ -1,11 +1,11 @@
 ---
 id: TASK-36
 title: Host an agent in Ardent with project reads and permitted source actions
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:01'
-updated_date: '2026-12-04 14:43'
+updated_date: '2026-12-04 15:54'
 labels: []
 milestone: m-4
 dependencies: []
