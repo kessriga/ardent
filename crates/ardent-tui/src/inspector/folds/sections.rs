@@ -188,6 +188,7 @@ pub(super) fn action_list(
 mod tests {
     use super::*;
     use crate::instance_actions::{InspectorAction, Signature};
+    use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
     #[test]
@@ -207,10 +208,7 @@ mod tests {
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
                 signature: Signature {
-                    arguments: vec![ardent_core::actions::ActionParameter::required(
-                        "value",
-                        Some("type".into()),
-                    )],
+                    arguments: vec![ActionParameter::required("value", Some("type".into()))],
                     ..Signature::default()
                 },
             },
@@ -242,7 +240,17 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "create-node comment".into(),
-                signature: Signature::default(),
+                signature: Signature {
+                    arguments: vec![
+                        ActionParameter::required("child_type", Some("comment".into())),
+                        ActionParameter {
+                            name: "name".into(),
+                            required: false,
+                            constraint: Some("identifier".into()),
+                        },
+                    ],
+                    ..Signature::default()
+                },
             },
         ];
         let offers = InstanceActions::Ready(&actions);
@@ -281,6 +289,33 @@ mod tests {
                 }
                 _ => return Err("expected inspectable choice".into()),
             };
+            assert!(details.iter().all(|field| field.0 != "signature"));
+            let arguments = details
+                .iter()
+                .find(|field| field.0 == "arguments")
+                .expect("arguments");
+            let Contents::Fields(parameters) = &arguments.3 else {
+                return Err("expected argument rows".into());
+            };
+            let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
+                "comment" => (
+                    "child_type, name",
+                    &[
+                        "child_type (required text): comment",
+                        "name (optional text): identifier",
+                    ],
+                ),
+                "rust.fn.return-type" => ("value", &["value (required text): type"]),
+                _ => ("property, value", &["property", "value"]),
+            };
+            assert_eq!(arguments.1.value, summary);
+            assert_eq!(
+                parameters
+                    .iter()
+                    .map(|f| f.1.value.as_str())
+                    .collect::<Vec<_>>(),
+                labels
+            );
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(
                 matches!(details[0].3, Contents::ActionEnabled { .. }),

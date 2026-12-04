@@ -501,7 +501,8 @@ To inspect what a tag grants, select a function, press `p`, select its `type` ro
 select `@set-property` and press `p` to open the action's properties. Unfold `allowed-properties` and press `p` on
 `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its granting tag is
 `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a `@create-node` action,
-press `p` on a child type in `allowed-types` to open its tag declaration.
+press `p` on a child type in `allowed-types` to open its tag declaration. On a node, unfold a choice and then
+`arguments` to see which arguments are required and what values they accept.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the

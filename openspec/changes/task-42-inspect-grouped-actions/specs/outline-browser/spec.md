@@ -41,7 +41,8 @@ type or visibility on a Rust function. An inapplicable source property SHALL rem
 The instance property viewer SHALL show root values first, then group rows by contributor. A labelled dotted divider
 outside keyboard selection SHALL introduce each contributor. Children and actions SHALL unfold where entries exist. The
 contributor section and the expanded type or assigned tag SHALL show the same contextual grants. Each choice, including
-a disabled choice, SHALL identify its target, arguments and declaring tags.
+a disabled choice, SHALL identify its target, arguments and declaring tags. The `arguments` row SHALL list names in
+order and unfold to show each argument’s available details.
 
 #### Scenario: Inspect a reviewed Rust function
 
@@ -56,6 +57,8 @@ a disabled choice, SHALL identify its target, arguments and declaring tags.
 - **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
 - **AND** expanding `type: #rust.fn → actions` on that method also shows both grants, their arguments and each action’s
   enabled value for the method
+- **AND** a choice with known parameter details shows its requirements and constraints under `arguments`, without a
+  separate `signature` row
 - **AND** expanding its children reveals the actual parameter list and body
 
 ### Requirement: Unfold values in the property viewer

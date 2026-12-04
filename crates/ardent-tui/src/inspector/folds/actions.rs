@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use ardent_core::actions::DELETE_NODE_DESCRIPTION;
+use ardent_core::actions::{ActionParameter, DELETE_NODE_DESCRIPTION};
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{Contents, Field, Items, property};
@@ -46,23 +46,6 @@ impl<'a> Grant<'a> {
         })
     }
 
-    fn argument_names(&self) -> Vec<String> {
-        if let Some(action) = self.instance.filter(|a| !a.signature.arguments.is_empty()) {
-            return action
-                .signature
-                .arguments
-                .iter()
-                .map(|p| p.name.clone())
-                .collect();
-        }
-        match self.verb {
-            ActionVerb::SetProperty => vec!["property".into(), "value".into()],
-            ActionVerb::CreateNode => vec!["child_type".into()],
-            ActionVerb::SetContents => vec!["value".into()],
-            ActionVerb::DeleteNode => vec![],
-        }
-    }
-
     fn enabled(&self) -> bool {
         self.instance.is_none_or(|a| a.enabled)
     }
@@ -71,19 +54,14 @@ impl<'a> Grant<'a> {
         let mut fields = vec![
             enabled(self.enabled(), self.instance),
             grantors(self.granted_by.to_vec()),
-            arguments(self.argument_names()),
+            arguments(
+                self.verb,
+                self.instance
+                    .map_or(&[], |a| a.signature.arguments.as_slice()),
+            ),
         ];
         if let Some(action) = self.instance {
             fields.push(scalar("node-path", &action.node_path, None));
-            let lines: Vec<_> = action
-                .signature
-                .arguments
-                .iter()
-                .map(instance_actions::parameter_label)
-                .collect();
-            if !lines.is_empty() {
-                fields.push(strings("signature", lines, None));
-            }
             if !action.supported && action.can_change_enabled {
                 fields.push(scalar(
                     "availability",
@@ -189,10 +167,7 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     // Subsequent create arguments depend on the selected child type.
-    fields.push(arguments(match verb {
-        ActionVerb::CreateNode => vec!["child_type".into()],
-        _ => vec!["property".into(), "value".into()],
-    }));
+    fields.push(arguments(verb, &[]));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
     let labels = tags::label_suffixes(keys.into_iter().map(|key| {
         let label = if verb == ActionVerb::SetProperty {
@@ -322,26 +297,35 @@ fn scalar(name: &str, value: &str, key: Option<&str>) -> Field {
     )
 }
 
-fn strings(name: &str, values: Vec<String>, key: Option<&str>) -> Field {
-    let value = values.join(", ");
-    let contents = if values.is_empty() {
-        Contents::Scalar
+fn arguments(verb: ActionVerb, parameters: &[ActionParameter]) -> Field {
+    let entry = |name: &str, label| (name.into(), property("", label), None, Contents::Scalar);
+    let entries: Vec<Field> = if parameters.is_empty() {
+        let names: &[&str] = match verb {
+            ActionVerb::SetProperty => &["property", "value"],
+            ActionVerb::CreateNode => &["child_type"],
+            ActionVerb::SetContents => &["value"],
+            ActionVerb::DeleteNode => &[],
+        };
+        names.iter().map(|&name| entry(name, name.into())).collect()
     } else {
-        Contents::Fields(
-            values
-                .iter()
-                .map(|v| (v.clone(), property("", v.clone()), None, Contents::Scalar))
-                .collect(),
-        )
+        parameters
+            .iter()
+            .map(|arg| entry(&arg.name, instance_actions::parameter_label(arg)))
+            .collect()
     };
+    let names = entries
+        .iter()
+        .map(|f| f.0.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     (
-        name.into(),
-        property(name, value),
-        key.map(str::to_owned),
-        contents,
+        "arguments".into(),
+        property("arguments", names),
+        Some("action.arguments".into()),
+        if entries.is_empty() {
+            Contents::Scalar
+        } else {
+            Contents::Fields(entries)
+        },
     )
-}
-
-fn arguments(values: Vec<String>) -> Field {
-    strings("arguments", values, Some("action.arguments"))
 }
