@@ -1,6 +1,6 @@
 //! Visible rows of a property value tree. Paths keep folds on their owning declarations across refreshes.
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::actions::PrimaryAction;
 use ardent_core::outline;
@@ -55,6 +55,7 @@ pub(crate) enum Contents {
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags(Option<usize>),
+    DeclaredTags(BTreeMap<String, bool>),
     Properties,
     Children(String),
 }
@@ -62,6 +63,21 @@ pub(crate) enum Items {
 impl Items {
     fn field(&self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
+            Self::DeclaredTags(requirements) => {
+                let contents = match requirements.get(id) {
+                    Some(required) => Contents::AllowedType(
+                        id.into(),
+                        vec![(
+                            "required".into(),
+                            property("required", required.to_string()),
+                            None,
+                            Contents::Scalar,
+                        )],
+                    ),
+                    None => Contents::Tag(id.into(), None),
+                };
+                return (id.into(), property("", format!("#{id}")), None, contents);
+            }
             Self::Tags(owner) => {
                 return (
                     id.into(),
@@ -365,7 +381,7 @@ impl Page {
             rows: Vec::new(),
         };
         match inspection {
-            Some(InspectionRows::Action(fields)) => {
+            Some(InspectionRows::Action(_, fields)) => {
                 for (root, field) in fields.iter().enumerate() {
                     projection.field(root, &[], field.clone(), None, &mut Vec::new());
                 }
@@ -413,6 +429,16 @@ impl Page {
                     projection.rows.push(row);
                 }
             }
+        }
+        let entity = match inspection {
+            Some(InspectionRows::Action(label, _)) => Some(Cow::Borrowed(label)),
+            Some(InspectionRows::Tag(id)) => Some(Cow::Owned(format!("#{id}"))),
+            Some(InspectionRows::Property(key, _)) => Some(Cow::Borrowed(key)),
+            Some(InspectionRows::Child(_, child)) => Some(Cow::Borrowed(child)),
+            None => None,
+        };
+        if let Some(entity) = entity {
+            projection.group_entity(0, 1, &entity);
         }
         projection.rows
     }
@@ -541,6 +567,7 @@ struct Projection<'a, 'f> {
 impl<'a> Projection<'a, '_> {
     fn node(&mut self, node: usize, root: Option<usize>, path: &[String]) {
         let groups = NodeGroups::new(self.page, node);
+        let start = self.rows.len();
         for (index, field) in self.page.properties(node).iter().enumerate() {
             let row = Row::from_node(
                 &self.page.document,
@@ -552,6 +579,11 @@ impl<'a> Projection<'a, '_> {
             );
             self.append(row, Some(&groups), &mut Vec::new());
         }
+        self.group_entity(
+            start,
+            path.len() + 1,
+            &self.page.document.outline.nodes[node].label,
+        );
     }
 
     fn field(
@@ -614,8 +646,10 @@ impl<'a> Projection<'a, '_> {
                     self.rows.push(row);
                     return;
                 };
+                let label = format!("#{id}");
                 self.rows.push(row);
                 if open {
+                    let start = self.rows.len();
                     for &index in &group.values {
                         let field = &self.page.properties(node)[index];
                         self.rows
@@ -644,6 +678,7 @@ impl<'a> Projection<'a, '_> {
                     if let Some(field) = action_list {
                         self.field(root, &path, field, groups, ancestors);
                     }
+                    self.group_entity(start, path.len() + 1, &label);
                 }
                 return;
             }
@@ -661,6 +696,19 @@ impl<'a> Projection<'a, '_> {
             _ => {}
         }
         let mut new_ancestor = false;
+        let entity = if open {
+            match &row.contents {
+                Contents::Action(_, _) => Some(row.property.value.clone()),
+                Contents::Argument(name, _) => Some(name.clone()),
+                Contents::Tag(id, None) => Some(format!("#{id}")),
+                Contents::DeclaredChild(_, child) => Some(child.clone()),
+                Contents::Declaration(key) => Some(key.clone()),
+                Contents::List(Items::Properties, _) => Some(String::new()),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let fields = match &mut row.contents {
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
@@ -735,8 +783,12 @@ impl<'a> Projection<'a, '_> {
             _ => vec![],
         };
         self.rows.push(row);
+        let start = self.rows.len();
         for field in fields {
             self.field(root, &path, field, groups, ancestors);
+        }
+        if let Some(entity) = entity {
+            self.group_entity(start, path.len() + 1, &entity);
         }
         if new_ancestor {
             ancestors.pop();
@@ -843,34 +895,17 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             .collect::<Vec<_>>()
             .join(" "),
         Some("root.tags"),
-        Contents::List(Items::Tags(None), meta.tags),
+        Contents::List(
+            Items::DeclaredTags(
+                definitions
+                    .tag_applications(owner)
+                    .into_iter()
+                    .map(|edge| (edge.tag.clone(), edge.required))
+                    .collect(),
+            ),
+            meta.tags,
+        ),
     );
-    let applications = definitions.tag_applications(owner);
-    if !applications.is_empty() {
-        let entries = applications
-            .into_iter()
-            .map(|edge| {
-                let required = (
-                    "required".into(),
-                    property("required", edge.required.to_string()),
-                    None,
-                    Contents::Scalar,
-                );
-                (
-                    edge.tag.clone(),
-                    property("", format!("#{}", edge.tag)),
-                    None,
-                    Contents::AllowedType(edge.tag.clone(), vec![required]),
-                )
-            })
-            .collect::<Vec<_>>();
-        let summary = entries
-            .iter()
-            .map(|(_, row, _, _)| row.value.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        add("tag-applications", summary, None, Contents::Fields(entries));
-    }
     if let Some(color) = meta.color {
         add(
             "color",
@@ -879,20 +914,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );
     }
-    for (name, key, enabled) in [
-        (
-            "allow-custom-children",
-            "tag.allow-custom-children",
-            meta.allow_custom_children,
-        ),
-        (
-            "allow-custom-properties",
-            "tag.allow-custom-properties",
-            meta.allow_custom_properties,
-        ),
-    ] {
-        add(name, enabled.to_string(), Some(key), Contents::Scalar);
-    }
+    add(
+        "final",
+        meta.is_final.to_string(),
+        Some("tag.final"),
+        Contents::Scalar,
+    );
     add(
         "show-when-empty",
         meta.show_when_empty.to_string(),

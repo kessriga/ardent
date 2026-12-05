@@ -218,9 +218,7 @@ fn group(
             ))
         })
         .collect();
-    if !offers.is_empty() {
-        fields.push(list("offers", None, offers));
-    }
+    fields.push(list("offered", Some("action.offered"), offers));
     (
         name.into(),
         property("", format!("@{name}")),
@@ -260,6 +258,19 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             fields.push(scalar("editor", editor.as_str(), None));
         }
     }
+    let offers = grant
+        .instance
+        .iter()
+        .map(|action| {
+            (
+                action.node_path.clone(),
+                property("", action.label.clone()),
+                None,
+                Contents::Fields(grant.details()),
+            )
+        })
+        .collect();
+    fields.push(list("offered", Some("action.offered"), offers));
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = format!("{name} {}", grant.target);
     if let Some(instance) = grant.instance {

@@ -81,7 +81,7 @@ tag-definitions:
       priority: {value-type: integer, required: true, allowed-values: [1, 2]}
 tag-extensions:
   rust.field:
-    tag-applications: [{tag: review, required: true}]
+    tags: [review]
 "##,
     )?;
     project.write(FILE, SOURCE)?;

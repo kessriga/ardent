@@ -28,7 +28,9 @@ impl Row<'_> {
                     .or_else(|| definitions.tag_color(id))
                     .map(|color| (value.len(), color))
             }
-            Contents::AllowedType(id, _) => tag(id),
+            Contents::AllowedType(id, _) => {
+                definitions.tag_color(id).map(|color| (value.len(), color))
+            }
             Contents::Declaration(id) => {
                 return definitions
                     .property_owner_color(id, value)
@@ -44,7 +46,7 @@ impl Row<'_> {
                     .map(|(id, color)| (id.as_str(), Some((id.len(), *color))));
                 return list_colors(value, " ", "#", entries);
             }
-            Contents::List(Items::Tags(None), ids) => {
+            Contents::List(Items::Tags(None) | Items::DeclaredTags(_), ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
                     (" ", "#")
                 } else {

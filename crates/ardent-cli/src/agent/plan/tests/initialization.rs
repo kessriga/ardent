@@ -211,8 +211,8 @@ tag-definitions:
     properties:
       score: {value-type: integer, required: true, allowed-values: [1, 2]}
 tag-extensions:
-  rust.mod: {tag-applications: [{tag: review, required: true}]}
-  rust.fn: {tag-applications: [{tag: review, required: true}]}
+  rust.mod: {tags: [{tag: review, required: true}]}
+  rust.fn: {tags: [{tag: review, required: true}]}
 "##,
     )?;
     let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
@@ -322,7 +322,7 @@ tag-definitions:
     properties:
       score: {value-type: integer, required: true, allowed-values: []}
 tag-extensions:
-  rust.fn: {tag-applications: [{tag: review, required: true}]}
+  rust.fn: {tags: [{tag: review, required: true}]}
 "##,
     )?;
     let (available, choices) = project.agent_action_choices("a.rs", &|| true)?;
@@ -379,7 +379,7 @@ tag-definitions:
     color: '#123457'
     properties: {score: {value-type: integer, required: true}}
 tag-extensions:
-  rust.field: {tag-applications: [{tag: review, required: true}]}
+  rust.field: {tags: [{tag: review, required: true}]}
 "##,
     )?;
     let parent = "a.rs#struct S";
@@ -501,7 +501,7 @@ tag-definitions:
     color: '#123456'
     properties: {score: {value-type: integer, required: true, allowed-values: [1, 2]}}
 tag-extensions:
-  rust.attribute: {tag-applications: [{tag: review, required: true}]}
+  rust.attribute: {tags: [{tag: review, required: true}]}
 "##,
     )?;
     let parent = "a.rs#fn run/generic-params";

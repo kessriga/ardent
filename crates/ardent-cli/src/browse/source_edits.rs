@@ -191,7 +191,7 @@ mod tests {
         use ardent_core::outline::{Outline, ScannedNode};
         use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
 
-        let tag = |name: &str, tags: Vec<String>| FormatTag {
+        let tag = |name: &str, tags| FormatTag {
             tags,
             properties: [("value".into(), MemberDefinition::Type(ValueType::String))]
                 .into_iter()

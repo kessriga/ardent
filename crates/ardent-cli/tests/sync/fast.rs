@@ -703,10 +703,9 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
 
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
-    let old = current.replacen("schema: 6", "schema: 5", 1).replace(
-        "allow_custom_children: false",
-        "allow_custom_children: true",
-    );
+    let old = current
+        .replacen("schema: 7", "schema: 6", 1)
+        .replace("final: true", "final: false");
     assert_ne!(old, current);
     project.write(cache, &old)?;
     let extended = format!("{config}tag-extensions: {{rust.fn: {{children: [review]}}}}\n");

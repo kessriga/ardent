@@ -12,9 +12,9 @@ tag-definitions:
     color: '#123456'
     properties:
       priority: {value-type: string, required: true, allowed-values: [low, high]}
-  optional: {color: '#123456', tag-applications: [{tag: review, required: false}]}
+  optional: {color: '#123456', tags: [{tag: review, required: false}]}
 tag-extensions:
-  demo.part: {tag-applications: [{tag: review, required: true}]}
+  demo.part: {tags: [{tag: review, required: true}]}
   demo.section:
     child-defaults: {slot: {review.priority: high}}
 "##;
@@ -160,16 +160,70 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
 }
 
 #[test]
+fn the_tags_value_on_a_final_format_type_contributes_required_members()
+-> Result<(), Box<dyn std::error::Error>> {
+    let yaml = r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {color: '#123456', properties: {priority: {value-type: integer, required: true}}}
+  label: {color: '#654321'}
+tag-extensions:
+  rust.field: {tags: [review, {tag: label, required: false}]}
+"##;
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    defs.resolve_formats(
+        BTreeMap::from([("rust.field".into(), FormatTag::default())]),
+        BTreeSet::new(),
+    )?;
+    let field = defs.inspect_tag("rust.field").ok_or("missing field")?;
+    assert!(field.is_final);
+    assert_eq!(field.tags, ["review", "label"]);
+    assert_eq!(
+        defs.required_tags("rust.field")?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        ["review"]
+    );
+    let mut draft = signature("rust.field");
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(draft.properties.len(), 1);
+    assert_eq!(draft.properties[0].declaration, "review.priority");
+    Ok(())
+}
+
+#[test]
 fn old_member_and_catalog_spellings_round_trip_without_new_flags()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::yaml;
     let old = "tags: []\nproperties: {label: string}\nchildren: []\nallow_custom_children: false\nallow_custom_properties: false\n";
     let catalog: FormatTag = serde_saphyr::from_str(old)?;
-    assert!(catalog.tag_applications.is_empty());
+    assert!(catalog.tags.is_empty());
+    assert!(catalog.is_final);
     assert!(!catalog.properties["label"].property_definition().required);
     let serialized = yaml::to_string(&catalog)?;
     assert!(!serialized.contains("tag-applications"));
+    assert!(!serialized.contains("allow_custom"));
+    assert!(serialized.contains("final: true"));
     assert_eq!(serde_saphyr::from_str::<FormatTag>(&serialized)?, catalog);
+    let mixed = old
+        .replace(
+            "tags: []",
+            "tags: [demo.base]\ntag-applications: [{tag: review, required: true}]",
+        )
+        .replace(
+            "allow_custom_properties: false",
+            "allow_custom_properties: true",
+        );
+    let mixed: FormatTag = serde_saphyr::from_str(&mixed)?;
+    assert!(mixed.is_final);
+    assert_eq!(
+        mixed.tags.iter().map(|r| r.id()).collect::<Vec<_>>(),
+        ["demo.base", "review"]
+    );
+    let saved = yaml::to_string(&mixed)?;
+    assert!(!saved.contains("tag-applications") && !saved.contains("allow_custom"));
+    assert_eq!(serde_saphyr::from_str::<FormatTag>(&saved)?, mixed);
     Ok(())
 }
 
@@ -189,8 +243,8 @@ tag-definitions:
     children: [slot]
     child-defaults: {slot: {review.priority: low}}
 tag-extensions:
-  demo.part: {tag-applications: [{tag: derived-review, required: true}]}
-  demo.section: {tag-applications: [{tag: parent-defaults, required: true}]}
+  demo.part: {tags: [{tag: derived-review, required: true}]}
+  demo.section: {tags: [{tag: parent-defaults, required: true}]}
 "##;
     let mut defs = Config::from_yaml(config)
         .map_err(|e| e.to_string())?
@@ -237,7 +291,7 @@ formats: {demo: {}}
 tag-definitions:
   review: {color: '#123456', tags: [demo.part]}
 tag-extensions:
-  demo.part: {tag-applications: [{tag: review, required: true}]}
+  demo.part: {tags: [{tag: review, required: true}]}
 "##;
     let mut defs = Config::from_yaml(config)
         .map_err(|e| e.to_string())?
@@ -307,7 +361,7 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
 fn tag_applications_accept_only_assignable_custom_tags() {
     for target in ["root", "demo.part", "unknown"] {
         let config = format!(
-            "schema: 1\nformats: {{demo: {{}}}}\ntag-extensions:\n  demo.part: {{tag-applications: [{{tag: {target}, required: false}}]}}"
+            "schema: 1\nformats: {{demo: {{}}}}\ntag-extensions:\n  demo.part: {{tags: [{{tag: {target}, required: false}}]}}"
         );
         let error = Config::from_yaml(&config).expect_err("invalid application");
         assert!(

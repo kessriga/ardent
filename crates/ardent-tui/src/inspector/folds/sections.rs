@@ -9,20 +9,54 @@ use crate::Document;
 use crate::instance_actions::InstanceActions;
 
 impl<'a> Projection<'a, '_> {
+    /// Reorder whole field subtrees together, preserving their selection and expansion paths.
+    pub(super) fn group_entity(&mut self, start: usize, depth: usize, entity: &str) {
+        let mut groups = Vec::<(String, Vec<Row<'a>>)>::new();
+        let mut indices = BTreeMap::new();
+        let mut current = 0;
+        for row in self.rows.drain(start..) {
+            if row.path.len() == depth {
+                let source = row.declaration.as_deref().map_or_else(
+                    || entity.to_owned(),
+                    |key| external_source(key, &row.property.name, entity),
+                );
+                current = *indices.entry(source.clone()).or_insert_with(|| {
+                    groups.push((source, Vec::new()));
+                    groups.len() - 1
+                });
+            }
+            groups[current].1.push(row);
+        }
+        groups.sort_by_key(|(label, _)| {
+            if label == "#root" {
+                0
+            } else if label == entity {
+                2
+            } else {
+                1
+            }
+        });
+        for (index, (label, mut fields)) in groups.into_iter().enumerate() {
+            if index > 0 {
+                fields[0].section = Some(label);
+            }
+            self.rows.extend(fields);
+        }
+    }
+
     pub(super) fn sections(&mut self, node: usize) {
         let doc = &self.page.document;
         let groups = NodeGroups::new(self.page, node);
         let properties = self.page.properties(node);
         let mut remaining: BTreeSet<_> = (0..properties.len()).collect();
-        let root_rows = (0..properties.len()).filter(|&i| {
-            doc.declarations.get(&(node, i)).is_none_or(|key| {
+        for i in 0..properties.len() {
+            if doc.declarations.get(&(node, i)).is_some_and(|key| {
                 key.rsplit_once('.')
                     .is_some_and(|(owner, _)| owner == "root")
-            })
-        });
-        for i in root_rows {
-            remaining.remove(&i);
-            self.concrete_property(node, i, &groups);
+            }) {
+                remaining.remove(&i);
+                self.concrete_property(node, i, &groups);
+            }
         }
         let type_tag = &doc.outline.nodes[node].type_tag;
         let routes = std::iter::once(type_tag.as_str()).chain(
@@ -76,24 +110,34 @@ impl<'a> Projection<'a, '_> {
                 self.field(list_index, &[], field, None, &mut Vec::new());
                 list_index += 1;
             }
-            if tag != "root"
+            if start > 0
+                && tag != "root"
                 && let Some(row) = self.rows.get_mut(start)
             {
                 row.section = Some(format!("#{tag}"));
             }
         }
+        let label = &doc.outline.nodes[node].label;
         let mut external = BTreeMap::<String, Vec<usize>>::new();
+        let mut own = Vec::new();
         for i in remaining {
-            let key = &doc.declarations[&(node, i)];
-            let source = external_source(key, &properties[i].name);
-            external.entry(source).or_default().push(i);
+            match doc.declarations.get(&(node, i)) {
+                Some(key) if !key.starts_with("@node/") => {
+                    let source = external_source(key, &properties[i].name, label);
+                    external.entry(source).or_default().push(i);
+                }
+                _ => own.push(i),
+            }
         }
-        for (source, values) in external {
+        let own = (!own.is_empty()).then(|| (label.clone(), own));
+        for (source, values) in external.into_iter().chain(own) {
             let start = self.rows.len();
             for index in values {
                 self.concrete_property(node, index, &groups);
             }
-            self.rows[start].section = Some(source);
+            if start > 0 {
+                self.rows[start].section = Some(source);
+            }
         }
     }
 
@@ -104,7 +148,7 @@ impl<'a> Projection<'a, '_> {
     }
 }
 
-fn external_source(key: &str, name: &str) -> String {
+fn external_source(key: &str, name: &str, entity: &str) -> String {
     if let Some(view) = key.strip_prefix("@view.") {
         let provider = view
             .strip_suffix(name)
@@ -112,13 +156,13 @@ fn external_source(key: &str, name: &str) -> String {
             .and_then(|s| s.split_once('.'))
             .map_or(view, |(_, provider)| provider);
         format!("View {provider}")
-    } else if key.starts_with("@computed.") || key.contains(".@computed.") {
+    } else if key.starts_with("@node/") {
+        entity.into()
+    } else if key.starts_with("@computed.") {
         "Computed".into()
     } else {
-        key.rsplit_once('.').map_or_else(
-            || "Other properties".into(),
-            |(owner, _)| format!("#{owner}"),
-        )
+        key.rsplit_once('.')
+            .map_or_else(|| entity.into(), |(owner, _)| format!("#{owner}"))
     }
 }
 
@@ -315,7 +359,8 @@ mod tests {
             };
             assert!(details.iter().all(|field| field.0 != "signature"));
             assert!(!details.iter().any(|f| f.0 == "arguments"));
-            let offers = fields.iter().find(|f| f.0 == "offers").expect("offers");
+            let offers = fields.iter().find(|f| f.0 == "offered").expect("offered");
+            assert_eq!(offers.2.as_deref(), Some("action.offered"));
             let Contents::Fields(offers) = &offers.3 else {
                 return Err("expected offers".into());
             };

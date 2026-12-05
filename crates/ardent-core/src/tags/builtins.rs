@@ -37,6 +37,10 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
 
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
+        "action.offered" => (
+            "List<Action>",
+            "The concrete choices for this action on the inspected node.",
+        ),
         "action.enabled" => ("Boolean", "Whether this action can run on this node."),
         "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
         "action.arguments" => ("List<Argument>", "The arguments in invocation order."),
@@ -56,13 +60,9 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
             "Whether the outline shows an empty node or an empty inline property.",
         ),
         "root.description" => ("String", "A description of this entity."),
-        "tag.allow-custom-children" => (
+        "tag.final" => (
             "Boolean",
-            "Whether users can add children to this tag definition.",
-        ),
-        "tag.allow-custom-properties" => (
-            "Boolean",
-            "Whether users can add properties to this tag definition.",
+            "Whether this definition is closed to new property and child declarations.",
         ),
         "tag.edit-action" => (
             "Action",

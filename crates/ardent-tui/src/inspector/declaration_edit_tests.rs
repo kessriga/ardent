@@ -49,9 +49,11 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
     let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
-    for key in [Down, KeyCode::Tab, Char('p'), Down, Down, Down, Char('e')] {
+    for key in [Down, KeyCode::Tab, Char('p')] {
         press(&mut browser, key);
     }
+    select(&mut browser, "> ⚬ inline: true", &load);
+    press(&mut browser, Char('e'));
     assert!(browser.typing());
     for key in [Backspace, Backspace, Backspace, Backspace, Char('x')] {
         press(&mut browser, key);

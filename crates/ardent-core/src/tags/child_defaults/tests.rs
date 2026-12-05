@@ -114,7 +114,7 @@ fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Bo
             tag.into(),
             FormatTag {
                 tags,
-                allow_custom_properties: true,
+                is_final: false,
                 ..Default::default()
             },
         );

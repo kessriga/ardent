@@ -464,10 +464,10 @@ tag-definitions:
   review: {color: '#123462', properties: {priority: {value-type: integer, required: true}}}
   optional: {color: '#123463'}
 tag-extensions:
-  demo.file: {tag-applications: [{tag: layout, required: true}]}
+  demo.file: {tags: [{tag: layout, required: true}]}
   demo.part:
     show-when-empty: false
-    tag-applications: [{tag: review, required: true}, {tag: optional, required: false}]
+    tags: [{tag: review, required: true}, {tag: optional, required: false}]
 "##;
         let config_path = dir.join(config::FILE_NAME);
         fs::write(&config_path, config)?;

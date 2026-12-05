@@ -415,7 +415,7 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         let root = project.path();
         common::create_project(root, &["markdown"])?;
         let config = format!(
-            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review: {{color: '#123456', properties: {{note: {{value-type: string, required: true}}}}}}\ntag-extensions:\n  {child}: {{tag-applications: [{{tag: review, required: true}}]}}\n"
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review: {{color: '#123456', properties: {{note: {{value-type: string, required: true}}}}}}\ntag-extensions:\n  {child}: {{tags: [{{tag: review, required: true}}]}}\n"
         );
         fs::write(root.join(".ardent/config.yaml"), config)?;
         let path = root.join("note.md");
@@ -1011,7 +1011,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
     session.keys(b"p")?;
     session.wait_for("⁘rust.vis-item.visibility properties")?;
-    session.keys(b"jjjj")?;
+    session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
     session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
@@ -1036,7 +1036,8 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ properties:", "▸ rust.vis-item.visibility")?;
     session.wait_for(">   ▸ rust.vis-item.visibility")?;
-    session.keys(b"pjjjj")?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
     session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
@@ -2016,7 +2017,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"jljj")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"t")?;
-        session.wait_for("allow-custom-properties: true")?;
+        session.wait_for("final: false")?;
         session.keys(b"\x1b")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"ljj")?;
@@ -2051,8 +2052,8 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     assert!(session.child.wait()?.success());
     let mut reopened = open()?;
     reopened.wait_for(">     ⚬ review.priority: 2")?;
-    reopened.keys(b"pjjj")?;
-    reopened.wait_for("inline: true")?;
+    reopened.keys(b"p")?;
+    reopened.select_lower_property_row("▸ type:", "⚬ inline: true")?;
     reopened.keys(b"e\x1b[F\x7f\x7f\x7f\x7ffalse\r")?;
     reopened.wait_until("save review.priority inline setting", |_| {
         fs::read_to_string(root.join(".ardent/config.yaml"))

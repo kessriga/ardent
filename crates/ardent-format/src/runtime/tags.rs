@@ -178,7 +178,7 @@ impl Runtime {
             let tags = decl
                 .tags
                 .into_iter()
-                .map(|tag| format!("{format}.{tag}"))
+                .map(|tag| format!("{format}.{tag}").into())
                 .collect();
             types.insert(
                 format!("{format}.{}", decl.name),
@@ -203,8 +203,8 @@ impl Runtime {
             tag.children = layout.children;
             tag.show_when_empty = layout.show_when_empty;
             tag.empty_spelling = layout.empty_spelling;
-            tag.allow_custom_children = layout.allow_custom_children;
-            tag.allow_custom_properties = layout.allow_custom_properties;
+            // The v0.1 layout ABI has two permissions. A partial grant remains closed.
+            tag.is_final = !(layout.allow_custom_children && layout.allow_custom_properties);
         }
         self.add_node_edits(format, &mut types)?;
         for (tag, edit) in primary_edits {
@@ -772,8 +772,7 @@ mod tests {
         assert_eq!(schema["rust.params"].empty_spelling.as_deref(), Some("()"));
         assert_eq!(schema["rust.body"].empty_spelling.as_deref(), Some("{}"));
         assert!(!schema.contains_key("rust.return"));
-        assert!(!schema["rust.fn"].allow_custom_children);
-        assert!(!schema["rust.fn"].allow_custom_properties);
+        assert!(schema["rust.fn"].is_final);
         assert_eq!(
             schema["rust.vis-item"].properties["visibility"],
             MemberDefinition::Detailed {
@@ -801,8 +800,7 @@ mod tests {
         let outline = runtime.outline("demo", "file", b"existing")?;
         let schema = runtime.tag_definitions("demo")?;
         assert!(schema["demo.file"].children.is_empty());
-        assert!(!schema["demo.file"].allow_custom_children);
-        assert!(!schema["demo.file"].allow_custom_properties);
+        assert!(schema["demo.file"].is_final);
         assert_eq!(outline.nodes[0].type_tag, "demo.file");
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(

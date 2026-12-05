@@ -24,7 +24,7 @@ pub(crate) enum InspectionKind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
-    Action(&'a [folds::Field]),
+    Action(&'a str, &'a [folds::Field]),
     Property(&'a str, &'a [Property]),
     Tag(&'a str),
     Child(&'a str, &'a str),
@@ -59,7 +59,9 @@ impl InspectionSubject {
         fields: &'a [folds::Field],
     ) -> InspectionRows<'a> {
         match self {
-            Self::Action { .. } | Self::Argument(_) => InspectionRows::Action(fields),
+            Self::Action { label, .. } | Self::Argument(label) => {
+                InspectionRows::Action(label, fields)
+            }
             Self::Property(key) => InspectionRows::Property(key, rows),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -480,7 +482,7 @@ mod tests {
             press(&mut browser, key);
         }
         let values = screen(&browser);
-        assert!(!values.contains("allow-custom-children"), "{values}");
+        assert!(!values.contains("final:"), "{values}");
         press(&mut browser, Char('t'));
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('g'));
@@ -489,8 +491,7 @@ mod tests {
             "#rust.fn properties",
             "type: #tag",
             "tags: #rust.vis-item",
-            "allow-custom-children: false",
-            "allow-custom-properties: false",
+            "final: true",
             "children: generic-params, params, where, body",
             "properties:",
         ] {
@@ -735,6 +736,8 @@ mod tests {
         .expect("valid bindings");
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
+            doc.declarations.insert((1, 0), "root.description".into());
+            doc.declarations.insert((1, 1), "root.name".into());
             doc.declarations.insert((1, 2), "task.deadline".into());
             doc.property_definitions.insert(
                 "task.deadline".into(),
@@ -784,14 +787,16 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            press(&mut browser, Down);
-            press(&mut browser, Down);
+            for _ in 0..4 {
+                press(&mut browser, Down);
+            }
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
-            press(&mut browser, Down);
-            press(&mut browser, Down);
+            for _ in 0..4 {
+                press(&mut browser, Down);
+            }
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);

@@ -1,7 +1,7 @@
 //! Resolve a format's prospective nodes against the declarations in force at each draft owner.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{PropertyDefinition, ROOT, TagApplication, TagDefinitions};
+use super::{PropertyDefinition, ROOT, TagApplication, TagDefinitions, TagReference};
 use crate::actions::{CreateSignature, DraftNode, DraftProperty};
 use crate::view::Fields;
 
@@ -9,15 +9,25 @@ use crate::view::Fields;
 pub const MAX_DRAFT_NODES: usize = 4096;
 
 impl TagDefinitions {
-    /// Tag applications declared at this site, in package/project order. Each edge has its own requirement.
-    pub fn tag_applications(&self, owner: &str) -> Vec<&TagApplication> {
-        self.custom
-            .get(owner)
-            .map(|tag| &tag.tag_applications)
-            .or_else(|| self.formats.get(owner).map(|tag| &tag.tag_applications))
+    pub(super) fn declared_tag_refs(&self, owner: &str) -> impl Iterator<Item = &TagReference> {
+        self.declaration(owner)
             .into_iter()
-            .chain(self.extensions.get(owner).map(|tag| &tag.tag_applications))
-            .flatten()
+            .flat_map(|(tags, _)| tags)
+            .chain(
+                self.extensions
+                    .get(owner)
+                    .into_iter()
+                    .flat_map(|ext| &ext.tags),
+            )
+    }
+
+    /// Structured references specify required or optional application at this declaration site.
+    pub fn tag_applications(&self, owner: &str) -> Vec<&TagApplication> {
+        self.declared_tag_refs(owner)
+            .filter_map(|reference| match reference {
+                TagReference::Application(application) => Some(application),
+                TagReference::Prototype(_) => None,
+            })
             .collect()
     }
 
@@ -30,11 +40,16 @@ impl TagDefinitions {
             .collect::<BTreeSet<_>>()
         {
             let mut seen = BTreeSet::new();
-            for edge in self.tag_applications(owner) {
-                if !seen.insert(&edge.tag) {
-                    return Err(format!("{owner}: duplicate tag application {:?}", edge.tag));
+            for reference in self.declared_tag_refs(owner) {
+                if !seen.insert(reference.id()) {
+                    return Err(format!(
+                        "{owner}: duplicate tag reference {:?}",
+                        reference.id()
+                    ));
                 }
-                if !self.custom.contains_key(&edge.tag) {
+                if let TagReference::Application(edge) = reference
+                    && !self.custom.contains_key(&edge.tag)
+                {
                     return Err(format!(
                         "{owner}: applied tag {:?} must be a custom tag",
                         edge.tag

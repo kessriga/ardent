@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::sync::source;
 
+const SCHEMA: u32 = 7;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -24,13 +26,13 @@ pub(super) fn declarations(
     let path = format!("cache/verified/tags/{}.yaml", plugin.name);
     if let Ok(bytes) = source::read_relative(dir, Path::new(&path))
         && let Ok(text) = std::str::from_utf8(&bytes)
-        && let Ok(record) = yaml::read::<Record>(text, 6)
+        && let Ok(record) = yaml::read::<Record>(text, SCHEMA)
         && record.component_hash == plugin.format_hash
     {
         return Ok(record.declarations);
     }
     let record = Record {
-        schema: 6,
+        schema: SCHEMA,
         component_hash: plugin.format_hash.clone(),
         declarations: plugin.tag_definitions()?,
     };

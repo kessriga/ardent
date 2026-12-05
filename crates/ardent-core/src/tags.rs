@@ -18,6 +18,7 @@ mod definition;
 mod edit;
 mod extensions;
 mod metadata;
+mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
@@ -25,6 +26,7 @@ pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use references::TagReference;
 
 #[cfg(test)]
 mod tests;
@@ -84,15 +86,9 @@ pub struct TagApplication {
     pub required: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
-    #[serde(
-        default,
-        rename = "tag-applications",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub tag_applications: Vec<TagApplication>,
     /// Property grants for inspection. Writers separately match the live component's offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub set_properties: Vec<String>,
@@ -110,12 +106,39 @@ pub struct FormatTag {
     /// Named children whose source layout declares a particular node type.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub child_types: BTreeMap<String, String>,
-    pub allow_custom_children: bool,
-    pub allow_custom_properties: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
+    #[serde(
+        flatten,
+        deserialize_with = "references::format_final",
+        serialize_with = "references::write_final"
+    )]
+    pub is_final: bool,
+    #[serde(
+        flatten,
+        deserialize_with = "references::read_tags",
+        serialize_with = "references::write_tags"
+    )]
+    pub tags: Vec<TagReference>,
     pub properties: Members,
     pub description: Option<String>,
+}
+
+impl Default for FormatTag {
+    fn default() -> Self {
+        Self {
+            is_final: true,
+            set_properties: Vec::new(),
+            boolean_markers: BTreeMap::new(),
+            edit_action: None,
+            actions: Vec::new(),
+            show_when_empty: None,
+            empty_spelling: None,
+            children: Vec::new(),
+            child_types: BTreeMap::new(),
+            tags: Vec::new(),
+            properties: Members::default(),
+            description: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -134,8 +157,6 @@ pub enum ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
-    #[serde(default, rename = "tag-applications")]
-    tag_applications: Vec<TagApplication>,
     #[serde(default, rename = "child-defaults")]
     child_defaults: ChildDefaults,
     #[serde(default)]
@@ -146,15 +167,13 @@ struct CustomTag {
         deserialize_with = "visibility_default"
     )]
     show_when_empty: Option<bool>,
-    #[serde(default)]
-    tags: Vec<String>,
+    #[serde(flatten, deserialize_with = "references::read_tags")]
+    tags: Vec<TagReference>,
     color: Rgb,
     #[serde(default)]
     children: Vec<String>,
-    #[serde(rename = "allow-custom-children", default = "allow")]
-    allow_custom_children: bool,
-    #[serde(rename = "allow-custom-properties", default = "allow")]
-    allow_custom_properties: bool,
+    #[serde(flatten, deserialize_with = "references::project_final")]
+    is_final: bool,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -178,10 +197,6 @@ fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool
         FieldValue::Flag(flag) => Ok(Some(flag)),
         _ => Err(D::Error::custom("show-when-empty must be a Boolean")),
     }
-}
-
-fn allow() -> bool {
-    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -255,6 +270,7 @@ impl ValueType {
                 "Property",
                 "List<Value>",
                 "List<Argument>",
+                "List<Action>",
                 "List<Tag>",
                 "Color",
                 "Dyn",
@@ -313,7 +329,15 @@ fn format_ancestors<'a>(
             if seen.insert(id) {
                 if let Some(tag) = formats.get(id) {
                     pending.push(ROOT);
-                    pending.extend(tag.tags.iter().rev().map(String::as_str));
+                    pending.extend(
+                        tag.tags
+                            .iter()
+                            .rev()
+                            .filter_map(|reference| match reference {
+                                TagReference::Prototype(id) => Some(id.as_str()),
+                                TagReference::Application(_) => None,
+                            }),
+                    );
                 }
                 return Some(id);
             }
@@ -341,8 +365,10 @@ impl TagDefinitions {
         self.custom
             .values()
             .flat_map(|tag| &tag.tags)
-            .chain(self.extensions.keys())
-            .map(String::as_str)
+            .chain(self.extensions.values().flat_map(|e| &e.tags))
+            .filter(|r| r.contributes())
+            .map(TagReference::id)
+            .chain(self.extensions.keys().map(String::as_str))
             .filter(|&id| builtins::tag(id).is_none() && !self.custom.contains_key(id))
             .collect()
     }
@@ -380,13 +406,7 @@ impl TagDefinitions {
                         "{id}: property override {name:?} must name a property declared by the format tag"
                     ));
                 }
-                extension.validate(
-                    id,
-                    &tag.children,
-                    &tag.properties,
-                    tag.allow_custom_children,
-                    tag.allow_custom_properties,
-                )?;
+                extension.validate(id, &tag.children, &tag.properties, tag.is_final)?;
             }
         }
         let previous_formats = std::mem::replace(&mut self.formats, formats);
@@ -399,10 +419,7 @@ impl TagDefinitions {
                 .chain(self.formats.keys())
                 .chain(self.extensions.keys())
             {
-                if self
-                    .tag_applications(id)
-                    .into_iter()
-                    .any(|edge| edge.required)
+                if self.declared_tag_refs(id).any(TagReference::contributes)
                     && let Err(AssignmentError::Invalid(reason)) =
                         self.visit_prototypes(std::iter::once(id.as_str()), |_| {})
                 {
@@ -446,7 +463,7 @@ impl TagDefinitions {
         format_ancestors(&self.formats, type_tag).any(|id| id == owner)
     }
 
-    fn declaration(&self, id: &str) -> Option<(&[String], &Members)> {
+    fn declaration(&self, id: &str) -> Option<(&[TagReference], &Members)> {
         if let Some(tag) = self.custom.get(id) {
             return Some((&tag.tags, &tag.properties));
         }
@@ -464,21 +481,17 @@ impl TagDefinitions {
         let mut parents = if let Some((parents, _)) = builtins::tag(id) {
             parents.to_vec()
         } else {
-            let (tags, _) = self.declaration(id)?;
-            let base = if self.custom.contains_key(id) {
+            self.declaration(id)?;
+            vec![if self.custom.contains_key(id) {
                 TAG
             } else {
                 ROOT
-            };
-            std::iter::once(base)
-                .chain(tags.iter().map(String::as_str))
-                .collect()
+            }]
         };
         parents.extend(
-            self.tag_applications(id)
-                .into_iter()
-                .filter(|a| a.required)
-                .map(|a| a.tag.as_str()),
+            self.declared_tag_refs(id)
+                .filter(|r| r.contributes())
+                .map(TagReference::id),
         );
         Some(parents)
     }
@@ -554,12 +567,11 @@ impl TagDefinitions {
                 }
             }
             let mut custom_dependencies = 0;
-            for prototype in tag.tags.iter().chain(
-                self.tag_applications(id)
-                    .into_iter()
-                    .filter(|a| a.required)
-                    .map(|a| &a.tag),
-            ) {
+            for prototype in self
+                .declared_tag_refs(id)
+                .filter(|r| r.contributes())
+                .map(TagReference::id)
+            {
                 if self.custom.contains_key(prototype) {
                     children.entry(prototype).or_default().push(id);
                     custom_dependencies += 1;

@@ -144,7 +144,7 @@ pub(super) fn draw(
         .flat_map(|(index, row)| {
             row.section
                 .as_deref()
-                .map(DisplayRow::Section)
+                .map(|label| DisplayRow::Section(label, row.path.len().saturating_sub(1)))
                 .into_iter()
                 .chain([DisplayRow::Property(index)])
         })
@@ -159,10 +159,11 @@ pub(super) fn draw(
     } else {
         let items = items.into_iter().skip(start).take(height).map(|item| {
             let index = match item {
-                DisplayRow::Section(label) => {
+                DisplayRow::Section(label, depth) => {
+                    let indent = "  ".repeat(depth.min(usize::from(list.width) / 2));
                     let rule = "┄".repeat(usize::from(list.width));
                     return Text::from(Line::styled(
-                        format!("┄ {} {rule}", printable(label)),
+                        format!("{indent}┄ {} {rule}", printable(label)),
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
@@ -205,7 +206,7 @@ pub(super) fn draw(
 }
 
 enum DisplayRow<'a> {
-    Section(&'a str),
+    Section(&'a str, usize),
     Property(usize),
 }
 
@@ -362,6 +363,39 @@ mod tests {
         property.value.push('x');
         value.refresh_text("▸ ", &property, key);
         assert_eq!(value.scroll, 0);
+    }
+
+    #[test]
+    fn the_action_tag_lists_root_type_as_a_property_and_renders_its_type_as_a_tag() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let fields = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            fields[0].name = "type".into();
+            fields[0].value = "action".into();
+            doc.declarations.insert((1, 0), "root.type".into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |browser: &mut Browser, key| browser.key(key, 0, false, &load);
+        for key in [Down, Char('p'), Char('t')] {
+            press(&mut browser, key);
+        }
+        let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
+        assert!(screen(&browser).contains("#action properties"));
+        assert!(screen(&browser).contains("type: #tag"));
+        for _ in 0..15 {
+            if screen(&browser).contains("> ▸ properties:") {
+                break;
+            }
+            press(&mut browser, Down);
+        }
+        press(&mut browser, Char('l'));
+        let display = screen(&browser);
+        assert!(display.contains("▸ root.type"), "{display}");
+        assert!(!display.contains("#root.type"), "{display}");
     }
 
     #[test]
@@ -535,6 +569,10 @@ mod tests {
             let rows = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
+            let hidden_index = usize::from(collision.get());
+            doc.declarations
+                .insert((1, hidden_index), "root.description".into());
+            doc.declarations.insert((1, 2), "root.name".into());
             let checked = &mut rows[1];
             if collision.get() {
                 checked.name = "checkbox.checked".into();
