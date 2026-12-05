@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 20:46'
+updated_date: '2026-12-05 21:44'
 labels: []
 dependencies:
   - TASK-42
@@ -58,6 +58,11 @@ Address all nine review findings. Verify stored property edits, source and tag-v
 permissions. Exercise generated descendants, parent defaults and dependent hosted steps. Cover buffered picker input and
 multiline values in the terminal. Run the fast gate and targeted regressions before returning the final gate to the
 maintainer.
+
+Update action declarations and group the inspector by owner. Replace the inline type list with a keyboard-operated
+dropdown and use property glyphs in the draft. Model extension permissions as final and collect applied tag references
+under tags. Verify existing config compatibility, rejection of structural extensions, and the complete keyboard
+workflow.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -87,4 +92,11 @@ Hosted plans follow anchors moved by earlier steps. The picker retains buffered 
 Alt+Enter, and requires fresh confirmation. After the last code change, just check-fast passed 315 tests. Separately, 33
 hosted tests, four recovery tests and three packaged terminal tests passed on macOS. Strict OpenSpec validation passed
 all 16 items. The maintainer owns the final just check before archive.
+
+Manual testing changes landed in the action and tag inspectors and the child creation form. The action declaration owns
+the existing offered list and enabled flag. Dividers identify property owners. The child-type dropdown supports j/k and
+arrow keys, and confirmation uses the outline property marker. Final tags reject added children and properties while
+accepting tags on the definition. The packaged CLI accepted both old and current configurations and rejected direct
+extensions to rust.field. After the last code change, just check-fast passed 322 tests and all 42 packaged browser
+terminal tests passed. Strict OpenSpec validation passed all 16 items. The maintainer owns the final just check.
 <!-- SECTION:NOTES:END -->

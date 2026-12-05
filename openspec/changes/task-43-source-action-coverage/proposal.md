@@ -21,6 +21,8 @@ only a few follow-up edits on a new Rust function.
   first.
 - Save required authored properties in the new node's per-source tag entry when approval publishes the source. Recover
   an interrupted creation on sync.
+- Show inherited and own properties under named dividers and select a child type from a keyboard-operated dropdown.
+- Use `final` to close a tag to new child and property declarations. Put contextual tag references under `tags`.
 - Review dependent edits against the proposed child and recheck each step during execution.
 - Subtree moves, heading promotion or demotion, reference renaming and language-level refactoring are outside this
   change.

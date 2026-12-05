@@ -40,9 +40,10 @@ An empty child requires an edit location from the plugin.
 ### Requirement: Inspect the properties of an action
 
 Every action SHALL have type `#action` and inherit from `#root`. Its common properties SHALL include Boolean `enabled`,
-`granted-by` (tag references) and `arguments` (ordered argument instances). The sole argument of `create-node`,
-`child-type`, SHALL be required and take one Tag reference. The required `property` selector SHALL take one qualified
-property declaration reference. Each selector SHALL expose its choices through its own `allowed-values`.
+the ordered list `offered` identifying concrete offers, `granted-by` (tag references) and `arguments` (ordered argument
+instances). The sole argument of `create-node`, `child-type`, SHALL be required and take one Tag reference. The required
+`property` selector SHALL take one qualified property declaration reference. Each selector SHALL expose its choices
+through its own `allowed-values`.
 
 #### Scenario: Inspect inherited and local grants on a Rust function
 
@@ -52,12 +53,42 @@ property declaration reference. Each selector SHALL expose its choices through i
 - **AND** the choices identify `root.name` from `#root`, `rust.vis-item.visibility` from `#rust.vis-item` and
   `rust.fn.return-type` from `#rust.fn`
 
+#### Scenario: Inspect concrete offers
+
+- **WHEN** an action has concrete offers for the selection
+- **THEN** its `offered` property lists those offers and their targets
+- **AND** inspecting the `#action` declaration shows both `offered` and `enabled`
+
 #### Scenario: Inspect an action with no arguments
 
 - **WHEN** the reader inspects the properties of `delete-node`
 - **THEN** its `arguments` value is an empty list
 - **AND** its description explains that deletion removes the selected node and all its descendants from the source file,
   without separate `signature` or `scope` rows
+
+### Requirement: Permission to extend a tag
+
+`#tag` SHALL declare a Boolean `final`. A final tag SHALL reject additional property and child declarations. Setting the
+values of its declared properties SHALL remain possible. A tag referenced through its `tags` property SHALL retain
+ownership of the declarations it contributes.
+
+#### Scenario: Exercise the permissions separately
+
+- **WHEN** an earlier project permits one kind of extension and forbids the other
+- **THEN** its effective `final` value is true and attempts to add either kind of declaration fail
+
+#### Scenario: Apply a project tag to a function
+
+- **WHEN** a user applies `review` to a `rust.fn` node and supplies `review.reviewer` with the value `Ada`
+- **THEN** the function retains its four named Rust children and also shows the declared `review` child and reviewer
+  value
+- **AND** adding that same child or property directly to the locked `rust.fn` definition produces a diagnostic
+
+#### Scenario: Set tags on a final Rust field definition
+
+- **WHEN** a project sets `tags` on final `rust.field` to require `review`
+- **THEN** new fields receive the requirements of `review`, and the tag reference appears under `tags`
+- **AND** an attempt to declare a new property directly on `rust.field` fails
 
 ## ADDED Requirements
 

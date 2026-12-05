@@ -78,6 +78,13 @@
 - [ ] 6.3 At finalization, record the maintainer's passing `just check` after the last code fix, or run it if delegated.
       Verify the recorded outcome before checking the Backlog verification item.
 
+## 7. Address manual testing feedback
+
+- [x] 7.1 Declare offered and enabled on `#action`; group the property inspector by declaration owner.
+- [x] 7.2 Show child types in an anchored dropdown with outline navigation. Use property circles in the creation form.
+- [x] 7.3 Unify extension permissions under `final` and expose applied tags under `tags`. Exercise old configurations,
+      final definitions, creation, and the rebuilt tag catalog.
+
 ## Workflow follow-up
 
 - Reconcile overlapping TASK-36 requirements against the latest canonical specs. Archive TASK-43's change with the

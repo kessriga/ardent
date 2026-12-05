@@ -32,17 +32,56 @@ for correction.
 - **THEN** a new node carrying that tag requires one of those two strings, and the declaration can be inspected on older
   nodes without rewriting their stored fields
 
+### Requirement: Store tag child declarations and extension permissions
+
+Project tag definitions SHALL accept an ordered list of nonblank child names and an optional Boolean `final`. Project
+tags SHALL default to `final: false`. Extensions SHALL preserve existing declarations. A final definition SHALL reject
+new properties and children and allow values for declared properties, including `tags`.
+
+#### Scenario: Assign an authored tag with a required child
+
+- **WHEN** project config contains the following definition and an anchored `@tags.yaml` entry for a Rust function
+  contains `fields: {tags: [review], review.reviewer: Ada}`
+
+```yaml
+tag-definitions:
+  review:
+    color: "#4477aa"
+    children: [review]
+    properties:
+      reviewer: string
+```
+
+- **THEN** reopening the project after a cache rebuild restores the same child and reviewer value
+- **AND** the config and entry suffice to reconstruct the empty child
+
+#### Scenario: Extend a tag through project config
+
+- **WHEN** `tag-extensions` contains `review: {children: [approval]}` and the definition has `final: false`
+- **THEN** each node carrying `review` also has an `approval` child
+
+#### Scenario: Read a project with the earlier extension flags
+
+- **WHEN** a project uses the earlier child and property permissions
+- **THEN** its definition is final if either permission disallows extension
+- **AND** reading the project preserves the authored YAML
+
+#### Scenario: Diagnose invalid additions
+
+- **WHEN** a project declares a new property or child on a final definition
+- **THEN** sync reports the definition and the rejected declaration and preserves the authored file
+
 ## ADDED Requirements
 
 ### Requirement: Declare a required tag application
 
-A tag definition or extension MAY declare `tag-applications` as entries with a custom `tag` reference and a Boolean
-`required`. Required applications SHALL contribute their effective declarations to instances of the declaring tag. An
-omitted list SHALL preserve the existing tag assignment behavior.
+A tag definition or extension MAY set its `tags` property to an ordered list of tag references. Each reference MAY use a
+tag ID or specify a `tag` ID and its Boolean `required` flag. Required applications SHALL contribute their declarations
+to instances of the declaring tag. Existing `tag-applications` entries SHALL remain readable.
 
 #### Scenario: Require a tag on one type of node
 
-- **WHEN** the extension on a Rust field declares `tag-applications: [{tag: review, required: true}]`
+- **WHEN** the extension on a Rust field declares `tags: [{tag: review, required: true}]`
 - **THEN** a field inherits the requirements of `review` and another node type can use the same tag optionally
 
 ### Requirement: Record a pending source and tag view creation

@@ -321,12 +321,18 @@ leaves the source preview empty. A child required through more than one tag appe
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
-declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use
-`tag-applications: [{tag: review, required: true}]` on a tag declaration to require `review` in that context.
+declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use the
+`tags` property on a declaration to apply another tag. For example, this project requires `review` on each Rust field:
 
-The Boolean properties `allow-custom-children` and `allow-custom-properties` control additions to each tag definition.
-Both default to true for project tags. To extend an existing tag, add a `tag-extensions` entry in project config. This
-example gives each node carrying `review` an `approval` child and declares a string property named `review.decision`.
+```yaml
+tag-extensions:
+  rust.field:
+    tags: [review]
+```
+
+Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
+This example gives each node carrying `review` an `approval` child and declares a string property named
+`review.decision`.
 
 ```yaml
 tag-extensions:
@@ -336,9 +342,10 @@ tag-extensions:
       decision: string
 ```
 
-Set either permission to false in the owner's definition to close that part of the definition. The Rust plugin sets both
-to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
-tag entry. The child and value belong to the outline and leave the Rust file untouched.
+Set `final: true` on a definition to close it to new property and child declarations. Rust's `rust.fn` and `rust.field`
+are final. A project can still set their declared properties, including `tags`, or assign `review` to one function and
+store `review.decision` in its tag entry. The child and value belong to the outline and leave the Rust file untouched.
+For projects using the earlier extension flags, either flag set to false makes the definition final.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
@@ -441,12 +448,12 @@ outline selects the new function and the bottom bar confirms creation for one se
 function, select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows
 progress and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the
 name stays selected for correction. If the function was written but sync failed, fix the reported problem and press the
-Create child key again to retry sync. When a plugin offers several child types, select one first and press Enter to see
-which properties need values. The Rust plugin offers this action on inline modules and inherent implementations. An
-external declaration such as `mod morning;` has no body to edit. The two implementation types, `rust.inherent-impl` and
-`rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`. Inherent implementations and trait
-declarations offer functions, associated constants and associated types. On a trait implementation, creation adds an
-outer attribute or a doc comment.
+Create child key again to retry sync. When a plugin offers several child types, move with `j`/`k` in the dropdown and
+press Enter or `l` to see which properties need values. The Rust plugin offers this action on inline modules and
+inherent implementations. An external declaration such as `mod morning;` has no body to edit. The two implementation
+types, `rust.inherent-impl` and `rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`.
+Inherent implementations and trait declarations offer functions, associated constants and associated types. On a trait
+implementation, creation adds an outer attribute or a doc comment.
 
 Scripts and agents can discover and run the same action in the example project:
 
@@ -484,11 +491,12 @@ can also use `ardent action run NODE create-node rust.fn reset` to supply the va
 
 ### Create a field or a checkbox
 
-Select a braced Rust struct, press `o` and choose `rust.field`. Enter the field name, press Tab, enter its declared type
-and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks for the type.
-In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On a tuple
-struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union and
-which belongs to its first field.
+Select a braced Rust struct and press `o`. In the child-type dropdown, use `j` and `k` or the arrow keys to highlight
+`rust.field`. Enter or `l` chooses it. Esc or `h` closes the dropdown. Enter the field name, press Tab, enter its
+declared type and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks
+for the type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On
+a tuple struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union
+and which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
 choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and
@@ -535,13 +543,17 @@ the function's properties, children and inherited actions. Expanding its `type: 
 with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
 both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
+Dotted dividers also group properties when you inspect a declaration. For example, open `#action` to see which
+properties it declares under the `#action` divider.
+
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
 press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its
 granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a
 `@create-node` action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag
-declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values.
-Choose the child type in the action picker to see the properties needed to create it.
+declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values. On
+a concrete action, `offered` lists the offers for that selection and `enabled` shows whether it can run. Choose a child
+type in the action picker to see the properties it needs.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the

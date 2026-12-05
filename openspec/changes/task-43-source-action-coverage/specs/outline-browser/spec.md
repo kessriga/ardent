@@ -9,6 +9,12 @@ Readers SHALL be able to unfold nonempty child and action lists. The contributor
 tag SHALL show the same grants. Every choice, including a disabled one, SHALL show its target, arguments and declaring
 tags. The `arguments` row SHALL list names in order and unfold to show their available details.
 
+#### Scenario: Inspect a declaration with inherited and own properties
+
+- **WHEN** the reader opens a tag, property, action or argument with properties from more than one contributor
+- **THEN** a nonselectable divider names each subsequent contributor, such as `#action` above its own properties
+- **AND** moving between property rows skips the dividers
+
 #### Scenario: Inspect a reviewed Rust function
 
 - **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
@@ -49,8 +55,9 @@ Closing each viewer SHALL restore the invoking row and folds. Inspection SHALL l
 
 The default outline key for Create child SHALL be `o`. Create child SHALL open a temporary draft row beneath the
 selected parent when at least one child type is permitted. The row SHALL select the sole available type automatically or
-offer an inline choice among permitted types. It SHALL preview the chosen type and focus the first outstanding property,
-if any. The draft SHALL stay local to the browser until the reader submits a complete request with Enter.
+open a dropdown of permitted types anchored to the selection. It SHALL preview the chosen type and focus the first
+outstanding property, if any. The draft SHALL stay local to the browser until the reader submits a complete request with
+Enter.
 
 #### Scenario: Name the function before committing the edit
 
@@ -61,7 +68,10 @@ if any. The draft SHALL stay local to the browser until the reader submits a com
 #### Scenario: Choose among permitted types
 
 - **WHEN** several child types are permitted
-- **THEN** the draft offers those types and displays its outstanding properties in preview order
+- **THEN** a dropdown highlights the current type. The reader can move with `j`/`k` or Down/Up, choose with Enter, and
+  dismiss it with Escape
+- **AND** the confirmed draft lists supplied values with the property viewer's circle glyph, with qualified owner labels
+  where needed
 - **AND** a complete preview leaves it ready for Enter without writing source
 
 #### Scenario: Correct a duplicate name

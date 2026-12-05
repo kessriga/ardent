@@ -175,9 +175,10 @@ member name to describe that property. Each tag or member can have one descripti
 Export `source-tag-layouts` to publish required direct child names. Each `layouts` entry names a tag from your
 `source-tags` declarations or the host-supplied `file` tag and lists its required children. A node of that type,
 including a type derived from it, must supply each name once in its scanner result. A declared name has a named node
-path even when its part is empty. Set `allow-custom-children` and `allow-custom-properties` independently to allow
-project extensions to that tag. Both default to false when the plugin omits the layout. Project tags can supply their
-own children and properties on the same node.
+path even when its part is empty. The host exposes one extension permission, `final`. In the version 0.1 layout
+interface, set both `allow-custom-children` and `allow-custom-properties` to true to permit project declarations. If
+either is false or the layout is absent, the tag is final. Project tags can still supply their own children and
+properties on the node.
 
 Export `source-tag-child-types` to identify a named child's type before the host scans a file. Each entry supplies the
 local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the

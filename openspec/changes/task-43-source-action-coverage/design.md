@@ -40,6 +40,10 @@ shared rule for action selectors. Typed literals use the same declaration format
 authoring, tag-filtered node reference pickers and general query syntax are outside this change. Existing project grants
 and restriction keys keep their spelling.
 
+The tag catalog exposes one Boolean, `final`, for extension permissions. Both children and properties are closed to new
+declarations when it is true. Setting `tags` on a final definition still supplies values for an existing property. Tag
+references and their optional per-site requirements appear together in this property.
+
 ### Collect required properties through action preview
 
 Register `#argument` for inputs declared by an action. `@create-node` declares exactly one, the required `child-type`
