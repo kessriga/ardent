@@ -3,12 +3,13 @@
 use std::io;
 use std::time::Instant;
 
-use ardent_core::actions::{ActionPreview, CreateSignature, DraftProperty, PreviewRequest};
-use ardent_core::tags::ActionVerb;
+use ardent_core::actions::{
+    ActionPreview, CreateSignature, DraftProperty, PreviewRequest, PropertyBinding,
+};
+use ardent_core::tags::{ActionVerb, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Modifier;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 pub(super) mod arguments;
 mod worker;
 use arguments::Arguments;
@@ -30,6 +31,8 @@ pub(super) struct Draft {
     chosen: usize,
     step: Step,
     request: PreviewRequest,
+    initial_scope: Option<String>,
+    seen_properties: Vec<DraftProperty>,
     pub(super) error: Option<String>,
     pub(super) error_scroll: usize,
 }
@@ -37,7 +40,11 @@ pub(super) struct Draft {
 enum Step {
     Type,
     Fields(Vec<DraftProperty>, Arguments),
-    Ready { node_path: String, digest: String },
+    Ready {
+        node_path: String,
+        digest: String,
+        row: usize,
+    },
 }
 
 fn create_request(child_type: &str) -> PreviewRequest {
@@ -59,6 +66,8 @@ impl Draft {
             chosen: 0,
             step: Step::Type,
             request,
+            initial_scope: None,
+            seen_properties: Vec::new(),
             error: None,
             error_scroll: 0,
         }
@@ -70,7 +79,18 @@ impl Draft {
         self.error_scroll = 0;
         self.step = match preview {
             ActionPreview::Outstanding { scope, properties } => {
+                self.initial_scope.get_or_insert_with(|| scope.clone());
                 self.request.scope = Some(scope);
+                for property in &properties {
+                    if let Some(previous) = self.seen_properties.iter_mut().find(|previous| {
+                        previous.owner == property.owner
+                            && previous.declaration == property.declaration
+                    }) {
+                        previous.clone_from(property);
+                    } else {
+                        self.seen_properties.push(property.clone());
+                    }
+                }
                 let fields = Arguments {
                     values: vec![String::new(); properties.len()],
                     focus: properties.iter().position(|p| p.required).unwrap_or(0),
@@ -79,7 +99,11 @@ impl Draft {
                 };
                 Step::Fields(properties, fields)
             }
-            ActionPreview::Complete { node_path, digest } => Step::Ready { node_path, digest },
+            ActionPreview::Complete { node_path, digest } => Step::Ready {
+                node_path,
+                digest,
+                row: 0,
+            },
         };
     }
 
@@ -89,21 +113,21 @@ impl Draft {
         };
         if !self.request.initialization.is_empty() {
             // A whole-source syntax check can reject a value supplied in an earlier round.
-            let prior = std::mem::take(&mut self.request.initialization);
+            let prior = &self.request.initialization;
             let mut combined = Vec::new();
             let mut values = Vec::new();
-            for property in &self.types[self.chosen].properties {
-                let value = prior
+            for property in &self.seen_properties {
+                let value = properties
                     .iter()
-                    .find(|b| b.owner == property.owner && b.declaration == property.declaration)
-                    .map(|b| &b.value)
+                    .position(|p| {
+                        p.owner == property.owner && p.declaration == property.declaration
+                    })
+                    .and_then(|index| fields.values.get(index))
                     .or_else(|| {
-                        properties
+                        prior
                             .iter()
-                            .position(|p| {
-                                p.owner == property.owner && p.declaration == property.declaration
-                            })
-                            .and_then(|index| fields.values.get(index))
+                            .find(|b| matches_field(b, property))
+                            .map(|b| &b.value)
                     });
                 if let Some(value) = value {
                     combined.push(property.clone());
@@ -121,12 +145,15 @@ impl Draft {
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
             Step::Type => self.chosen,
-            Step::Fields(_, fields) => fields.focus,
-            Step::Ready { .. } => 0,
+            Step::Fields(_, fields) => fields.focused_row(),
+            Step::Ready { row, .. } => *row,
         }
     }
 
     pub(super) fn argument_help(&self) -> Option<String> {
+        if matches!(self.step, Step::Ready { .. }) && !self.request.initialization.is_empty() {
+            return Some("↑/↓ review values · Enter create · Esc cancel".into());
+        }
         let Step::Fields(properties, fields) = &self.step else {
             return None;
         };
@@ -144,6 +171,9 @@ impl Draft {
             "@create-node {}  {} ({:?}, {requirement})",
             signature.child_type, argument.declaration, argument.value_type
         );
+        if argument.value_type == ValueType::String {
+            help.push_str(" — Alt+Enter newline");
+        }
         if let Some(description) = &argument.description {
             help.push_str(" — ");
             help.push_str(description);
@@ -176,49 +206,39 @@ impl Draft {
                     "{lead}{}  Enter to create",
                     render::printable(node_path)
                 ))];
-                rows.extend(self.request.initialization.iter().map(|binding| {
-                    Line::from(format!(
-                        "{lead}{} {}: {}",
+                for binding in &self.request.initialization {
+                    let label = format!(
+                        "{lead}{} {}: ",
                         render::printable(&binding.owner),
-                        render::printable(&binding.declaration),
-                        render::printable(&binding.value)
-                    ))
-                }));
+                        render::printable(&binding.declaration)
+                    );
+                    rows.extend(arguments::value_lines(
+                        label,
+                        &binding.value,
+                        None,
+                        false,
+                        width,
+                    ));
+                }
                 rows
             }
-            Step::Fields(
-                properties,
-                Arguments {
-                    values,
-                    focus,
-                    caret,
-                    selected,
-                },
-            ) => {
-                let signature = &self.types[self.chosen];
-                let kind = render::printable(&signature.child_type);
-                if values.is_empty() {
-                    return vec![Line::from(format!("{lead}{kind}  Enter to create"))];
-                }
+            Step::Fields(properties, fields) => {
+                let kind = render::printable(&self.types[self.chosen].child_type);
                 properties
                     .iter()
-                    .zip(values)
+                    .zip(&fields.values)
                     .enumerate()
-                    .map(|(i, (arg, value))| {
-                        let label = format!("{lead}{kind}  {}: ", render::printable(&arg.label()));
-                        if *focus != i {
-                            return Line::from(label + value);
-                        }
-                        if *selected {
-                            Line::from(vec![
-                                Span::raw(label),
-                                Span::styled(value.clone(), Modifier::REVERSED),
-                            ])
-                        } else {
-                            render::editable_line(label, value, *caret, width, |text, _| {
-                                Line::from(text)
-                            })
-                        }
+                    .flat_map(|(i, (property, value))| {
+                        let label =
+                            format!("{lead}{kind}  {}: ", render::printable(&property.label()));
+                        let focused = i == fields.focus;
+                        arguments::value_lines(
+                            label,
+                            value,
+                            focused.then_some(fields.caret),
+                            focused && fields.selected,
+                            width,
+                        )
                     })
                     .collect()
             }
@@ -229,6 +249,18 @@ impl Draft {
         let modifiers = event.modifiers - KeyModifiers::SHIFT;
         let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(event.code, KeyCode::Char(_));
+        if modifiers == KeyModifiers::ALT && event.code == KeyCode::Enter {
+            if let Step::Fields(properties, fields) = &mut self.step
+                && properties
+                    .get(fields.focus)
+                    .is_some_and(|property| property.value_type == ValueType::String)
+            {
+                fields.insert_newline();
+                self.error = None;
+                self.error_scroll = 0;
+            }
+            return None;
+        }
         if !(modifiers.is_empty() || altgr) {
             return None;
         }
@@ -244,18 +276,61 @@ impl Draft {
                 }
                 _ => {}
             },
-            Step::Ready { digest, .. } => {
-                if event.code == KeyCode::Enter {
+            Step::Ready { digest, row, .. } => match event.code {
+                KeyCode::Up => *row = row.saturating_sub(1),
+                KeyCode::Down => {
+                    let last = self
+                        .request
+                        .initialization
+                        .iter()
+                        .map(|b| b.value.split('\n').count())
+                        .sum();
+                    *row = (*row + 1).min(last);
+                }
+                KeyCode::Enter => {
                     return Some(Operation::Create {
                         request: self.request.clone(),
                         digest: digest.clone(),
                     });
                 }
-            }
+                _ => {}
+            },
             Step::Fields(properties, fields) if event.code == KeyCode::Enter => {
-                match fields.submit(properties) {
+                let mut request = self.request.clone();
+                let changes_source = request.scope != self.initial_scope
+                    && properties
+                        .iter()
+                        .zip(&fields.values)
+                        .any(|(property, value)| {
+                            !property.stored
+                                && self
+                                    .request
+                                    .initialization
+                                    .iter()
+                                    .find(|b| matches_field(b, property))
+                                    .map_or("", |b| b.value.as_str())
+                                    != value
+                        });
+                let relevant = |property: &DraftProperty| {
+                    !changes_source
+                        || signature.properties.iter().any(|p| {
+                            p.owner == property.owner && p.declaration == property.declaration
+                        })
+                };
+                match fields.submit(properties, relevant) {
                     Ok(values) => {
-                        let mut request = self.request.clone();
+                        request.initialization.retain(|binding| {
+                            !properties.iter().any(|p| matches_field(binding, p))
+                        });
+                        if changes_source {
+                            request.scope.clone_from(&self.initial_scope);
+                            request.initialization.retain(|binding| {
+                                signature
+                                    .properties
+                                    .iter()
+                                    .any(|p| matches_field(binding, p))
+                            });
+                        }
                         request.initialization.extend(values);
                         return Some(Operation::Preview(request));
                     }
@@ -274,6 +349,10 @@ impl Draft {
         }
         None
     }
+}
+
+fn matches_field(binding: &PropertyBinding, property: &DraftProperty) -> bool {
+    binding.owner == property.owner && binding.declaration == property.declaration
 }
 
 pub(super) enum Pick {
@@ -436,15 +515,16 @@ impl Browser {
                 let ready = matches!(draft.step, Step::Ready { .. });
                 page.create = Some(Box::new(draft));
                 page.tree.navigate(Action::Unfold);
-                for key in std::mem::take(&mut pending.input) {
-                    if !ready {
-                        self.create_key(key, &render::Paging::default());
-                    }
+                if !ready {
+                    self.replay_draft_input(&mut pending);
                 }
             }
             Ok(Response::Preview(request, preview)) => {
                 if same_target && let Some(draft) = page.and_then(|p| p.create.as_mut()) {
                     draft.receive(request, preview);
+                    if matches!(draft.step, Step::Fields(..)) {
+                        self.replay_draft_input(&mut pending);
+                    }
                 }
             }
             Ok(Response::Property(declaration)) => {
@@ -515,6 +595,12 @@ impl Browser {
             }
         }
         Vec::new()
+    }
+
+    fn replay_draft_input(&mut self, pending: &mut Pending) {
+        for key in std::mem::take(&mut pending.input) {
+            self.create_key(key, &render::Paging::default());
+        }
     }
 
     fn show_created(&mut self, path: String, load: &impl Fn(&str) -> io::Result<Document>) {

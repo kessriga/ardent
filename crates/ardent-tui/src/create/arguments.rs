@@ -1,5 +1,8 @@
+use crate::render;
 use ardent_core::actions::{DraftProperty, PropertyBinding};
 use crossterm::event::KeyCode;
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct Arguments {
@@ -10,10 +13,14 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
-    pub fn submit(&mut self, properties: &[DraftProperty]) -> Result<Vec<PropertyBinding>, String> {
+    pub fn submit(
+        &mut self,
+        properties: &[DraftProperty],
+        include: impl Fn(&DraftProperty) -> bool,
+    ) -> Result<Vec<PropertyBinding>, String> {
         let mut bindings = Vec::new();
         for (index, (property, value)) in properties.iter().zip(&self.values).enumerate() {
-            if value.is_empty() {
+            if value.is_empty() || !include(property) {
                 continue;
             }
             if property
@@ -37,7 +44,7 @@ impl Arguments {
             });
         }
         if bindings.is_empty()
-            && let Some(index) = properties.iter().position(|p| p.required)
+            && let Some(index) = properties.iter().position(|p| p.required && include(p))
         {
             self.focus = index;
             self.caret = 0;
@@ -77,6 +84,20 @@ impl Arguments {
         false
     }
 
+    pub(super) fn focused_row(&self) -> usize {
+        self.values[..self.focus]
+            .iter()
+            .map(|value| value.split('\n').count())
+            .sum::<usize>()
+            + self.values.get(self.focus).map_or(0, |value| {
+                value[..self.caret].bytes().filter(|b| *b == b'\n').count()
+            })
+    }
+
+    pub(super) fn insert_newline(&mut self) {
+        self.replace(KeyCode::Enter);
+    }
+
     fn previous(&self) -> usize {
         self.values[self.focus][..self.caret]
             .grapheme_indices(true)
@@ -106,10 +127,46 @@ impl Arguments {
         let mut bytes = [0; 4];
         let text = match key {
             KeyCode::Char(c) if !c.is_control() => c.encode_utf8(&mut bytes),
+            KeyCode::Enter => "\n",
             _ => "",
         };
         self.values[self.focus].replace_range(selection, text);
         self.caret = start + text.len();
         self.selected = false;
     }
+}
+
+/// Render each logical line while keeping the editable byte offset on its own row.
+pub(super) fn value_lines(
+    label: String,
+    value: &str,
+    caret: Option<usize>,
+    selected: bool,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut start = 0;
+    let mut rows = Vec::new();
+    for (index, line) in value.split('\n').enumerate() {
+        let prefix = if index == 0 {
+            label.clone()
+        } else {
+            "    ".to_owned()
+        };
+        let end = start + line.len();
+        let row = if selected {
+            Line::from(vec![
+                Span::raw(prefix),
+                Span::styled(render::printable(line), Modifier::REVERSED),
+            ])
+        } else if let Some(caret) = caret.filter(|offset| (start..=end).contains(offset)) {
+            render::editable_line(prefix, line, caret - start, width, |text, _| {
+                Line::from(text)
+            })
+        } else {
+            Line::from(prefix + &render::printable(line))
+        };
+        rows.push(row);
+        start = end + 1;
+    }
+    rows
 }

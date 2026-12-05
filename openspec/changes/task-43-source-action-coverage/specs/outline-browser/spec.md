@@ -105,3 +105,13 @@ form SHALL follow the ordinary preview and confirmation flow.
 - **WHEN** the reader supplies both values and confirms the completed preview
 - **THEN** the outline selects the new field, where the reader can set its declared type at the refreshed revision
 - **AND** on a tuple struct the same choice opens with only the type input
+
+#### Scenario: Type while the next creation form is loading
+
+- **WHEN** the reader chooses a type and starts typing its name while preview is resolving the inputs
+- **THEN** the new field receives that text, and a completed preview waits for a fresh confirmation
+
+#### Scenario: Enter Markdown code with two lines
+
+- **WHEN** the reader presses Alt+Enter while typing code in a creation field
+- **THEN** the form inserts a line break and preserves both lines through preview and confirmation

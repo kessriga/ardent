@@ -391,6 +391,70 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
 }
 
 #[test]
+fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() -> io::Result<()> {
+    use ardent_core::view::{FieldValue, ViewFile};
+    for (child, argument, text, block) in [
+        (
+            "markdown.code",
+            "code",
+            &b"first\x1b\r    second"[..],
+            "```\nfirst\n    second\n```",
+        ),
+        (
+            "markdown.front_matter",
+            "text",
+            &b"first: one\x1b\rsecond: two"[..],
+            "---\nfirst: one\nsecond: two\n---",
+        ),
+    ] {
+        let project = common::temp_dir()?;
+        let root = project.path();
+        common::create_project(root, &["markdown"])?;
+        let config = format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review: {{color: '#123456', properties: {{note: {{value-type: string, required: true}}}}}}\ntag-extensions:\n  {child}: {{tag-applications: [{{tag: review, required: true}}]}}\n"
+        );
+        fs::write(root.join(".ardent/config.yaml"), config)?;
+        let path = root.join("note.md");
+        let sidecar = root.join(".ardent/views/note.md/@tags.yaml");
+        let before = "# Start\n";
+        fs::write(&path, before)?;
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 42, 110)?;
+        session.wait_for("note.md")?;
+        session.open_selected_file()?;
+        session.keys(b"a")?;
+        session.select_lower_property_row("▸", "▸ @create-node")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
+        session.keys(b"\r")?;
+        session.wait_screen(
+            &[&format!("+ {child}  {argument}:"), "Alt+Enter newline"],
+            &[],
+        )?;
+        session.keys(text)?;
+        session.keys(b"\rreview\x1b\rnotes\r")?;
+        session.wait_screen(&["Enter to create", "review", "notes"], &[])?;
+        assert_eq!(fs::read_to_string(&path)?, before);
+        assert!(!sidecar.exists());
+        session.keys(b"\r")?;
+        session.wait_for("Created ")?;
+        let source = fs::read_to_string(&path)?;
+        assert!(source.contains(block), "{source}");
+        let view = ViewFile::from_yaml(&fs::read_to_string(&sidecar)?).map_err(io::Error::other)?;
+        assert_eq!(view.entries.len(), 1);
+        assert_eq!(
+            view.entries[0].fields["review.note"],
+            FieldValue::Text("review\nnotes".into())
+        );
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+    }
+    Ok(())
+}
+
+#[test]
 fn explains_rust_function_grants_and_available_actions_without_writing() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();

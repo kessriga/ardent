@@ -219,11 +219,11 @@ fn contextual_validation_refocuses_the_invalid_field_for_replacement() {
         caret: 9,
         selected: false,
     };
-    assert!(arguments.submit(&offer.properties).is_err());
+    assert!(arguments.submit(&offer.properties, |_| true).is_err());
     assert_eq!(arguments.focus, 1);
     arguments.edit(Char('2'));
     let bindings = arguments
-        .submit(&offer.properties)
+        .submit(&offer.properties, |_| true)
         .expect("corrected priority");
     assert_eq!(bindings[1].value, "2");
 }
@@ -445,6 +445,100 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
     );
+}
+
+#[test]
+fn type_and_partial_previews_replay_buffered_fields_but_require_fresh_confirmation() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![
+            signature("rust.field", &[("name", true), ("declared-type", true)]),
+            signature("rust.fn", &[("name", true)]),
+        ],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for key in [Enter, Char('x'), Enter, Char('T'), Enter, Enter] {
+        browser.key(key, 12, false, &load);
+    }
+    for _ in 0..3 {
+        browser.finish_action(&load);
+    }
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("Enter to create")
+    );
+    assert!(calls.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
+    assert_eq!(calls.lock().expect("submissions")[0], ["x", "T"]);
+}
+
+#[test]
+fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_changes() {
+    let offer = signature("rust.union", &[("name", true)]);
+    let name = offer.properties[0].clone();
+    let mut note = signature("review", &[("note", true)]).properties.remove(0);
+    note.declaration = "review.note".into();
+    note.owner = "generated/child".into();
+    note.stored = true;
+    let mut draft = Draft::new("types.rs".into(), "rev".into(), vec![offer]);
+    let initial = create_request("rust.union");
+    draft.receive(
+        initial,
+        ActionPreview::Outstanding {
+            scope: "source".into(),
+            properties: vec![name],
+        },
+    );
+    draft.key(Char('U').into());
+    let Some(Operation::Preview(first)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    draft.receive(
+        first,
+        ActionPreview::Outstanding {
+            scope: "generated".into(),
+            properties: vec![note],
+        },
+    );
+    draft.key(Char('a').into());
+    draft.key(KeyEvent::new(Enter, KeyModifiers::ALT));
+    draft.key(Char('b').into());
+    draft.correct_fields();
+    let Some(Operation::Preview(unchanged)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(unchanged.scope.as_deref(), Some("generated"));
+    assert_eq!(unchanged.initialization[1].value, "a\nb");
+    assert_eq!(unchanged.initialization[1].owner, "generated/child");
+    assert_eq!(draft.lines(0, 80).len(), 3);
+    draft.key(Char('V').into());
+    if let Step::Fields(properties, _) = &mut draft.step {
+        properties[1].allowed_values = Some(Vec::new());
+    }
+    let Some(Operation::Preview(changed)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(changed.scope.as_deref(), Some("source"));
+    assert_eq!(changed.initialization.len(), 1);
+    assert_eq!(changed.initialization[0].value, "V");
+    draft.receive(
+        unchanged,
+        ActionPreview::Complete {
+            node_path: "types.rs#U".into(),
+            digest: "candidate".into(),
+        },
+    );
+    for _ in 0..5 {
+        draft.key(Down.into());
+    }
+    assert_eq!(draft.focused_row(), 3);
+    assert!(draft.lines(0, 80)[3].to_string().contains('b'));
 }
 
 #[test]
