@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 22:57'
+updated_date: '2026-12-05 23:20'
 labels: []
 dependencies:
   - TASK-42
@@ -66,6 +66,10 @@ workflow.
 
 Keep inline description previews to one line in the inspector and action menu. Unfold to read the full description with
 word wrapping, verify narrow panes and navigation, then review the task branch.
+
+Resolve the set-property value description from the chosen property. Use a keyboard dropdown for Boolean values, tag
+references and explicit allowed values in property edits and creation fields. Verify both inspector and action entry
+points.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,4 +121,9 @@ Action, argument and property declaration descriptions now have one-line preview
 Review fixes cover reading after a resize, paging field help while typing, and inspecting the metadata of an action
 argument. The fast gate passed all 326 tests, all 42 packaged browser tests passed, and strict OpenSpec validation
 passed all 16 items. The maintainer owns the final just check.
+
+The set-property value argument now uses the selected declaration’s description. Boolean, Tag and explicitly restricted
+properties offer a dropdown in edits and creation. Project properties accept value-type: tag. The fast gate passed all
+334 tests, the packaged terminal suite passed all 43 tests, the hosted action-description regression passed, and strict
+OpenSpec validation passed all 16 items.
 <!-- SECTION:NOTES:END -->

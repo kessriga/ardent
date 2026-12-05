@@ -141,7 +141,7 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
             ));
         }
         if let Some(cursor) = &open.cursor
-            && cursor.list == PropertyList::Inline
+            && cursor.list != PropertyList::Modal
             && cursor.inspections.is_empty()
             && let Some(error) = cursor.row_error()
         {

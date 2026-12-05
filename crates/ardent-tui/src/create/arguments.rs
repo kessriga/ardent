@@ -1,5 +1,7 @@
 use crate::render;
+use crate::value_choices::ValueChoices;
 use ardent_core::actions::{DraftProperty, PropertyBinding};
+use ardent_core::tags::TagDefinitions;
 use crossterm::event::KeyCode;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -10,9 +12,38 @@ pub(crate) struct Arguments {
     pub focus: usize,
     pub caret: usize,
     pub selected: bool,
+    pub choices: Vec<Option<ValueChoices>>,
 }
 
 impl Arguments {
+    pub fn resolve_choices(&mut self, properties: &[DraftProperty], tags: &TagDefinitions) {
+        self.choices = properties
+            .iter()
+            .zip(&self.values)
+            .map(|(property, value)| {
+                ValueChoices::new(
+                    property.value_type,
+                    property.allowed_values.as_deref(),
+                    tags,
+                    value,
+                )
+            })
+            .collect();
+    }
+
+    pub fn choose(&mut self) -> bool {
+        let Some(choice) = self.choices.get(self.focus).and_then(Option::as_ref) else {
+            return true;
+        };
+        let Some(value) = choice.value() else {
+            return false;
+        };
+        self.values[self.focus] = value.to_owned();
+        self.caret = value.len();
+        self.selected = false;
+        true
+    }
+
     pub fn submit(
         &mut self,
         properties: &[DraftProperty],
@@ -58,6 +89,14 @@ impl Arguments {
     pub fn edit(&mut self, key: KeyCode) -> bool {
         if self.values.is_empty() {
             return false;
+        }
+        if let Some(Some(choices)) = self.choices.get_mut(self.focus) {
+            if choices.navigate(key) {
+                return self.choose();
+            }
+            if !matches!(key, KeyCode::Tab | KeyCode::BackTab) {
+                return false;
+            }
         }
         match key {
             KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up => {

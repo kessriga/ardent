@@ -28,6 +28,7 @@ mod render;
 mod startup;
 mod terminal;
 mod tree;
+mod value_choices;
 
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;

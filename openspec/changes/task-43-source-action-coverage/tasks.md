@@ -90,6 +90,10 @@
 - [x] 7.5 Keep description previews to one line, wrap the full text on unfold and verify paging and argument metadata in
       narrow panes.
 
+- [x] 7.6 Inherit the selected property's description on the value argument. Support project Tag properties and
+      dropdowns for constrained property edits and creation fields. Verify both caller descriptions, selection,
+      cancellation, and saved references.
+
 ## Workflow follow-up
 
 - Reconcile overlapping TASK-36 requirements against the latest canonical specs. Archive TASK-43's change with the

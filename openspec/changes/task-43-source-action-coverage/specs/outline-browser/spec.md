@@ -109,6 +109,21 @@ Enter.
 
 ## ADDED Requirements
 
+### Requirement: Choose a constrained value
+
+When editing a writable property or supplying a creation field, the browser SHALL offer a keyboard dropdown for Boolean
+values, Tag references and explicit allowed values. The current value SHALL be selected if it is offered. Unrestricted
+text fields SHALL keep the text editor.
+
+#### Scenario: Select a Boolean or Tag value
+
+- **WHEN** the reader edits a Boolean property without a restriction
+- **THEN** the dropdown offers `false` and `true`
+- **AND** a Tag property without a restriction offers the known tag IDs
+- **AND** an explicit restriction takes precedence, including an empty list that permits no selection
+- **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
+
+
 ### Requirement: Inspect the inputs of a chosen child type
 
 The inspector SHALL show typed references in the selector’s allowed values. After the reader supplies the action

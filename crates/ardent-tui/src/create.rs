@@ -6,7 +6,7 @@ use std::time::Instant;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, DraftProperty, PreviewRequest, PropertyBinding,
 };
-use ardent_core::tags::{ActionVerb, ValueType};
+use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
@@ -16,6 +16,7 @@ use arguments::Arguments;
 pub(super) use worker::Pending;
 use worker::{Operation, Response};
 
+use crate::value_choices::ValueChoices;
 use crate::{Action, Browser, Document, Screen, render};
 
 pub(super) struct RefreshFailure {
@@ -73,7 +74,7 @@ impl Draft {
         }
     }
 
-    fn receive(&mut self, request: PreviewRequest, preview: ActionPreview) {
+    fn receive(&mut self, request: PreviewRequest, preview: ActionPreview, tags: &TagDefinitions) {
         self.request = request;
         self.error = None;
         self.status_scroll = 0;
@@ -91,12 +92,14 @@ impl Draft {
                         self.seen_properties.push(property.clone());
                     }
                 }
-                let fields = Arguments {
+                let mut fields = Arguments {
                     values: vec![String::new(); properties.len()],
                     focus: properties.iter().position(|p| p.required).unwrap_or(0),
                     caret: 0,
                     selected: false,
+                    choices: Vec::new(),
                 };
+                fields.resolve_choices(&properties, tags);
                 Step::Fields(properties, fields)
             }
             ActionPreview::Complete { node_path, digest } => Step::Ready {
@@ -107,7 +110,7 @@ impl Draft {
         };
     }
 
-    fn correct_fields(&mut self) {
+    fn correct_fields(&mut self, tags: &TagDefinitions) {
         let Step::Fields(properties, fields) = &mut self.step else {
             return;
         };
@@ -139,7 +142,19 @@ impl Draft {
             fields.focus = 0;
             fields.caret = fields.values.first().map_or(0, String::len);
         }
+        fields.resolve_choices(properties, tags);
         fields.selected = true;
+    }
+
+    pub(super) fn value_choices(&self) -> Option<(&[String], usize)> {
+        let Step::Fields(_, fields) = &self.step else {
+            return None;
+        };
+        fields
+            .choices
+            .get(fields.focus)?
+            .as_ref()
+            .map(ValueChoices::options)
     }
 
     pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
@@ -182,7 +197,9 @@ impl Draft {
             "@create-node {}  {} ({:?}, {requirement})",
             signature.child_type, argument.declaration, argument.value_type
         );
-        if argument.value_type == ValueType::String {
+        if self.value_choices().is_some() {
+            help.push_str(" — j/k or ↑/↓ choose · Enter preview · Tab next field");
+        } else if argument.value_type == ValueType::String {
             help.push_str(" — Alt+Enter newline");
         }
         if let Some(description) = &argument.description {
@@ -261,6 +278,9 @@ impl Draft {
         let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(event.code, KeyCode::Char(_));
         if modifiers == KeyModifiers::ALT && event.code == KeyCode::Enter {
+            if self.value_choices().is_some() {
+                return None;
+            }
             if let Step::Fields(properties, fields) = &mut self.step
                 && properties
                     .get(fields.focus)
@@ -310,6 +330,11 @@ impl Draft {
                 _ => {}
             },
             Step::Fields(properties, fields) if event.code == KeyCode::Enter => {
+                if !fields.choose() {
+                    self.error = Some("No allowed values for this field".into());
+                    self.status_scroll = 0;
+                    return None;
+                }
                 let mut request = self.request.clone();
                 let changes_source = request.scope != self.initial_scope
                     && properties
@@ -528,7 +553,7 @@ impl Browser {
                 }
                 let mut draft = Draft::new(pending.parent.clone(), pending.revision.clone(), types);
                 if let Some((request, preview)) = preview {
-                    draft.receive(request, preview);
+                    draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);
                 }
                 let ready = matches!(draft.step, Step::Ready { .. });
@@ -543,7 +568,7 @@ impl Browser {
                     && let Some(draft) = page.create.as_mut()
                 {
                     page.tree.navigate(Action::Unfold);
-                    draft.receive(request, preview);
+                    draft.receive(request, preview, &page.document.tag_definitions);
                     if matches!(draft.step, Step::Fields(..)) {
                         self.replay_draft_input(&mut pending);
                     }
@@ -603,11 +628,12 @@ impl Browser {
             }
             Err(error) => {
                 if (!pending.listing() || pending.previewing())
-                    && let Some(draft) = page.and_then(|page| page.create.as_mut())
+                    && let Some(page) = page
+                    && let Some(draft) = page.create.as_mut()
                 {
                     draft.error = Some(error.to_string());
                     draft.status_scroll = 0;
-                    draft.correct_fields();
+                    draft.correct_fields(&page.document.tag_definitions);
                 } else {
                     self.closed_draft_message = Some(error.to_string());
                     if same_target && pending.replays_unavailable_input() {

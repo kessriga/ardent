@@ -1,7 +1,7 @@
 use std::io;
 
 use ardent_core::properties::{EditKind, Property};
-use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter};
+use crossterm::event::KeyCode::{self, Char, Down, Enter};
 
 use super::*;
 use crate::tests::{files, scanned_document};
@@ -72,10 +72,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let draft = cursor.draft.as_ref().expect("enabled editor");
     assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));
     assert_eq!(draft.text, "true");
-    press(&mut browser, &[Backspace; 4]);
-    for letter in "false".chars() {
-        press(&mut browser, &[Char(letter)]);
-    }
+    press(&mut browser, &[KeyCode::Up]);
     assert!(browser.edit_key(Enter, |target, text, _| {
         assert_eq!(target.field, "set-property sample.fn.visibility");
         assert_eq!(target.original, "true");

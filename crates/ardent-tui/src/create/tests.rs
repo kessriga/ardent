@@ -210,6 +210,7 @@ fn contextual_validation_refocuses_the_invalid_field_for_replacement() {
     offer.properties[1].value_type = ValueType::Integer;
     offer.properties[1].allowed_values = Some(vec![FieldValue::Integer(2)]);
     let mut arguments = Arguments {
+        choices: Vec::new(),
         values: vec!["long_name".into(), "3".into()],
         focus: 0,
         caret: 9,
@@ -553,6 +554,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
             scope: "source".into(),
             properties: vec![name],
         },
+        &TagDefinitions::default(),
     );
     draft.key(Char('U').into());
     let Some(Operation::Preview(first)) = draft.key(Enter.into()) else {
@@ -564,11 +566,12 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
             scope: "generated".into(),
             properties: vec![note],
         },
+        &TagDefinitions::default(),
     );
     draft.key(Char('a').into());
     draft.key(KeyEvent::new(Enter, KeyModifiers::ALT));
     draft.key(Char('b').into());
-    draft.correct_fields();
+    draft.correct_fields(&TagDefinitions::default());
     let Some(Operation::Preview(unchanged)) = draft.key(Enter.into()) else {
         unreachable!()
     };
@@ -592,6 +595,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
             node_path: "types.rs#U".into(),
             digest: "candidate".into(),
         },
+        &TagDefinitions::default(),
     );
     for _ in 0..5 {
         draft.key(Down.into());
@@ -644,7 +648,7 @@ fn creation_help_pages_through_the_active_fields_description_and_constraint() {
         text.contains("entire explanation") && text.contains("alpha, beta") && text.contains("END"),
         "{text}"
     );
-    press(&mut browser, Char('a'), &load);
+    press(&mut browser, Char('j'), &load);
     assert!(snapshot(&browser, 26, 12).0.join("\n").contains("END"));
     assert!(browser.create_key(KeyCode::PageUp.into(), &page));
     assert!(snapshot(&browser, 26, 12).1.first_row < page.first_row);
@@ -656,7 +660,7 @@ fn creation_help_pages_through_the_active_fields_description_and_constraint() {
     let (screen, reset) = snapshot(&browser, 26, 12);
     assert!(screen.join("\n").contains("PgUp/PgDn help"));
     assert_eq!(reset.first_row, Some(0));
-    assert!(screen.join("\n").contains("name: a"));
+    assert!(screen.join("\n").contains("name: beta"));
 }
 
 #[test]
@@ -824,4 +828,27 @@ fn picker_rechecks_only_the_chosen_child_type_before_opening_the_draft() {
             assert_eq!(draft.types, [signature("rust.fn", &[("new-name", true)])]);
         }
     }
+}
+
+#[test]
+fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
+    let mut offer = signature("markdown.item", &[("checked", true)]);
+    offer.properties[0].value_type = ValueType::Boolean;
+    let properties = offer.properties.clone();
+    let mut draft = Draft::new("notes.md".into(), "rev".into(), vec![offer]);
+    draft.receive(
+        create_request("markdown.item"),
+        ActionPreview::Outstanding {
+            scope: "scope".into(),
+            properties,
+        },
+        &TagDefinitions::default(),
+    );
+    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 0);
+    draft.key(Char('j').into());
+    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 1);
+    let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(request.initialization[0].value, "true");
 }

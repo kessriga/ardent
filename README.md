@@ -319,6 +319,14 @@ A tag can require named direct children. For example, `children: [review]` under
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
 leaves the source preview empty. A child required through more than one tag appears once.
 
+When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
+Enter to accept the selection and Esc to cancel. A property with `allowed-values` offers only its declared choices, in
+order. The same choices appear when creating a node that requires the property.
+
+A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
+you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` to choose from the project's known
+tags.
+
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
 declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use the
@@ -562,9 +570,10 @@ type in the action picker to see the properties it needs.
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
 child type to start its draft. Enter on either group leaves the list as it is, even with a single choice. The list
-identifies the target and arguments for each choice. Unfold an argument to read its type, required flag and any allowed
-values or constraint. While entering a creation field, use Page Down and Page Up to read help that extends beyond the
-bottom bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.show_actions` in your keymap.
+identifies the target and arguments for each choice. Once you choose a property, the `value` argument shows that
+property’s description when one is available. Unfold an argument to read its type, required flag and any allowed values
+or constraint. While entering a creation field, use Page Down and Page Up to read help that extends beyond the bottom
+bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
 key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans

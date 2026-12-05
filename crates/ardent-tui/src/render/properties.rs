@@ -232,6 +232,20 @@ pub(super) fn draw(
             }
         });
         selected_list(frame, list, items, selected_line.saturating_sub(start));
+        if !list.is_empty()
+            && let Some(choices) = cursor
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.value_choices())
+        {
+            // Expanded descriptions above the draft can occupy several screen rows.
+            let anchor = list
+                .rows()
+                .position(|row| frame.buffer_mut()[(row.x, row.y)].symbol() == ">")
+                .unwrap_or(0);
+            let indent = rows[selected].path.len().saturating_sub(1) * 2;
+            super::value_menu(frame, list, anchor, indent, choices);
+        }
     }
     paging
 }
@@ -345,6 +359,112 @@ mod tests {
     use crate::render::{draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus, Screen};
+
+    #[test]
+    fn empty_lists_and_special_values_have_distinct_dropdown_labels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
+        terminal.draw(|frame| super::super::value_menu(frame, frame.area(), 0, 0, (&[], 0)))?;
+        let cells = terminal.backend().buffer().content();
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("No allowed values"));
+        assert!(
+            !cells
+                .iter()
+                .any(|cell| cell.modifier.contains(Modifier::REVERSED))
+        );
+        let choices = ["", "(empty)", "two\nlines"].map(String::from);
+        terminal
+            .draw(|frame| super::super::value_menu(frame, frame.area(), 0, 0, (&choices, 1)))?;
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains(r#"> "(empty)""#));
+        assert!(text.contains(r#""two\nlines""#));
+        Ok(())
+    }
+
+    #[test]
+    fn constrained_property_editors_show_the_current_value_and_follow_selection() {
+        use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+        use ardent_core::tags::{FormatTag, PropertyDefinition};
+        use ardent_core::view::FieldValue;
+
+        let declaration = "demo.deadline";
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            doc.declarations.insert((1, 2), declaration.into());
+            doc.property_definitions.insert(
+                declaration.into(),
+                PropertyDefinition {
+                    allowed_values: Some(
+                        ["", "Friday", "Monday"]
+                            .map(|v| FieldValue::Text(v.into()))
+                            .into(),
+                    ),
+                    ..PropertyDefinition::new("String", true)
+                },
+            );
+            let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
+            target.row_name = declaration.into();
+            target.kind = EditKind::Source {
+                revision: doc.action_revision.clone(),
+            };
+            doc.tag_definitions.extend_format_metadata(
+                [(
+                    doc.outline.nodes[1].type_tag.clone(),
+                    FormatTag {
+                        edit_action: Some(NodeEditDeclaration {
+                            action: PrimaryAction::SetProperty(declaration.into()),
+                            editor: ArgumentEditor::SingleLine,
+                        }),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
+            Ok(doc)
+        };
+        for keys in [
+            vec![Char('e')],
+            vec![Tab, Down, Char('e')],
+            vec![Char('p'), Up, Char('e')],
+            vec![],
+        ] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            browser.key(Down, 6, false, &load);
+            if keys.is_empty() {
+                let preset = browser.property_editor;
+                let Screen::Outline(page) = &mut browser.opened.as_mut().expect("file").screen
+                else {
+                    unreachable!();
+                };
+                assert!(page.edit_source_choice(declaration, preset));
+            } else {
+                for key in &keys {
+                    browser.key(*key, 6, false, &load);
+                }
+            }
+            let screen = snapshot(&browser, 76, 30).0.join("\n");
+            for label in ["┌─Allowed values", "> Friday", "(empty)", "Monday"] {
+                assert!(screen.contains(label), "{keys:?}: {screen}");
+            }
+            browser.key(Down, 6, false, &load);
+            let narrow = snapshot(&browser, 14, 14).0.join("\n");
+            assert!(narrow.contains("> Monday"), "{keys:?}: {narrow}");
+            browser.key(Esc, 6, false, &load);
+            assert!(!browser.typing());
+            let Screen::Outline(page) = browser.screen().expect("outline") else {
+                unreachable!()
+            };
+            assert_eq!(page.document.properties[&1][2].value, "Friday");
+        }
+    }
 
     #[test]
     fn selected_and_wrapped_properties_use_the_same_marker_as_single_line_rows() {

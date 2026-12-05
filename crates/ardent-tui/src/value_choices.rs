@@ -1,0 +1,92 @@
+//! Finite choices for a typed property edit or creation field.
+
+use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::view::FieldValue;
+use crossterm::event::KeyCode;
+
+pub(crate) struct ValueChoices {
+    values: Vec<String>,
+    selected: usize,
+}
+
+impl ValueChoices {
+    pub fn new(
+        kind: ValueType,
+        allowed: Option<&[FieldValue]>,
+        definitions: &TagDefinitions,
+        current: &str,
+    ) -> Option<Self> {
+        let values = match (allowed, kind) {
+            (Some(values), _) => values
+                .iter()
+                .filter_map(|value| kind.display(value))
+                .collect(),
+            (None, ValueType::Boolean) => vec!["false".into(), "true".into()],
+            (None, ValueType::TypeReference) => ValueType::TYPE_NAMES
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            (None, ValueType::Tag) => definitions.tag_names().map(str::to_owned).collect(),
+            _ => return None,
+        };
+        let selected = values.iter().position(|v| v == current).unwrap_or_default();
+        Some(Self { values, selected })
+    }
+
+    pub fn options(&self) -> (&[String], usize) {
+        (&self.values, self.selected)
+    }
+
+    pub fn allow_clear(&mut self, current: &str) {
+        if !self.values.is_empty() && !self.values.iter().any(String::is_empty) {
+            self.values.push(String::new());
+            if current.is_empty() {
+                self.selected = self.values.len() - 1;
+            }
+        }
+    }
+
+    pub fn value(&self) -> Option<&str> {
+        self.values.get(self.selected).map(String::as_str)
+    }
+
+    pub fn navigate(&mut self, key: KeyCode) -> bool {
+        self.selected = match key {
+            KeyCode::Up | KeyCode::Char('k') => self.selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                (self.selected + 1).min(self.values.len().saturating_sub(1))
+            }
+            KeyCode::Home => 0,
+            KeyCode::End => self.values.len().saturating_sub(1),
+            _ => return false,
+        };
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_choices_override_type_defaults_even_when_empty() {
+        let tags = TagDefinitions::default();
+        let create = |allowed| {
+            ValueChoices::new(ValueType::Boolean, allowed, &tags, "true").expect("Boolean options")
+        };
+        let choices = create(None);
+        assert_eq!(
+            choices.options(),
+            (&[String::from("false"), String::from("true")][..], 1)
+        );
+        assert_eq!(
+            create(Some(&[FieldValue::Flag(false)])).value(),
+            Some("false")
+        );
+        let mut empty = create(Some(&[]));
+        empty.allow_clear("");
+        empty.navigate(KeyCode::Down);
+        assert_eq!(empty.value(), None);
+        assert!(ValueChoices::new(ValueType::String, None, &tags, "").is_none());
+    }
+}

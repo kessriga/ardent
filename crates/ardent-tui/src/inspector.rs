@@ -188,7 +188,7 @@ fn metadata_key(name: &str) -> Option<&'static str> {
 }
 
 impl Document {
-    fn definition(&self, key: &str) -> Option<PropertyDefinition> {
+    pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
         self.property_definitions
             .get(key)
             .cloned()

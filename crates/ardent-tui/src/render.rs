@@ -12,7 +12,6 @@ use property_style::PropertyStyle;
 pub(super) mod source;
 use source::styled_rows;
 
-use ardent_core::actions::CreateSignature;
 use ardent_core::properties::Property;
 use ardent_core::theme::{Rgb, Theme};
 use ratatui::Frame;
@@ -52,6 +51,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
+        && draft.value_choices().is_none()
     {
         if let Some(name) = draft.multiline_name() {
             paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
@@ -240,11 +240,15 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         }
         return Paging::default();
     };
+    let choices = browser
+        .property_cursor()
+        .filter(|cursor| cursor.list != PropertyList::Modal && cursor.inspections.is_empty())
+        .and_then(|cursor| cursor.draft.as_ref()?.value_choices());
     if area.height == 1 {
         if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
-        outline_rows(frame, area, open, &browser.theme.colors);
+        outline_rows(frame, area, open, &browser.theme.colors, choices);
         return Paging::default();
     }
     let minimized = browser.minimized;
@@ -271,7 +275,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         } else {
             body
         };
-        outline_rows(frame, body, open, &browser.theme.colors);
+        outline_rows(frame, body, open, &browser.theme.colors, choices);
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
@@ -322,7 +326,13 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
 
 pub(super) const PROPERTY_MARKER: char = '⚬';
 
-fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) {
+fn outline_rows(
+    frame: &mut Frame<'_>,
+    nodes: Rect,
+    open: &Page,
+    theme: &Theme,
+    property_choices: Option<(&[String], usize)>,
+) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
             std::iter::once((index, None)).chain(
@@ -355,6 +365,9 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
             .chain(after)
             .take(height);
         selected_list(frame, nodes, visible, position - start);
+        if let Some(choices) = draft.value_choices() {
+            value_menu(frame, nodes, position - start, indent + 2, choices);
+        }
         return;
     }
     let properties = open.property_rows(selected, PropertyList::Inline).count();
@@ -383,28 +396,66 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
         .take(height)
         .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
     selected_list(frame, nodes, visible, position - start);
+    let indent = 2 * (open.tree.row_prefix(selected).0 + 1);
     if let Some((types, chosen)) = choices {
-        let indent = 2 * (open.tree.row_prefix(selected).0 + 1);
-        child_type_menu(frame, nodes, node_position - start, indent, types, chosen);
+        choice_menu(
+            frame,
+            nodes,
+            position - start,
+            indent,
+            "Child type",
+            types.iter().map(|kind| printable(&kind.child_type)),
+            Some(chosen),
+        );
+    } else if let Some(values) = property_choices {
+        value_menu(frame, nodes, position - start, indent, values);
     }
 }
 
-fn child_type_menu(
+fn value_menu(
     frame: &mut Frame<'_>,
     pane: Rect,
-    parent_row: usize,
+    row: usize,
     indent: usize,
-    types: &[CreateSignature],
-    chosen: usize,
+    (values, chosen): (&[String], usize),
+) {
+    let labels = values
+        .iter()
+        .map(|value| match value.as_str() {
+            "" => "(empty)".to_owned(),
+            text if text == "(empty)"
+                || text.trim() != text
+                || !text.escape_debug().eq(text.chars()) =>
+            {
+                format!("{text:?}")
+            }
+            text => text.to_owned(),
+        })
+        .chain(values.is_empty().then(|| "No allowed values".to_owned()));
+    choice_menu(
+        frame,
+        pane,
+        row,
+        indent,
+        "Allowed values",
+        labels,
+        (!values.is_empty()).then_some(chosen),
+    );
+}
+
+fn choice_menu(
+    frame: &mut Frame<'_>,
+    pane: Rect,
+    row: usize,
+    indent: usize,
+    title: &str,
+    labels: impl Iterator<Item = String>,
+    chosen: Option<usize>,
 ) {
     if pane.is_empty() {
         return;
     }
-    let labels: Vec<_> = types
-        .iter()
-        .map(|kind| Line::from(printable(&kind.child_type)))
-        .collect();
-    let title = "Child type";
+    let labels: Vec<_> = labels.map(Line::from).collect();
     let width = labels
         .iter()
         .map(Line::width)
@@ -417,7 +468,7 @@ fn child_type_menu(
         + indent
             .saturating_add(2)
             .min(usize::from(pane.width - width)) as u16;
-    let anchor = (parent_row as u16).min(pane.height - 1);
+    let anchor = row.min(usize::from(pane.height - 1)) as u16;
     let below = pane.height - anchor - 1;
     let wanted = labels.len().min(8) as u16 + 2;
     let open_below = below >= wanted || below >= anchor;
@@ -430,19 +481,19 @@ fn child_type_menu(
     };
     let area = Rect::new(x, y, width, height);
     frame.render_widget(Clear, area);
-    let mut content = if height > 2 && width > 4 {
+    let mut content = if height > 2 && usize::from(width) >= title.len() + 2 {
         pane_with_border(frame, area, title.into(), Style::default())
     } else {
         area
     };
-    content.width -= u16::from(content.width > 1);
+    content.width -= u16::from(content.width > 3);
     let list = List::new(labels)
-        .highlight_symbol("> ")
+        .highlight_symbol(if content.width > 2 { "> " } else { "" })
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
     frame.render_stateful_widget(
         list,
         content,
-        &mut ListState::default().with_selected(Some(chosen)),
+        &mut ListState::default().with_selected(chosen),
     );
 }
 
@@ -507,7 +558,7 @@ fn outline_line(
         && let Some(draft) = cursor
             .draft
             .as_ref()
-            .filter(|draft| draft.multiline_name().is_none())
+            .filter(|draft| draft.multiline_name().is_none() && draft.value_choices().is_none())
     {
         return editable_line(
             format!("{indent}{marker} "),
@@ -549,6 +600,9 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
+        if draft.value_choices().is_some() {
+            return style.line(label + &printable(&draft.text), 0);
+        }
         return editable_line(
             label,
             &draft.text,
@@ -913,7 +967,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
         let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
-        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
@@ -1270,6 +1324,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,
@@ -1304,6 +1359,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,
@@ -1330,6 +1386,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,

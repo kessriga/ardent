@@ -73,23 +73,19 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
             assert_eq!(target.field, "review.priority");
             assert_eq!(target.entry, "tag-definitions");
             assert_eq!(target.original, "true");
-            assert_eq!(text, "x");
-            Err(io::Error::other("expected a Boolean"))
+            assert_eq!(text, "true");
+            Err(io::Error::other("configuration changed"))
         },
     );
     let screen = |b: &Browser| snapshot(b, 90, 25).0.join("\n");
-    assert!(screen(&browser).contains("expected a Boolean"));
+    assert!(screen(&browser).contains("configuration changed"));
     browser.refresh(files(None), &load);
     assert!(browser.typing());
     press(&mut browser, Esc);
     assert!(!browser.typing());
     assert!(screen(&browser).contains("> ⚬ inline: true"));
-    for key in [Char('e'), Backspace, Backspace, Backspace, Backspace] {
-        press(&mut browser, key);
-    }
-    for ch in "false".chars() {
-        press(&mut browser, Char(ch));
-    }
+    press(&mut browser, Char('e'));
+    press(&mut browser, Char('k'));
     browser.handle_key(
         KeyEvent::from(Enter),
         &Paging::default(),
@@ -440,12 +436,7 @@ fn edit_format_default_without_a_declaration_hint() {
     assert!(!before.contains("Format default"));
     assert!(!before.contains("Editing sets"));
     press(&mut browser, Char('e'));
-    for _ in 0..5 {
-        press(&mut browser, Backspace);
-    }
-    for ch in "true".chars() {
-        press(&mut browser, Char(ch));
-    }
+    press(&mut browser, Down);
     save(
         &mut browser,
         &load,
