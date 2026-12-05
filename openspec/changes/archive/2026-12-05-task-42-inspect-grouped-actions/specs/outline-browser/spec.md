@@ -38,11 +38,10 @@ type or visibility on a Rust function. An inapplicable source property SHALL rem
 
 ### Requirement: Inspect properties by contributor
 
-The instance property viewer SHALL show root values first, then group rows by contributor. A labelled dotted divider
-outside keyboard selection SHALL introduce each contributor. Children and actions SHALL unfold where entries exist. The
-contributor section and the expanded type or assigned tag SHALL show the same contextual grants. Each choice, including
-a disabled choice, SHALL identify its target, arguments and declaring tags. The `arguments` row SHALL list names in
-order and unfold to show each argument’s available details.
+The viewer SHALL show root values first, then group rows by contributor under labelled, nonselectable dotted dividers.
+Readers SHALL be able to unfold nonempty child and action lists. The contributor section and expanded type or assigned
+tag SHALL show the same grants. Every choice, including a disabled one, SHALL show its target, arguments and declaring
+tags. The `arguments` row SHALL list names in order and unfold to show their available details.
 
 #### Scenario: Inspect a reviewed Rust function
 
@@ -63,11 +62,10 @@ order and unfold to show each argument’s available details.
 
 ### Requirement: Unfold values in the property viewer
 
-Right or `l` SHALL unfold a type or assigned tag to show its values and concrete children on this node. The declaration
-catalog and extension permissions SHALL appear only in definition inspection. Left or `h` SHALL fold an open row or move
-to its parent. A value in a group SHALL retain its declaration and edit target. An expandable row SHALL display one
-arrow for its fold state. A leaf SHALL display one circle. The type value and each entry in the unfolded tags list SHALL
-display the tag name prefixed with `#`. Each list entry SHALL show only that tag reference.
+Right or `l` SHALL unfold a type or assigned tag to show its values and concrete children. Only definition inspection
+SHALL show the catalog and extension permissions. Left or `h` SHALL fold the row or select its parent. Grouped values
+SHALL retain their declarations and edit targets. Foldable rows SHALL show one state arrow and leaves one circle. Type
+values and individual tag entries SHALL display `#` before the tag name. Each entry SHALL show only the tag reference.
 
 #### Scenario: Inspect the value of the type property
 

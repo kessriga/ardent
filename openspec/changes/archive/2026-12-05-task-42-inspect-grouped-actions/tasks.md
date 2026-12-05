@@ -27,14 +27,14 @@
 - [x] 3.1 Return both structured lists from hosted discovery and update the agent instructions to use their choices.
       Test the required parameters, order, constraints, grant origins, enabled state and target paths against reader
       discovery.
-- [ ] 3.2 Verify a reviewed create-then-set plan uses the created node as its second target. Test rejection after a
+- [x] 3.2 Verify a reviewed create-then-set plan uses the created node as its second target. Test rejection after a
   permission or revision change, denial of a disabled choice and compatibility with direct CLI arguments.
 
 ## 4. Verify the combined change
 
 - [x] 4.1 Run `just check-fast` after code or test-input changes, including the final review fix. Format changed
   documentation with `just fmt-md` and validate the specs with `openspec validate --all --strict`.
-- [ ] 4.2 At finalization, record the maintainer's passing manual `just check` after the last fix in TASK-42. Read the
+- [x] 4.2 At finalization, record the maintainer's passing manual `just check` after the last fix in TASK-42. Read the
       updated task back with the Backlog CLI before checking its verification item.
 
 ## Workflow follow-up

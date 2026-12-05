@@ -27,10 +27,10 @@ SHALL support incremental edits without requiring a build or type check.
 
 ### Requirement: Explain action grants and browse available actions from the outline
 
-A tag definition SHALL expose a read-only `actions` field with an expandable entry for each distinct effective action
-grant. Each entry SHALL identify its verb, target and declaring tags under `granted-by`. From the selected outline node,
-the reader SHALL be able to request the granted actions supported at that revision, with their concrete target paths,
-ordered arguments and available constraints. Inspection SHALL leave source unchanged.
+A tag's read-only `actions` field and the selected node's action list SHALL group properties under `set-property` and
+child types under `create-node`. Each verb present SHALL have one foldable action row in the action list. Each choice
+SHALL identify its concrete node path, qualified property or child type, declaring tags, ordered arguments, constraints
+and availability at the reviewed revision. Inspection SHALL leave source unchanged.
 
 #### Scenario: Inspect a Rust function tag
 
@@ -46,8 +46,8 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Inspect the selected function’s actions
 
 - **WHEN** a reader requests available actions with the default outline key `a` on a Rust function
-- **THEN** the result includes the available visibility and return type actions as distinct, foldable entries with their
-  shared function target and each action's arguments and constraints
+- **THEN** the result includes the available visibility and return type actions under one foldable `set-property` row
+  with their shared function target and each choice's arguments and constraints
 - **AND** an empty result or discovery failure is visible to the reader
 
 #### Scenario: Browse several actions

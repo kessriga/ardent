@@ -1,11 +1,11 @@
 ---
 id: TASK-42
 title: 'Inspect actions as #action and choose permitted properties and node types'
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-05 09:15'
+updated_date: '2026-12-05 10:00'
 labels: []
 dependencies: []
 references:
@@ -13,7 +13,7 @@ references:
   - openspec/specs/node-tags/spec.md
   - openspec/specs/hosted-agent/spec.md
   - decision-12
-  - openspec/changes/task-42-inspect-grouped-actions
+  - openspec/changes/archive/2026-12-05-task-42-inspect-grouped-actions
 type: feature
 ordinal: 42000
 ---
@@ -40,20 +40,20 @@ must keep the same choices and per-node restrictions when existing grants are gr
 - [x] #5 The picker shows one foldable row per grouped action. Unfolding lists its permitted properties or child types.
 - [x] #6 Enter on a group does nothing, even with one choice. Enter on a choice starts that specific action.
 - [x] #7 Each choice identifies its node path, ordered arguments and constraints. Other actions keep their behavior.
-- [ ] #8 Agents can read both lists as structured data and submit a permitted choice with its required arguments.
-- [ ] #9 Disabled choices stay inspectable. The picker, agent and direct invocation enforce each choice’s permissions.
+- [x] #8 Agents can read both lists as structured data and submit a permitted choice with its required arguments.
+- [x] #9 Disabled choices stay inspectable. The picker, agent and direct invocation enforce each choice’s permissions.
 - [x] #10 Every Rust and Markdown tag lists all properties it permits setting in `set-property.allowed-properties`.
 - [x] #11 Every Rust and Markdown tag lists all child types it permits creating in `create-node.allowed-types`.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -110,3 +110,13 @@ outline. All 298 fast tests and all 16 OpenSpec checks passed. A terminal replay
 grant and a revoked visibility choice kept the editor closed and the source unchanged. The hosted-plan unit tests run in
 the full gate at finalization.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The property viewer and action list group permitted properties and child types by action. Readers can inspect each
+declaration, and the picker and hosted agent recheck the selected node and grant before editing. The maintainer
+delegated the final just check. It passed formatting, Clippy, all 651 Rust tests, the workspace build and all 11 recipe
+tests. All 40 browser integration tests passed, including inspection, creation and changing a visibility grant. Hosted
+tests confirmed create-then-edit and rejection of revoked or substituted declarations.
+<!-- SECTION:FINAL_SUMMARY:END -->
