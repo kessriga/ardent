@@ -45,27 +45,63 @@ Closing each viewer SHALL restore the invoking row and folds. Inspection SHALL l
 - **THEN** the viewer opens the `#rust.fn` tag declaration and closing it returns to that choice
 - **AND** this navigation opens no creation draft
 
+### Requirement: Create a child through an inline draft
+
+The default outline key for Create child SHALL be `o`. Create child SHALL open a temporary draft row beneath the
+selected parent when at least one child type is permitted. The row SHALL select the sole available type automatically or
+offer an inline choice among permitted types. It SHALL preview the chosen type and focus the first outstanding property,
+if any. The draft SHALL stay local to the browser until the reader submits a complete request with Enter.
+
+#### Scenario: Name the function before committing the edit
+
+- **WHEN** a reader invokes Create child on an inherent impl that permits only `rust.fn`
+- **THEN** the draft appears under that impl with the name field focused
+- **AND** typing `reset` and pressing Enter submits `create-node rust.fn reset` and selects the new child after sync
+
+#### Scenario: Choose among permitted types
+
+- **WHEN** several child types are permitted
+- **THEN** the draft offers those types and displays its outstanding properties in preview order
+- **AND** a complete preview leaves it ready for Enter without writing source
+
+#### Scenario: Correct a duplicate name
+
+- **WHEN** the Rust plugin rejects the submitted name because the selected impl already contains it
+- **THEN** the message bar shows the reason, the name stays selected for correction, and the source pane keeps its
+  contents and minimized state
+
+#### Scenario: Cancel a draft
+
+- **WHEN** a reader presses Escape while choosing a type or editing the draft
+- **THEN** the draft disappears, the parent is selected and the source file keeps its original bytes
+
+#### Scenario: Inspect a trait impl
+
+- **WHEN** the selected trait impl has no permitted child types
+- **THEN** Create child is unavailable and no draft appears
+
 ## ADDED Requirements
 
 ### Requirement: Inspect the inputs of a chosen child type
 
-The inspector SHALL show typed references in the selector's allowed values. Choosing an enabled child type in the action
-picker SHALL resolve the creation signature for that parent. The inline form SHALL request only the trailing inputs in
-signature order and make each available description and constraint accessible.
+The inspector SHALL show typed references in the selector's allowed values. Once the reader supplies the action
+arguments, the picker SHALL preview the action. Its inline form SHALL identify the owner of each outstanding property,
+present the properties in preview order and make descriptions and constraints accessible. Completing or cancelling the
+form SHALL follow the ordinary preview and confirmation flow.
 
 #### Scenario: Inspect a selector and choose a Rust function
 
 - **WHEN** a reader inspects `@create-node → arguments → child-type` on an inline module
 - **THEN** its type is `#argument`, its value type is Tag, and its allowed values include a reference to `#rust.fn`
 - **WHEN** the reader chooses `rust.fn` in the action picker
-- **THEN** the form asks only for `name`. Its argument description reads “The name of the function”. Inspection of the
-  signature argument shows its required flag and value type.
+- **THEN** the form requests the new function's `root.name` and displays its context-specific description, “The name of
+  the function”
 
 #### Scenario: Create and edit a field in the outline
 
 - **WHEN** the reader chooses field creation on a braced struct
 - **THEN** the inline form focuses `name` and shows `declared-type` next. Submitting with an empty required input
   focuses that input and preserves the draft and source
-- **WHEN** the reader supplies both values and submits
+- **WHEN** the reader supplies both values and confirms the completed preview
 - **THEN** the outline selects the new field, where the reader can set its declared type at the refreshed revision
 - **AND** on a tuple struct the same choice opens with only the type input

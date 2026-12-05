@@ -1,20 +1,55 @@
 # Concrete action choices
 
+## MODIFIED Requirements
+
+### Requirement: Discover and invoke actions without interaction
+
+Ardent SHALL let callers list and invoke actions on a node path without a terminal. Discovery SHALL report the permitted
+verb, action arguments and permitted selector values. Noninteractive create commands SHALL accept the child type
+followed by initialization values in preview order. Ardent SHALL report missing or invalid properties before writing.
+The CLI SHALL advertise `create-node`, `delete-node` and `set-contents` and accept `create`, `delete` and
+`edit-contents` as aliases.
+
+#### Scenario: An agent creates a named function
+
+- **WHEN** a caller lists actions for an inherent Rust impl and submits the advertised `create-node rust.fn reset`
+  request for its node path with standard input closed
+- **THEN** the request succeeds without reading input and sync shows a direct child labeled `fn reset`
+
+#### Scenario: An incomplete request cannot start an edit
+
+- **WHEN** a caller submits `create-node rust.fn` to an eligible node
+- **THEN** the request fails with a diagnostic identifying the missing name and the source bytes stay identical
+
+### Requirement: Describe complete action signatures
+
+For each granted action supported by the active format plugin, read-only discovery SHALL give the outline and agent the
+same verb and ordered parameters, including each name, type, required status and applicable value constraints. Discovery
+SHALL bind the target to a source revision. Creating a Rust function SHALL keep the existing child-type-first
+invocation.
+
+#### Scenario: Inspect a create signature
+
+- **WHEN** either caller asks what it can do at the same eligible impl and revision
+- **THEN** it can identify the verb `create-node`, required `child-type` selector and permitted value `rust.fn`
+- **AND** previewing that choice requests `root.name` on the new function with the Rust identifier and local name
+  constraints
+- **AND** inspecting the signature leaves source and authored project data unchanged
+
 ## ADDED Requirements
 
 ### Requirement: Resolve the same creation and property choices for both callers
 
 For the same node path and revision the picker and hosted agent SHALL expose the same concrete choices, grant sources,
-availability, argument order, descriptions, value types, required flags and applicable constraints. Child creation SHALL
-require an effective grant on the parent tag or an assigned tag and a format offer at the insertion point. Execution
-SHALL recheck selector membership, restrictions, argument count and values before publishing.
+availability, action arguments and initialization requirements. Child creation SHALL require an effective grant on the
+parent's type or assigned tags and a format offer at the insertion point. Execution SHALL recheck selector membership,
+restrictions, arguments and supplied property values before publishing.
 
 #### Scenario: Select a child type before entering values
 
-- **WHEN** a caller chooses a named field on a struct with a written braced field list
-- **THEN** the complete invocation takes `rust.field`, the name and the declared type, in that order
-- **AND** choosing the tag reference supplies the selector once and asks only for the two trailing arguments from the
-  parent-specific signature
+- **WHEN** a caller supplies the `rust.field` selector on a struct with a written braced field list
+- **THEN** the action has all its arguments, and preview requests `root.name` and `rust.field.declared-type` on the
+  field
 
 #### Scenario: A grant has no executable offer
 
@@ -27,6 +62,37 @@ SHALL recheck selector membership, restrictions, argument count and values befor
 
 - **WHEN** an action is disabled on the selected node after discovery, or an edit is submitted against stale source
 - **THEN** direct execution and the approved agent step both reject that request and preserve the current source bytes
+
+### Requirement: Preview an action and resolve outstanding properties
+
+Given an action, target, revision and declared arguments, preview SHALL return outstanding properties or a complete,
+verified candidate. Callers SHALL be able to supply a subset and preview again. Preview and cancellation SHALL preserve
+source, structure, views and configuration. Execution SHALL recheck revision, grants, restrictions and candidate
+validity before publishing a complete request.
+
+#### Scenario: Describe an outstanding property to a caller
+
+- **WHEN** preview needs a value for a prospective node
+- **THEN** the entry identifies its draft owner, qualified property, value type, display order, description and any
+  constraints or allowed values
+
+#### Scenario: Fill in two names during union creation
+
+- **WHEN** preview receives the union's name and its required first field still lacks a name and a type
+- **THEN** it requests only the first field's `root.name` and `rust.field.declared-type`
+- **WHEN** the caller supplies both for that owner
+- **THEN** preview returns the verified candidate with the union's original name and writes nothing
+
+#### Scenario: Reject a mismatched initialization value
+
+- **WHEN** a submitted value refers to a different preview, owner or declaration, violates its type or allowed values,
+  or the source revision has changed
+- **THEN** the host rejects the request and leaves the project untouched
+
+#### Scenario: Preview an action that needs no initialization
+
+- **WHEN** a caller previews an enabled property edit with a valid selector and value at the current revision
+- **THEN** the same interface returns a verified candidate ready for approval without requesting more values
 
 ### Requirement: Verify the structural effect of a create or property edit
 

@@ -2,10 +2,11 @@
 
 ## Context
 
-The Rust guest already finds named and tuple field types in `guests/rust/src/properties.rs`. Its property edit discovery
-in `property_actions.rs` offers that range only for parameters. The Markdown guest reads checkbox state but exports no
-creation or property edit signatures. In `ardent-cli`, the plan reviewer predicts follow-up edits from a short list for
-`rust.fn`. Those predictions cannot distinguish a tuple field from a named field.
+The Rust and Markdown guests already support source creation and property edits on the parent types in the coverage
+tables. The current implementation describes creation inputs as trailing arguments at the selected parent. That makes a
+union's first field name a special argument even though it is the same declared property as the union's own name. The
+host already prepares candidate bytes to review later plan steps. This change also uses preview to resolve properties
+before the first candidate is complete.
 
 Decisions 5 and 8 assign heading nesting and syntax recognition to the format plugin. Decision 12 gives the host sole
 authority to write source. The Rust and Markdown spec deltas contain the proposed coverage tables. A child tag in a
@@ -38,44 +39,55 @@ For a property whose permitted strings are `todo` and `done`, each value would b
 shared rule for action selectors. Project-configurable option lists, tag-filtered node reference pickers and a general
 query syntax are outside this change. Existing project grants and restriction keys keep their spelling.
 
-### Resolve input signatures on the selected parent
+### Collect required properties through action preview
 
-Register `#argument` alongside `#action` and `#property`. An argument inherits name and description and declares its
-required flag and value type. Read ordered trailing inputs from the signature for the parent, revision and selected
-child type. Two parents can allow the very same `#rust.field` tag while supplying different signatures. Store argument
-descriptions and constraints with the signature. In `ardent-format`, use optional versioned descriptive metadata. Older
-components retain text inputs, their required flags and any existing constraints.
+Register `#argument` for inputs declared by an action. `@create-node` declares exactly one, the required `child-type`
+selector. Its allowed values point directly to tag declarations. Inspecting a reference opens that declaration and
+preserves the return position.
 
-In `ardent-tui`, inspecting an argument opens its properties. Following a tag or property reference under its allowed
-values opens the existing declaration and preserves the return position. Choosing an enabled child type in the action
-picker re-fetches its contextual signature and opens the inline form. It displays trailing inputs in order with their
-descriptions. The allowed-value row itself owns no arguments.
+Property declarations and declarations applying a tag carry a Boolean `required` flag. Resolve them through the
+prospective node's effective tags. A required tag application applies at its declaration site. Include required declared
+children and resolve their requirements recursively. A complete node must satisfy every required declaration. Count
+supplied, defaulted, intrinsic and derived values. A required value confers no permission to edit it after creation.
 
-In `ardent-cli`, migrate hosted discovery and the agent instructions together. Publish typed references on the
-selector's `allowed-values`, and report target, grant sources, availability and contextual signatures with the
-corresponding offers. Bind submitted selector-first commands against those offers, including during in-memory review.
-Validate the selected value and the trailing arguments again before publication.
+Every caller previews the selected action at the target path and source revision once it has the action arguments. The
+host checks the effective grant and format offer, then asks the format to describe the prospective structure for this
+source location. It resolves required declarations and returns either the outstanding properties or a verified
+candidate. Each outstanding entry identifies its draft owner and qualified declaration, with its display order, value
+type, description and applicable constraints or allowed values. Owners distinguish two instances of the same property.
+They remain meaningful across submissions to the same preview and need no persisted node identity.
 
-### Use explicit grants and format-specific creation signatures
+The picker and hosted agent submit values against those entries and can repeat preview with a partial response. Validate
+supplied owners, declarations and values against the current preview. Reject stale, unknown, duplicate or inapplicable
+bindings. Recompute outstanding properties until all requirements are satisfied. A caller needs no action-specific rule
+to decide whether more input is necessary. A complete preview prepares and verifies the candidate in memory. Only
+execution after confirmation or plan approval can publish it, after rechecking revision, permissions and candidate.
+Cancellation discards the draft.
 
-Keep the parent tables in the format specs as the expected coverage for tests. Each guest determines syntax, separators,
-indentation, line endings, argument descriptions and validation. Parse and validate the whole argument and check the
-insertion in its enclosing syntax. A grant on a custom tag cannot turn an unsupported target into a writable parent.
+Keep selector-first CLI and plan shorthand for existing commands. Translate its positional values at the boundary into
+unambiguous owner and property bindings using the offer's display order. Preserve supported legacy component calls
+through an adapter for known bindings. Validate the bindings before passing the values in the order the component
+expects. Reject an offer whose inputs cannot be mapped to declarations. Both clients consume the same preview data.
 
-Rust field creation takes `name, declared-type` in a record field list and `declared-type` in a tuple field list. Both
-arguments on a named field are required. The latter string must parse as one Rust type. Reuse the existing identifier
-validator and property type reader for creation, discovery and the subsequent write. Apply the appropriate name
-collision rule for this parent. Preserve the existing one-name function signature and its exclusions. For other listed
-children, require the input needed for valid syntax in that parent. For instance, a type alias requires its assigned
-type, and a const definition also requires an initializer. Associated and foreign declarations must use the spelling
-their enclosing block permits. One checked insertion can contain the requested child's own descendants, as creating a
-function already does with its body. Check that it introduces only one new direct child.
+### Resolve creation properties in their source context
 
-For Markdown, create headings from the parent's depth and text, lists from their first item, and checkboxes from item
-text with an initially unchecked marker. Choose a location where existing siblings keep their parent. A paragraph
-appended after a nested heading could land under the wrong heading. Choose an earlier insertion point within the
-intended section or suppress the offer if no such point exists. Preserve indentation and quote prefixes through nested
-containers. A new heading never changes the level of an existing heading.
+The format specs list the expected parent grants. Each guest determines insertion syntax, separators, indentation, line
+endings and constraints on source values. Parse each supplied value in full and verify the insertion in its enclosing
+syntax. A custom grant cannot provide an insertion point.
+
+Every node requires `root.name`. A function or named Rust field needs a written identifier even when the outline could
+display a fallback label. A tuple field gets its name from the format. Both field forms require
+`rust.field.declared-type` to parse as one Rust type. Creating a union needs its own name and a first field with its own
+name and type. Bind the two names to their respective draft nodes. Apply existing identifier and collision rules in the
+appropriate scope. Keep the existing exclusions for functions, associated declarations and foreign declarations.
+Represent source inputs such as a const initializer by the applicable property declaration on its actual owner. A
+verified insertion can introduce required descendants while adding exactly one direct child to the selected parent.
+
+For Markdown, derive heading depth from the parent, initialize a list's required first item from its text, and default a
+checkbox to unchecked. Bind written content, including paragraph or item text, to its owning declaration. Preserve
+existing sibling parentage, indentation and quote prefixes. Insert a paragraph before a nested heading if appending it
+would select the wrong parent. Suppress the offer when there is no safe location. Creating a heading preserves the level
+of every existing heading.
 
 ### Verify property edits and insertions before publishing
 
@@ -97,8 +109,8 @@ correspondence to the resulting parent. Only publication takes the source replac
 In `ardent-cli/src/agent/plan.rs`, replace `ReviewedNode::created`'s property allowlist with the result of verified
 creation. For each affected file, start from the reviewed revision, keep candidate bytes and the resulting outline in
 memory, and resolve step-result references against that state. Carry forward changes relevant to later targets in plan
-order. Use the same grant, assigned-tag, restriction, property discovery and argument checks as a real selection on
-those bytes. Never obtain a candidate by executing a disk-writing action and rolling it back.
+order. Use the same grant, assigned-tag, restriction, property discovery, argument and initialization checks as a real
+selection on those bytes. Never obtain a candidate by executing a disk-writing action and rolling it back.
 
 Review rejects an unavailable follow-up before approval. Cancellation discards the previews. Execution prepares each
 approved step again, under the existing revision and publication checks, and uses the actual path and revision returned

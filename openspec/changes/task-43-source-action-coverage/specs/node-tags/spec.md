@@ -13,7 +13,7 @@ An empty child requires an edit location from the plugin.
 
 - **WHEN** an inherent impl and an additional tag both grant creation of `rust.fn`
 - **THEN** the effective list contains one `rust.fn` choice with both declaring tags, and choosing it on the impl
-  resolves the Rust plugin's name argument
+  previews a function with an outstanding `root.name` property
 
 #### Scenario: A grant reaches an unsupported parent
 
@@ -40,9 +40,9 @@ An empty child requires an edit location from the plugin.
 ### Requirement: Inspect the properties of an action
 
 Every action SHALL have type `#action` and inherit from `#root`. Its common properties SHALL include Boolean `enabled`,
-`granted-by` (tag references) and `arguments` (ordered argument instances). The required `child-type` argument SHALL
-take one Tag reference. The required `property` selector SHALL take one qualified property declaration reference. Each
-selector SHALL expose its choices through its own `allowed-values`.
+`granted-by` (tag references) and `arguments` (ordered argument instances). The sole argument of `create-node`,
+`child-type`, SHALL be required and take one Tag reference. The required `property` selector SHALL take one qualified
+property declaration reference. Each selector SHALL expose its choices through its own `allowed-values`.
 
 #### Scenario: Inspect inherited and local grants on a Rust function
 
@@ -64,15 +64,33 @@ selector SHALL expose its choices through its own `allowed-values`.
 ### Requirement: Describe an argument with its own type
 
 Each argument SHALL have type `#argument`, which extends `#root`. It SHALL inherit `name` and `description`, declare a
-Boolean `required` flag and a `value-type`, and expose any applicable allowed values. Each action or contextual
-signature SHALL own the arguments it introduces.
+Boolean `required` flag and a `value-type`, and expose any applicable allowed values. The action SHALL own its
+arguments.
 
-#### Scenario: Inspect a function name argument
+#### Scenario: Inspect creation on an inline module
 
-- **WHEN** a reader inspects the `name` argument in the creation signature for `rust.fn` on an inline module
-- **THEN** its type is `#argument`, its name is `name`, its description is “The name of the function”, its required flag
-  is true and its value type is String
-- **AND** the `name` argument of a named field can have its own description
+- **WHEN** a reader expands the arguments of `create-node` on an inline module
+- **THEN** the only row is `child-type`, a required `#argument` with value type Tag
+- **AND** its allowed values include the existing `#rust.fn` tag reference
+
+### Requirement: Resolve required declarations on a prospective node
+
+Property and tag-application declarations SHALL expose a Boolean `required`. Completed nodes SHALL satisfy their
+required properties, tag applications and required descendants recursively. Required tag applications SHALL apply in
+their declaring context. Valid default, intrinsic and derived values SHALL count. Required status alone SHALL grant no
+permission to edit or create.
+
+#### Scenario: Inherit a required name
+
+- **WHEN** a node inherits `root.name`
+- **THEN** it inherits the requirement for a name
+- **AND** a named Rust function still requires a written identifier, while the format supplies a tuple field's name
+
+#### Scenario: Require a tag in a particular context
+
+- **WHEN** one declaration requires an applied tag whose property lacks a required value
+- **THEN** preview includes that property on the affected draft node
+- **AND** a different declaration can use the same tag optionally
 
 ### Requirement: Restrict an argument or property to typed values
 
@@ -84,8 +102,8 @@ impose no membership restriction. An empty result SHALL allow no selection.
 
 - **WHEN** a braced struct and a tuple struct both permit field creation
 - **THEN** their child-type selectors both accept the same reference to `#rust.field`
-- **AND** selecting it supplies exactly one tag value. The selected parent's signature determines which trailing inputs
-  the caller must supply.
+- **AND** selecting it supplies exactly one tag value. Preview determines which properties of the prospective field need
+  input.
 
 #### Scenario: A literal retains its type
 

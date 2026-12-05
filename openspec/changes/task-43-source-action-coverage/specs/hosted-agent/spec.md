@@ -5,17 +5,17 @@
 ### Requirement: Discover and submit a specific action choice
 
 Hosted discovery SHALL expose typed references in the selector argument's `allowed-values`. Each offer SHALL identify
-the target node path, granting tags, availability and contextual signature for the reviewed revision. A plan SHALL
-identify the concrete choice and supply its required arguments in order. Execution SHALL require an enabled offer after
-approval.
+the target node path, granting tags and availability at the reviewed revision. The agent SHALL use action preview with
+the declared arguments to discover outstanding properties, supply them by owner and declaration, and present a complete
+candidate for approval. Selector-first plan shorthand SHALL resolve to the same bindings. Execution SHALL require an
+enabled offer after approval.
 
 #### Scenario: Create a function and set its return type
 
-- **WHEN** the agent inspects an eligible impl
-- **THEN** the required `child-type` selector admits the `rust.fn` tag reference, and the signature on that impl
-  requires the trailing name with its identifier constraint
-- **WHEN** the reader approves a valid plan that submits `create-node` with `["rust.fn", "reset"]` and `set-property`
-  with `["return-type", "u32"]` on the first step's result
+- **WHEN** the agent previews creation on an eligible impl with the `rust.fn` tag as its `child-type` argument
+- **THEN** preview requests the function's `root.name` with its identifier constraint
+- **WHEN** the reader approves a plan supplying `reset` for that property and `set-property` with
+  `["return-type", "u32"]` on the first step's result
 - **THEN** the host applies those exact requests in order and sync shows the new function's return type
 
 #### Scenario: Only one of two choices is enabled
@@ -38,7 +38,7 @@ approval.
 When a plan refers to the result of a create step, the host SHALL preview creation in memory at the reviewed revision
 and discover actions on the resulting child. Review SHALL bind later steps to the concrete choices on that preview, in
 plan order. Preview SHALL leave source, structure, views and project configuration untouched. After approval each step
-SHALL use the actual preceding result and recheck the grant, support, arguments and revision.
+SHALL use the actual preceding result and recheck the grant, support, arguments, initialization values and revision.
 
 #### Scenario: Preview a named field and its next edit
 

@@ -25,10 +25,18 @@ depth, front matter placement and the surrounding line endings.
 - **AND** front matter creation requires the start of the file and the absence of existing front matter
 - **AND** ordinary item or quote text belongs to its container and has no separate paragraph creation choice there
 
+#### Scenario: Initialize a list and its first item
+
+- **WHEN** a caller previews list creation on an eligible parent
+- **THEN** preview requests the text on the required first item and identifies that item as its owner
+- **AND** providing the text completes one list containing that item
+
 #### Scenario: Create a checkbox in a list
 
-- **WHEN** a caller selects `markdown.checkbox` on a list and supplies the item's text
-- **THEN** sync returns the direct child's node path with type `markdown.checkbox` and `checked` false
+- **WHEN** a caller selects `markdown.checkbox` on a list and supplies the item's text through preview
+- **THEN** preview supplies the unchecked default without requesting a Boolean
+- **AND** after confirmation, sync returns the direct child's node path with type `markdown.checkbox` and `checked`
+  false
 - **AND** the insertion preserves adjacent items and follows the list's indentation and marker style
 
 ### Requirement: Edit Markdown source properties

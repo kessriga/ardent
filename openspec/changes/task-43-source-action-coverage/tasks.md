@@ -1,19 +1,19 @@
 # TASK-43 implementation tasks
 
-## 1. Describe and inspect ordered arguments
+## 1. Describe action arguments and required declarations
 
 - [x] 1.1 Add `#argument` and shared optional `allowed-values` to property and argument metadata. Test ordinary typed
       values, omitted versus empty rules, tag and qualified property declaration references, and inherited grants from
       two tags resolving to the same reference.
-- [x] 1.2 Extend optional format metadata in `wit` and `ardent-format`. Exercise a richer parent-specific signature, a
-      legacy creation signature, a scanner-only component and invalid argument metadata. Document both formats in
+- [ ] 1.2 Add required metadata to property and tag-application declarations. Cover inherited `root.name`, required
+      children and applied tags, contextual name requirements and defaults. Verify required status grants no edit
+      permission.
+- [ ] 1.3 Extend the format metadata and host to describe draft owners, qualified properties and constraints. Cover
+      known legacy bindings, a scanner-only component, duplicate or unmapped entries and malformed metadata. Update
       `guests/README.md`.
-- [x] 1.3 Replace the two action-specific lists in hosted discovery and the agent instructions. Test selector types,
-      grant provenance, disabled and stale choices, same-named properties and multiple target paths. Verify
-      selector-first CLI and plan submissions still resolve to the exact intended choice.
-- [x] 1.4 Render the argument's allowed references and test inspecting an argument, a referenced tag and a referenced
-      property. Verify return navigation, the function name description, and that choosing the same field tag opens two
-      inputs on a braced struct and one on a tuple struct. Update the README inspection and creation walkthroughs.
+- [ ] 1.4 Update discovery, the agent instructions and the terminal inspector. Expose only `child-type` under
+      `create-node.arguments`. Preserve grant provenance, availability and reference navigation. Document inspecting the
+      selector and entering the new node's properties in the README.
 
 ## 2. Share candidate preparation and verification
 
@@ -24,17 +24,22 @@
       already-correct Markdown markers, existing Rust keyword handling and a rejected over-wide replacement. Verify the
       requested property again after rescan.
 
+- [ ] 2.3 Expose generic read-only action preview using the shared candidate verifier. Resolve outstanding properties
+      recursively, preserve supplied values across partial previews, and return a verified candidate when complete.
+      Exercise identical declaration IDs on distinct owners, defaults, invalid or stale bindings, cancellation and
+      revision or permission changes before execution. Compare source, structure, views and configuration across
+      previews.
+
 ## 3. Ship Rust creation and property coverage
 
-- [x] 3.1 Implement the Rust spec table for item containers, impls, traits and extern blocks. Give each supported child
-      an ordered signature and descriptions. Compare grants and actual offers on each parent, including out-of-line
-      modules and trait impls. For every offered pair, create an example and verify its direct parent after sync.
-- [x] 3.2 Cover fields, variants, signature lists and annotations. Test named and tuple field signatures on structs and
-      variants, required field types, duplicate names, separators, comments, CRLF, receivers and applicable insertion
-      points for empty signature parts.
+- [ ] 3.1 Bind Rust creation inputs across the parent table to properties on their prospective owners, including
+      source-backed values such as initializers. Preserve the supported insertions and their constraints. Check every
+      offered pair against its resulting node and direct parent.
+- [ ] 3.2 Resolve field names and types in braced and tuple forms. Test union and first-field names independently, and
+      preserve coverage of duplicate names, comments, separators, CRLF, receivers and empty signature parts.
 - [x] 3.3 Fill in the Rust property table using qualified declarations and writable ranges. Round-trip each property
       through discovery, execution and sync, including enum variant tuple fields, bounds, const generic types and
-      existing contextual exclusions. Update the Rust examples and docs for each new signature family.
+      existing contextual exclusions. Update the Rust examples and docs for the supported source forms.
 
 ## 4. Ship Markdown creation and property coverage
 
@@ -47,23 +52,24 @@
 - [x] 4.3 Update the README with a create-checkbox then check-it example. Exercise it with the released guest packages
       and confirm the selected node path and checked value after sync.
 
+- [ ] 4.4 Bind Markdown creation inputs to declared properties, including text on a paragraph or the required first list
+      item. Test checkbox defaults and derived heading level. Verify the parent table and direct parentage after sync.
+
 ## 5. Preview and execute reviewed plans
 
-- [x] 5.1 Review create-result references using candidate bytes and ordinary discovery. Replace the function-specific
-      list and update the agent instructions. Test a valid named-field follow-up, an unavailable tuple-field rename, and
-      a later step that depends on an earlier previewed edit.
-- [x] 5.2 Exercise preview cancellation, stale revisions, changed permissions and failure after a committed first step.
-      Compare source, structure and authored files before and after review. Update the hosted-agent README example to
-      explain when source changes.
-- [x] 5.3 Compare the picker and hosted agent on the same Rust and Markdown fixtures. Verify qualified choices, order,
-      constraints and disabled states, then create a field and a checkbox and set their properties through each entry
-      point.
+- [ ] 5.1 Use the shared preview from the picker and hosted agent. Show the owner, description and constraints for
+      outstanding properties. Test partial input and approval on both paths. Update the walkthroughs and agent
+      instructions.
+- [ ] 5.2 Resolve dependent plan steps against fully initialized candidate bytes. Retest named-field edits, forbidden
+      tuple-field renames, cancellation, changed permissions, stale revisions and failures after a committed step.
+- [ ] 5.3 Preserve selector-first CLI and plan shorthand through unambiguous property bindings. Compare both clients'
+      required values and resulting source for a union, named and tuple fields, and a Markdown list or checkbox.
 
 ## 6. Verify the complete change
 
-- [x] 6.1 Follow `guests/README.md` for native guest tests, package rebuilds and packaging tests. Verify the release
+- [ ] 6.1 Follow `guests/README.md` for native guest tests, package rebuilds and packaging tests. Verify the release
       packages and their metadata with the host integration tests.
-- [x] 6.2 Run `just check-fast` after code or build-input changes during implementation and review. Format changed
+- [ ] 6.2 Run `just check-fast` after code or build-input changes during implementation and review. Format changed
       Markdown with `just fmt-md`, excluding Markdown snapshot inputs. Read the edited Backlog task through the CLI and
       run `openspec validate --all --strict`.
 - [ ] 6.3 At finalization, record the maintainer's passing `just check` after the last code fix, or run it if delegated.
