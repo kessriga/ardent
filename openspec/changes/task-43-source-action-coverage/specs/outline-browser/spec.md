@@ -4,10 +4,12 @@
 
 ### Requirement: Inspect properties by contributor
 
-The viewer SHALL show root values first, then group rows by contributor under labelled, nonselectable dotted dividers.
-Readers SHALL be able to unfold nonempty child and action lists. The contributor section and expanded type or assigned
-tag SHALL show the same grants. Every choice, including a disabled one, SHALL show its target, arguments and declaring
-tags. The `arguments` row SHALL list names in order and unfold to show their available details.
+The viewer SHALL show root values first, then group top-level rows by contributor under labelled, nonselectable dotted
+dividers. Unfolding a property SHALL show its contents without nested dividers. Each action row in the expanded actions
+property and in the action menu SHALL show the action name followed by its description. Readers SHALL be able to unfold
+nonempty child and action lists. The contributor section and expanded type or assigned tag SHALL show the same grants.
+Every choice, including a disabled one, SHALL show its target, arguments and declaring tags. The `arguments` row SHALL
+list names in order and unfold to show their available details.
 
 #### Scenario: Inspect a declaration with inherited and own properties
 
@@ -21,6 +23,13 @@ tags. The `arguments` row SHALL list names in order and unfold to show their ava
 - **THEN** its root name and type precede the divider for `#rust.fn`, followed by the divider for `#review`
 - **AND** the review group includes both `issue.priority` and `review.priority`
 - **AND** the first and last groups have no outside divider
+
+#### Scenario: Unfold an action in place
+
+- **WHEN** a reader unfolds `actions` and then `@set-property`
+- **THEN** the action row reads `@set-property: Sets a source property on a node.` and its expanded fields have no
+  dividers
+- **AND** opening that action with `p` still separates its top-level fields by contributor
 
 #### Scenario: Inspect the method’s available actions
 
@@ -68,8 +77,9 @@ Enter.
 #### Scenario: Choose among permitted types
 
 - **WHEN** several child types are permitted
-- **THEN** a dropdown highlights the current type. The reader can move with `j`/`k` or Down/Up, choose with Enter, and
-  dismiss it with Escape
+- **THEN** a dropdown highlights the current type, indents its title one cell from the left border and reserves one cell
+  between each option and the right border. The reader can move with `j`/`k` or Down/Up, choose with Enter, and dismiss
+  it with Escape
 - **AND** the confirmed draft lists supplied values with the property viewer's circle glyph, with qualified owner labels
   where needed
 - **AND** a complete preview leaves it ready for Enter without writing source

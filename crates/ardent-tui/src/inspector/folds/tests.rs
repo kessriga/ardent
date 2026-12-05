@@ -314,6 +314,12 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
                 .find(|row| row.path == path)
                 .expect("grantor row");
             assert_eq!(row.property.value, grantor);
+            assert!(
+                visible
+                    .iter()
+                    .filter(|row| row.path.len() > 1)
+                    .all(|row| row.section.is_none())
+            );
         }
     }
     let child = subject.document.outline.nodes[2].path.clone();
@@ -845,7 +851,7 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
 }
 
 #[test]
-fn action_tag_metadata_and_its_own_declarations_have_named_sections() -> io::Result<()> {
+fn action_tag_groups_top_level_fields_and_keeps_unfolded_declarations_together() -> io::Result<()> {
     let page = Page::new(function_document(false))?;
     let mut folds = Folds::default();
     folds.opened.insert(vec!["properties".into()]);
@@ -871,18 +877,10 @@ fn action_tag_metadata_and_its_own_declarations_have_named_sections() -> io::Res
         .iter()
         .filter(|row| row.path.len() == 2 && row.path[0] == "properties")
         .collect();
-    let first_action_member = members
-        .iter()
-        .position(|row| row.section.as_deref() == Some("#action"))
-        .expect("action declarations");
-    assert!(members[..first_action_member].iter().all(|row| {
-        row.declaration
-            .as_deref()
-            .is_some_and(|k| k.starts_with("root."))
-    }));
-    for key in ["action.offered", "action.enabled"] {
+    assert!(members.iter().all(|row| row.section.is_none()));
+    for key in ["root.type", "action.offered", "action.enabled"] {
         assert!(
-            members[first_action_member..]
+            members
                 .iter()
                 .any(|row| row.declaration.as_deref() == Some(key))
         );

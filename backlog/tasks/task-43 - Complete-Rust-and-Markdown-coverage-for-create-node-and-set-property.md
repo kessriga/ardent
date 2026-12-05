@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 21:44'
+updated_date: '2026-12-05 22:07'
 labels: []
 dependencies:
   - TASK-42
@@ -99,4 +99,10 @@ arrow keys, and confirmation uses the outline property marker. Final tags reject
 accepting tags on the definition. The packaged CLI accepted both old and current configurations and rejected direct
 extensions to rust.field. After the last code change, just check-fast passed 322 tests and all 42 packaged browser
 terminal tests passed. Strict OpenSpec validation passed all 16 items. The maintainer owns the final just check.
+
+Unfolded property values display without dividers. The focused inspector groups top-level properties by contributor. The
+child-type dropdown uses the standard title inset and leaves one cell of right padding. The actions list and the action
+picker both show each action’s declared description. After these changes, just check-fast passed 323 tests, all 42
+packaged browser tests passed, and strict OpenSpec validation passed all 16 items. The maintainer owns the final just
+check.
 <!-- SECTION:NOTES:END -->

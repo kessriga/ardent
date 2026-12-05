@@ -84,6 +84,8 @@
 - [x] 7.2 Show child types in an anchored dropdown with outline navigation. Use property circles in the creation form.
 - [x] 7.3 Unify extension permissions under `final` and expose applied tags under `tags`. Exercise old configurations,
       final definitions, creation, and the rebuilt tag catalog.
+- [x] 7.4 Keep dividers at the top level, pad the child-type dropdown and show action descriptions in both lists. Verify
+      the rendered inspector, action menu and dropdown in terminal tests.
 
 ## Workflow follow-up
 

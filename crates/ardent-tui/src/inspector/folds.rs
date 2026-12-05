@@ -151,6 +151,13 @@ impl Row<'_> {
         }
     }
 
+    pub(crate) fn action_description(&self) -> Option<&str> {
+        let (_, fields) = self.action_fields()?;
+        fields.iter().find_map(|(_, property, key, _)| {
+            (key.as_deref() == Some("root.description")).then_some(property.value.as_str())
+        })
+    }
+
     pub(super) fn action_fields(&self) -> Option<(&ActionOwner, &[Field])> {
         match &self.contents {
             Contents::Action(owner, fields) => Some((owner, fields)),
@@ -438,7 +445,7 @@ impl Page {
             None => None,
         };
         if let Some(entity) = entity {
-            projection.group_entity(0, 1, &entity);
+            projection.group_inspection(&entity);
         }
         projection.rows
     }
@@ -565,25 +572,12 @@ struct Projection<'a, 'f> {
 }
 
 impl<'a> Projection<'a, '_> {
-    fn node(&mut self, node: usize, root: Option<usize>, path: &[String]) {
+    fn node(&mut self, node: usize, root: usize, path: &[String]) {
         let groups = NodeGroups::new(self.page, node);
-        let start = self.rows.len();
         for (index, field) in self.page.properties(node).iter().enumerate() {
-            let row = Row::from_node(
-                &self.page.document,
-                root.unwrap_or(index),
-                node,
-                index,
-                field,
-                path,
-            );
+            let row = Row::from_node(&self.page.document, root, node, index, field, path);
             self.append(row, Some(&groups), &mut Vec::new());
         }
-        self.group_entity(
-            start,
-            path.len() + 1,
-            &self.page.document.outline.nodes[node].label,
-        );
     }
 
     fn field(
@@ -646,10 +640,8 @@ impl<'a> Projection<'a, '_> {
                     self.rows.push(row);
                     return;
                 };
-                let label = format!("#{id}");
                 self.rows.push(row);
                 if open {
-                    let start = self.rows.len();
                     for &index in &group.values {
                         let field = &self.page.properties(node)[index];
                         self.rows
@@ -678,7 +670,6 @@ impl<'a> Projection<'a, '_> {
                     if let Some(field) = action_list {
                         self.field(root, &path, field, groups, ancestors);
                     }
-                    self.group_entity(start, path.len() + 1, &label);
                 }
                 return;
             }
@@ -689,26 +680,13 @@ impl<'a> Projection<'a, '_> {
                 }
                 self.rows.push(row);
                 if open {
-                    self.node(node, Some(root), &path);
+                    self.node(node, root, &path);
                 }
                 return;
             }
             _ => {}
         }
         let mut new_ancestor = false;
-        let entity = if open {
-            match &row.contents {
-                Contents::Action(_, _) => Some(row.property.value.clone()),
-                Contents::Argument(name, _) => Some(name.clone()),
-                Contents::Tag(id, None) => Some(format!("#{id}")),
-                Contents::DeclaredChild(_, child) => Some(child.clone()),
-                Contents::Declaration(key) => Some(key.clone()),
-                Contents::List(Items::Properties, _) => Some(String::new()),
-                _ => None,
-            }
-        } else {
-            None
-        };
         let fields = match &mut row.contents {
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
@@ -783,12 +761,8 @@ impl<'a> Projection<'a, '_> {
             _ => vec![],
         };
         self.rows.push(row);
-        let start = self.rows.len();
         for field in fields {
             self.field(root, &path, field, groups, ancestors);
-        }
-        if let Some(entity) = entity {
-            self.group_entity(start, path.len() + 1, &entity);
         }
         if new_ancestor {
             ancestors.pop();

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use ardent_core::actions::{ActionParameter, DELETE_NODE_DESCRIPTION};
+use ardent_core::actions::ActionParameter;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{ActionOwner, Contents, Field, Items, property};
@@ -146,10 +146,10 @@ fn group(
     grants: &[Grant<'_>],
     definitions: &TagDefinitions,
 ) -> Field {
-    let (name, description) = if verb == ActionVerb::SetProperty {
-        ("set-property", "Sets a source property on a node.")
+    let name = if verb == ActionVerb::SetProperty {
+        "set-property"
     } else {
-        ("create-node", "Creates a child under a node.")
+        "create-node"
     };
     let choices: Vec<_> = grants.iter().filter(|g| g.verb == verb).collect();
     let mut tags = Vec::new();
@@ -158,7 +158,7 @@ fn group(
             tags.push(tag.clone());
         }
     }
-    let mut fields = root_fields(name, description, definitions);
+    let mut fields = root_fields(name, verb.description(), definitions);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
@@ -228,14 +228,11 @@ fn group(
 }
 
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
-    let (name, description) = match grant.verb {
-        ActionVerb::SetContents => (
-            "set-contents",
-            "Replaces the editable contents of the selected node.",
-        ),
-        _ => ("delete-node", DELETE_NODE_DESCRIPTION),
+    let name = match grant.verb {
+        ActionVerb::SetContents => "set-contents",
+        _ => "delete-node",
     };
-    let mut fields = root_fields(name, description, definitions);
+    let mut fields = root_fields(name, grant.verb.description(), definitions);
     fields.extend(grant.details());
     let inputs = if grant.verb == ActionVerb::SetContents {
         vec![argument(&ActionParameter::required("value", None), None)]

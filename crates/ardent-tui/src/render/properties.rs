@@ -144,7 +144,7 @@ pub(super) fn draw(
         .flat_map(|(index, row)| {
             row.section
                 .as_deref()
-                .map(|label| DisplayRow::Section(label, row.path.len().saturating_sub(1)))
+                .map(DisplayRow::Section)
                 .into_iter()
                 .chain([DisplayRow::Property(index)])
         })
@@ -159,18 +159,23 @@ pub(super) fn draw(
     } else {
         let items = items.into_iter().skip(start).take(height).map(|item| {
             let index = match item {
-                DisplayRow::Section(label, depth) => {
-                    let indent = "  ".repeat(depth.min(usize::from(list.width) / 2));
+                DisplayRow::Section(label) => {
                     let rule = "┄".repeat(usize::from(list.width));
                     return Text::from(Line::styled(
-                        format!("{indent}┄ {} {rule}", printable(label)),
+                        format!("┄ {} {rule}", printable(label)),
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
                 DisplayRow::Property(index) => index,
             };
             let row = &rows[index];
-            let property = &display_property(&row.property, row.declaration.as_deref());
+            let mut display = display_property(&row.property, row.declaration.as_deref());
+            if let Some(description) = row.action_description() {
+                let label = &mut display.to_mut().value;
+                label.push_str(": ");
+                label.push_str(description);
+            }
+            let property = &display;
             let prefix = row.prefix(folds);
             let draft = cursor.draft.as_ref().filter(|draft| {
                 index == selected
@@ -206,7 +211,7 @@ pub(super) fn draw(
 }
 
 enum DisplayRow<'a> {
-    Section(&'a str, usize),
+    Section(&'a str),
     Property(usize),
 }
 

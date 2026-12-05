@@ -2,7 +2,7 @@
 
 use crate::instance_actions::{self, InspectorAction};
 use crate::keymap::Action;
-use ardent_core::actions::{ActionChoice, AvailableActions, DELETE_NODE_DESCRIPTION};
+use ardent_core::actions::{ActionChoice, AvailableActions};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -78,7 +78,11 @@ impl ActionList {
                 .filter(|choice| choice.declaration.verb == verb)
                 .peekable();
             if choices.peek().is_some() {
-                entries.push(Entry::branch(0, format!("@{label}"), None));
+                entries.push(Entry::branch(
+                    0,
+                    format!("@{label}: {}", verb.description()),
+                    None,
+                ));
             }
             let choices: Vec<_> = choices.collect();
             let keys: std::collections::BTreeSet<_> = choices
@@ -110,17 +114,17 @@ impl ActionList {
         actions.create.clear();
         actions.set_property.clear();
         for action in InspectorAction::explain(target, actions) {
-            let invocation = if action.key == "delete-node" && action.node_path == target {
+            let verb = if action.key == "delete-node" {
+                ActionVerb::DeleteNode
+            } else {
+                ActionVerb::SetContents
+            };
+            let invocation = if verb == ActionVerb::DeleteNode && action.node_path == target {
                 Invocation::Delete
             } else {
                 Invocation::Close
             };
-            entries.push(Entry::branch(
-                0,
-                format!("@{}", action.label),
-                Some(invocation),
-            ));
-            let details = action
+            let mut details = action
                 .signature
                 .arguments
                 .iter()
@@ -131,7 +135,13 @@ impl ActionList {
                         .editor
                         .map(|editor| format!("editor: {}", editor.as_str())),
                 )
-                .chain((action.key == "delete-node").then(|| DELETE_NODE_DESCRIPTION.to_owned()));
+                .peekable();
+            entries.push(Entry {
+                depth: 0,
+                label: format!("@{}: {}", action.label, verb.description()),
+                expanded: details.peek().map(|_| false),
+                invocation: Some(invocation),
+            });
             for line in details {
                 let mut row = Entry::detail(1, line);
                 row.invocation = Some(Invocation::Close);
@@ -326,6 +336,29 @@ mod tests {
     }
 
     #[test]
+    fn deletion_shows_its_description_once_and_still_opens_confirmation() {
+        let target = "engine.rs#fn reset";
+        let mut list = ActionList::from_offers(
+            target,
+            AvailableActions {
+                delete: Some(target.into()),
+                ..Default::default()
+            },
+        );
+        list.navigate(Action::Unfold);
+        let rows = view(&list, 100, 4, 0).0;
+        assert!(rows.contains("⚬ @delete-node: Deletes the selected node"));
+        assert_eq!(
+            rows.matches(ActionVerb::DeleteNode.description()).count(),
+            1
+        );
+        assert!(matches!(
+            list.selected_invocation(),
+            Some(Invocation::Delete)
+        ));
+    }
+
+    #[test]
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
@@ -363,8 +396,8 @@ mod tests {
         let mut list = ActionList::new(target, snapshot.supported, choices);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ @create-node"));
-        assert!(rows.contains("▸ @set-property"));
+        assert!(rows.contains("> ▸ @create-node: Creates a child under a node."));
+        assert!(rows.contains("▸ @set-property: Sets a source property on a node."));
         assert!(!rows.contains("rust.fn"));
         assert!(list.selected_invocation().is_none());
         list.navigate(Action::Unfold);

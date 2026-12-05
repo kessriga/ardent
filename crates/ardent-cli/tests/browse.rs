@@ -274,22 +274,25 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
-    session.wait_screen(&["┌Child type", "│> rust.fn"], &["+ rust.fn"])?;
+    session.wait_screen(
+        &["┌─Child type", "│> rust.fn", "│  rust.doc-comment │"],
+        &["+ rust.fn"],
+    )?;
     session.keys(b"h")?;
-    session.wait_screen(&["impl Engine"], &["┌Child type"])?;
+    session.wait_screen(&["impl Engine"], &["┌─Child type"])?;
     session.keys(b"o")?;
-    session.wait_for("┌Child type")?;
+    session.wait_for("┌─Child type")?;
     session.keys(b"jkl")?;
     session.wait_screen(
         &["rust.fn", "⚬ name:"],
-        &["impl Engine properties", "┌Child type"],
+        &["impl Engine properties", "┌─Child type"],
     )?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["impl Engine"], &["⚬ name:"])?;
     session.keys(b"a")?;
     session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["> ▸ @create-node"], &["┌Child type"])?;
+    session.wait_screen(&["> ▸ @create-node"], &["┌─Child type"])?;
     session.keys(b"lj\r")?;
     session.wait_screen(&["rust.fn", "⚬ name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
@@ -511,6 +514,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
+    session.wait_for("@set-property: Sets a source property on a node.")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
@@ -541,7 +545,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "┌ Actions: engine.rs#fn reset ",
             "│ jk move · hl fold · q/Esc close",
-            "▸ @set-property",
+            "▸ @set-property: Sets a source property on a node.",
         ],
         &[
             "▸ visibility",

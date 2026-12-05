@@ -154,6 +154,17 @@ pub enum ActionVerb {
     DeleteNode,
 }
 
+impl ActionVerb {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::CreateNode => "Creates a child under a node.",
+            Self::SetProperty => "Sets a source property on a node.",
+            Self::SetContents => "Replaces the editable contents of the selected node.",
+            Self::DeleteNode => crate::actions::DELETE_NODE_DESCRIPTION,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {

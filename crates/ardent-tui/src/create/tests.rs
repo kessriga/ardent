@@ -301,11 +301,11 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
     assert!(
-        picker.contains("┌Child type") && picker.contains("│> rust.fn"),
+        picker.contains("┌─Child type") && picker.contains("│> rust.fn"),
         "{picker}"
     );
     assert!(
-        picker.contains("│  rust.empty") && !picker.contains("+ rust."),
+        picker.contains("│  rust.empty │") && !picker.contains("+ rust."),
         "{picker}"
     );
     for key in [Char('h'), KeyCode::Left, Esc] {
@@ -314,7 +314,7 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
             !snapshot(&browser, 110, 30)
                 .0
                 .join("\n")
-                .contains("┌Child type")
+                .contains("┌─Child type")
         );
         press(&mut browser, Char('o'), &load);
     }
@@ -325,7 +325,12 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("│> rust.empty")
+            .contains("│> rust.empty │")
+    );
+    let narrow = snapshot(&browser, 16, 34).0.join("\n");
+    assert!(
+        narrow.contains("┌─Child type") && narrow.contains("│> rust.empt │"),
+        "{narrow}"
     );
     press(&mut browser, KeyCode::Right, &load);
     assert!(submissions.lock().expect("submissions").is_empty());

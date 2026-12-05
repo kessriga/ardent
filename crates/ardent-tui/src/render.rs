@@ -408,8 +408,8 @@ fn child_type_menu(
         .map(Line::width)
         .max()
         .unwrap_or(0)
-        .saturating_add(4)
-        .max(title.len() + 2)
+        .saturating_add(5)
+        .max(title.len() + 3)
         .min(usize::from(pane.width)) as u16;
     let x = pane.x
         + indent
@@ -428,15 +428,18 @@ fn child_type_menu(
     };
     let area = Rect::new(x, y, width, height);
     frame.render_widget(Clear, area);
-    let mut list = List::new(labels)
+    let mut content = if height > 2 && width > 4 {
+        pane_with_border(frame, area, title.into(), Style::default())
+    } else {
+        area
+    };
+    content.width -= u16::from(content.width > 1);
+    let list = List::new(labels)
         .highlight_symbol("> ")
         .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-    if height > 2 && width > 4 {
-        list = list.block(Block::bordered().title(title));
-    }
     frame.render_stateful_widget(
         list,
-        area,
+        content,
         &mut ListState::default().with_selected(Some(chosen)),
     );
 }

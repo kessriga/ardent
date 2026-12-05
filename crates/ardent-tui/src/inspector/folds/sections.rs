@@ -9,13 +9,13 @@ use crate::Document;
 use crate::instance_actions::InstanceActions;
 
 impl<'a> Projection<'a, '_> {
-    /// Reorder whole field subtrees together, preserving their selection and expansion paths.
-    pub(super) fn group_entity(&mut self, start: usize, depth: usize, entity: &str) {
+    /// Group the focused entity's properties while keeping each expanded subtree in its own order.
+    pub(super) fn group_inspection(&mut self, entity: &str) {
         let mut groups = Vec::<(String, Vec<Row<'a>>)>::new();
         let mut indices = BTreeMap::new();
         let mut current = 0;
-        for row in self.rows.drain(start..) {
-            if row.path.len() == depth {
+        for row in self.rows.drain(..) {
+            if row.path.len() == 1 {
                 let source = row.declaration.as_deref().map_or_else(
                     || entity.to_owned(),
                     |key| external_source(key, &row.property.name, entity),
