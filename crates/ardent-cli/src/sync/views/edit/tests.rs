@@ -336,6 +336,13 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     )?)?;
     let source =
         report.browse_formats[0].properties(NOTES.as_bytes(), structure.outline.nodes.len())?;
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == "notes.md#list.1/item.2")
+        .ok_or("missing checkbox")?;
+    let source_rows = source[&node].len();
     let (rows, edits) = views::properties(
         &mut report.views,
         &ardent,
@@ -345,17 +352,13 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         None,
         &mut Default::default(),
     );
-    let node = structure
-        .outline
-        .nodes
-        .iter()
-        .position(|node| node.path == "notes.md#list.1/item.2")
-        .ok_or("missing checkbox")?;
     assert_eq!(edits.len(), 2);
     assert_eq!(rows[&node][0].name, "checked");
-    assert!(!edits.contains_key(&(node, 0)));
-    assert_eq!(edits[&(node, 1)].entry, "4k2m9qx7tb");
-    let target = &edits[&(node, 2)];
+    assert!((0..source_rows).all(|row| !edits.contains_key(&(node, row))));
+    assert_eq!(rows[&node][source_rows].name, "deadline");
+    assert_eq!(edits[&(node, source_rows)].entry, "4k2m9qx7tb");
+    let target = &edits[&(node, source_rows + 1)];
+    assert_eq!(target.entry, "6k2m9qx7tb");
     assert_eq!(target.original, "next Friday");
 
     let mut concurrent = ViewFile::from_yaml(&fs::read_to_string(&view_path)?)?;
