@@ -498,19 +498,15 @@ impl Browser {
                         }
                         _ => None,
                     });
+                let mut picked_type = None;
                 let started = page.is_some_and(|page| match invocation {
-                    Invocation::Create { parent, signature } => {
+                    Invocation::Create { parent, child_type } => {
                         page.tree
                             .show_hidden_target(&page.document.outline, &parent);
                         if !page.tree.reveal(&page.document.outline, &parent) {
                             return false;
                         }
-                        page.tree.navigate(Action::Unfold);
-                        page.create = Some(Box::new(crate::create::Draft::new(
-                            parent,
-                            request.revision.clone(),
-                            vec![signature],
-                        )));
+                        picked_type = Some((parent, request.revision.clone(), child_type));
                         true
                     }
                     Invocation::SetProperty { node, property } => {
@@ -521,6 +517,9 @@ impl Browser {
                 if started {
                     self.dialog = self.background_dialog.take();
                     self.set_focus(crate::Focus::Outline);
+                    if let Some((parent, revision, child_type)) = picked_type {
+                        self.start_picked_create(parent, revision, child_type);
+                    }
                 } else {
                     dialog.log = vec![
                         "The selected action is no longer available. Reopen the action list."

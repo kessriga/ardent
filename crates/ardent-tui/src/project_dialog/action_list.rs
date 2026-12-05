@@ -2,9 +2,7 @@
 
 use crate::instance_actions::{self, InspectorAction};
 use crate::keymap::Action;
-use ardent_core::actions::{
-    ActionChoice, AvailableActions, CreateSignature, DELETE_NODE_DESCRIPTION,
-};
+use ardent_core::actions::{ActionChoice, AvailableActions, DELETE_NODE_DESCRIPTION};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -21,14 +19,8 @@ pub(super) struct ActionList {
 
 #[derive(Clone)]
 pub(super) enum Invocation {
-    Create {
-        parent: String,
-        signature: CreateSignature,
-    },
-    SetProperty {
-        node: String,
-        property: String,
-    },
+    Create { parent: String, child_type: String },
+    SetProperty { node: String, property: String },
     Delete,
     Close,
 }
@@ -157,10 +149,7 @@ impl ActionList {
         } else {
             Some(Invocation::Create {
                 parent: choice.node_path.clone(),
-                signature: CreateSignature {
-                    child_type: key.clone(),
-                    arguments: choice.arguments.iter().skip(1).cloned().collect(),
-                },
+                child_type: key.clone(),
             })
         };
         entries.push(Entry::branch(1, label, invocation));
@@ -363,7 +352,7 @@ mod tests {
         list.navigate(Action::Unfold);
         list.navigate(Action::Unfold);
         assert!(
-            matches!(list.selected_invocation(), Some(Invocation::Create { signature, .. }) if signature.child_type == "rust.fn" && signature.arguments[0].name == "name")
+            matches!(list.selected_invocation(), Some(Invocation::Create { child_type, .. }) if child_type == "rust.fn")
         );
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);

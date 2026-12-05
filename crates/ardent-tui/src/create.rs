@@ -184,6 +184,15 @@ impl Draft {
 }
 
 impl Browser {
+    pub(super) fn start_picked_create(
+        &mut self,
+        parent: String,
+        revision: String,
+        child_type: String,
+    ) {
+        self.start_action(parent, revision, Operation::Pick(child_type));
+    }
+
     pub(super) fn start_create(&mut self) {
         if let Some(failure) = self
             .open_path()
@@ -390,7 +399,7 @@ impl Browser {
                     }
                 } else {
                     self.closed_draft_message = Some(error.to_string());
-                    if same_target {
+                    if same_target && pending.replays_unavailable_input() {
                         return std::mem::take(&mut pending.input);
                     }
                 }

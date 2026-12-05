@@ -8,6 +8,7 @@ use crossterm::event::KeyEvent;
 
 pub(super) enum Operation {
     List,
+    Pick(String),
     Refresh {
         selected: Option<String>,
     },
@@ -26,6 +27,7 @@ pub(super) enum Response {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Activity {
     List,
+    Pick,
     Create,
     Refresh,
 }
@@ -54,6 +56,7 @@ impl Pending {
     ) -> io::Result<Self> {
         let activity = match &operation {
             Operation::List => Activity::List,
+            Operation::Pick(_) => Activity::Pick,
             Operation::Create { .. } => Activity::Create,
             Operation::Refresh { .. } => Activity::Refresh,
         };
@@ -72,6 +75,18 @@ impl Pending {
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 match operation {
                     Operation::List => service.list(&target, &hash).map(Response::Types),
+                    Operation::Pick(child_type) => {
+                        let signature = service
+                            .list(&target, &hash)?
+                            .into_iter()
+                            .find(|signature| signature.child_type == child_type)
+                            .ok_or_else(|| {
+                                io::Error::other(format!(
+                                    "@create-node {child_type} is no longer available on {target}"
+                                ))
+                            })?;
+                        Ok(Response::Types(vec![signature]))
+                    }
                     Operation::Refresh { selected } => service
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
@@ -92,6 +107,10 @@ impl Pending {
     }
 
     pub(super) fn listing(&self) -> bool {
+        matches!(self.activity, Activity::List | Activity::Pick)
+    }
+
+    pub(super) fn replays_unavailable_input(&self) -> bool {
         self.activity == Activity::List
     }
     pub(super) fn refreshing(&self) -> bool {
@@ -106,7 +125,7 @@ impl Pending {
             None
         } else {
             Some(match self.activity {
-                Activity::List => "Loading child types…",
+                Activity::List | Activity::Pick => "Loading child types…",
                 Activity::Create => "Creating child…",
                 Activity::Refresh => "Refreshing created child…",
             })
