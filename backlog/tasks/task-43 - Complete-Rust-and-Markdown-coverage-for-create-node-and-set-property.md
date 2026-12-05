@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 11:44'
+updated_date: '2026-12-05 20:25'
 labels: []
 dependencies:
   - TASK-42
@@ -47,8 +47,12 @@ of a Rust field.
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the linked OpenSpec tasks in order of dependency. Share typed selector metadata and candidate validation, add
-the Rust and Markdown actions and exercise picker and hosted create-then-edit flows before final verification.
+Implement the approved creation preview in the shared action model, resolve required declarations against
+format-provided prospective nodes, and connect the picker, CLI and hosted agent. Verify bundled Rust and Markdown
+components, then run the implementation gate before maintainer finalization.
+
+Save required authored properties with the verified new node in its per-source tag view. Include both results in
+approval and recover interrupted publication on sync, preserving competing edits.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +68,11 @@ archived.
 
 The final just check-fast passed (91 core, 167 TUI, 42 CLI). Native guest tests, both packaging tests, the packaged
 plugin and picker checks, and strict OpenSpec validation passed.
+
+Creation now declares only child-type. Shared preview collects required properties by owner, including typed values for
+a project's tag view. Approval publishes the verified source and tag entry. Sync recovers interrupted publication and
+preserves conflicting edits. Four recovery tests and a public CLI regression cover both publication phases, stale
+approvals, file modes, read-only destinations and entry identity. The final implementation gate passed 100 core, 170 TUI
+and 43 CLI tests. All 30 hosted tests, both packaged terminal workflows, guest and format host tests, packaging tests
+and strict OpenSpec validation passed. The maintainer owns the final just check before archive.
 <!-- SECTION:NOTES:END -->

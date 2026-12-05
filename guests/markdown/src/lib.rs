@@ -6,6 +6,7 @@ use ardent_format_guest::{self as guest, PluginError, QueryEngine};
 use guest::scanner::{Guest, Metadata, Node, ScanError};
 
 mod actions;
+mod creation_drafts;
 mod deletion;
 mod highlight;
 mod properties;
@@ -76,6 +77,8 @@ guest::tag_descriptions::export!(Component with_types_in guest::tag_descriptions
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]
 guest::creation_arguments::export!(Component with_types_in guest::creation_arguments);
+#[cfg(target_arch = "wasm32")]
+guest::creation_drafts::export!(Component with_types_in guest::creation_drafts);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);
 #[cfg(target_arch = "wasm32")]

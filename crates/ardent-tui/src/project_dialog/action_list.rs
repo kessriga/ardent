@@ -100,6 +100,11 @@ impl ActionList {
                     choice,
                     labels[choice.declaration.target.as_str()],
                 );
+                if verb == ActionVerb::CreateNode
+                    && let Some(reason) = actions.rejected_creations.get(&choice.declaration.target)
+                {
+                    entries.push(Entry::detail(2, reason.clone()));
+                }
             }
         }
         actions.create.clear();
@@ -295,8 +300,7 @@ impl ActionList {
 mod tests {
     use super::*;
     use ardent_core::actions::{
-        ArgumentEditor, CreateArgument, CreateSignature, NodeAction, NodeActionOffer,
-        PropertyAction,
+        ArgumentEditor, CreateSignature, NodeAction, NodeActionOffer, PropertyAction,
     };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -325,15 +329,14 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
             revision: "r1".into(),
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
-                arguments: vec![CreateArgument {
-                    description: Some("The name of the function".into()),
-                    ..CreateArgument::required("name", Some("identifier".into()))
-                }],
+                properties: vec![],
+                nodes: vec![],
             }],
             set_property: [
                 target,
@@ -372,7 +375,8 @@ mod tests {
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
         assert!(!rows.contains("⚬ child-type"));
-        assert!(rows.contains("⚬ name: The name of the function"));
+        assert!(rows.contains("declaration: rust.fn"));
+        assert!(!rows.contains("⚬ name:"));
         for action in [
             Action::Fold,
             Action::Fold,
@@ -398,6 +402,7 @@ mod tests {
     fn explains_the_live_node_edit_and_its_argument_editor() {
         let target = "example#block";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             revision: String::new(),
             create: Vec::new(),
@@ -420,6 +425,7 @@ mod tests {
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
             revision: String::new(),

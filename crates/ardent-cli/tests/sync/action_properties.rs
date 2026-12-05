@@ -69,7 +69,64 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
             .current_dir(project.root())
             .output()
     };
-    let created = action(&["run", parent, "create-node", "rust.fn", "reset"])?;
+    let pending = action(&["preview", parent, "create-node", "rust.fn"])?;
+    assert!(
+        pending.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pending.stderr)
+    );
+    let pending: serde_json::Value = serde_json::from_slice(&pending.stdout)?;
+    assert_eq!(pending["status"], "outstanding");
+    let name = &pending["properties"][0];
+    assert_eq!(name["declaration"], "root.name");
+    let scope = pending["scope"].as_str().expect("scope");
+    let binding = serde_json::json!({"owner":name["owner"],"declaration":name["declaration"],"value":"reset"}).to_string();
+    let ready = action(&[
+        "preview",
+        parent,
+        "--scope",
+        scope,
+        "--initialize",
+        &binding,
+        "create-node",
+        "rust.fn",
+    ])?;
+    assert!(
+        ready.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ready.stderr)
+    );
+    let ready: serde_json::Value = serde_json::from_slice(&ready.stdout)?;
+    assert_eq!(ready["status"], "complete");
+    assert!(
+        !action(&[
+            "run",
+            parent,
+            "--scope",
+            scope,
+            "--initialize",
+            &binding,
+            "--digest",
+            "different",
+            "create-node",
+            "rust.fn"
+        ])?
+        .status
+        .success()
+    );
+    assert_eq!(fs::read_to_string(project.path(file))?, "impl Engine {}\n");
+    let created = action(&[
+        "run",
+        parent,
+        "--scope",
+        scope,
+        "--initialize",
+        &binding,
+        "--digest",
+        ready["digest"].as_str().expect("digest"),
+        "create-node",
+        "rust.fn",
+    ])?;
     assert!(
         created.status.success(),
         "{}",

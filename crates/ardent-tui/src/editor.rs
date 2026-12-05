@@ -2,9 +2,11 @@
 
 #[cfg(test)]
 mod node_tests;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod vim;
+use preview::PickerPreview;
 
 use std::borrow::Cow;
 use std::io;
@@ -104,6 +106,7 @@ pub(super) struct Draft {
     body: Option<BodyText>,
     editor: ArgumentEditor,
     lifetime: Arc<()>,
+    picker: Option<PickerPreview>,
     pending: Option<Receiver<io::Result<Option<String>>>>,
 }
 
@@ -129,6 +132,7 @@ impl Draft {
                 _ => ArgumentEditor::SingleLine,
             },
             lifetime: Arc::new(()),
+            picker: None,
             pending: None,
         }
     }
@@ -163,6 +167,16 @@ impl Draft {
         self.pending.is_some()
     }
 
+    pub(super) fn preview_status(&self) -> Option<&'static str> {
+        match self.picker.as_ref()? {
+            PickerPreview::Editing => None,
+            PickerPreview::Pending(_) => Some("Previewing property edit…"),
+            PickerPreview::Ready(_) => {
+                Some("Press Enter to apply the previewed value, or Esc to cancel.")
+            }
+        }
+    }
+
     pub(super) fn mode_label(&self) -> Option<&'static str> {
         match self.mode {
             Mode::Normal(_) => Some("NORMAL"),
@@ -176,6 +190,7 @@ impl Draft {
             return String::new();
         }
         let hints: &[&str] = match self.mode {
+            _ if self.picker.is_some() => &["Enter preview/apply", "Esc cancel"],
             Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
             Mode::Insert if self.multiline_name().is_none() => &["Enter save", "Esc normal"],
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
@@ -414,9 +429,11 @@ impl Page {
         }) else {
             return false;
         };
+        let mut draft = Draft::new(target, preset, None);
+        draft.picker = Some(PickerPreview::Editing);
         let mut cursor = PropertyCursor {
             list: PropertyList::Modal,
-            draft: Some(Draft::new(target, preset, None)),
+            draft: Some(draft),
             ..PropertyCursor::default()
         };
         self.select_node_property(&mut cursor, *row);
@@ -740,6 +757,11 @@ impl Browser {
         let Some(draft) = &mut cursor.draft else {
             return false;
         };
+        if let Some(result) = draft.picker.as_mut().and_then(PickerPreview::poll) {
+            cursor.error = result.err().map(|error| error.to_string());
+            cursor.error_scroll = 0;
+            return true;
+        }
         let Some(pending) = &draft.pending else {
             return false;
         };
@@ -838,8 +860,47 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
+                    let mut target = draft.target.clone();
+                    match (&draft.picker, &target.kind) {
+                        (Some(PickerPreview::Editing), EditKind::Source { .. }) => {
+                            let result = self
+                                .actions
+                                .clone()
+                                .ok_or_else(|| {
+                                    io::Error::other("source action service unavailable")
+                                })
+                                .and_then(|host| {
+                                    PickerPreview::start(
+                                        &target,
+                                        draft.source_value().into_owned(),
+                                        host,
+                                        Arc::downgrade(&draft.lifetime),
+                                    )
+                                });
+                            match result {
+                                Ok(preview) => {
+                                    draft.picker = Some(preview);
+                                    cursor.error = None;
+                                }
+                                Err(error) => cursor.error = Some(error.to_string()),
+                            }
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
+                        (Some(PickerPreview::Pending(_)), _) => {
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
+                        (Some(PickerPreview::Ready(digest)), EditKind::Source { revision }) => {
+                            target.kind = EditKind::ReviewedSource {
+                                revision: revision.clone(),
+                                digest: digest.clone(),
+                            }
+                        }
+                        _ => {}
+                    }
                     match submit(
-                        &draft.target,
+                        &target,
                         &draft.source_value(),
                         Arc::downgrade(&draft.lifetime),
                     ) {
@@ -865,7 +926,13 @@ impl Browser {
                 }
                 KeyCode::Esc => {}
                 _ if draft.target.kind == EditKind::RefreshSource => {}
-                key => draft.edit(key),
+                key => {
+                    if draft.picker.is_some() {
+                        draft.picker = Some(PickerPreview::Editing);
+                        cursor.error = None;
+                    }
+                    draft.edit(key);
+                }
             }
         } else {
             // A removed edit target can leave only its diagnostic. Esc dismisses it.

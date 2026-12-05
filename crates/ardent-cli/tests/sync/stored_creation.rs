@@ -1,0 +1,221 @@
+use std::{fs, io, process::Output};
+
+use ardent_core::structure::{self, Structure};
+use ardent_core::view::{FieldValue, ViewFile};
+use serde_json::{Value, json};
+
+use super::super::{Project, TestResult, common};
+
+const FILE: &str = "state.rs";
+const PARENT: &str = "state.rs#struct State";
+const FIELD: &str = "state.rs#struct State/count";
+const SOURCE: &str = "struct Other;\nstruct State {}\n";
+const SIDECAR: &str = ".ardent/views/state.rs/@tags.yaml";
+
+fn action(project: &Project, args: &[&str]) -> io::Result<Output> {
+    common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .arg("action")
+        .args(args)
+        .current_dir(project.root())
+        .output()
+}
+
+fn create(
+    project: &Project,
+    command: &str,
+    scope: Option<&str>,
+    bindings: &[&str],
+    digest: Option<&str>,
+) -> io::Result<Output> {
+    let mut args = vec![command, PARENT];
+    if let Some(scope) = scope {
+        args.extend(["--scope", scope]);
+    }
+    for binding in bindings {
+        args.extend(["--initialize", binding]);
+    }
+    if let Some(digest) = digest {
+        args.extend(["--digest", digest]);
+    }
+    args.extend(["create-node", "rust.field"]);
+    action(project, &args)
+}
+
+fn successful(output: Output) -> io::Result<String> {
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(io::Error::other)
+}
+
+fn json_preview(output: Output) -> io::Result<Value> {
+    serde_json::from_str(&successful(output)?).map_err(io::Error::other)
+}
+
+fn rejected(output: Output) -> String {
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn binding(declaration: &str, value: &str) -> String {
+    json!({"owner": ".", "declaration": declaration, "value": value}).to_string()
+}
+
+#[test]
+fn preview_and_publish_a_rust_field_with_a_required_stored_integer() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    color: '#112233'
+    properties:
+      priority: {value-type: integer, required: true, allowed-values: [1, 2]}
+tag-extensions:
+  rust.field:
+    tag-applications: [{tag: review, required: true}]
+"##,
+    )?;
+    project.write(FILE, SOURCE)?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure(FILE)?)?;
+    let other = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "state.rs#struct Other")
+        .ok_or("missing Other")?;
+    let original = format!(
+        "schema: 1\nentries:\n- id: 8m2tw4g6kp\n  created: 2026-11-30T00:00:00Z\n  anchor: {{path: 'state.rs#struct Other', fingerprint: '{}', status: confirmed}}\n  fields: {{root.description: untouched}}\n",
+        other.fingerprint
+    );
+    project.write(SIDECAR, &original)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(project.path(FILE), fs::Permissions::from_mode(0o640))?;
+        fs::set_permissions(project.path(SIDECAR), fs::Permissions::from_mode(0o600))?;
+    }
+    let unchanged = |sidecar: &str| -> TestResult {
+        assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+        assert_eq!(fs::read_to_string(project.path(SIDECAR))?, sidecar);
+        assert!(!project.path(".ardent/.pending-create.yaml").exists());
+        Ok(())
+    };
+
+    let preview =
+        |scope: Option<&str>, bindings: &[&str]| create(&project, "preview", scope, bindings, None);
+    let start = json_preview(preview(None, &[])?)?;
+    assert_eq!(start["status"], "outstanding");
+    let scope = start["scope"].as_str().ok_or("missing preview scope")?;
+    let run = |bindings: &[&str], digest: Option<&str>| {
+        create(&project, "run", Some(scope), bindings, digest)
+    };
+    let name = binding("root.name", "count");
+    let ty = binding("rust.field.declared-type", "u32");
+    let priority = binding("review.priority", "2");
+    let incomplete = [name.as_str(), ty.as_str()];
+    let partial = json_preview(preview(Some(scope), &incomplete)?)?;
+    assert_eq!(partial["status"], "outstanding");
+    let missing = partial["properties"]
+        .as_array()
+        .ok_or("missing requirements")?;
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0]["owner"], ".");
+    assert_eq!(missing[0]["declaration"], "review.priority");
+    assert_eq!(missing[0]["value_type"], "integer");
+    assert_eq!(missing[0]["allowed_values"], json!([1, 2]));
+    assert_eq!(missing[0]["required"], true);
+    unchanged(&original)?;
+
+    let complete = [name.as_str(), ty.as_str(), priority.as_str()];
+    rejected(run(&incomplete, None)?);
+    let invalid = binding("review.priority", "3");
+    assert!(rejected(preview(Some(scope), &[&name, &ty, &invalid])?).contains("permitted"));
+    assert!(rejected(preview(Some("different-scope"), &complete)?).contains("different preview"));
+    unchanged(&original)?;
+
+    let ready = json_preview(preview(Some(scope), &complete)?)?;
+    assert_eq!(ready["status"], "complete");
+    assert_eq!(ready["node_path"], FIELD);
+    let digest = Some(ready["digest"].as_str().ok_or("missing digest")?);
+    unchanged(&original)?;
+    let changed = original.replace("untouched", "edited elsewhere");
+    project.write(SIDECAR, &changed)?;
+    rejected(run(&complete, digest)?);
+    unchanged(&changed)?;
+    project.write(SIDECAR, &original)?;
+
+    assert_eq!(successful(run(&complete, digest)?)?.trim(), FIELD);
+    let after = fs::read_to_string(project.path(FILE))?;
+    assert_eq!(after.matches("count: u32").count(), 1, "{after}");
+    let sidecar = fs::read_to_string(project.path(SIDECAR))?;
+    let entries = ViewFile::from_yaml(&sidecar)?.entries;
+    assert_eq!(entries.len(), 2);
+    assert!(entries.contains(&ViewFile::from_yaml(&original)?.entries[0]));
+    let entry = entries
+        .iter()
+        .find(|e| e.anchor.link.path == FIELD)
+        .ok_or("missing stored field")?;
+    assert_eq!(entry.fields.len(), 1);
+    assert_eq!(entry.fields["review.priority"], FieldValue::Integer(2));
+    assert!(entry.id.is_some() && entry.created.is_some());
+    assert!(!project.path(".ardent/.pending-create.yaml").exists());
+    // Reopen the project in the state left by an interruption between the two file replacements.
+    let pending = ".ardent/.pending-create.yaml";
+    let receipt = json!({
+        "schema": 1, "file": FILE, "source-before": structure::content_hash(SOURCE.as_bytes()),
+        "source-after": structure::content_hash(after.as_bytes()), "view-before": structure::content_hash(original.as_bytes()),
+        "view-after": structure::content_hash(sidecar.as_bytes()), "additions": [entry],
+    });
+    project.write(pending, &ardent_core::yaml::to_string(&receipt)?)?;
+    project.write(SIDECAR, &original)?;
+    assert!(rejected(preview(None, &[])?).contains("ardent sync"));
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(FILE))?, after);
+    assert_eq!(fs::read_to_string(project.path(SIDECAR))?, sidecar);
+    assert!(!project.path(pending).exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(project.path(FILE))?.permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(
+            fs::metadata(project.path(SIDECAR))?.permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert!(rejected(run(&complete, digest)?).contains("different preview"));
+    assert_eq!(fs::read_to_string(project.path(FILE))?, after);
+    assert_eq!(fs::read_to_string(project.path(SIDECAR))?, sidecar);
+    successful(action(
+        &project,
+        &["run", FIELD, "set-property", "declared-type", "u64"],
+    )?)?;
+    assert_eq!(
+        fs::read_to_string(project.path(FILE))?,
+        after.replace("count: u32", "count: u64")
+    );
+    project.sync()?.assert_success();
+    let reopened = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(reopened.entries.len(), 2);
+    assert!(
+        reopened
+            .entries
+            .iter()
+            .any(|reopened| reopened.id == entry.id
+                && reopened.anchor.link.path == FIELD
+                && reopened.fields == entry.fields)
+    );
+    Ok(())
+}

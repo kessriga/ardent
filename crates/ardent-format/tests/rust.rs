@@ -28,14 +28,14 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
         .find(|s| s.child_type == "rust.fn")
         .ok_or("missing signature")?;
     assert_eq!(signature.child_type, "rust.fn");
-    assert_eq!(signature.arguments[0].name, "name");
-    assert!(signature.arguments[0].required);
+    assert_eq!(signature.properties[0].declaration, "root.name");
+    assert!(signature.properties[0].required);
     assert_eq!(
-        signature.arguments[0].description.as_deref(),
+        signature.properties[0].description.as_deref(),
         Some("The name of the function")
     );
     assert!(
-        signature.arguments[0]
+        signature.properties[0]
             .constraint
             .as_deref()
             .is_some_and(|text| text.contains("identifier"))
@@ -71,11 +71,11 @@ fn a_created_field_exposes_its_writable_declared_type() -> Result<(), Box<dyn Er
         .ok_or("missing rust.field")?;
     assert_eq!(
         signature
-            .arguments
+            .properties
             .iter()
-            .map(|a| (a.name.as_str(), a.required))
+            .map(|a| (a.declaration.as_str(), a.required))
             .collect::<Vec<_>>(),
-        [("name", true), ("declared-type", true)]
+        [("root.name", true), ("rust.field.declared-type", true)]
     );
     let (offset, insert) =
         rust.prepare_create(&bytes, 1, "rust.field", &["count".into(), "u32".into()])?;

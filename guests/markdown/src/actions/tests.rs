@@ -128,3 +128,89 @@ fn an_open_terminal_block_keeps_its_contents_and_offers_only_safe_insertions() -
     }
     Ok(())
 }
+
+#[test]
+fn binding_owners_report_the_created_values() -> Result<(), String> {
+    use ardent_format_guest::{creation_drafts, tags};
+    for (source, parent, child, text, owner_tag, declaration) in [
+        ("# Old\n", None, "heading", "Title", "heading", "root.name"),
+        (
+            "",
+            None,
+            "paragraph",
+            "Just text",
+            "paragraph",
+            "markdown.paragraph.text",
+        ),
+        ("", None, "list", "First item", "item", "markdown.item.text"),
+        (
+            "- Previous\n",
+            Some(0),
+            "checkbox",
+            "Do this",
+            "checkbox",
+            "markdown.checkbox.text",
+        ),
+        (
+            "",
+            None,
+            "quote",
+            "Inside quotation",
+            "quote",
+            "markdown.quote.text",
+        ),
+        (
+            "> Intro\r\n",
+            Some(0),
+            "code",
+            "if true {\n    1\n}\n",
+            "code",
+            "markdown.code.code",
+        ),
+        ("", None, "table", "Size", "table", "markdown.table.header"),
+        (
+            "",
+            None,
+            "front_matter",
+            "title: Notes\n",
+            "front_matter",
+            "markdown.front_matter.text",
+        ),
+    ] {
+        let ty = format!("markdown.{child}");
+        let (input, _) = argument(&ty).ok_or("unknown input")?;
+        let structure = <Component as creation_drafts::Guest>::describe(
+            source.as_bytes().into(),
+            parent,
+            ty,
+            vec![input.into()],
+        )?;
+        assert_eq!(structure.properties[0].declaration, declaration);
+        let owner = if child == "list" { "first-item" } else { "." };
+        assert_eq!(structure.properties[0].owner, owner);
+        assert!(
+            structure
+                .nodes
+                .iter()
+                .any(|n| n.owner == owner && n.node_type == format!("markdown.{owner_tag}"))
+        );
+        let bytes = create(source, parent, child, text)?.into_bytes();
+        let groups = <Component as tags::Guest>::values(bytes)?;
+        assert!(
+            groups
+                .iter()
+                .filter(|g| g.tag == owner_tag)
+                .flat_map(|g| &g.fields)
+                .any(|f| {
+                    let key = if f.owner == "root" {
+                        format!("root.{}", f.name)
+                    } else {
+                        format!("markdown.{}.{}", f.owner, f.name)
+                    };
+                    key == declaration && matches!(&f.data,tags::Value::Text(s) if s==text)
+                }),
+            "{child} {text:?}: {groups:?}"
+        );
+    }
+    Ok(())
+}

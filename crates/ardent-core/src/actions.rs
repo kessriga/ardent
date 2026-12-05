@@ -1,4 +1,4 @@
-//! A tag grants creation of a type. Its format plugin describes the arguments for each invocation.
+//! A tag grants creation of a type. Its format describes the properties that initialize the new node.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -13,8 +13,12 @@ pub const DELETE_NODE_DESCRIPTION: &str =
     "Deletes the selected node and all its descendants from the source file.";
 
 mod choices;
-pub use CreateArgument as ActionParameter;
+mod preview;
 pub use choices::ActionChoice;
+pub use preview::{
+    ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
+    PropertyBinding,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,49 +40,13 @@ impl CreateGrant {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct CreateSignature {
-    pub child_type: String,
-    pub arguments: Vec<CreateArgument>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CreateArgument {
+pub struct ActionParameter {
     pub name: String,
     pub required: bool,
     pub description: Option<String>,
     pub value_type: ValueType,
     pub allowed_values: Option<Vec<FieldValue>>,
     pub constraint: Option<String>,
-}
-
-impl CreateSignature {
-    pub fn accepts(&self, values: &[String]) -> bool {
-        self.validate_arguments(values).is_ok()
-    }
-
-    pub fn validate_arguments(&self, values: &[String]) -> Result<(), String> {
-        if values.len() > self.arguments.len() {
-            return Err(format!("too many arguments for {}", self.child_type));
-        }
-        for (index, argument) in self.arguments.iter().enumerate() {
-            let value = values.get(index);
-            if argument.required && value.is_none_or(String::is_empty) {
-                return Err(format!("{} is required", argument.name));
-            }
-            if let Some(value) = value
-                && argument
-                    .value_type
-                    .parse_allowed(value, argument.allowed_values.as_deref())
-                    .is_none()
-            {
-                return Err(format!(
-                    "{} expects a permitted {:?} value",
-                    argument.name, argument.value_type
-                ));
-            }
-        }
-        Ok(())
-    }
 }
 
 /// One property the owning format can edit at the given revision.
@@ -192,6 +160,8 @@ pub struct NodeActionOffer {
 pub struct AvailableActions {
     pub revision: String,
     pub create: Vec<CreateSignature>,
+    /// Granted child types whose required initialization could not be resolved.
+    pub rejected_creations: BTreeMap<String, String>,
     /// Target whose entire source subtree can be removed.
     pub delete: Option<String>,
     pub set_property: Vec<PropertyAction>,
@@ -223,6 +193,7 @@ pub trait SourceActions {
             revision: revision.to_owned(),
             delete: None,
             create: self.list(node, revision)?,
+            rejected_creations: BTreeMap::new(),
             set_property: self.properties(node, revision)?,
             node_edits: Vec::new(),
         })
@@ -250,6 +221,27 @@ pub trait SourceActions {
         let snapshot = self.inspect_actions(node, revision, active)?;
         let choices = snapshot.choices(node);
         Ok((snapshot.into_available(node), choices))
+    }
+
+    /// Resolve the request without publishing source or project metadata.
+    fn preview(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _request: &PreviewRequest,
+    ) -> io::Result<ActionPreview> {
+        Err(io::Error::other("action preview is unavailable"))
+    }
+
+    /// Recheck the candidate that the caller confirmed, then publish it.
+    fn execute_preview(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _request: &PreviewRequest,
+        _digest: &str,
+    ) -> io::Result<Created> {
+        Err(io::Error::other("action execution is unavailable"))
     }
 
     fn properties(&mut self, _node: &str, _revision: &str) -> io::Result<Vec<PropertyAction>> {

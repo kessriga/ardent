@@ -7,6 +7,7 @@ use guest::scanner::{Guest, Metadata, Node, ScanError};
 
 mod actions;
 mod annotations;
+mod creation_drafts;
 mod deletion;
 mod functions;
 mod highlight;
@@ -91,6 +92,8 @@ guest::node_edits::export!(Component with_types_in guest::node_edits);
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]
 guest::creation_arguments::export!(Component with_types_in guest::creation_arguments);
+#[cfg(target_arch = "wasm32")]
+guest::creation_drafts::export!(Component with_types_in guest::creation_drafts);
 #[cfg(target_arch = "wasm32")]
 guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
 #[cfg(target_arch = "wasm32")]

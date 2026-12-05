@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::{
-    ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION,
+    ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION, PreviewRequest,
+    PropertyBinding,
 };
 use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
@@ -162,8 +163,24 @@ fn action_signatures(
         let Some(selector) = ActionParameter::selector(kind, targets) else {
             continue;
         };
-        let offers: Vec<_> = group.into_iter().map(choice_signature).collect();
-        actions.push(json!({"verb":verb,"node_path":node,"parameters":[parameter(&selector)],"offers":offers}));
+        let mut parameters = vec![parameter(&selector)];
+        if kind == ActionVerb::SetProperty {
+            parameters.push(parameter(&ActionParameter::required("value", None)));
+        }
+        let offers: Vec<_> = group
+            .into_iter()
+            .map(|choice| {
+                let mut offer = choice_signature(choice);
+                if kind == ActionVerb::CreateNode
+                    && let Some(reason) =
+                        available.rejected_creations.get(&choice.declaration.target)
+                {
+                    offer["reason"] = json!(reason);
+                }
+                offer
+            })
+            .collect();
+        actions.push(json!({"verb":verb,"node_path":node,"parameters":parameters,"offers":offers}));
     }
     for offer in available.node_edits {
         actions.push(
@@ -195,6 +212,18 @@ fn parameter(argument: &ActionParameter) -> Value {
         value["allowed-values"] = json!(allowed);
     }
     value
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreviewCall {
+    node_path: String,
+    revision: String,
+    verb: plan::Verb,
+    arguments: Vec<String>,
+    #[serde(default)]
+    initialization: Vec<PropertyBinding>,
+    scope: Option<String>,
 }
 
 impl codex::Tools for ProjectTools<'_> {
@@ -243,6 +272,24 @@ impl codex::Tools for ProjectTools<'_> {
                 observe(&mut self.revisions, &file, &revision)?;
                 let signatures = action_signatures(node, actions, choices);
                 Ok(json!({"revision":revision,"actions":signatures}))
+            }
+            "preview" => {
+                let call: PreviewCall = serde_json::from_value(args)?;
+                let file = actions::source_file(&call.node_path);
+                let request = PreviewRequest {
+                    verb: call.verb.into(),
+                    arguments: call.arguments,
+                    initialization: call.initialization,
+                    scope: call.scope,
+                };
+                let preview = self.project.preview_action_at(
+                    &call.node_path,
+                    Some(&call.revision),
+                    &request,
+                    Some(&|| self.feedback.active()),
+                )?;
+                observe(&mut self.revisions, &file, &call.revision)?;
+                Ok(serde_json::to_value(preview)?)
             }
             _ => Err(io::Error::other("unknown project read tool")),
         }

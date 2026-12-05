@@ -6,27 +6,30 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::{
-    ActionChoice, AvailableActions, CreateSignature, Created, InspectedActions, NodeAction,
-    PropertyAction, SourceActions,
+    ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
+    NodeAction, PreviewRequest, PropertyAction, SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
 use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
-use ardent_format::FormatPlugin;
+use ardent_format::{CreationOffers, FormatPlugin};
 
 mod choices;
 mod deletion;
 mod discovery;
 mod node_edits;
+mod preview;
 mod properties;
 pub(crate) use properties::{owner_grants, unambiguous};
 
+use super::creation_store::StoredInitialization;
 use super::{Project, Report, Run, source, source_insertion, views};
 
 pub(crate) struct Selection {
     tags: views::ActionTags,
+    staged_tags: Option<StoredInitialization>,
     lock: File,
     file: String,
     bytes: Vec<u8>,
@@ -34,18 +37,45 @@ pub(crate) struct Selection {
     tag_outline: Option<Outline>,
     index: Option<usize>,
     plugin: FormatPlugin,
-    signatures: Vec<CreateSignature>,
+    creations: CreationOffers,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
 }
 
+pub(crate) struct StagedSource {
+    bytes: Vec<u8>,
+    tags: Option<StoredInitialization>,
+}
+
 pub(crate) struct PreparedEdit {
+    pub(crate) stored: Option<StoredInitialization>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
     pub(crate) displaced: BTreeSet<String>,
 }
 
+impl PreparedEdit {
+    pub(crate) fn digest(&self) -> String {
+        let source = structure::content_hash(&self.bytes);
+        match &self.stored {
+            Some(tags) => format!("{source}:{}", tags.digest()),
+            None => source,
+        }
+    }
+}
+
 impl Selection {
+    pub(crate) fn stage(
+        &mut self,
+        bytes: Vec<u8>,
+        stored: Option<StoredInitialization>,
+    ) -> StagedSource {
+        StagedSource {
+            bytes,
+            tags: stored.or_else(|| self.staged_tags.take()),
+        }
+    }
+
     fn tag_outline(&self) -> &Outline {
         self.tag_outline.as_ref().unwrap_or(&self.outline)
     }
@@ -54,7 +84,7 @@ impl Selection {
         let disabled = self
             .index
             .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
-        self.signatures.iter().filter(move |signature| {
+        self.creations.signatures.iter().filter(move |signature| {
             disabled
                 .is_none_or(|keys| !keys.contains(&format!("create-node {}", signature.child_type)))
         })
@@ -123,19 +153,27 @@ fn permitted_signatures(
     type_tag: &str,
     definitions: &TagDefinitions,
     assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
-) -> io::Result<Vec<CreateSignature>> {
-    let mut signatures = plugin
-        .create_signatures(bytes, index)
+) -> io::Result<CreationOffers> {
+    let CreationOffers {
+        mut signatures,
+        mut rejected,
+    } = plugin
+        .creation_offers(bytes, index)
         .map_err(io::Error::other)?;
-    if signatures.is_empty() {
-        return Ok(signatures);
+    if signatures.is_empty() && rejected.is_empty() {
+        return Ok(CreationOffers {
+            signatures,
+            rejected,
+        });
     }
     let mut grants = definitions
         .create_grants(type_tag, &[])
         .map_err(io::Error::other)?;
     if signatures
         .iter()
-        .any(|s| !grants.contains(s.child_type.as_str()))
+        .map(|s| &s.child_type)
+        .chain(rejected.keys())
+        .any(|child| !grants.contains(child.as_str()))
     {
         match assigned(definitions).and_then(|tags| {
             definitions
@@ -148,7 +186,19 @@ fn permitted_signatures(
         }
     }
     signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
-    Ok(signatures)
+    rejected.retain(|child, _| grants.contains(child.as_str()));
+    signatures.retain_mut(|signature| {
+        if let Err(error) = definitions.resolve_creation(signature) {
+            rejected.insert(signature.child_type.clone(), error);
+            false
+        } else {
+            true
+        }
+    });
+    Ok(CreationOffers {
+        signatures,
+        rejected,
+    })
 }
 
 fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<()> {
@@ -234,7 +284,7 @@ impl Project {
         &self,
         path: &str,
         active: &dyn Fn() -> bool,
-        preview: Option<Vec<u8>>,
+        preview: Option<StagedSource>,
     ) -> io::Result<(Selection, String)> {
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
         self.select_bytes(path, None, Some(active), lock, preview)
@@ -246,8 +296,9 @@ impl Project {
         revision: Option<&str>,
         hosted: Option<&dyn Fn() -> bool>,
         lock: File,
-        preview: Option<Vec<u8>>,
+        preview: Option<StagedSource>,
     ) -> io::Result<(Selection, String)> {
+        super::creation_store::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
         let (mut plugin, mut definitions) = discovery::format(self, &file, hosted)?;
@@ -261,7 +312,7 @@ impl Project {
                 "Source changed. Review the action again on the current revision.",
             ));
         }
-        let bytes = preview.unwrap_or(bytes);
+        let (bytes, staged_tags) = preview.map_or((bytes, None), |stage| (stage.bytes, stage.tags));
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
@@ -271,10 +322,13 @@ impl Project {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        let tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        if let Some(previous) = &staged_tags {
+            tags.stage_local(previous.view().clone());
+        }
         let tag_outline = tags.compose_local(&outline, &definitions)?;
         let anchors = tag_outline.as_ref().unwrap_or(&outline);
-        let signatures = match index {
+        let creations = match index {
             Some(index) => {
                 let node = &outline.nodes[index];
                 permitted_signatures(
@@ -289,12 +343,13 @@ impl Project {
                     },
                 )?
             }
-            None => Vec::new(),
+            None => CreationOffers::default(),
         };
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         Ok((
             Selection {
                 tags,
+                staged_tags,
                 disabled_actions,
                 lock,
                 file,
@@ -303,7 +358,7 @@ impl Project {
                 tag_outline,
                 index,
                 plugin,
-                signatures,
+                creations,
                 definitions,
             },
             disk_revision,
@@ -368,47 +423,16 @@ impl Project {
     ) -> io::Result<Created> {
         self.select(parent, revision, None)?
             .commit(self, |selected| {
-                selected.prepare_create(parent, child_type, args)
+                let request = selected.positional_create(parent, child_type, args)?;
+                selected
+                    .preview_action(parent, &request, &|| true)?
+                    .require_complete()
             })
             .map(|(created, _, _)| created)
     }
 }
 
 impl Selection {
-    pub(crate) fn prepare_create(
-        &mut self,
-        parent: &str,
-        child_type: &str,
-        args: &[String],
-    ) -> io::Result<PreparedEdit> {
-        let unavailable = || {
-            io::Error::other(format!(
-                "create-node {child_type} is not permitted on {parent}"
-            ))
-        };
-        let index = self.index.ok_or_else(unavailable)?;
-        let signature = self
-            .create_offers()
-            .find(|s| s.child_type == child_type)
-            .ok_or_else(unavailable)?;
-        signature
-            .validate_arguments(args)
-            .map_err(io::Error::other)?;
-        let insertion = self
-            .plugin
-            .prepare_create(&self.bytes, index, child_type, args)
-            .map_err(io::Error::other)?;
-        source_insertion::prepare(
-            &self.file,
-            &self.bytes,
-            &self.outline,
-            index,
-            child_type,
-            insertion,
-            &mut self.plugin,
-        )
-    }
-
     pub(crate) fn commit(
         mut self,
         project: &Project,
@@ -417,9 +441,28 @@ impl Selection {
         let file = Path::new(&self.file).to_owned();
         let target = source_insertion::Target::open(&project.root, &file, &self.bytes)?;
         let edit = prepare(&mut self)?;
-        target.replace(&self.bytes, &edit.bytes)?;
+        let pending = if let Some(stored) = &edit.stored {
+            Some(stored.stage(&project.root, &self.file, &self.bytes, &edit.bytes)?)
+        } else {
+            None
+        };
+        if let Err(error) = target.replace(&self.bytes, &edit.bytes) {
+            if let Some(receipt) = &pending {
+                receipt.discard(&project.root)?;
+            }
+            return Err(error);
+        }
         let revision = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
-        let refresh_error = refresh_after_edit(project, &self.file, self.lock)
+        let refresh_error = pending
+            .map_or(Ok(()), |receipt| {
+                receipt.finish(&project.root).map_err(|error| {
+                    io::Error::other(format!(
+                        "The source was saved. Run ardent sync to finish the tag entry for {}. {error}",
+                        edit.path
+                    ))
+                })
+            })
+            .and_then(|()| refresh_after_edit(project, &self.file, self.lock))
             .err()
             .map(|e| e.to_string());
         Ok((
@@ -434,6 +477,25 @@ impl Selection {
 }
 
 impl SourceActions for Project {
+    fn preview(
+        &mut self,
+        node: &str,
+        revision: &str,
+        request: &PreviewRequest,
+    ) -> io::Result<ActionPreview> {
+        self.preview_action_at(node, Some(revision), request, None)
+    }
+
+    fn execute_preview(
+        &mut self,
+        node: &str,
+        revision: &str,
+        request: &PreviewRequest,
+        digest: &str,
+    ) -> io::Result<Created> {
+        self.submit_preview(node, revision, request, digest)
+    }
+
     fn available(
         &mut self,
         node: &str,

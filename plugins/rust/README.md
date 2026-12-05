@@ -46,6 +46,10 @@ Select a braced struct, union or braced variant to add a named field. For exampl
 adds `count: u32`. Select a tuple struct or tuple variant to add a field by type alone, such as
 `create-node rust.field u32`. Select an enum to add a variant.
 
+To create a union, enter the union’s name, then the name and declared type of its first field. For example,
+`create-node rust.union Bits word u32` creates `union Bits { word: u32 }`. Preview identifies each `root.name` by its
+owner.
+
 Use the function’s `params`, `generic-params` and `where` parts to add an input, generic parameter or predicate. A
 method with no receiver also offers `rust.receiver`. Select a declaration to attach an outer attribute or doc comment.
 At the file root or inside a written function body, the same actions create inner annotations.

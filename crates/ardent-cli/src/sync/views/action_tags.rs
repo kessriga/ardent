@@ -88,6 +88,16 @@ impl ActionTags {
         })
     }
 
+    pub(in crate::sync) fn stage_local(&mut self, view: ViewFile) {
+        self.files.insert(
+            self.local.clone(),
+            TagFile {
+                view,
+                source: OnceCell::new(),
+            },
+        );
+    }
+
     /// Keep plugin indices on the source scan while resolving authored anchors in the composed outline.
     pub(in crate::sync) fn compose_local(
         &self,

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ardent_core::actions::{CreateArgument, Created, SourceActions};
+use ardent_core::actions::{Created, Initialization, SourceActions};
 use ardent_core::outline::ScannedNode;
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 
@@ -9,6 +9,7 @@ use super::*;
 use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
 use ardent_core::structure;
+use ardent_core::tags::ValueType;
 
 struct Fixture {
     types: Vec<CreateSignature>,
@@ -33,14 +34,6 @@ impl SourceActions for Fixture {
             .lock()
             .expect("submissions")
             .push(args.to_vec());
-        if args
-            .first()
-            .is_some_and(|name| name.starts_with("duplicate"))
-        {
-            return Err(io::Error::other(
-                "name already exists in this implementation",
-            ));
-        }
         let name = args.first().map_or("new", String::as_str);
         Ok(Created {
             node_path: format!(
@@ -49,6 +42,50 @@ impl SourceActions for Fixture {
             ),
             refresh_error: (name == "retry").then(|| "initial refresh failed".into()),
         })
+    }
+
+    fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
+        let offer = self
+            .types
+            .iter()
+            .find(|s| request.arguments == [s.child_type.as_str()])
+            .expect("listed");
+        match offer
+            .resolve_values(&request.initialization)
+            .map_err(io::Error::other)?
+        {
+            Initialization::Outstanding(properties) => Ok(ActionPreview::Outstanding {
+                scope: "fixture".into(),
+                properties,
+            }),
+            Initialization::Complete(values) => {
+                if values.first().is_some_and(|v| v.starts_with("duplicate")) {
+                    return Err(io::Error::other(
+                        "name already exists in this implementation",
+                    ));
+                }
+                Ok(ActionPreview::Complete {
+                    node_path: format!("notes.md#{}", values.join(" ")),
+                    digest: "candidate".into(),
+                })
+            }
+        }
+    }
+
+    fn execute_preview(
+        &mut self,
+        node: &str,
+        revision: &str,
+        request: &PreviewRequest,
+        digest: &str,
+    ) -> io::Result<Created> {
+        assert_eq!(digest, "candidate");
+        let values = request
+            .initialization
+            .iter()
+            .map(|binding| binding.value.clone())
+            .collect::<Vec<_>>();
+        self.create(node, revision, &request.arguments[0], &values)
     }
 
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
@@ -65,11 +102,19 @@ impl SourceActions for Fixture {
 fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
     CreateSignature {
         child_type: kind.into(),
-        arguments: fields
+        nodes: vec![],
+        properties: fields
             .iter()
-            .map(|(name, required)| CreateArgument {
+            .map(|(name, required)| DraftProperty {
+                stored: false,
                 required: *required,
-                ..CreateArgument::required(name, None)
+                owner: ".".into(),
+                declaration: format!("root.{name}"),
+                value_type: ValueType::String,
+                description: None,
+                default_value: None,
+                constraint: None,
+                allowed_values: None,
             })
             .collect(),
     }
@@ -132,9 +177,11 @@ fn name_correction_and_creation_run_through_outline_input() {
     );
     press(&mut browser, Char('q'), &load);
     press(&mut browser, Enter, &load);
+    assert!(submissions.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
-        &[vec![String::from("duplicate")], vec![String::from("q")]]
+        &[vec![String::from("q")]]
     );
     let Some(Screen::Outline(page)) = browser.screen() else {
         unreachable!("open file")
@@ -158,6 +205,78 @@ fn name_correction_and_creation_run_through_outline_input() {
     );
     assert!(browser.expire_confirmation(since + Duration::from_secs(1)));
     assert_eq!(snapshot(&browser, 110, 30).0.last().expect("status"), "");
+}
+
+#[test]
+fn contextual_validation_refocuses_the_invalid_field_for_replacement() {
+    use ardent_core::view::FieldValue;
+    let mut offer = signature("rust.field", &[("name", true), ("priority", true)]);
+    offer.properties[1].value_type = ValueType::Integer;
+    offer.properties[1].allowed_values = Some(vec![FieldValue::Integer(2)]);
+    let mut arguments = Arguments {
+        values: vec!["long_name".into(), "3".into()],
+        focus: 0,
+        caret: 9,
+        selected: false,
+    };
+    assert!(arguments.submit(&offer.properties).is_err());
+    assert_eq!(arguments.focus, 1);
+    arguments.edit(Char('2'));
+    let bindings = arguments
+        .submit(&offer.properties)
+        .expect("corrected priority");
+    assert_eq!(bindings[1].value, "2");
+}
+
+#[test]
+fn a_partial_preview_keeps_both_owners_and_allows_correction_before_confirmation() {
+    let mut offer = signature(
+        "rust.union",
+        &[("name", true), ("name", true), ("declared-type", true)],
+    );
+    offer.properties[1].owner = "first-field".into();
+    offer.properties[2].owner = "first-field".into();
+    offer.properties[2].declaration = "rust.field.declared-type".into();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![offer],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for c in "duplicate".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let form = snapshot(&browser, 100, 24).0.join("\n");
+    assert!(form.contains("first-field / name:") && form.contains("first-field / declared-type:"));
+    for c in "byte".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Tab, &load);
+    for c in "u8".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("name already exists")
+    );
+    press(&mut browser, Char('U'), &load);
+    press(&mut browser, Enter, &load);
+    assert!(calls.lock().expect("submissions").is_empty());
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("Enter to create")
+    );
+    press(&mut browser, Enter, &load);
+    assert_eq!(calls.lock().expect("submissions")[0], ["U", "byte", "u8"]);
 }
 
 #[test]
@@ -245,8 +364,8 @@ fn cancel_a_queued_submission_before_the_service_can_take_it() -> io::Result<()>
         "notes.md".into(),
         structure::content_hash(b"before"),
         Operation::Create {
-            kind: "rust.fn".into(),
-            arguments: vec!["later".into()],
+            request: create_request("rust.fn"),
+            digest: "candidate".into(),
         },
     )?;
     assert!(pending.cancel());
@@ -320,6 +439,8 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
     drop(busy);
     browser.finish_action(&load);
     browser.finish_action(&load);
+    assert!(submissions.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
@@ -393,6 +514,7 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
     for c in "retry".chars() {
         press(&mut browser, Char(c), &load);
     }
+    press(&mut browser, Enter, &load);
     press(&mut browser, Enter, &load);
     let feedback = snapshot(&browser, 40, 20).0.join("\n");
     assert!(feedback.contains("Child created. Press o"));

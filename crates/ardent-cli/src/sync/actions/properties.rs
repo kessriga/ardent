@@ -4,10 +4,12 @@ use std::ops::Range;
 
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{ActionVerb, TagDefinitions};
 use ardent_format::SourceRows;
 
-use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEdit};
+use ardent_core::actions::{
+    AvailableActions, Created, PreviewRequest, PropertyAction, PropertyEdit,
+};
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
@@ -232,6 +234,7 @@ impl Selection {
             node_edits: self.node_action_offers()?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: self.create_offers().cloned().collect(),
+            rejected_creations: self.creations.rejected.clone(),
         })
     }
 }
@@ -302,6 +305,57 @@ impl Project {
             Some((&target.row_name, active)),
         )
         .map(|(created, _, _)| created)
+    }
+
+    pub(crate) fn set_reviewed_source_field(
+        &self,
+        target: &EditTarget,
+        revision: &str,
+        value: &str,
+        digest: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Created> {
+        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        selection
+            .commit(self, |selected| {
+                let index = selected
+                    .index
+                    .ok_or_else(|| io::Error::other("The edited node no longer exists"))?;
+                let local = target.row_name.rsplit_once('.').map(|(_, name)| name);
+                if target.plugin != selected.plugin.name
+                    || target.file != selected.file
+                    || local != Some(target.field.as_str())
+                {
+                    return Err(io::Error::other(
+                        "The source property declaration changed. Reopen it before editing.",
+                    ));
+                }
+                let rows = selected
+                    .plugin
+                    .source_properties(&selected.bytes, &selected.outline)
+                    .map_err(io::Error::other)?;
+                let current = property_value(&rows, index, &target.row_name)
+                    .or_else(|| {
+                        (target.row_name == "root.name")
+                            .then(|| selected.outline.nodes[index].name())
+                    })
+                    .unwrap_or_default();
+                if current != target.original {
+                    return Err(io::Error::other(
+                        "The original property value changed. Reopen it before editing.",
+                    ));
+                }
+                let request = PreviewRequest {
+                    verb: ActionVerb::SetProperty,
+                    arguments: vec![target.row_name.clone(), value.to_owned()],
+                    initialization: vec![],
+                    scope: None,
+                };
+                selected.confirmed_action(&target.node, &request, digest, active)
+            })
+            .map(|(created, _, _)| created)
     }
 
     fn apply_set(
@@ -443,6 +497,7 @@ impl Selection {
             return Err(io::Error::other("Source edit cancelled"));
         }
         Ok(PreparedEdit {
+            stored: None,
             bytes: candidate,
             path: outline.nodes[index].path.clone(),
             displaced,
@@ -465,7 +520,7 @@ fn matches_property_edit(
     original.is_empty() && (payload == value || payload.strip_suffix(b" ") == Some(value))
 }
 
-fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&'a str> {
+pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&'a str> {
     rows.properties
         .get(&index)?
         .iter()

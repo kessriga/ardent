@@ -53,6 +53,7 @@ impl Selection {
             })
         })
         .map(|(parent, displaced)| PreparedEdit {
+            stored: None,
             bytes: candidate,
             path: parent,
             displaced,

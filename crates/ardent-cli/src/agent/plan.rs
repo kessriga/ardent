@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ardent_core::actions::{ArgumentEditor, AvailableActions, NodeAction};
+use ardent_core::actions::{
+    ArgumentEditor, AvailableActions, NodeAction, PreviewRequest, PropertyBinding,
+};
 use ardent_core::outline;
-use ardent_core::structure;
+use ardent_core::tags::ActionVerb;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -29,6 +31,9 @@ struct ReviewedStep {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
+    #[serde(default)]
+    initialization: Vec<PropertyBinding>,
+    scope: Option<String>,
     verb: Verb,
     target: Target,
     arguments: Vec<String>,
@@ -36,7 +41,7 @@ struct Step {
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum Verb {
+pub(super) enum Verb {
     #[serde(alias = "create")]
     CreateNode,
     SetProperty,
@@ -44,6 +49,17 @@ enum Verb {
     SetContents,
     #[serde(alias = "delete")]
     DeleteNode,
+}
+
+impl From<Verb> for ActionVerb {
+    fn from(verb: Verb) -> Self {
+        match verb {
+            Verb::CreateNode => Self::CreateNode,
+            Verb::SetProperty => Self::SetProperty,
+            Verb::SetContents => Self::SetContents,
+            Verb::DeleteNode => Self::DeleteNode,
+        }
+    }
 }
 
 enum Displaced {
@@ -119,29 +135,28 @@ impl Step {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<actions::PreparedEdit> {
-        match (self.verb, self.arguments.as_slice()) {
-            (Verb::DeleteNode, []) => selected.prepare_delete(),
-            (Verb::CreateNode, [child, args @ ..]) => selected.prepare_create(path, child, args),
-            (Verb::SetProperty, [key, value]) => {
-                let (_, local) = key
-                    .rsplit_once('.')
-                    .ok_or_else(|| io::Error::other("missing qualified property declaration"))?;
-                selected.prepare_property(path, local, value, Some((key, active)))
-            }
-            (Verb::SetContents, [value]) => {
-                selected.prepare_contents(NodeAction::SetContents, value, None)
-            }
-            _ => Err(io::Error::other("invalid action arguments")),
-        }
+        let request = PreviewRequest {
+            verb: self.verb.into(),
+            arguments: self.arguments.clone(),
+            initialization: self.initialization.clone(),
+            scope: self.scope.clone(),
+        };
+        selected
+            .preview_action(path, &request, active)?
+            .require_complete()
     }
 
     fn bind_offer(&mut self, available: &AvailableActions, path: &str) -> io::Result<()> {
         let permitted = match (self.verb, self.arguments.as_mut_slice()) {
             (Verb::DeleteNode, []) => available.delete.as_deref() == Some(path),
-            (Verb::CreateNode, [child, args @ ..]) => available
-                .create
-                .iter()
-                .any(|s| s.child_type == *child && s.accepts(args)),
+            (Verb::CreateNode, [child, ..]) => {
+                if let Some(reason) = available.rejected_creations.get(child) {
+                    return Err(io::Error::other(format!(
+                        "Cannot initialize {child} on {path}: {reason}"
+                    )));
+                }
+                available.create.iter().any(|s| s.child_type == *child)
+            }
             (Verb::SetProperty, [property, _]) => {
                 let mut matching = available.set_property.iter().filter(|offer| {
                     offer.node_path == path
@@ -198,6 +213,12 @@ impl Step {
             .arguments
             .iter()
             .map(|arg| format!("{arg:?}"))
+            .chain(self.initialization.iter().map(|binding| {
+                format!(
+                    "{} {} = {:?}",
+                    binding.owner, binding.declaration, binding.value
+                )
+            }))
             .collect::<Vec<_>>()
             .join(" ");
         format!("{} {arguments} on {target}", self.verb())
@@ -227,18 +248,34 @@ impl Plan {
             super::observe(revisions, &file, &disk_revision)?;
             let available = selected.collect_offers(&path)?;
             action.bind_offer(&available, &path)?;
+            if let (Verb::CreateNode, [child, values @ ..]) =
+                (action.verb, action.arguments.as_slice())
+                && !values.is_empty()
+            {
+                if !action.initialization.is_empty() || action.scope.is_some() {
+                    return Err(io::Error::other(
+                        "Use either positional initialization values or scoped property bindings",
+                    ));
+                }
+                let request = selected.positional_create(&path, child, values)?;
+                action.arguments = request.arguments;
+                action.initialization = request.initialization;
+                action.scope = request.scope;
+            }
             let edit = action.prepare(&mut selected, &path, active)?;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
+            let hash = edit.digest();
+            let stage = selected.stage(edit.bytes, edit.stored);
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 action,
                 path: edit.path,
-                hash: structure::content_hash(&edit.bytes),
+                hash,
             });
-            staged.insert(file, edit.bytes);
+            staged.insert(file, stage);
         }
         Ok(ReviewedPlan(reviewed))
     }
@@ -275,9 +312,7 @@ impl ReviewedPlan {
                 let selected = project.select(&target, Some(revision), Some(active))?;
                 selected.commit(project, |selected| {
                     let edit = action.prepare(selected, &target, active)?;
-                    if edit.path != reviewed.path
-                        || structure::content_hash(&edit.bytes) != reviewed.hash
-                    {
+                    if edit.path != reviewed.path || edit.digest() != reviewed.hash {
                         return Err(io::Error::other(
                             "The proposed edit changed. Review the plan again.",
                         ));

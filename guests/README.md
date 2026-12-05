@@ -106,16 +106,27 @@ qualified type of a child it permits. On discovery, `signatures` receives the cu
 parent's zero-based scanner index, or `none` for the file root. Return the child types supported at that location and
 the ordered argument names for each type. Each child type and each name within a signature can appear once.
 
-The host intersects those signatures with the node's tag permissions. To submit, it calls `prepare` with the same
-source, parent, qualified child type and trailing arguments. Validate the complete request and return an insertion
-offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
-advertises `rust.fn` with one required argument named `name` on an inherent implementation.
+Export `source-creation-drafts` to bind the ordered inputs to properties. Its `describe` function receives the source,
+parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
+for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
+through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
+declares or inherits. Each owner and property pair can have only one value.
 
-Export the optional `source-creation-arguments` world to describe an argument on a concrete parent. Its `describe`
-function receives the same source and scanner index, the selected child type and the trailing argument name. Return a
-description, a value type (text, Boolean, integer or number), and an optional constraint. Without metadata the host
-keeps the ordered names and required flags from `signatures`, accepts String inputs and uses the constraint from
-`property-actions` when present.
+For example, a union's first two inputs both initialize `root.name`. The union owns the first value and its
+`first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
+`required-properties`, list declarations that every instance of their tag needs. Use the signature's required flag for
+requirements that depend on source form, such as the name of a braced field. A tuple field supplies its name.
+
+The host intersects each offer with the parent’s grants. Preview asks for the outstanding properties. When the request
+is complete, the host calls `prepare` with the source, parent, child type and the format's bound values in input order.
+The host handles any required stored view properties separately. Validate the inputs and return an insertion offset and
+bytes, or an error. Only the host can publish a verified insertion.
+
+Use `source-creation-arguments` to supply contextual descriptions and value constraints for the ordered inputs. Its
+`describe` function receives the same source and scanner index, child type and input name. The reported value type must
+match the property declaration. A missing or invalid binding disables that child choice and supplies its rejection
+reason. Other valid signatures from the same parent remain available. The host recognizes earlier packaged Rust and
+Markdown signatures when each input maps to an existing property. A scanner can omit all creation exports.
 
 The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
 `grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner

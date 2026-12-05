@@ -13,12 +13,14 @@ use crate::view::{FieldValue, Fields};
 
 mod builtins;
 mod child_defaults;
+mod creation;
 mod definition;
 mod edit;
 mod extensions;
 mod metadata;
-pub use child_defaults::ChildDefaultField;
 use child_defaults::ChildDefaults;
+pub use child_defaults::{ChildDefaultField, DeclarationValue};
+pub use creation::draft_owner_component;
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
@@ -73,9 +75,24 @@ pub struct TagDefinitions {
     deferred_tags: BTreeSet<String>,
 }
 
+/// One tag application at a declaration site. The same tag may be optional at another site.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TagApplication {
+    pub tag: String,
+    #[serde(default)]
+    pub required: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    #[serde(
+        default,
+        rename = "tag-applications",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tag_applications: Vec<TagApplication>,
     /// Property grants for inspection. Writers separately match the live component's offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub set_properties: Vec<String>,
@@ -117,6 +134,8 @@ pub enum ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(default, rename = "tag-applications")]
+    tag_applications: Vec<TagApplication>,
     #[serde(default, rename = "child-defaults")]
     child_defaults: ChildDefaults,
     #[serde(default)]
@@ -372,7 +391,27 @@ impl TagDefinitions {
         }
         let previous_formats = std::mem::replace(&mut self.formats, formats);
         let previous_deferred = std::mem::replace(&mut self.deferred_tags, deferred_tags);
-        if let Err(error) = self.validate_child_defaults() {
+        let validate = || {
+            self.validate_creation_declarations()?;
+            for id in self
+                .custom
+                .keys()
+                .chain(self.formats.keys())
+                .chain(self.extensions.keys())
+            {
+                if self
+                    .tag_applications(id)
+                    .into_iter()
+                    .any(|edge| edge.required)
+                    && let Err(AssignmentError::Invalid(reason)) =
+                        self.visit_prototypes(std::iter::once(id.as_str()), |_| {})
+                {
+                    return Err(reason);
+                }
+            }
+            self.validate_child_defaults()
+        };
+        if let Err(error) = validate() {
             self.formats = previous_formats;
             self.deferred_tags = previous_deferred;
             return Err(error);
@@ -422,20 +461,26 @@ impl TagDefinitions {
 
     /// The implicit ancestor for instance values comes before any contributing tags.
     fn prototypes(&self, id: &str) -> Option<Vec<&str>> {
-        if let Some((parents, _)) = builtins::tag(id) {
-            return Some(parents.to_vec());
-        }
-        let (tags, _) = self.declaration(id)?;
-        let parent = if self.custom.contains_key(id) {
-            TAG
+        let mut parents = if let Some((parents, _)) = builtins::tag(id) {
+            parents.to_vec()
         } else {
-            ROOT
-        };
-        Some(
-            std::iter::once(parent)
+            let (tags, _) = self.declaration(id)?;
+            let base = if self.custom.contains_key(id) {
+                TAG
+            } else {
+                ROOT
+            };
+            std::iter::once(base)
                 .chain(tags.iter().map(String::as_str))
-                .collect(),
-        )
+                .collect()
+        };
+        parents.extend(
+            self.tag_applications(id)
+                .into_iter()
+                .filter(|a| a.required)
+                .map(|a| a.tag.as_str()),
+        );
+        Some(parents)
     }
 
     pub fn tag_description(&self, id: &str) -> Option<&str> {
@@ -509,7 +554,12 @@ impl TagDefinitions {
                 }
             }
             let mut custom_dependencies = 0;
-            for prototype in &tag.tags {
+            for prototype in tag.tags.iter().chain(
+                self.tag_applications(id)
+                    .into_iter()
+                    .filter(|a| a.required)
+                    .map(|a| &a.tag),
+            ) {
                 if self.custom.contains_key(prototype) {
                     children.entry(prototype).or_default().push(id);
                     custom_dependencies += 1;
@@ -538,6 +588,7 @@ impl TagDefinitions {
         if let Some((id, _)) = remaining.into_iter().find(|(_, count)| *count != 0) {
             return Err(format!("cyclic tag hierarchy involving {id}"));
         }
+        self.validate_creation_declarations()?;
         self.validate_child_defaults()
     }
 
@@ -549,10 +600,18 @@ impl TagDefinitions {
     ) -> Result<(), AssignmentError> {
         let mut pending: Vec<_> = ids.rev().map(|id| (id, false)).collect();
         let mut seen = BTreeSet::new();
+        let mut active = BTreeSet::new();
         while let Some((id, parents_visited)) = pending.pop() {
             if parents_visited {
+                active.remove(id);
                 visit(id);
+            } else if active.contains(id) {
+                return Err(AssignmentError::Invalid(format!(
+                    "cyclic tag hierarchy involving {id}"
+                )));
             } else if seen.insert(id) {
+                active.insert(id);
+
                 if self.deferred_tags.contains(id) {
                     return Err(AssignmentError::UnavailableTag(id.into()));
                 }
@@ -668,7 +727,7 @@ impl TagDefinitions {
     ) -> Result<Vec<&str>, AssignmentError> {
         let mut names = IndexSet::new();
         // A scanner-only component can supply a kind without a loaded declaration.
-        let type_tag = Some(type_tag).filter(|id| self.formats.contains_key(*id));
+        let type_tag = Some(type_tag).filter(|id| self.contains_tag(id));
         self.visit_prototypes(
             type_tag.into_iter().chain(tags.iter().map(String::as_str)),
             |id| names.extend(self.declared_children(id).map(String::as_str)),
@@ -685,8 +744,16 @@ impl TagDefinitions {
             ("root.description".to_string(), &DESCRIPTION),
             ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
         ]);
-        let type_tag = type_tag.filter(|id| self.formats.contains_key(*id));
+        let type_tag = type_tag.filter(|id| self.contains_tag(id));
         self.visit_prototypes(type_tag.into_iter(), |id| {
+            if let Some(custom) = self.custom.get(id) {
+                members.extend(
+                    custom
+                        .properties
+                        .iter()
+                        .map(|(name, member)| (format!("{id}.{name}"), member)),
+                );
+            }
             if let Some(extension) = self.extensions.get(id) {
                 members.extend(
                     extension
@@ -792,6 +859,11 @@ impl TagDefinitions {
             let value = ty
                 .display(value)
                 .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
+            if declaration.property_definition().parse(&value).is_none() {
+                return Err(AssignmentError::Invalid(format!(
+                    "{key}: value is outside its declaration"
+                )));
+            }
             assignment.properties.push(TagProperty {
                 kind: ty,
                 inline,

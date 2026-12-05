@@ -69,3 +69,160 @@ pub(super) fn heading_title(node: Node<'_>, source: &[u8]) -> Option<Range<usize
     let start = inline.start_byte() + written.len() - written.trim_start_matches([' ', '\t']).len();
     Some(start..start + title.len())
 }
+
+fn named<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    node.named_children(&mut node.walk())
+        .find(|child| child.kind() == kind)
+}
+
+// The block parser includes continuation prefixes from enclosing lists and quotes inside multiline spans.
+fn content(node: Node<'_>, range: Range<usize>, source: &[u8]) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut position = range.start;
+    let mut cursor = node.walk();
+    loop {
+        let current = cursor.node();
+        if current.kind() == "block_continuation"
+            && current.start_byte() >= position
+            && current.end_byte() <= range.end
+        {
+            bytes.extend_from_slice(source.get(position..current.start_byte())?);
+            position = current.end_byte();
+        } else if current.end_byte() > range.start
+            && current.start_byte() < range.end
+            && cursor.goto_first_child()
+        {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                bytes.extend_from_slice(source.get(position..range.end)?);
+                return String::from_utf8(bytes)
+                    .ok()
+                    .map(|s| s.replace("\r\n", "\n"));
+            }
+        }
+    }
+}
+
+fn code(node: Node<'_>, source: &[u8]) -> Option<String> {
+    if node.kind() == "indented_code_block" {
+        return Some(
+            content(node, node.byte_range(), source)?
+                .lines()
+                .map(|line| {
+                    line.strip_prefix("    ")
+                        .or_else(|| line.strip_prefix('\t'))
+                        .unwrap_or(line)
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    let Some(block) = named(node, "code_fence_content") else {
+        return Some(String::new());
+    };
+    let mut value = content(node, block.byte_range(), source)?;
+    if value.ends_with('\n') {
+        value.pop();
+    }
+    Some(value)
+}
+
+fn paragraph_text(
+    paragraph: Node<'_>,
+    source: &[u8],
+    marker: Option<&Range<usize>>,
+) -> Option<String> {
+    let inline = named(paragraph, "inline")?;
+    let mut span = inline.byte_range();
+    if let Some(marker) = marker
+        && span.contains(&marker.start)
+    {
+        span.start = marker.end + 1;
+    }
+    Some(content(inline, span, source)?.trim().to_owned())
+}
+
+pub(super) fn written(tag: &str, node: Node<'_>, source: &[u8]) -> Option<(&'static str, String)> {
+    match tag {
+        "paragraph" => Some(("text", paragraph_text(node, source, None)?)),
+        "item" | "checkbox" | "quote" => {
+            let marker = if tag == "checkbox" {
+                marker("item", node, source).map(|(_, range)| range)
+            } else {
+                None
+            };
+            let paragraphs: Vec<_> = node
+                .named_children(&mut node.walk())
+                .filter(|n| n.kind() == "paragraph")
+                .filter_map(|n| paragraph_text(n, source, marker.as_ref()))
+                .collect();
+            if paragraphs.is_empty() {
+                return None;
+            }
+            Some(("text", paragraphs.join("\n\n")))
+        }
+        "table" => {
+            let header = named(node, "pipe_table_header")?;
+            Some((
+                "header",
+                named(header, "pipe_table_cell")?
+                    .utf8_text(source)
+                    .ok()?
+                    .trim()
+                    .to_owned(),
+            ))
+        }
+        "front_matter" => {
+            let raw = node.utf8_text(source).ok()?;
+            let (_, body) = raw.split_once('\n')?;
+            let (text, _) = body
+                .trim_end_matches(['\r', '\n'])
+                .rsplit_once('\n')
+                .unwrap_or(("", ""));
+            Some(("text", text.trim_end_matches('\r').replace("\r\n", "\n")))
+        }
+        "code" => Some(("code", code(node, source)?)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod written_tests {
+    use tree_sitter::Parser;
+    #[test]
+    fn content_is_projected_on_its_outline_owner() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::Component;
+        use ardent_format_guest::tags::Guest;
+        for (source, tag, name, expected) in [
+            ("- [ ] Hello\n", "checkbox", "text", "Hello"),
+            ("- Hello\n", "item", "text", "Hello"),
+            ("> Line\n> second\n", "quote", "text", "Line\nsecond"),
+            ("> One\n>\n> Two\n", "quote", "text", "One\n\nTwo"),
+            ("- [x]\n  later\n", "checkbox", "text", "later"),
+            ("> Hello\n", "quote", "text", "Hello"),
+            ("Hello\n", "paragraph", "text", "Hello"),
+            ("| Hello |\n| --- |\n", "table", "header", "Hello"),
+            (
+                "> ```\r\n> if ok {\r\n>     return;\r\n> }\r\n> ```\r\n",
+                "code",
+                "code",
+                "if ok {\n    return;\n}",
+            ),
+            (
+                "---\nx: y\nz: v\n---\n",
+                "front_matter",
+                "text",
+                "x: y\nz: v",
+            ),
+        ] {
+            let mut parser = Parser::new();
+            parser.set_language(&tree_sitter_md::LANGUAGE.into())?;
+            let tree = parser.parse(source, None).ok_or("no tree")?;
+            let groups = Component::values(source.as_bytes().to_owned())?;
+            assert!(groups.iter().any(|g|g.tag==tag && g.fields.iter().any(|f|f.name==name && matches!(&f.data,ardent_format_guest::tags::Value::Text(t) if t==expected))),"{source:?} {groups:?} {}", tree.root_node().to_sexp());
+        }
+        Ok(())
+    }
+}

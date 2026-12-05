@@ -569,6 +569,19 @@ fn browsing_during_planning_preserves_the_request_selection() {
 }
 
 impl SourceActions for Properties {
+    fn preview(
+        &mut self,
+        node: &str,
+        _: &str,
+        request: &ardent_core::actions::PreviewRequest,
+    ) -> io::Result<ardent_core::actions::ActionPreview> {
+        assert_eq!(request.arguments, ["demo.deadline", "tomorrow"]);
+        Ok(ardent_core::actions::ActionPreview::Complete {
+            node_path: node.into(),
+            digest: "verified".into(),
+        })
+    }
+
     fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
         Ok(vec![])
     }
@@ -804,13 +817,26 @@ fn picker_submits_the_selected_descendants_existing_source_edit() -> io::Result<
             continue;
         }
         assert!(browser.typing());
+        browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
+            unreachable!("preview is read-only")
+        });
+        let until = Instant::now() + Duration::from_secs(3);
+        while !browser.poll_save(&load) {
+            assert!(Instant::now() < until, "property preview did not finish");
+            thread::yield_now();
+        }
+        let mut confirmed = expected.clone();
+        confirmed.kind = EditKind::ReviewedSource {
+            revision: doc.action_revision.clone(),
+            digest: "verified".into(),
+        };
         let mut submitted = false;
         browser.handle_key(
             Enter.into(),
             &Paging::default(),
             &load,
             |target, value, _| {
-                assert_eq!(target, &expected);
+                assert_eq!(target, &confirmed);
                 assert_eq!(value, "tomorrow");
                 submitted = true;
                 let (tx, rx) = mpsc::channel();
@@ -851,6 +877,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::from_offers(
         target,
         AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
             revision: String::new(),
@@ -920,6 +947,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::from_offers(
             path,
             AvailableActions {
+                rejected_creations: Default::default(),
                 delete: None,
                 node_edits: Vec::new(),
                 revision: String::new(),

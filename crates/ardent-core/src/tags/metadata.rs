@@ -58,6 +58,35 @@ impl TagDefinitions {
         self.custom.get(id).map(|tag| tag.color)
     }
 
+    pub fn has_required_tag_applications(&self) -> bool {
+        self.custom
+            .values()
+            .map(|tag| &tag.tag_applications)
+            .chain(self.formats.values().map(|tag| &tag.tag_applications))
+            .chain(self.extensions.values().map(|tag| &tag.tag_applications))
+            .flatten()
+            .any(|edge| edge.required)
+    }
+
+    /// Additional custom tags this type or authored tag applies to its instances, including inherited requirements.
+    pub fn required_tags(&self, owner: &str) -> Result<Vec<(String, Rgb)>, AssignmentError> {
+        let mut tags = IndexMap::new();
+        if self.contains_tag(owner) {
+            self.visit_prototypes(std::iter::once(owner), |id| {
+                for edge in self
+                    .tag_applications(id)
+                    .into_iter()
+                    .filter(|edge| edge.required)
+                {
+                    if let Some(color) = self.tag_color(&edge.tag) {
+                        tags.insert(edge.tag.clone(), color);
+                    }
+                }
+            })?;
+        }
+        Ok(tags.into_iter().collect())
+    }
+
     /// The displayed owner in a qualified member name, including a shortened dotted tag ID.
     pub fn property_owner_color(
         &self,
@@ -235,6 +264,7 @@ impl TagDefinitions {
                 ],
                 ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
                 PROPERTY => &[
+                    "property.required",
                     "property.value-type",
                     "property.inline",
                     "property.allowed-values",

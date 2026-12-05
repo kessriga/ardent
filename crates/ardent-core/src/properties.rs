@@ -54,6 +54,10 @@ pub enum EditKind {
     Source {
         revision: String,
     },
+    ReviewedSource {
+        revision: String,
+        digest: String,
+    },
     ActionEnabled {
         revision: String,
     },

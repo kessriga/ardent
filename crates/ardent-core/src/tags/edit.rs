@@ -141,6 +141,8 @@ impl TagDefinitions {
                         *member = MemberDefinition::Detailed {
                             kind: *kind,
                             inline: false,
+                            required: false,
+                            allowed_values: None,
                             show_when_empty: value,
                             description: None,
                         }
@@ -159,6 +161,8 @@ impl TagDefinitions {
                         *member = MemberDefinition::Detailed {
                             kind: *kind,
                             inline: false,
+                            required: false,
+                            allowed_values: None,
                             show_when_empty: None,
                             description: description(),
                         };

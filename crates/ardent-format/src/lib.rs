@@ -24,3 +24,11 @@ pub struct SourceRows {
     /// Effective declaration keys, including properties without a value.
     pub members: std::collections::BTreeMap<usize, Vec<String>>,
 }
+
+#[derive(Debug, Default)]
+pub struct CreationOffers {
+    /// Valid creation choices in component order.
+    pub signatures: Vec<ardent_core::actions::CreateSignature>,
+    /// Unavailable choices, keyed by their qualified child type.
+    pub rejected: std::collections::BTreeMap<String, String>,
+}

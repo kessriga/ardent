@@ -8,6 +8,10 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
         ACTION => &[("action.enabled", MemberDefinition::Type(ValueType::Boolean))],
         PROPERTY => &[
             (
+                "property.required",
+                MemberDefinition::Type(ValueType::Boolean),
+            ),
+            (
                 "property.value-type",
                 MemberDefinition::Type(ValueType::TypeReference),
             ),
@@ -66,6 +70,10 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         ),
         "tag.color" => ("Color", "The color of the custom tag's label."),
         "property.value-type" => ("ValueType", "The type of values this property accepts."),
+        "property.required" => (
+            "Boolean",
+            "Whether this property must have a value on a complete node.",
+        ),
         "property.inline" => (
             "Boolean",
             "Whether this property appears inline in the outline.",
@@ -74,6 +82,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     };
     Some(PropertyDefinition {
         description: Some(description.into()),
+        required: key == "root.name",
         ..PropertyDefinition::new(kind, false)
     })
 }

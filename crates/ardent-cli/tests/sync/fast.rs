@@ -9,6 +9,9 @@ mod action_writes;
 #[path = "action_properties.rs"]
 mod action_properties;
 
+#[path = "stored_creation.rs"]
+mod stored_creation;
+
 #[test]
 fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResult {
     use ardent_core::tags::{ActionVerb, TagDefinitions};
@@ -117,7 +120,7 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
     let delete = format!("delete-node on {parent} (this node and all its descendants)");
     let output = String::from_utf8(listed.stdout)?;
     for expected in [
-        "create-node rust.fn <name>",
+        "create-node rust.fn",
         visibility.as_str(),
         name.as_str(),
         delete.as_str(),
@@ -190,9 +193,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     );
     let output = String::from_utf8(list.stdout)?;
     assert!(
-        output
-            .lines()
-            .any(|line| line == "create-node rust.fn <name>"),
+        output.lines().any(|line| line == "create-node rust.fn"),
         "{output}"
     );
     assert!(

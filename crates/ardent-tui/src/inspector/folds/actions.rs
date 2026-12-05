@@ -57,7 +57,9 @@ impl<'a> Grant<'a> {
         ];
         if let Some(action) = self.instance {
             fields.push(scalar("node-path", &action.node_path, None));
-            if !action.supported && action.can_change_enabled {
+            if let Some(reason) = &action.rejection {
+                fields.push(scalar("availability", reason, None));
+            } else if !action.supported && action.can_change_enabled {
                 fields.push(scalar(
                     "availability",
                     "Clearing the override leaves this action unavailable on this node.",
@@ -198,15 +200,16 @@ fn group(
                 (grant.verb == ActionVerb::SetProperty).then(|| grant.target.into()),
                 reference,
             ));
-            details.push(arguments(
-                action
-                    .signature
-                    .arguments
-                    .iter()
-                    .skip(1)
-                    .map(|a| argument(a, None))
-                    .collect(),
-            ));
+            if let [_, parameters @ ..] = action.signature.arguments.as_slice()
+                && !parameters.is_empty()
+            {
+                details.push(arguments(
+                    parameters
+                        .iter()
+                        .map(|parameter| argument(parameter, None))
+                        .collect(),
+                ));
+            }
             Some((
                 format!("{} on {}", grant.target, action.node_path),
                 property("", action.label.clone()),

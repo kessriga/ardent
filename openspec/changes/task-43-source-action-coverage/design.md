@@ -36,8 +36,9 @@ execution accept only enabled choices. When several descendants offer the same p
 offer so selecting one cannot edit another.
 
 For a property whose permitted strings are `todo` and `done`, each value would be an ordinary string. TASK-43 uses the
-shared rule for action selectors. Project-configurable option lists, tag-filtered node reference pickers and a general
-query syntax are outside this change. Existing project grants and restriction keys keep their spelling.
+shared rule for action selectors. Typed literals use the same declaration format in project configuration. Option-list
+authoring, tag-filtered node reference pickers and general query syntax are outside this change. Existing project grants
+and restriction keys keep their spelling.
 
 ### Collect required properties through action preview
 
@@ -103,6 +104,18 @@ same range, parent and result checks. Compare pre-existing nodes across insertio
 byte offsets and parentage. A new sibling can renumber positional paths. Distinguish that from an insertion that absorbs
 an old sibling. For an empty tag-defined parent require a format-proven location in written source and unambiguous
 correspondence to the resulting parent. Only publication takes the source replacement path and runs sync.
+
+### Save required authored fields with their owners
+
+When a prospective node requires a stored project property, preview collects and validates its typed value alongside the
+source properties. Rescan identifies the new node to anchor in the per-source `@tags.yaml`. A dependent plan step sees
+the staged source and tag view. The approval digest covers both.
+
+After approval, under the project lock, record the original and approved revisions and the exact new entries in
+`.ardent/.pending-create.yaml` before replacing the source. Save the tag view through its usual revision-checked write,
+then remove the record. If publication stops, `ardent sync` checks which writes reached disk. It clears an unstarted
+operation, completes a missing view write, or recognizes both writes as complete. If either file changed unexpectedly,
+keep both files and the record and report the conflict. Retrying recovery preserves the entry's ID and creation time.
 
 ### Review dependent steps using previewed bytes
 

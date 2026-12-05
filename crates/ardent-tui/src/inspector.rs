@@ -144,6 +144,7 @@ fn metadata(
         ("description", description),
         ("value-type", Some(definition.value_type)),
         ("inline", Some(definition.inline.to_string())),
+        ("required", Some(definition.required.to_string())),
         ("allowed-values", allowed),
         (
             "show-when-empty",
@@ -176,6 +177,7 @@ fn metadata_key(name: &str) -> Option<&'static str> {
         "name" => Some("root.name"),
         "value-type" => Some("property.value-type"),
         "inline" => Some("property.inline"),
+        "required" => Some("property.required"),
         "allowed-values" => Some("property.allowed-values"),
         "show-when-empty" => Some("root.show-when-empty"),
         "description" => Some("root.description"),
@@ -738,6 +740,7 @@ mod tests {
                 "task.deadline".into(),
                 PropertyDefinition {
                     value_type: "String".into(),
+                    required: false,
                     inline: true,
                     show_when_empty: None,
                     description: Some("When the task is due.".into()),

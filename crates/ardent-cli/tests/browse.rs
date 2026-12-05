@@ -260,6 +260,11 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.select_lower_property_row("> ▾ actions:", "▸ @create-node")?;
     session.keys(b"p")?;
     session.select_lower_property_row("> ▸ type:", "▸ arguments:")?;
+    let action = session.wait_selected_property("▸ arguments:")?;
+    assert_eq!(
+        selected_property_row(&action),
+        Some("▸ arguments: child-type")
+    );
     session.keys(b"ljl")?;
     session.select_lower_property_row("▾ child-type", "▸ allowed-values:")?;
     session.keys(b"ljp")?;
@@ -281,12 +286,19 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"lj\r")?;
     session.wait_screen(&["+ rust.fn", "name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
+    session.wait_for("Enter to create")?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "impl Engine {}\nimpl Default for Engine {}\n"
+    );
+    session.keys(b"\r")?;
     session.wait_until("select the new function", |screen| {
-        screen
-            .contents()
-            .lines()
-            .filter_map(|row| row.split_once("││"))
-            .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
+        let view = screen.contents();
+        view.contains("Created ")
+            && view
+                .lines()
+                .filter_map(|row| row.split_once("││"))
+                .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
     })?;
     assert_eq!(
         fs::read_to_string(path)?,
@@ -306,7 +318,7 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
             "a.rs",
             "struct Counters {}\n",
             "rust.field",
-            &b"count\tu32\r"[..],
+            &b"u32\r"[..],
             "declared-type",
             &b"\x7f\x7f\x7fu64\r"[..],
             "count: u64",
@@ -337,8 +349,20 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
         session.keys(b"\r")?;
-        session.wait_for(&format!("+ {child}"))?;
+        let initial = if format == "rust" { "name:" } else { "text:" };
+        session.wait_for(&format!("+ {child}  {initial}"))?;
+        if format == "rust" {
+            session.keys(b"count\r")?;
+            session.wait_screen(
+                &["+ rust.field  declared-type:"],
+                &["+ rust.field  name:", "Enter to create"],
+            )?;
+            assert_eq!(fs::read_to_string(&path)?, source);
+        }
         session.keys(arguments)?;
+        session.wait_for("Enter to create")?;
+        assert_eq!(fs::read_to_string(&path)?, source);
+        session.keys(b"\r")?;
         let label = if format == "rust" { "count" } else { "item.2" };
         session.wait_until("finish creation and select the child", |screen| {
             let view = screen.contents();
@@ -355,6 +379,8 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.keys(b"\r")?;
         session.wait_for("Editing")?;
         session.keys(replacement)?;
+        session.wait_for("Press Enter to apply")?;
+        session.keys(b"\r")?;
         session.wait_until("save the edited property", |_| {
             fs::read_to_string(&path).is_ok_and(|s| s.contains(expected))
         })?;

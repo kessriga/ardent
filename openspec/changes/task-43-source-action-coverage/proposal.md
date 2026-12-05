@@ -19,6 +19,8 @@ only a few follow-up edits on a new Rust function.
 - Let any caller preview an action with its arguments. The host returns the outstanding properties and their owners, or
   a verified candidate ready for review. Preview leaves the project untouched. CLI and plan shorthand keep the selector
   first.
+- Save required authored properties in the new node's per-source tag entry when approval publishes the source. Recover
+  an interrupted creation on sync.
 - Review dependent edits against the proposed child and recheck each step during execution.
 - Subtree moves, heading promotion or demotion, reference renaming and language-level refactoring are outside this
   change.
@@ -27,6 +29,7 @@ only a few follow-up edits on a new Rust function.
 
 ### Modified Capabilities
 
+- `ardent-schemas` records required members, typed literal choices and contextual tag applications.
 - `node-tags` defines argument instances, required declarations and typed allowed values.
 - `format-components` lets formats describe prospective nodes, required children and source-specific property
   constraints.

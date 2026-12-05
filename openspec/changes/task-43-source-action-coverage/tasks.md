@@ -5,13 +5,13 @@
 - [x] 1.1 Add `#argument` and shared optional `allowed-values` to property and argument metadata. Test ordinary typed
       values, omitted versus empty rules, tag and qualified property declaration references, and inherited grants from
       two tags resolving to the same reference.
-- [ ] 1.2 Add required metadata to property and tag-application declarations. Cover inherited `root.name`, required
+- [x] 1.2 Add required metadata to property and tag-application declarations. Cover inherited `root.name`, required
       children and applied tags, contextual name requirements and defaults. Verify required status grants no edit
       permission.
-- [ ] 1.3 Extend the format metadata and host to describe draft owners, qualified properties and constraints. Cover
+- [x] 1.3 Extend the format metadata and host to describe draft owners, qualified properties and constraints. Cover
       known legacy bindings, a scanner-only component, duplicate or unmapped entries and malformed metadata. Update
       `guests/README.md`.
-- [ ] 1.4 Update discovery, the agent instructions and the terminal inspector. Expose only `child-type` under
+- [x] 1.4 Update discovery, the agent instructions and the terminal inspector. Expose only `child-type` under
       `create-node.arguments`. Preserve grant provenance, availability and reference navigation. Document inspecting the
       selector and entering the new node's properties in the README.
 
@@ -24,18 +24,21 @@
       already-correct Markdown markers, existing Rust keyword handling and a rejected over-wide replacement. Verify the
       requested property again after rescan.
 
-- [ ] 2.3 Expose generic read-only action preview using the shared candidate verifier. Resolve outstanding properties
+- [x] 2.3 Expose generic read-only action preview using the shared candidate verifier. Resolve outstanding properties
       recursively, preserve supplied values across partial previews, and return a verified candidate when complete.
       Exercise identical declaration IDs on distinct owners, defaults, invalid or stale bindings, cancellation and
       revision or permission changes before execution. Compare source, structure, views and configuration across
       previews.
 
+- [x] 2.4 Prepare required authored values in the per-source tag view, include it in approval, and recover either
+      publication phase. Test typed values, conflicting edits, preserved permissions and repeated recovery.
+
 ## 3. Ship Rust creation and property coverage
 
-- [ ] 3.1 Bind Rust creation inputs across the parent table to properties on their prospective owners, including
+- [x] 3.1 Bind Rust creation inputs across the parent table to properties on their prospective owners, including
       source-backed values such as initializers. Preserve the supported insertions and their constraints. Check every
       offered pair against its resulting node and direct parent.
-- [ ] 3.2 Resolve field names and types in braced and tuple forms. Test union and first-field names independently, and
+- [x] 3.2 Resolve field names and types in braced and tuple forms. Test union and first-field names independently, and
       preserve coverage of duplicate names, comments, separators, CRLF, receivers and empty signature parts.
 - [x] 3.3 Fill in the Rust property table using qualified declarations and writable ranges. Round-trip each property
       through discovery, execution and sync, including enum variant tuple fields, bounds, const generic types and
@@ -52,24 +55,24 @@
 - [x] 4.3 Update the README with a create-checkbox then check-it example. Exercise it with the released guest packages
       and confirm the selected node path and checked value after sync.
 
-- [ ] 4.4 Bind Markdown creation inputs to declared properties, including text on a paragraph or the required first list
+- [x] 4.4 Bind Markdown creation inputs to declared properties, including text on a paragraph or the required first list
       item. Test checkbox defaults and derived heading level. Verify the parent table and direct parentage after sync.
 
 ## 5. Preview and execute reviewed plans
 
-- [ ] 5.1 Use the shared preview from the picker and hosted agent. Show the owner, description and constraints for
+- [x] 5.1 Use the shared preview from the picker and hosted agent. Show the owner, description and constraints for
       outstanding properties. Test partial input and approval on both paths. Update the walkthroughs and agent
       instructions.
-- [ ] 5.2 Resolve dependent plan steps against fully initialized candidate bytes. Retest named-field edits, forbidden
+- [x] 5.2 Resolve dependent plan steps against fully initialized candidate bytes. Retest named-field edits, forbidden
       tuple-field renames, cancellation, changed permissions, stale revisions and failures after a committed step.
-- [ ] 5.3 Preserve selector-first CLI and plan shorthand through unambiguous property bindings. Compare both clients'
+- [x] 5.3 Preserve selector-first CLI and plan shorthand through unambiguous property bindings. Compare both clients'
       required values and resulting source for a union, named and tuple fields, and a Markdown list or checkbox.
 
 ## 6. Verify the complete change
 
-- [ ] 6.1 Follow `guests/README.md` for native guest tests, package rebuilds and packaging tests. Verify the release
+- [x] 6.1 Follow `guests/README.md` for native guest tests, package rebuilds and packaging tests. Verify the release
       packages and their metadata with the host integration tests.
-- [ ] 6.2 Run `just check-fast` after code or build-input changes during implementation and review. Format changed
+- [x] 6.2 Run `just check-fast` after code or build-input changes during implementation and review. Format changed
       Markdown with `just fmt-md`, excluding Markdown snapshot inputs. Read the edited Backlog task through the CLI and
       run `openspec validate --all --strict`.
 - [ ] 6.3 At finalization, record the maintainer's passing `just check` after the last code fix, or run it if delegated.

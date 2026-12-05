@@ -845,6 +845,32 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("root.tags"),
         Contents::List(Items::Tags(None), meta.tags),
     );
+    let applications = definitions.tag_applications(owner);
+    if !applications.is_empty() {
+        let entries = applications
+            .into_iter()
+            .map(|edge| {
+                let required = (
+                    "required".into(),
+                    property("required", edge.required.to_string()),
+                    None,
+                    Contents::Scalar,
+                );
+                (
+                    edge.tag.clone(),
+                    property("", format!("#{}", edge.tag)),
+                    None,
+                    Contents::AllowedType(edge.tag.clone(), vec![required]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let summary = entries
+            .iter()
+            .map(|(_, row, _, _)| row.value.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        add("tag-applications", summary, None, Contents::Fields(entries));
+    }
     if let Some(color) = meta.color {
         add(
             "color",

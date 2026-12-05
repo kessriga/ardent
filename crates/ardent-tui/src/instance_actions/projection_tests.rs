@@ -42,7 +42,8 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
             delete: Some(path.clone()),
             create: vec![CreateSignature {
                 child_type: "rust.comment".into(),
-                arguments: vec![],
+                properties: vec![],
+                nodes: vec![],
             }],
             set_property: vec![PropertyAction {
                 node_path: path.clone(),

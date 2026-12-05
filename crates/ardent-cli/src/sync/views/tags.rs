@@ -5,6 +5,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
@@ -88,6 +89,73 @@ pub(crate) struct TagRows {
     pub diagnostics: Vec<String>,
     pub members: MemberKeys,
     pub writable_entries: BTreeMap<usize, String>,
+}
+
+impl TagRows {
+    /// Add declaration-backed tags after authored fields have determined empty-node visibility.
+    pub(crate) fn apply_required(
+        &mut self,
+        definitions: &TagDefinitions,
+        outline: &Outline,
+        properties: &mut Arc<NodeProperties>,
+        declarations: &mut BTreeMap<(usize, usize), String>,
+    ) {
+        if !definitions.has_required_tag_applications() {
+            return;
+        }
+        let mut cache = BTreeMap::new();
+        for (node, target) in outline.nodes.iter().enumerate() {
+            let authored = self
+                .labels
+                .get(&node)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let owners = std::iter::once(target.type_tag.as_str())
+                .chain(authored.iter().map(|(tag, _)| tag.as_str()));
+            let mut additions = Vec::new();
+            for owner in owners {
+                let required = cache.entry(owner.to_owned()).or_insert_with_key(|owner| {
+                    match definitions.required_tags(owner) {
+                        Ok(tags) => tags,
+                        Err(error) => {
+                            self.diagnostics.push(format!("{owner}: {error}"));
+                            Vec::new()
+                        }
+                    }
+                });
+                for tag in required.iter() {
+                    if !authored.contains(tag) && !additions.contains(tag) {
+                        additions.push(tag.clone());
+                    }
+                }
+            }
+            if additions.is_empty() {
+                continue;
+            }
+            let tags = self.labels.entry(node).or_default();
+            tags.extend(additions);
+            let value = tags
+                .iter()
+                .map(|(name, _)| format!("#{name}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let rows = Arc::make_mut(properties).entry(node).or_default();
+            let existing = declarations
+                .range((node, 0)..=(node, usize::MAX))
+                .find(|(_, key)| *key == "root.tags")
+                .map(|(&(_, row), _)| row);
+            if let Some(row) = existing {
+                rows[row].value = value;
+            } else {
+                declarations.insert((node, rows.len()), "root.tags".into());
+                rows.push(Property {
+                    name: "tags".into(),
+                    value,
+                    inline: false,
+                });
+            }
+        }
+    }
 }
 
 pub(crate) fn tag_properties(

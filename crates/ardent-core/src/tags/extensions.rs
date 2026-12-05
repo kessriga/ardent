@@ -20,6 +20,8 @@ pub(super) struct PropertyOverride {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TagExtension {
+    #[serde(default, rename = "tag-applications")]
+    pub(super) tag_applications: Vec<super::TagApplication>,
     #[serde(default, rename = "child-defaults")]
     pub(super) child_defaults: ChildDefaults,
     #[serde(

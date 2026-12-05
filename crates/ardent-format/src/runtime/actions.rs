@@ -1,14 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ardent_core::actions::{CreateArgument, CreateGrant, CreateSignature};
-use ardent_core::tags::{FormatTag, ValueType};
+use super::tags::Registry;
+use crate::CreationOffers;
+use ardent_core::actions::{CreateGrant, CreateSignature};
+use ardent_core::tags::FormatTag;
+mod drafts;
 
 use super::{
     CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
 };
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions" });
-use exports::ardent::format::source_creation::Insertion;
+use exports::ardent::format::source_creation::{Insertion, Signature};
 
 mod rich {
     wasmtime::component::bindgen!({ path: "../../wit", world: "source-creation-arguments" });
@@ -79,12 +82,13 @@ impl Runtime {
         Ok(())
     }
 
-    pub(crate) fn create_signatures(
+    pub(crate) fn bound_offers(
         &mut self,
         format: &str,
         source: &[u8],
         parent: usize,
-    ) -> Result<Vec<CreateSignature>, RuntimeError> {
+        selected: Option<&str>,
+    ) -> Result<CreationOffers, RuntimeError> {
         let parent = source_node_index(source, parent)?;
         let signatures = self
             .call(|i| match i.source_actions()? {
@@ -96,61 +100,84 @@ impl Runtime {
                 None => Ok(Ok(Vec::new())),
             })?
             .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
-        let mut children = BTreeSet::new();
-        let mut result = Vec::new();
-        for signature in signatures {
-            let child = signature.child_type.as_str();
-            if !child
-                .strip_prefix(format)
-                .and_then(|suffix| suffix.strip_prefix('.'))
-                .is_some_and(super::tags::segment)
-                || !children.insert(signature.child_type.clone())
-            {
-                return Err(RuntimeError::Invalid("invalid or duplicate create type"));
-            }
-            let mut names = BTreeSet::new();
-            let mut arguments = Vec::new();
-            for arg in signature.arguments {
-                if arg.name == "child-type"
-                    || !super::tags::segment(&arg.name)
-                    || !names.insert(arg.name.clone())
-                {
-                    return Err(RuntimeError::Invalid(
-                        "invalid or duplicate create argument",
-                    ));
-                }
-                let metadata =
-                    self.call(|i| match i.argument_metadata()? {
-                        Some(bindings) => bindings
-                            .ardent_format_creation_arguments()
-                            .call_describe(&mut i.store, source, parent, child, &arg.name),
-                        None => Ok(None),
-                    })?;
-                let mut argument = CreateArgument::required(
-                    &arg.name,
-                    self.creation_constraint(child, &arg.name)?,
-                );
-                argument.required = arg.required;
-                if let Some(metadata) = metadata {
-                    apply_metadata(&mut argument, metadata)?;
-                }
-                arguments.push(argument);
-            }
-            result.push(CreateSignature {
-                child_type: signature.child_type,
-                arguments,
-            });
+        if signatures.is_empty() {
+            return Ok(CreationOffers::default());
         }
-        Ok(result)
+        let declarations = self.tag_declarations()?;
+        let registry = Registry::new(&declarations)?;
+        collect_offers(format, signatures, selected, |signature| {
+            self.bind_signature(format, source, parent, signature, &registry)
+        })
+    }
+
+    fn bind_signature(
+        &mut self,
+        format: &str,
+        source: &[u8],
+        parent: Option<u32>,
+        signature: &Signature,
+        registry: &Registry<'_>,
+    ) -> Result<CreateSignature, RuntimeError> {
+        let child = signature.child_type.as_str();
+        let args = &signature.arguments;
+        let mut seen = BTreeSet::new();
+        if args.iter().any(|a| {
+            a.name == "child-type" || !super::tags::segment(&a.name) || !seen.insert(&a.name)
+        }) {
+            return Err(RuntimeError::Invalid("invalid or duplicate create input"));
+        }
+        let inputs: Vec<_> = args.iter().map(|a| a.name.clone()).collect();
+        let descriptor = self.call(|i| match i.creation_drafts()? {
+            Some(bindings) => bindings
+                .ardent_format_creation_drafts()
+                .call_describe(&mut i.store, source, parent, child, &inputs)
+                .map(Some),
+            None => Ok(None),
+        })?;
+        let shape = match descriptor {
+            Some(shape) => shape.map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?,
+            None => drafts::legacy(child, &inputs, registry).ok_or(RuntimeError::Invalid(
+                "creation choice has no supported property bindings",
+            ))?,
+        };
+        let mut draft = drafts::resolve(format, child, shape, args, registry)?;
+        for (arg, property) in args.iter().zip(&mut draft.properties) {
+            property.constraint = self.creation_constraint(child, &arg.name)?;
+            let metadata = self.call(|i| match i.argument_metadata()? {
+                Some(bindings) => bindings.ardent_format_creation_arguments().call_describe(
+                    &mut i.store,
+                    source,
+                    parent,
+                    child,
+                    &arg.name,
+                ),
+                None => Ok(None),
+            })?;
+            if let Some(metadata) = metadata {
+                drafts::apply_metadata(property, metadata)?;
+            }
+        }
+        Ok(draft)
     }
 
     pub(crate) fn prepare_create(
         &mut self,
+        format: &str,
         source: &[u8],
         parent: usize,
         child_type: &str,
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
+        let mut offers = self.bound_offers(format, source, parent, Some(child_type))?;
+        if let Some(reason) = offers.rejected.remove(child_type) {
+            return Err(RuntimeError::Action(reason));
+        }
+        let offer = offers.signatures.pop().ok_or(RuntimeError::Invalid(
+            "creation choice has no supported property bindings",
+        ))?;
+        offer
+            .validate_arguments(arguments)
+            .map_err(RuntimeError::Action)?;
         let parent = source_node_index(source, parent)?;
         let result = self
             .call(|i| match i.source_actions()? {
@@ -168,32 +195,42 @@ impl Runtime {
     }
 }
 
-fn apply_metadata(
-    argument: &mut CreateArgument,
-    metadata: rich::Metadata,
-) -> Result<(), RuntimeError> {
-    let valid = |text: &str| {
-        !text.trim().is_empty() && text.len() <= 1024 && !text.chars().any(char::is_control)
-    };
-    if !valid(&metadata.description)
-        || metadata
-            .constraint
-            .as_deref()
-            .is_some_and(|text| !valid(text))
-    {
-        return Err(RuntimeError::Invalid("invalid creation argument metadata"));
+fn collect_offers(
+    format: &str,
+    signatures: Vec<Signature>,
+    selected: Option<&str>,
+    mut bind: impl FnMut(&Signature) -> Result<CreateSignature, RuntimeError>,
+) -> Result<CreationOffers, RuntimeError> {
+    let mut seen = BTreeSet::new();
+    let mut result = CreationOffers::default();
+    for signature in signatures {
+        let child = &signature.child_type;
+        if !child
+            .strip_prefix(format)
+            .and_then(|s| s.strip_prefix('.'))
+            .is_some_and(super::tags::segment)
+            || selected.is_some_and(|target| target != child)
+        {
+            continue;
+        }
+        if !seen.insert(child.clone()) {
+            result
+                .rejected
+                .insert(child.clone(), "duplicate creation signature".into());
+            continue;
+        }
+        match bind(&signature) {
+            Ok(draft) => result.signatures.push(draft),
+            Err(error @ (RuntimeError::Invalid(_) | RuntimeError::Action(_))) => {
+                result.rejected.insert(child.clone(), error.to_string());
+            }
+            Err(error) => return Err(error),
+        }
     }
-    argument.value_type = match metadata.value_type {
-        rich::ValueType::Text => ValueType::String,
-        rich::ValueType::Boolean => ValueType::Boolean,
-        rich::ValueType::Integer => ValueType::Integer,
-        rich::ValueType::Number => ValueType::Number,
-    };
-    argument.description = Some(metadata.description);
-    if metadata.constraint.is_some() {
-        argument.constraint = metadata.constraint;
-    }
-    Ok(())
+    result
+        .signatures
+        .retain(|s| !result.rejected.contains_key(&s.child_type));
+    Ok(result)
 }
 
 fn checked_insertion(
@@ -217,21 +254,36 @@ mod tests {
     use super::*;
     use ardent_core::actions::NodeAction;
     #[test]
-    fn creation_metadata_rejects_blank_descriptions_and_control_characters() {
-        for (description, constraint) in [(" ", None), ("A type", Some("line\nbreak"))] {
-            let mut arg = CreateArgument::required("type", None);
-            assert!(
-                apply_metadata(
-                    &mut arg,
-                    rich::Metadata {
-                        description: description.into(),
-                        value_type: rich::ValueType::Text,
-                        constraint: constraint.map(str::to_owned),
-                    }
-                )
-                .is_err()
-            );
-        }
+    fn discovery_keeps_valid_siblings_and_reports_rejected_children() -> Result<(), RuntimeError> {
+        let signatures = [
+            "demo.valid",
+            "demo.missing",
+            "demo.duplicate",
+            "demo.duplicate",
+            "other.invalid",
+        ]
+        .into_iter()
+        .map(|child| Signature {
+            child_type: child.into(),
+            arguments: Vec::new(),
+        })
+        .collect();
+        let offers = collect_offers("demo", signatures, None, |s| {
+            if s.child_type == "demo.missing" {
+                return Err(RuntimeError::Invalid("unknown draft binding"));
+            }
+            Ok(CreateSignature {
+                child_type: s.child_type.clone(),
+                nodes: Vec::new(),
+                properties: Vec::new(),
+            })
+        })?;
+        assert_eq!(offers.signatures.len(), 1);
+        assert_eq!(offers.signatures[0].child_type, "demo.valid");
+        assert_eq!(offers.rejected.len(), 2);
+        assert!(offers.rejected["demo.missing"].contains("unknown draft binding"));
+        assert!(offers.rejected["demo.duplicate"].contains("duplicate"));
+        Ok(())
     }
 
     #[test]
@@ -246,7 +298,12 @@ mod tests {
         let mut scanner = Runtime::compile(include_bytes!(
             "../../../ardent-cli/tests/components/test-scanner.wasm"
         ))?;
-        assert!(scanner.create_signatures("demo", b"sample", 0)?.is_empty());
+        assert!(
+            scanner
+                .bound_offers("demo", b"sample", 0, None)?
+                .signatures
+                .is_empty()
+        );
         assert!(scanner.deletion_extent(b"sample", 1, 0..6)?.is_none());
         assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
@@ -258,7 +315,7 @@ mod tests {
         );
         assert!(
             scanner
-                .prepare_create(b"sample", 0, "demo.text", &[])
+                .prepare_create("demo", b"sample", 0, "demo.text", &[])
                 .is_err()
         );
         scanner.scan("input.txt", b"sample")?;

@@ -120,7 +120,7 @@ impl Runtime {
             }
         }
         let definitions = if outline.is_some() {
-            self.descriptions(&registry)?
+            self.descriptions(format, &registry)?
                 .properties(format, &tags.declarations)?
         } else {
             BTreeMap::new()
@@ -133,11 +133,8 @@ impl Runtime {
         })
     }
 
-    pub(crate) fn tag_definitions(
-        &mut self,
-        format: &str,
-    ) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
-        let declarations = self.call(|i| {
+    pub(super) fn tag_declarations(&mut self) -> Result<Vec<Declaration>, RuntimeError> {
+        self.call(|i| {
             if i.component
                 .get_export_index(&mut i.store, None, "ardent:format/node-tags@0.1.0")
                 .is_none()
@@ -150,10 +147,17 @@ impl Runtime {
             bindings
                 .ardent_format_node_tags()
                 .call_declarations(&mut i.store)
-        })?;
+        })
+    }
+
+    pub(crate) fn tag_definitions(
+        &mut self,
+        format: &str,
+    ) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
+        let declarations = self.tag_declarations()?;
         let registry = Registry::new(&declarations)?;
         let primary_edits = self.primary_property_edits(format, &registry)?;
-        let descriptions = self.descriptions(&registry)?;
+        let descriptions = self.descriptions(format, &registry)?;
         let layouts = layouts::checked(self.tag_layouts()?, &registry)?;
         let mut types = BTreeMap::from([(
             format!("{format}.file"),
@@ -251,7 +255,7 @@ impl Runtime {
 
 type Members<'a> = BTreeMap<&'a str, (ValueType, bool)>;
 
-struct Registry<'a> {
+pub(super) struct Registry<'a> {
     members: BTreeMap<&'a str, Members<'a>>,
     contributors: BTreeMap<&'a str, Vec<&'a str>>,
     ordered_members: BTreeMap<&'a str, &'a [Member]>,
@@ -265,7 +269,7 @@ pub(super) fn segment(name: &str) -> bool {
 }
 
 impl<'a> Registry<'a> {
-    fn new(declarations: &'a [Declaration]) -> Result<Self, RuntimeError> {
+    pub(super) fn new(declarations: &'a [Declaration]) -> Result<Self, RuntimeError> {
         let mut registry = Self {
             members: BTreeMap::new(),
             contributors: BTreeMap::new(),
@@ -334,6 +338,46 @@ impl<'a> Registry<'a> {
             ));
         }
         Ok(registry)
+    }
+
+    pub(super) fn draft_property(
+        &self,
+        format: &str,
+        node_type: &str,
+        key: &str,
+        budget: &mut usize,
+    ) -> Result<Option<ardent_core::tags::ValueType>, RuntimeError> {
+        use ardent_core::tags::ValueType as Core;
+        let Some(tag) = node_type
+            .strip_prefix(format)
+            .and_then(|s| s.strip_prefix('.'))
+            .filter(|s| self.members.contains_key(s))
+        else {
+            return Ok(None);
+        };
+        if key == "root.name" {
+            return Ok(Some(Core::String));
+        }
+        let Some((owner, name)) = key
+            .strip_prefix(format)
+            .and_then(|s| s.strip_prefix('.'))
+            .and_then(|s| s.rsplit_once('.'))
+        else {
+            return Ok(None);
+        };
+        if !self.includes(tag, owner, budget)? {
+            return Ok(None);
+        }
+        Ok(self
+            .members
+            .get(owner)
+            .and_then(|m| m.get(name))
+            .map(|(kind, _)| match kind {
+                ValueType::Text => Core::String,
+                ValueType::Integer => Core::Integer,
+                ValueType::Number => Core::Number,
+                ValueType::Boolean => Core::Boolean,
+            }))
     }
 
     fn members_for_nodes<'n>(
@@ -661,7 +705,11 @@ mod tests {
         assert_eq!(rows[&3][0].value, "true");
         assert_eq!(rows[&4][0].value, "false");
         assert_eq!(rows[&6][0].value, "2");
-        assert_eq!(members[&3], ["markdown.checkbox.checked"]);
+        assert_eq!(
+            members[&3],
+            ["markdown.checkbox.checked", "markdown.checkbox.text"]
+        );
+        assert!(definitions["markdown.checkbox.checked"].required);
         assert_eq!(definitions["markdown.heading.level"].value_type, "Integer");
         assert!(!definitions["markdown.heading.level"].inline);
         assert_eq!(
@@ -716,7 +764,7 @@ mod tests {
         }
         let predicate = &schema["rust.where-predicate"];
         assert!(predicate.tags.is_empty());
-        assert!(predicate.properties.is_empty());
+        assert!(predicate.properties.contains_key("declaration"));
         assert_eq!(
             predicate.description.as_deref(),
             Some("A predicate in the where clause of a function.")
@@ -733,6 +781,8 @@ mod tests {
                 inline: true,
                 show_when_empty: None,
                 description: Some("The visibility modifier written on the declaration.".into()),
+                required: false,
+                allowed_values: None,
             }
         );
         assert!(schema["rust.file"].tags.is_empty());

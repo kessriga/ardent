@@ -68,11 +68,10 @@ impl InspectedActions {
             arguments,
         };
         let creates = self.supported.create.iter().filter_map(|offer| {
-            let mut arguments = vec![ActionParameter::selector(
+            let arguments = vec![ActionParameter::selector(
                 ActionVerb::CreateNode,
                 [offer.child_type.clone()],
             )?];
-            arguments.extend_from_slice(&offer.arguments);
             Some(choice(
                 node,
                 ActionVerb::CreateNode,

@@ -1,4 +1,4 @@
-use ardent_core::actions::CreateSignature;
+use ardent_core::actions::{DraftProperty, PropertyBinding};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -10,25 +10,41 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
-    pub fn submit(&mut self, signature: &CreateSignature) -> Result<Vec<String>, String> {
-        if let Some((i, (field, _))) = signature
-            .arguments
-            .iter()
-            .zip(&self.values)
-            .enumerate()
-            .find(|(_, (field, value))| field.required && value.is_empty())
-        {
-            self.focus = i;
-            self.caret = 0;
-            return Err(format!("{} is required", field.name));
+    pub fn submit(&mut self, properties: &[DraftProperty]) -> Result<Vec<PropertyBinding>, String> {
+        let mut bindings = Vec::new();
+        for (index, (property, value)) in properties.iter().zip(&self.values).enumerate() {
+            if value.is_empty() {
+                continue;
+            }
+            if property
+                .value_type
+                .parse_allowed(value, property.allowed_values.as_deref())
+                .is_none()
+            {
+                self.focus = index;
+                self.caret = value.len();
+                self.selected = true;
+                return Err(format!(
+                    "{} expects a permitted {:?} value",
+                    property.label(),
+                    property.value_type
+                ));
+            }
+            bindings.push(PropertyBinding {
+                owner: property.owner.clone(),
+                declaration: property.declaration.clone(),
+                value: value.clone(),
+            });
         }
-        let end = self
-            .values
-            .iter()
-            .rposition(|v| !v.is_empty())
-            .map_or(0, |i| i + 1);
-        signature.validate_arguments(&self.values[..end])?;
-        Ok(self.values[..end].to_vec())
+        if bindings.is_empty()
+            && let Some(index) = properties.iter().position(|p| p.required)
+        {
+            self.focus = index;
+            self.caret = 0;
+            self.selected = false;
+            return Err(format!("{} is required", properties[index].label()));
+        }
+        Ok(bindings)
     }
 
     /// Return whether text changed so the draft can clear its validation message.

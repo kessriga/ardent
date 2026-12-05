@@ -138,7 +138,10 @@ fn block_lines(
 
 fn delimited(delimiter: &str, text: &str) -> Vec<String> {
     std::iter::once(delimiter)
-        .chain(text.lines())
+        .chain(
+            text.split('\n')
+                .map(|line| line.strip_suffix('\r').unwrap_or(line)),
+        )
         .chain(std::iter::once(delimiter))
         .map(String::from)
         .collect()

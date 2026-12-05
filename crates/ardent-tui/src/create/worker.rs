@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use ardent_core::actions::{CreateSignature, Created, SourceActions};
+use ardent_core::actions::{
+    ActionPreview, CreateSignature, Created, PreviewRequest, SourceActions,
+};
 use crossterm::event::KeyEvent;
 
 use super::Pick;
@@ -14,23 +16,31 @@ pub(super) enum Operation {
     Refresh {
         selected: Option<String>,
     },
+    Preview(PreviewRequest),
     Create {
-        kind: String,
-        arguments: Vec<String>,
+        request: PreviewRequest,
+        digest: String,
     },
 }
 
 pub(super) enum Response {
-    Types(Vec<CreateSignature>),
+    Types(
+        Vec<CreateSignature>,
+        Option<(PreviewRequest, ActionPreview)>,
+    ),
+    Preview(PreviewRequest, ActionPreview),
     Property(String),
     Created(Created),
-    Refreshed { selected: Option<String> },
+    Refreshed {
+        selected: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Activity {
     List,
     Pick,
+    Preview,
     Create,
     Refresh,
 }
@@ -60,6 +70,7 @@ impl Pending {
         let activity = match &operation {
             Operation::List => Activity::List,
             Operation::Pick(_) => Activity::Pick,
+            Operation::Preview(_) => Activity::Preview,
             Operation::Create { .. } => Activity::Create,
             Operation::Refresh { .. } => Activity::Refresh,
         };
@@ -77,7 +88,17 @@ impl Pending {
                     .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 match operation {
-                    Operation::List => service.list(&target, &hash).map(Response::Types),
+                    Operation::List => {
+                        let types = service.list(&target, &hash)?;
+                        let preview = if let [only] = types.as_slice() {
+                            let request = super::create_request(&only.child_type);
+                            let result = service.preview(&target, &hash, &request)?;
+                            Some((request, result))
+                        } else {
+                            None
+                        };
+                        Ok(Response::Types(types, preview))
+                    }
                     Operation::Pick(Pick::ChildType(child_type)) => {
                         let signature = service
                             .list(&target, &hash)?
@@ -88,7 +109,9 @@ impl Pending {
                                     "@create-node {child_type} is no longer available on {target}"
                                 ))
                             })?;
-                        Ok(Response::Types(vec![signature]))
+                        let request = super::create_request(&child_type);
+                        let preview = service.preview(&target, &hash, &request)?;
+                        Ok(Response::Types(vec![signature], Some((request, preview))))
                     }
                     Operation::Pick(Pick::Property(declaration)) => {
                         let available = service.available(&target, &hash, &|| {
@@ -108,8 +131,12 @@ impl Pending {
                     Operation::Refresh { selected } => service
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
-                    Operation::Create { kind, arguments } => service
-                        .create(&target, &hash, &kind, &arguments)
+                    Operation::Preview(request) => {
+                        let result = service.preview(&target, &hash, &request)?;
+                        Ok(Response::Preview(request, result))
+                    }
+                    Operation::Create { request, digest } => service
+                        .execute_preview(&target, &hash, &request, &digest)
                         .map(Response::Created),
                 }
             })?;
@@ -125,11 +152,17 @@ impl Pending {
     }
 
     pub(super) fn listing(&self) -> bool {
-        matches!(self.activity, Activity::List | Activity::Pick)
+        matches!(
+            self.activity,
+            Activity::List | Activity::Pick | Activity::Preview
+        )
     }
 
     pub(super) fn replays_unavailable_input(&self) -> bool {
         self.activity == Activity::List
+    }
+    pub(super) fn previewing(&self) -> bool {
+        self.activity == Activity::Preview
     }
     pub(super) fn refreshing(&self) -> bool {
         self.activity == Activity::Refresh
@@ -144,6 +177,7 @@ impl Pending {
         } else {
             Some(match self.activity {
                 Activity::List => "Loading child types…",
+                Activity::Preview => "Previewing action…",
                 Activity::Pick => "Checking the selected action…",
                 Activity::Create => "Creating child…",
                 Activity::Refresh => "Refreshing created child…",
@@ -200,7 +234,7 @@ mod tests {
             let (release, wait) = mpsc::channel();
             let handle = thread::spawn(move || {
                 wait.recv().expect("release worker");
-                Ok(Response::Types(Vec::new()))
+                Ok(Response::Types(Vec::new(), None))
             });
             let pending = Pending {
                 file: String::new(),

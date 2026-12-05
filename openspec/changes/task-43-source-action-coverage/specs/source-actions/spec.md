@@ -109,3 +109,26 @@ edits.
 
 - **WHEN** a checkbox replacement produces the requested Boolean but also replaces part of the item's text
 - **THEN** the host rejects the replacement and the original bytes stay intact
+
+### Requirement: Publish required authored properties with the created node
+
+A creation that needs authored values SHALL preview the source insertion and the typed fields for the new nodes'
+per-source tag view together. Approval SHALL recheck both inputs, preserve other entries, and anchor each new entry to
+the verified owner. Sync SHALL recover an interrupted publication under the project lock.
+
+#### Scenario: A Rust field requires a review priority
+
+- **WHEN** a project requires an integer `review.priority` on each Rust field and supplies no default
+- **THEN** preview requests the priority alongside the field's name and declared type
+- **AND** approval writes the named, typed field to Rust and the approved integer to its entry in `@tags.yaml`
+
+#### Scenario: Recover an interrupted creation
+
+- **WHEN** publication stops after replacing the source and before saving the approved tag entry
+- **THEN** sync finishes that entry exactly once if the source and view still match the recorded revisions
+- **AND** if another edit conflicts, sync reports the affected file and preserves the source, view and recovery record
+
+#### Scenario: Source publication did not start
+
+- **WHEN** publication stops after recording the approved creation and both original files still match
+- **THEN** sync clears the pending creation and leaves both files as they were

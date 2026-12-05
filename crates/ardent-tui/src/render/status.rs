@@ -27,7 +27,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             if draft.saving() {
                 "Saving…"
             } else {
-                draft.mode_label().unwrap_or("Editing")
+                draft
+                    .preview_status()
+                    .or_else(|| draft.mode_label())
+                    .unwrap_or("Editing")
             }
         })
     });

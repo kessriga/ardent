@@ -188,6 +188,10 @@ fn run_with_lock(
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
+    creation_store::recover(root).map_err(|source| SyncError::Io {
+        path: ardent_dir.clone(),
+        source,
+    })?;
     let mut report = Report::default();
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let packages =
@@ -378,6 +382,7 @@ fn run_with_lock(
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
         match target.kind {
             EditKind::Source { .. }
+            | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }
             | EditKind::NodeSource { .. }
             | EditKind::RefreshSource => Err(io::Error::other(
@@ -889,3 +894,5 @@ mod tests {
         Ok(())
     }
 }
+
+pub(crate) use views::creation_store;

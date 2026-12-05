@@ -449,6 +449,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
             value_type: "Integer".into(),
+            required: false,
             inline: true,
             show_when_empty: None,
             allowed_values: None,
@@ -569,6 +570,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         [
             "root.description",
             "root.show-when-empty",
+            "property.required",
             "property.value-type",
             "property.inline",
             "issue.priority",

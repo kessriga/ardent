@@ -1,9 +1,13 @@
+mod initialization;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use ardent_core::actions::{ActionPreview, PreviewRequest, PropertyBinding, SourceActions};
 use ardent_core::structure;
+use ardent_core::tags::ActionVerb;
 use serde_json::{Value, json};
 
 use super::{Plan, Step};
@@ -81,6 +85,99 @@ fn previews_the_properties_of_the_created_field_before_writing() -> io::Result<(
         written.contains("count: u64") && written.contains("total: usize"),
         "{written}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_result()
+-> io::Result<()> {
+    let source = b"mod nested {}\n";
+    let (dir, mut project) = rust_project(source)?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let file = &outline.nodes[0].path;
+    let mut request = PreviewRequest {
+        verb: ActionVerb::CreateNode,
+        arguments: vec!["rust.union".into()],
+        scope: None,
+        initialization: vec![],
+    };
+    let ActionPreview::Outstanding { scope, properties } =
+        project.preview(file, &revision, &request)?
+    else {
+        return Err(io::Error::other("expected initialization"));
+    };
+    let slots: Vec<_> = properties
+        .iter()
+        .map(|p| (p.owner.as_str(), p.declaration.as_str()))
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (".", "root.name"),
+            ("first-field", "root.name"),
+            ("first-field", "rust.field.declared-type")
+        ]
+    );
+    let bind = |owner: &str, key: &str, value: &str| PropertyBinding {
+        owner: owner.into(),
+        declaration: key.into(),
+        value: value.into(),
+    };
+    request.initialization.push(bind(".", "root.name", "Word"));
+    assert!(project.preview(file, &revision, &request).is_err());
+    request.scope = Some(scope.clone());
+    let ActionPreview::Outstanding { properties, .. } =
+        project.preview(file, &revision, &request)?
+    else {
+        return Err(io::Error::other("expected field initialization"));
+    };
+    assert_eq!(properties.len(), 2);
+    assert!(properties.iter().all(|p| p.owner == "first-field"));
+    assert!(
+        project
+            .preview("a.rs#mod nested", &revision, &request)
+            .is_err()
+    );
+    request.initialization.extend([
+        bind("first-field", "root.name", "bits"),
+        bind("first-field", "rust.field.declared-type", "u32"),
+    ]);
+    let ActionPreview::Complete { node_path, digest } =
+        project.preview(file, &revision, &request)?
+    else {
+        return Err(io::Error::other("incomplete union"));
+    };
+    let mut invalid = request.clone();
+    invalid
+        .initialization
+        .push(bind("first-field", "root.name", "duplicate"));
+    assert!(project.preview(file, &revision, &invalid).is_err());
+    invalid.initialization.pop();
+    invalid.initialization[0].owner = "foreign".into();
+    assert!(project.preview(file, &revision, &invalid).is_err());
+    invalid = request.clone();
+    invalid.initialization[0].value = "Other".into();
+    assert!(
+        project
+            .execute_preview(file, &revision, &invalid, &digest)
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[{
+        "verb":"create-node","target":{"node_path":file},"arguments":["rust.union"],
+        "scope":scope,"initialization":request.initialization
+    }]}))?;
+    let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
+    let approved = plan.review(&project, &mut observed, &|| true)?;
+    assert!(approved.descriptions()[0].contains("first-field root.name"));
+    let changed = project.execute_preview(file, &revision, &request, &digest)?;
+    assert_eq!(changed.node_path, node_path);
+    assert!(
+        approved
+            .execute(&project, observed, &|| true, &|_, _| {})
+            .is_err()
+    );
+    assert!(fs::read_to_string(dir.path().join("a.rs"))?.contains("bits: u32"));
     Ok(())
 }
 
@@ -569,12 +666,27 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     assert_eq!(choice["node_path"], node.path);
     assert_eq!(choice["granted-by"], json!(["rust.inherent-impl", "make"]));
     assert_eq!(choice["enabled"], true);
-    let args = choice["parameters"].as_array().expect("ordered parameters");
-    assert_eq!(args.len(), 1);
-    assert_eq!(args[0]["name"], "name");
-    assert_eq!(args[0]["required"], true);
-    assert_eq!(args[0]["description"], "The name of the function");
-    assert!(args[0]["constraint"].is_string());
+    assert_eq!(choice["parameters"], json!([]));
+    let request = PreviewRequest {
+        verb: ActionVerb::CreateNode,
+        arguments: vec!["rust.fn".into()],
+        scope: None,
+        initialization: vec![],
+    };
+    let ActionPreview::Outstanding { properties, .. } =
+        project.preview_action_at(&node.path, Some(&revision), &request, Some(&|| true))?
+    else {
+        return Err(io::Error::other("missing function name"));
+    };
+    let name = &properties[0];
+    assert_eq!(name.owner, ".");
+    assert_eq!(name.declaration, "root.name");
+    assert!(name.required);
+    assert_eq!(
+        name.description.as_deref(),
+        Some("The name of the function")
+    );
+    assert!(name.constraint.is_some());
     let selector = &groups
         .iter()
         .find(|g| g["verb"] == "create-node")

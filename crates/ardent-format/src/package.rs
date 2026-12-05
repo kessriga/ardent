@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 mod session;
 pub use session::FormatSession;
 
-use crate::SourceRows;
+use crate::{CreationOffers, SourceRows};
 use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
@@ -459,7 +459,16 @@ impl FormatPlugin {
         source: &[u8],
         parent: usize,
     ) -> Result<Vec<CreateSignature>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.create_signatures(&self.name, source, parent))
+        Ok(self.creation_offers(source, parent)?.signatures)
+    }
+
+    /// Discover available child types and the reasons an identifiable choice cannot initialize its properties.
+    pub fn creation_offers(
+        &mut self,
+        source: &[u8],
+        parent: usize,
+    ) -> Result<CreationOffers, RuntimeError> {
+        self.with_runtime(|runtime| runtime.bound_offers(&self.name, source, parent, None))
     }
 
     /// Prepare a single insertion for the same source revision and source-only outline index.
@@ -470,7 +479,9 @@ impl FormatPlugin {
         child_type: &str,
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
-        self.with_runtime(|runtime| runtime.prepare_create(source, parent, child_type, arguments))
+        self.with_runtime(|runtime| {
+            runtime.prepare_create(&self.name, source, parent, child_type, arguments)
+        })
     }
 
     /// Discover intrinsic edits on scanner nodes, indexed in the outline including its file root.

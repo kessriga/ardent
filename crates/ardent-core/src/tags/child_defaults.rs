@@ -1,17 +1,17 @@
 //! Project-owned property values supplied by the parent tag to a named child.
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{AssignmentError, ROOT, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
-pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DefaultValue>>;
+pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
 
 // Use float bits so a finite numeric setting participates in the tag configuration's cache signature.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "FieldValue")]
-pub(super) enum DefaultValue {
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(try_from = "FieldValue", into = "FieldValue")]
+pub enum DeclarationValue {
     Text(String),
     Integer(i64),
     Unsigned(u64),
@@ -19,7 +19,7 @@ pub(super) enum DefaultValue {
     Flag(bool),
 }
 
-impl TryFrom<FieldValue> for DefaultValue {
+impl TryFrom<FieldValue> for DeclarationValue {
     type Error = &'static str;
 
     fn try_from(value: FieldValue) -> Result<Self, Self::Error> {
@@ -29,13 +29,19 @@ impl TryFrom<FieldValue> for DefaultValue {
             FieldValue::Unsigned(v) => Ok(Self::Unsigned(v)),
             FieldValue::Number(v) if v.is_finite() => Ok(Self::Number(v.to_bits())),
             FieldValue::Flag(v) => Ok(Self::Flag(v)),
-            _ => Err("child-defaults expects a string, Boolean or finite number"),
+            _ => Err("expected a string, Boolean or finite number"),
         }
     }
 }
 
-impl DefaultValue {
-    fn value(&self) -> FieldValue {
+impl From<DeclarationValue> for FieldValue {
+    fn from(value: DeclarationValue) -> Self {
+        value.value()
+    }
+}
+
+impl DeclarationValue {
+    pub(super) fn value(&self) -> FieldValue {
         match self {
             Self::Text(v) => FieldValue::Text(v.clone()),
             Self::Integer(v) => FieldValue::Integer(*v),
@@ -104,7 +110,11 @@ impl TagDefinitions {
                 for (key, value) in fields {
                     let kind = self.child_default_kind(key).ok_or_else(||
                         format!("{owner}: child-defaults for {child:?} names unknown or read-only property {key:?}"))?;
-                    if kind.display(&value.value()).is_none() {
+                    if kind
+                        .display(&value.value())
+                        .and_then(|text| self.property_definition(key)?.parse(&text))
+                        .is_none()
+                    {
                         return Err(format!(
                             "{owner}: {child:?} default {key:?} must have type {kind:?}"
                         ));
@@ -148,7 +158,7 @@ impl TagDefinitions {
         parent_type: &str,
         tags: &[String],
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
-        let parent = Some(parent_type).filter(|id| self.formats.contains_key(*id));
+        let parent = Some(parent_type).filter(|id| self.contains_tag(id));
         self.collect_child_defaults(parent.into_iter().chain(tags.iter().map(String::as_str)))
     }
 
@@ -168,7 +178,8 @@ impl TagDefinitions {
             .map(|m| m.settings()))
     }
 
-    fn declared_child_type<'a>(&'a self, owner: &'a str, child: &str) -> Option<&'a str> {
+    /// Type declared for this named child by its parent or contributing tags.
+    pub fn declared_child_type<'a>(&'a self, owner: &'a str, child: &str) -> Option<&'a str> {
         let mut type_tag = None;
         self.visit_prototypes(std::iter::once(owner), |id| {
             if self.declared_children(id).any(|name| name == child) {
@@ -256,11 +267,11 @@ impl TagDefinitions {
         let value = if draft.is_empty() {
             None
         } else {
-            let value = field
-                .kind
-                .parse(draft)
+            let value = self
+                .property_definition(key)
+                .and_then(|definition| definition.parse(draft))
                 .ok_or_else(|| format!("{key}: expected {:?}", field.kind))?;
-            Some(DefaultValue::try_from(value)?)
+            Some(DeclarationValue::try_from(value)?)
         };
         let defaults = if field.section == "tag-extensions" {
             &mut self

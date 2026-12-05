@@ -26,18 +26,22 @@ pub(super) fn prepare(
     child_type: &str,
     (offset, inserted): (usize, Vec<u8>),
     plugin: &mut FormatPlugin,
-) -> io::Result<PreparedEdit> {
+) -> io::Result<(PreparedEdit, Outline)> {
     let parent = &before.nodes[parent_index];
     let bytes = insert(original, parent, offset, &inserted)?;
     let after = plugin.outline(file, &bytes).map_err(io::Error::other)?;
     let span = offset..offset + inserted.len();
     let child = inserted_child(&after, parent, child_type, span.clone())?;
     let displaced = survivors(before, &after, child, &span, &bytes)?;
-    Ok(PreparedEdit {
-        bytes,
-        path: child.path.clone(),
-        displaced,
-    })
+    Ok((
+        PreparedEdit {
+            stored: None,
+            bytes,
+            path: child.path.clone(),
+            displaced,
+        },
+        after,
+    ))
 }
 
 fn survivors(
@@ -80,9 +84,7 @@ fn survivors(
         let overlap = span.start.max(new.range.start)..span.end.min(new.range.end);
         if !overlap.is_empty()
             && !ancestors.contains(new.path.as_str())
-            && !candidate
-                .get(overlap)
-                .is_some_and(|s| s.iter().all(u8::is_ascii_whitespace))
+            && !shared_block_spacing(candidate, overlap, new, child)
         {
             return Err(bad());
         }
@@ -95,6 +97,45 @@ fn survivors(
         return Err(bad());
     }
     Ok(displaced)
+}
+
+/// The scanner can include the next quoted line's continuation prefix in the preceding Markdown item.
+fn shared_block_spacing(
+    source: &[u8],
+    span: Range<usize>,
+    previous: &Node,
+    inserted: &Node,
+) -> bool {
+    let Some(bytes) = source.get(span.clone()) else {
+        return false;
+    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return true;
+    }
+    if !previous.type_tag.starts_with("markdown.") || span.end > inserted.range.start {
+        return false;
+    }
+    let prefix = |start: usize| {
+        source
+            .get(..start)
+            .and_then(|s| s.rsplit(|b| *b == b'\n').next())
+    };
+    let Some(continuation) = prefix(inserted.range.start) else {
+        return false;
+    };
+    if !continuation.contains(&b'>')
+        || !continuation
+            .iter()
+            .all(|b| matches!(b, b'>' | b' ' | b'\t'))
+        || prefix(previous.range.start) != Some(continuation)
+    {
+        return false;
+    }
+    let line_start = inserted.range.start - continuation.len();
+    span.start >= line_start
+        || source[span.start..span.end.min(line_start)]
+            .iter()
+            .all(u8::is_ascii_whitespace)
 }
 
 fn insert(original: &[u8], parent: &Node, offset: usize, bytes: &[u8]) -> io::Result<Vec<u8>> {
@@ -543,6 +584,21 @@ mod tests {
         let check = |bytes: &[u8]| survivors(&before, &after, &after.nodes[2], &(8..11), bytes);
         assert!(check(b"original \n!").is_ok());
         assert!(check(b"originalXX!").is_err());
+    }
+
+    #[test]
+    fn a_shared_quote_prefix_must_match_the_existing_container() {
+        let source = b"> 1) Old\n> 2) New\n";
+        let previous = node("a#quote/list/item.1", "markdown.item", 2..11);
+        let next = node("a#quote/list/item.2", "markdown.item", 11..18);
+        assert!(shared_block_spacing(source, 9..11, &previous, &next));
+        assert!(!shared_block_spacing(source, 8..12, &previous, &next));
+        assert!(!shared_block_spacing(
+            b"x 1) Old\n> 2) New\n",
+            9..11,
+            &previous,
+            &next
+        ));
     }
 
     #[test]

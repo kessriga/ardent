@@ -201,6 +201,7 @@ mod tests {
     fn actual_action_signatures_fold_under_their_contributing_tag() -> Result<(), String> {
         let actions = [
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::SetProperty,
                     target: "rust.fn.return-type".into(),
@@ -222,6 +223,7 @@ mod tests {
                 },
             },
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::SetProperty,
                     target: "rust.vis-item.visibility".into(),
@@ -237,6 +239,7 @@ mod tests {
                 signature: Signature::default(),
             },
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::CreateNode,
                     target: "comment".into(),
@@ -250,13 +253,10 @@ mod tests {
                 can_change_enabled: false,
                 label: "create-node comment".into(),
                 signature: Signature {
-                    arguments: vec![
-                        ActionParameter::required("child-type", Some("comment".into())),
-                        ActionParameter {
-                            required: false,
-                            ..ActionParameter::required("name", Some("identifier".into()))
-                        },
-                    ],
+                    arguments: vec![ActionParameter::required(
+                        "child-type",
+                        Some("comment".into()),
+                    )],
                     ..Signature::default()
                 },
             },
@@ -325,13 +325,11 @@ mod tests {
             let arguments = offer
                 .iter()
                 .find(|f| f.0 == "arguments")
-                .expect("signature");
-            let expected = match grant.target.as_str() {
-                "comment" => "name",
-                "rust.fn.return-type" => "value",
-                _ => "",
-            };
-            assert_eq!(arguments.1.value, expected);
+                .map(|f| f.1.value.as_str());
+            assert_eq!(
+                arguments,
+                (grant.target == "rust.fn.return-type").then_some("value")
+            );
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(
                 matches!(details[0].3, Contents::ActionEnabled { .. }),

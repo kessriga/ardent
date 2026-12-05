@@ -36,6 +36,7 @@ pub mod tag_child_types {
     pub use exports::ardent::format::tag_child_types::{ChildType, Guest};
 }
 
+pub mod creation_drafts;
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;

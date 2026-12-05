@@ -115,9 +115,12 @@ fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<d
         .into_iter()
         .find(|choice| choice.child_type == "markdown.checkbox")
         .ok_or("missing checkbox signature")?;
-    assert_eq!(signature.arguments.len(), 1);
-    assert_eq!(signature.arguments[0].name, "text");
-    let argument = &signature.arguments[0];
+    assert_eq!(signature.properties.len(), 1);
+    assert_eq!(
+        signature.properties[0].declaration,
+        "markdown.checkbox.text"
+    );
+    let argument = &signature.properties[0];
     assert!(argument.required);
     assert_eq!(argument.value_type, ValueType::String);
     assert_eq!(

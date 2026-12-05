@@ -12,6 +12,7 @@ pub struct PropertyDefinition {
     pub value_type: String,
     pub allowed_values: Option<Vec<crate::view::FieldValue>>,
     pub inline: bool,
+    pub required: bool,
     pub show_when_empty: Option<bool>,
     pub description: Option<String>,
 }
@@ -40,6 +41,7 @@ impl PropertyDefinition {
         Self {
             value_type: value_type.into(),
             inline,
+            required: false,
             allowed_values: None,
             show_when_empty: None,
             description: None,
@@ -52,6 +54,14 @@ impl PropertyDefinition {
 pub enum MemberDefinition {
     Type(ValueType),
     Detailed {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        required: bool,
+        #[serde(
+            default,
+            rename = "allowed-values",
+            skip_serializing_if = "Option::is_none"
+        )]
+        allowed_values: Option<Vec<super::DeclarationValue>>,
         #[serde(rename = "value-type", alias = "type")]
         kind: ValueType,
         #[serde(default, alias = "visible")]
@@ -81,10 +91,16 @@ impl MemberDefinition {
         let mut definition = PropertyDefinition::new(format!("{kind:?}"), inline);
         if let Self::Detailed {
             description,
+            required,
+            allowed_values,
             show_when_empty,
             ..
         } = self
         {
+            definition.required = *required;
+            definition.allowed_values = allowed_values
+                .as_ref()
+                .map(|values| values.iter().map(super::DeclarationValue::value).collect());
             definition.description.clone_from(description);
             definition.show_when_empty = *show_when_empty;
         }
@@ -128,6 +144,8 @@ impl TagDefinitions {
                 *member = MemberDefinition::Detailed {
                     kind: *kind,
                     inline: true,
+                    required: false,
+                    allowed_values: None,
                     show_when_empty: None,
                     description: None,
                 };

@@ -141,3 +141,56 @@ pub(super) fn tuple_field_modifier(node: Node<'_>) -> Option<Node<'_>> {
     }
     previous.filter(|sibling| sibling.kind() == "visibility_modifier")
 }
+
+pub(super) fn initialization_fields(
+    kind: &str,
+    node: Node<'_>,
+    source: &[u8],
+) -> Vec<ardent_format_guest::tags::Field> {
+    use ardent_format_guest::tags::{self, Value};
+    let mut fields = Vec::new();
+    let mut add = |tag, name, value: Option<&str>| {
+        if let Some(text) = value {
+            fields.push(tags::field(tag, name, Value::Text(text.to_owned())));
+        }
+    };
+    let field = |key| {
+        node.child_by_field_name(key)
+            .and_then(|n| n.utf8_text(source).ok())
+    };
+    match kind {
+        "static" | "const" => add(kind, "initializer", field("value")),
+        "impl" => {
+            add("impl", "declared-type", field("type"));
+            add("trait-impl", "trait", field("trait"));
+        }
+        "generic" | "where-predicate" => {
+            let start = super::annotations::leading(kind, node).start;
+            add(
+                kind,
+                "declaration",
+                std::str::from_utf8(&source[start..node.end_byte()]).ok(),
+            );
+        }
+        "extern" => {
+            let abi = node
+                .named_children(&mut node.walk())
+                .find(|n| n.kind() == "extern_modifier")
+                .and_then(|n| n.named_child(0))
+                .and_then(|n| n.utf8_text(source).ok())
+                .map(|s| s.trim_matches('"'))
+                .unwrap_or("C");
+            add(kind, "abi", Some(abi));
+        }
+        "attribute" => add(
+            kind,
+            "meta",
+            node.named_children(&mut node.walk())
+                .find(|n| n.kind() == "attribute")
+                .and_then(|n| n.utf8_text(source).ok()),
+        ),
+        "doc-comment" => add(kind, "text", Some(field("doc").unwrap_or_default().trim())),
+        _ => {}
+    }
+    fields
+}

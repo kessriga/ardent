@@ -123,6 +123,12 @@ fn every_grant_produces_a_direct_child_and_preserves_existing_parentage() -> Res
         let before = outline(text)?;
         for signature in Component::signatures(text.as_bytes().into(), parent(text, path)?)? {
             let child = signature.child_type.trim_start_matches("rust.");
+            let structure = <Component as ardent_format_guest::creation_drafts::Guest>::describe(
+                text.as_bytes().into(),
+                parent(text, path)?,
+                signature.child_type.clone(),
+                signature.arguments.iter().map(|a| a.name.clone()).collect(),
+            )?;
             let mut args = Vec::new();
             for argument in signature.arguments {
                 let metadata = <Component as ArgumentMetadata>::describe(
@@ -168,6 +174,58 @@ fn every_grant_produces_a_direct_child_and_preserves_existing_parentage() -> Res
                 same_type(&before) + 1,
                 "{path} -> {child} in {draft}"
             );
+            let added = Component::prepare(
+                text.as_bytes().into(),
+                parent(text, path)?,
+                signature.child_type.clone(),
+                args.iter().map(|v| (*v).into()).collect(),
+            )?;
+            let start = added.offset as usize;
+            let created = after
+                .nodes
+                .iter()
+                .find(|n| {
+                    outline::parent_path(&n.path) == Some(path)
+                        && n.type_tag == signature.child_type
+                        && n.range.start >= start
+                        && n.range.end <= start + added.bytes.len()
+                })
+                .ok_or("missing bound child")?;
+            let groups =
+                <Component as ardent_format_guest::tags::Guest>::values(draft.as_bytes().into())?;
+            for (binding, value) in structure.properties.iter().zip(&args) {
+                let owner = if binding.owner == "." {
+                    created
+                } else {
+                    after
+                        .nodes
+                        .iter()
+                        .find(|n| {
+                            outline::parent_path(&n.path) == Some(&created.path)
+                                && n.type_tag == "rust.field"
+                        })
+                        .ok_or("no first field")?
+                };
+                let index = after
+                    .nodes
+                    .iter()
+                    .position(|n| n.path == owner.path)
+                    .ok_or("missing owner")?;
+                let fields = &groups
+                    .iter()
+                    .find(|group| group.node as usize + 1 == index)
+                    .ok_or_else(|| {
+                        format!(
+                            "no source projection on {} for {} in {draft}",
+                            owner.path, binding.declaration
+                        )
+                    })?
+                    .fields;
+                assert!(fields.iter().any(|f|{
+                    let key=if f.owner=="root" {format!("root.{}",f.name)} else {format!("rust.{}.{}",f.owner,f.name)};
+                    key==binding.declaration && matches!(&f.data,ardent_format_guest::tags::Value::Text(written) if written==value)
+                }),"{tag} -> {child} {} {value} in {draft}",binding.declaration);
+            }
             for old in &before.nodes {
                 // Repeated annotations acquire numeric path suffixes; their source still belongs to the declaration.
                 if matches!(old.kind.as_str(), "attribute" | "doc-comment") {

@@ -177,6 +177,7 @@ impl Selection {
             return Err(io::Error::other("Source edit cancelled"));
         }
         Ok(PreparedEdit {
+            stored: None,
             bytes: candidate,
             path: target.path.clone(),
             displaced: BTreeSet::new(),
