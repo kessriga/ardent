@@ -260,7 +260,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
-    session.wait_for("name:")?;
+    session.wait_screen(&["+ rust.fn", "name:"], &["impl Engine properties"])?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["impl Engine"], &["+ rust.fn"])?;
     session.keys(b"a")?;
@@ -429,9 +429,18 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         let mut session = open()?;
         session.wait_selected_property(&format!("⚬ enabled: {before}"))?;
         session.keys(b"e")?;
+        session.wait_for("Editing")?;
         session.keys(&vec![0x7f; before.len()])?;
         session.keys(format!("{after}\r").as_bytes())?;
-        session.wait_screen(&[&format!("⚬ enabled: {after}")], &["Editing", "Saving…"])?;
+        let saved = format!("⚬ enabled: {after}");
+        session.wait_until("save the selected visibility permission", |screen| {
+            let text = screen.contents();
+            !text.contains("Editing")
+                && !text.contains("Saving…")
+                && text
+                    .lines()
+                    .any(|line| line.contains("> ") && line.contains(&saved))
+        })?;
         session.keys(b"qa")?;
         session.select_lower_property_row("> ▸", "▸ @set-property")?;
         session.keys(b"l")?;
@@ -551,7 +560,10 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.wait_screen(&["Actions:", "▸ name", "▸ declared-type"], &[])?;
     session.select_lower_property_row("> ▾ @set-property", "▸ name")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["count properties", "name: count"], &["Actions:"])?;
+    session.wait_screen(
+        &["count properties", "name: count", "Editing"],
+        &["Actions:"],
+    )?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["count properties"], &["Editing"])?;
     session.keys(b"q")?;
