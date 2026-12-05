@@ -10,6 +10,7 @@ use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
 use ardent_core::structure;
 use ardent_core::tags::ValueType;
+use ardent_core::view::FieldValue;
 
 struct Fixture {
     types: Vec<CreateSignature>,
@@ -600,6 +601,62 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
     assert_eq!(draft.focused_row(), 3);
     assert!(draft.lines(0, 80)[3].to_string().contains('b'));
+}
+
+#[test]
+fn creation_help_pages_through_the_active_fields_description_and_constraint() {
+    let mut offer = signature("rust.fn", &[("name", true), ("note", true)]);
+    offer.properties[0].description = Some(
+        "First paragraph.\n\nRead the entire explanation before choosing the function name.".into(),
+    );
+    offer.properties[0].allowed_values = Some(vec![
+        FieldValue::Text("alpha".into()),
+        FieldValue::Text("beta".into()),
+    ]);
+    offer.properties[0].constraint =
+        Some("The name must also satisfy the format constraint. END".into());
+    offer.properties[1].description = Some("Second field.".into());
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![offer],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    let first = snapshot(&browser, 26, 12);
+    assert!(first.0.join("\n").contains("PgUp/PgDn help") && first.1.more);
+    let mut pages = Vec::new();
+    let mut page = first.1;
+    while page.more {
+        assert!(browser.create_key(KeyCode::PageDown.into(), &page));
+        let (screen, next) = snapshot(&browser, 26, 12);
+        assert!(next.first_row > page.first_row);
+        pages.extend(
+            screen[screen.len() - next.page_height..]
+                .iter()
+                .map(|line| line.trim().to_owned()),
+        );
+        page = next;
+    }
+    let text = pages.join(" ");
+    assert!(
+        text.contains("entire explanation") && text.contains("alpha, beta") && text.contains("END"),
+        "{text}"
+    );
+    press(&mut browser, Char('a'), &load);
+    assert!(snapshot(&browser, 26, 12).0.join("\n").contains("END"));
+    assert!(browser.create_key(KeyCode::PageUp.into(), &page));
+    assert!(snapshot(&browser, 26, 12).1.first_row < page.first_row);
+    press(&mut browser, Tab, &load);
+    let (screen, second) = snapshot(&browser, 64, 18);
+    assert!(screen.join("\n").contains("Second field."));
+    assert_eq!(second.first_row, Some(0));
+    press(&mut browser, KeyCode::BackTab, &load);
+    let (screen, reset) = snapshot(&browser, 26, 12);
+    assert!(screen.join("\n").contains("PgUp/PgDn help"));
+    assert_eq!(reset.first_row, Some(0));
+    assert!(screen.join("\n").contains("name: a"));
 }
 
 #[test]

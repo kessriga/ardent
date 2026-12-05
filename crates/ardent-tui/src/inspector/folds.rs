@@ -151,10 +151,15 @@ impl Row<'_> {
         }
     }
 
-    pub(crate) fn action_description(&self) -> Option<&str> {
-        let (_, fields) = self.action_fields()?;
+    pub(crate) fn description(&self, doc: &Document) -> Option<Cow<'_, str>> {
+        let fields = match &self.contents {
+            Contents::Action(_, fields) | Contents::Argument(_, fields) => fields,
+            Contents::Declaration(key) => return doc.definition(key)?.description.map(Cow::Owned),
+            _ => return None,
+        };
         fields.iter().find_map(|(_, property, key, _)| {
-            (key.as_deref() == Some("root.description")).then_some(property.value.as_str())
+            (key.as_deref() == Some("root.description"))
+                .then_some(Cow::Borrowed(property.value.as_str()))
         })
     }
 

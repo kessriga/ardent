@@ -31,6 +31,13 @@ list names in order and unfold to show their available details.
   dividers
 - **AND** opening that action with `p` still separates its top-level fields by contributor
 
+#### Scenario: Read a long description
+
+- **WHEN** an action, argument or property declaration has a description that exceeds the width of its list row
+- **THEN** the inline preview occupies one row and ends at a word boundary with `…`
+- **AND** unfolding the entry reveals the full description with word wrapping, including on narrow terminals
+- **AND** in the action menu, Enter on `@delete-node` opens deletion confirmation from either fold state
+
 #### Scenario: Inspect the method’s available actions
 
 - **WHEN** the reader expands the trait method’s actions
@@ -104,10 +111,15 @@ Enter.
 
 ### Requirement: Inspect the inputs of a chosen child type
 
-The inspector SHALL show typed references in the selector's allowed values. Once the reader supplies the action
-arguments, the picker SHALL preview the action. Its inline form SHALL identify the owner of each outstanding property,
-present the properties in preview order and make descriptions and constraints accessible. Completing or cancelling the
-form SHALL follow the ordinary preview and confirmation flow.
+The inspector SHALL show typed references in the selector’s allowed values. After the reader supplies the action
+arguments, the picker SHALL preview the action. The creation form SHALL show each outstanding property and its owner in
+preview order, and keep descriptions, allowed values and constraints accessible. Completing or cancelling the form SHALL
+follow the ordinary preview and confirmation flow.
+
+#### Scenario: Read a creation field’s help while typing
+
+- **WHEN** the current field’s help exceeds the height of the bottom bar
+- **THEN** the reader can use Page Down and Page Up to read it while editing the value
 
 #### Scenario: Inspect a selector and choose a Rust function
 

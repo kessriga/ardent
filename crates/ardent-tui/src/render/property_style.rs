@@ -74,6 +74,21 @@ impl PropertyStyle {
             .map_or(self.base, |(_, color)| self.base.fg(rgb(color)))
     }
 
+    pub fn description_preview(
+        &self,
+        label: &str,
+        description: &str,
+        width: usize,
+    ) -> Line<'static> {
+        let preview = super::description_preview(label, description, width);
+        if let Some(text) = preview.strip_suffix('…') {
+            let mut line = self.line(text.into(), 0);
+            line.spans.push(Span::raw("…"));
+            return line;
+        }
+        self.line(preview, 0)
+    }
+
     pub fn line(&self, text: String, start: usize) -> Line<'static> {
         if self.tags.is_empty() {
             return Line::styled(text, self.base);

@@ -34,13 +34,6 @@ pub(crate) struct Signature {
     pub(crate) editor: Option<ArgumentEditor>,
 }
 
-pub(crate) fn parameter_label(arg: &ActionParameter) -> String {
-    match &arg.description {
-        Some(description) => format!("{}: {description}", arg.name),
-        None => arg.name.clone(),
-    }
-}
-
 impl InspectorAction {
     pub(crate) fn explain(target: &str, actions: AvailableActions) -> Vec<Self> {
         let snapshot = InspectedActions {

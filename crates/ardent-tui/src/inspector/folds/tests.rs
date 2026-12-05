@@ -40,7 +40,7 @@ fn delete_properties_explain_the_subtree_once() {
     };
     assert_eq!(
         value("description"),
-        Some("Deletes the selected node and all its descendants from the source file.")
+        Some("Deletes the node and its descendants from the source file.")
     );
     assert_eq!(value("arguments"), Some(""));
     assert_eq!(value("signature"), None);

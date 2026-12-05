@@ -401,6 +401,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::io;
 
     use ardent_core::config::BrowserPreferences;
     use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
@@ -852,6 +853,13 @@ mod tests {
         assert!(screen(&browser).0.join("\n").contains("root.description"));
         browser.key(Esc, 0, false, &load);
         assert_eq!(screen(&browser).0, last);
+        let wide = |browser: &Browser| snapshot(browser, 90, 8);
+        let (last_wide, page_wide) = wide(&browser);
+        assert!(last_wide.join("\n").contains("END"));
+        browser.handle_key(PageUp.into(), &page_wide, &load, |_, _, _| {
+            Err(io::Error::other("unexpected edit"))
+        });
+        assert!(!wide(&browser).0.join("\n").contains("END"));
         for _ in 0..20 {
             browser.key(PageUp, page.page_height, false, &load);
         }

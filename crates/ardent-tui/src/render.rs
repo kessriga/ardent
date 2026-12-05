@@ -1,5 +1,7 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
+mod description;
+pub(crate) use description::{description_page, description_preview};
 mod formula;
 mod pane_hints;
 mod properties;
@@ -487,6 +489,13 @@ fn outline_line(
                 .property_owner_color(key, &property.name)
         });
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, vec![]);
+        if declaration.is_some_and(|id| id == "root.description") && draft.is_none() {
+            return style.description_preview(
+                &format!("{prefix}{}", printable(&property.name)),
+                &property.value,
+                width.saturating_sub(2),
+            );
+        }
         return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];

@@ -87,6 +87,9 @@
 - [x] 7.4 Keep dividers at the top level, pad the child-type dropdown and show action descriptions in both lists. Verify
       the rendered inspector, action menu and dropdown in terminal tests.
 
+- [x] 7.5 Keep description previews to one line, wrap the full text on unfold and verify paging and argument metadata in
+      narrow panes.
+
 ## Workflow follow-up
 
 - Reconcile overlapping TASK-36 requirements against the latest canonical specs. Archive TASK-43's change with the

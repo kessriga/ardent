@@ -34,7 +34,7 @@ pub(super) struct Draft {
     initial_scope: Option<String>,
     seen_properties: Vec<DraftProperty>,
     pub(super) error: Option<String>,
-    pub(super) error_scroll: usize,
+    pub(super) status_scroll: usize,
 }
 
 enum Step {
@@ -69,14 +69,14 @@ impl Draft {
             initial_scope: None,
             seen_properties: Vec::new(),
             error: None,
-            error_scroll: 0,
+            status_scroll: 0,
         }
     }
 
     fn receive(&mut self, request: PreviewRequest, preview: ActionPreview) {
         self.request = request;
         self.error = None;
-        self.error_scroll = 0;
+        self.status_scroll = 0;
         self.step = match preview {
             ActionPreview::Outstanding { scope, properties } => {
                 self.initial_scope.get_or_insert_with(|| scope.clone());
@@ -164,11 +164,15 @@ impl Draft {
         let Step::Fields(properties, fields) = &self.step else {
             return None;
         };
-        if !fields.values.get(fields.focus)?.is_empty() {
-            return None;
-        }
         let signature = self.types.get(self.chosen)?;
         let argument = properties.get(fields.focus)?;
+        if argument.description.is_none()
+            && argument.constraint.is_none()
+            && argument.allowed_values.is_none()
+            && !fields.values.get(fields.focus)?.is_empty()
+        {
+            return None;
+        }
         let requirement = if argument.required {
             "required"
         } else {
@@ -263,8 +267,9 @@ impl Draft {
                     .is_some_and(|property| property.value_type == ValueType::String)
             {
                 fields.insert_newline();
-                self.error = None;
-                self.error_scroll = 0;
+                if self.error.take().is_some() {
+                    self.status_scroll = 0;
+                }
             }
             return None;
         }
@@ -345,14 +350,15 @@ impl Draft {
                     }
                     Err(message) => {
                         self.error = Some(message);
-                        self.error_scroll = 0;
+                        self.status_scroll = 0;
                     }
                 }
             }
             Step::Fields(_, fields) => {
-                if fields.edit(event.code) {
-                    self.error = None;
-                    self.error_scroll = 0;
+                let previous_focus = fields.focus;
+                let cleared_error = fields.edit(event.code) && self.error.take().is_some();
+                if cleared_error || (fields.focus != previous_focus && self.error.is_none()) {
+                    self.status_scroll = 0;
                 }
             }
         }
@@ -432,14 +438,15 @@ impl Browser {
             page.create = None;
             return true;
         }
-        if draft.error.is_some() && event.modifiers.is_empty() {
+        if event.modifiers.is_empty() {
+            let start = frame.first_row.unwrap_or(draft.status_scroll);
             match event.code {
                 KeyCode::PageUp => {
-                    draft.error_scroll = draft.error_scroll.saturating_sub(frame.page_height);
+                    draft.status_scroll = start.saturating_sub(frame.page_height);
                     return true;
                 }
                 KeyCode::PageDown if frame.more => {
-                    draft.error_scroll = draft.error_scroll.saturating_add(frame.page_height);
+                    draft.status_scroll = start.saturating_add(frame.page_height);
                     return true;
                 }
                 _ => {}
@@ -599,7 +606,7 @@ impl Browser {
                     && let Some(draft) = page.and_then(|page| page.create.as_mut())
                 {
                     draft.error = Some(error.to_string());
-                    draft.error_scroll = 0;
+                    draft.status_scroll = 0;
                     draft.correct_fields();
                 } else {
                     self.closed_draft_message = Some(error.to_string());

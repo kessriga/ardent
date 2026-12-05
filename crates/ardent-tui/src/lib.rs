@@ -535,7 +535,7 @@ impl Browser {
             match &mut file.screen {
                 Screen::Outline(page) => {
                     if let Some(draft) = &mut page.create {
-                        draft.error_scroll = 0;
+                        draft.status_scroll = 0;
                     }
                     if let Some(cursor) = &mut page.cursor {
                         cursor.error_scroll = 0;

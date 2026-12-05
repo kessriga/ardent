@@ -6,7 +6,7 @@ use ardent_core::actions::ActionParameter;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{ActionOwner, Contents, Field, Items, property};
-use crate::instance_actions::{self, InspectorAction};
+use crate::instance_actions::InspectorAction;
 
 struct Grant<'a> {
     verb: ActionVerb,
@@ -410,7 +410,7 @@ fn argument(arg: &ActionParameter, references: Option<Vec<Field>>) -> Field {
     }
     (
         arg.name.clone(),
-        property("", instance_actions::parameter_label(arg)),
+        property("", arg.name.clone()),
         None,
         Contents::Argument(arg.name.clone(), fields),
     )

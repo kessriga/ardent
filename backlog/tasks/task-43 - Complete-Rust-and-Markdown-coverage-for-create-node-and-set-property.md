@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 22:07'
+updated_date: '2026-12-05 22:57'
 labels: []
 dependencies:
   - TASK-42
@@ -63,6 +63,9 @@ Update action declarations and group the inspector by owner. Replace the inline 
 dropdown and use property glyphs in the draft. Model extension permissions as final and collect applied tag references
 under tags. Verify existing config compatibility, rejection of structural extensions, and the complete keyboard
 workflow.
+
+Keep inline description previews to one line in the inspector and action menu. Unfold to read the full description with
+word wrapping, verify narrow panes and navigation, then review the task branch.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -105,4 +108,13 @@ child-type dropdown uses the standard title inset and leaves one cell of right p
 picker both show each action’s declared description. After these changes, just check-fast passed 323 tests, all 42
 packaged browser tests passed, and strict OpenSpec validation passed all 16 items. The maintainer owns the final just
 check.
+
+The review reproduced a Rust parameter creation bug in the bundled plugin. For fn f((x, y): (u8, u8)), preview accepts
+another parameter named x and execution writes the duplicate binding. rustc rejects the result with E0415. A plain
+parameter named x is handled correctly. This finding remains open for task finalization.
+
+Action, argument and property declaration descriptions now have one-line previews. Unfolding reveals the full text.
+Review fixes cover reading after a resize, paging field help while typing, and inspecting the metadata of an action
+argument. The fast gate passed all 326 tests, all 42 packaged browser tests passed, and strict OpenSpec validation
+passed all 16 items. The maintainer owns the final just check.
 <!-- SECTION:NOTES:END -->

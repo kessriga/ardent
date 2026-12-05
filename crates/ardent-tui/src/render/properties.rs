@@ -169,13 +169,7 @@ pub(super) fn draw(
                 DisplayRow::Property(index) => index,
             };
             let row = &rows[index];
-            let mut display = display_property(&row.property, row.declaration.as_deref());
-            if let Some(description) = row.action_description() {
-                let label = &mut display.to_mut().value;
-                label.push_str(": ");
-                label.push_str(description);
-            }
-            let property = &display;
+            let property = &display_property(&row.property, row.declaration.as_deref());
             let prefix = row.prefix(folds);
             let draft = cursor.draft.as_ref().filter(|draft| {
                 index == selected
@@ -196,6 +190,38 @@ pub(super) fn draw(
                 value_tags,
             );
             let width = usize::from(list.width);
+            let cells = width.saturating_sub(2);
+            if draft.is_none()
+                && let Some(description) = row
+                    .description(&open.document)
+                    .filter(|text| !text.is_empty())
+            {
+                let label = property_text(&prefix, &property.name, &property.value);
+                return Text::from(style.description_preview(&label, &description, cells));
+            }
+            if draft.is_none()
+                && !property.name.is_empty()
+                && row.declaration.as_deref() == Some("root.description")
+            {
+                let label = format!("{prefix}{}", printable(&property.name));
+                if index == selected || row.nested() {
+                    let (lines, page) = if index == selected {
+                        value.description(&prefix, property, cells, height)
+                    } else {
+                        super::description_page(
+                            &format!("{label}: {}", property.value),
+                            cells,
+                            height,
+                            0,
+                        )
+                    };
+                    if index == selected {
+                        paging = page;
+                    }
+                    return Text::from(lines).style(style.at(0));
+                }
+                return Text::from(style.description_preview(&label, &property.value, cells));
+            }
             if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
                 let (text, page) =
                     value.page(&prefix, property, &style, width.saturating_sub(2), height);
@@ -239,10 +265,30 @@ impl PropertyValue {
         let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
-            && rendered.text != property_text(prefix, &property.name, &property.value)
+            && rendered.text
+                != if declaration == Some("root.description") {
+                    format!("{prefix}{}: {}", printable(&property.name), property.value)
+                } else {
+                    property_text(prefix, &property.name, &property.value)
+                }
         {
             *self = Self::default();
         }
+    }
+
+    fn description(
+        &self,
+        prefix: &str,
+        property: &Property,
+        width: usize,
+        height: usize,
+    ) -> (Vec<Line<'static>>, Paging) {
+        let mut rendered = self.rendered.borrow_mut();
+        if rendered.text.is_empty() || rendered.prefix != prefix {
+            rendered.prefix = prefix.into();
+            rendered.text = format!("{prefix}{}: {}", printable(&property.name), property.value);
+        }
+        super::description_page(&rendered.text, width, height, self.scroll)
     }
 
     fn page(

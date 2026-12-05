@@ -515,6 +515,12 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     session.wait_for("@set-property: Sets a source property on a node.")?;
+    session.resize(&slave, 42, 43)?;
+    session.wait_screen(&["@set-property: Sets a…"], &["a node."])?;
+    session.keys(b"l")?;
+    session.wait_screen(&["description: Sets a", "property on a node."], &[])?;
+    session.keys(b"h")?;
+    session.resize(&slave, 42, 110)?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
@@ -552,7 +558,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
             "▸ return-type",
             "Target:",
             "engine.rs#fn reset/return",
-            "⚬ value",
+            "▸ value",
         ],
     )?;
     session.keys(b"?")?;
@@ -561,9 +567,15 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ @set-property", "▸ return-type")?;
     session.keys(b"l")?;
-    session.wait_screen(&["▾ return-type", "⚬ value"], &[])?;
-    session.keys(b"h")?;
-    session.wait_screen(&["▸ return-type"], &["⚬ value"])?;
+    session.wait_screen(&["▾ return-type", "▸ value"], &[])?;
+    session.select_lower_property_row("▾ return-type", "▸ value")?;
+    session.keys(b"l")?;
+    session.wait_screen(
+        &["▾ value", "⚬ required: true", "⚬ value-type: String"],
+        &[],
+    )?;
+    session.keys(b"hhh")?;
+    session.wait_screen(&["▸ return-type"], &["▸ value"])?;
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["Actions: engine.rs"])?;
     session.keys(b"q")?;

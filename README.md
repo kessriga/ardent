@@ -546,21 +546,25 @@ both `issue.priority` and `review.priority`, because `review` inherits from `iss
 Dotted dividers also group properties when you inspect a declaration. For example, open `#action` to see which
 properties it declares under the `#action` divider. Unfolding a row shows its contents as a continuous list.
 
-Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` To inspect
-what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, select
-`@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and press
-`p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its granting
-tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a `@create-node`
-action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag declaration. Press `p`
-on `child-type` itself to inspect the argument's value type, required flag and allowed values. On a concrete action,
-`offered` lists the offers for that selection and `enabled` shows whether it can run. Choose a child type in the action
-picker to see the properties it needs.
+Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
+descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
+declarations and arguments in the inspector follow the same rule.
+
+To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
+select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
+press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its
+granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a
+`@create-node` action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag
+declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values. On
+a concrete action, `offered` lists the offers for that selection and `enabled` shows whether it can run. Choose a child
+type in the action picker to see the properties it needs.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
 child type to start its draft. Enter on either group leaves the list as it is, even with a single choice. The list
-identifies the target and arguments for each choice. Press Left to fold or `q` to close. To change the shortcut, bind
-`outline.show_actions` in your keymap.
+identifies the target and arguments for each choice. Unfold an argument to read its type, required flag and any allowed
+values or constraint. While entering a creation field, use Page Down and Page Up to read help that extends beyond the
+bottom bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
 key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans

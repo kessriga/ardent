@@ -915,7 +915,14 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
         &Paging::default(),
     );
-    for key in [Down, Down, Down] {
+    for key in [Down, Down] {
+        press(&mut browser, key);
+    }
+    browser.dialog_key(
+        KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
+        &Paging::default(),
+    );
+    for key in [Down, Down, Down, Down] {
         press(&mut browser, key);
     }
     let mut narrow = snapshot(&browser, 26, 10).1;
