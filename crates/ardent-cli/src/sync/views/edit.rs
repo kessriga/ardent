@@ -258,9 +258,15 @@ fn replace_tag_field(
     if draft == target.original {
         return Ok(());
     }
-    let value = declaration
-        .parse(draft)
-        .ok_or_else(|| io::Error::other(format!("{}: expected {declaration:?}", target.field)))?;
+    let definition = definitions
+        .property_definition(&target.field)
+        .ok_or_else(stale)?;
+    let value = definition.parse(draft).ok_or_else(|| {
+        io::Error::other(format!(
+            "{}: expected a permitted {declaration:?} value",
+            target.field
+        ))
+    })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {
         index.update_refs_after_edit(entry);

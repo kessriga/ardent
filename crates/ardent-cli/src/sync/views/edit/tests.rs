@@ -117,7 +117,11 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let root = project.path();
     let session = sync::Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
-    fs::write(dir.join("config.yaml"), CONFIG)?;
+    let config = CONFIG.replace(
+        "description: \"Priority of the review.\"",
+        "allowed-values: [1, 2], description: \"Priority of the review.\"",
+    );
+    fs::write(dir.join("config.yaml"), config)?;
     let mut example = ViewFile::from_yaml(TAGS)?;
     example.entries[0]
         .fields
@@ -175,6 +179,13 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         .values()
         .find(|edit| edit.field == "review.priority")
         .ok_or("missing review priority")?;
+    let before = fs::read(dir.join(TAG_PATH))?;
+    let rejected = save_edit(&session, review, "3", &|| true).expect_err("outside allowed-values");
+    assert!(
+        rejected.to_string().contains("review.priority"),
+        "{rejected}"
+    );
+    assert_eq!(fs::read(dir.join(TAG_PATH))?, before);
     save_edit(&session, review, "2", &|| true)?;
     let reopened = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     assert_eq!(
