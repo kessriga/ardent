@@ -473,7 +473,8 @@ and replacement.
 A project can require an authored property when creating a source node. For example, if each new Rust field requires an
 integer `review.priority`, the form asks for the priority along with the field name and type. Approval writes the field
 to the Rust file and the priority to its anchored entry in `@tags.yaml`. If creation is interrupted, run `ardent sync`
-to finish recovery. If a file has changed in the meantime, sync reports the conflict and preserves both files.
+to finish recovery. If a file has changed in the meantime, sync reports the conflict and preserves both files. Changing
+the tag view after preview, even to add a YAML comment, requires a fresh approval.
 
 To inspect the values a command needs, run `ardent action preview NODE create-node rust.fn`. The result identifies the
 new function's `root.name` and gives you a scope for that preview. You can pass that scope with `--scope` and repeat
@@ -485,8 +486,9 @@ can also use `ardent action run NODE create-node rust.fn reset` to supply the va
 
 Select a braced Rust struct, press `o` and choose `rust.field`. Enter the field name, press Tab, enter its declared type
 and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks for the type.
-On a tuple struct, the format supplies the name. When creating a union, the form identifies which name belongs to the
-union and which belongs to its first field.
+In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On a tuple
+struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union and
+which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
 choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and

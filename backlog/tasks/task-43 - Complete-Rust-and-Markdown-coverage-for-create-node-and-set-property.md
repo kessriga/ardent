@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 20:25'
+updated_date: '2026-12-05 20:46'
 labels: []
 dependencies:
   - TASK-42
@@ -53,6 +53,11 @@ components, then run the implementation gate before maintainer finalization.
 
 Save required authored properties with the verified new node in its per-source tag view. Include both results in
 approval and recover interrupted publication on sync, preserving competing edits.
+
+Address all nine review findings. Verify stored property edits, source and tag-view approval, anchor conflicts and
+permissions. Exercise generated descendants, parent defaults and dependent hosted steps. Cover buffered picker input and
+multiline values in the terminal. Run the fast gate and targeted regressions before returning the final gate to the
+maintainer.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -75,4 +80,11 @@ preserves conflicting edits. Four recovery tests and a public CLI regression cov
 approvals, file modes, read-only destinations and entry identity. The final implementation gate passed 100 core, 170 TUI
 and 43 CLI tests. All 30 hosted tests, both packaged terminal workflows, guest and format host tests, packaging tests
 and strict OpenSpec validation passed. The maintainer owns the final just check before archive.
+
+Review fixes cover required properties on generated descendants, named-child defaults, allowed values on existing
+entries, and conflicts with orphaned tag assignments. Approval detects comment-only edits and protected tag files.
+Hosted plans follow anchors moved by earlier steps. The picker retains buffered input, accepts multiline text with
+Alt+Enter, and requires fresh confirmation. After the last code change, just check-fast passed 315 tests. Separately, 33
+hosted tests, four recovery tests and three packaged terminal tests passed on macOS. Strict OpenSpec validation passed
+all 16 items. The maintainer owns the final just check before archive.
 <!-- SECTION:NOTES:END -->
