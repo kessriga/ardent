@@ -219,13 +219,28 @@ pub enum ValueType {
     Number,
     #[serde(skip)]
     TypeReference,
-    #[serde(skip)]
     Tag,
     #[serde(skip)]
     Property,
 }
 
 impl ValueType {
+    pub const TYPE_NAMES: &[&str] = &[
+        "String",
+        "Boolean",
+        "Integer",
+        "Number",
+        "ValueType",
+        "Tag",
+        "Property",
+        "List<Value>",
+        "List<Argument>",
+        "List<Action>",
+        "List<Tag>",
+        "Color",
+        "Dyn",
+    ];
+
     pub fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
             (Self::TypeReference | Self::Tag | Self::Property, FieldValue::Text(v)) => {
@@ -271,24 +286,10 @@ impl ValueType {
                     .filter(|v| v.is_finite())
                     .map(FieldValue::Number)
             }),
-            Self::TypeReference => [
-                "String",
-                "Boolean",
-                "Integer",
-                "Number",
-                "ValueType",
-                "Tag",
-                "Property",
-                "List<Value>",
-                "List<Argument>",
-                "List<Action>",
-                "List<Tag>",
-                "Color",
-                "Dyn",
-            ]
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(draft))
-            .then(|| FieldValue::Text(draft.to_owned())),
+            Self::TypeReference => Self::TYPE_NAMES
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(draft))
+                .then(|| FieldValue::Text(draft.to_owned())),
         }
     }
 }
@@ -380,6 +381,7 @@ impl TagDefinitions {
             .filter(|r| r.contributes())
             .map(TagReference::id)
             .chain(self.extensions.keys().map(String::as_str))
+            .chain(self.configured_tag_values())
             .filter(|&id| builtins::tag(id).is_none() && !self.custom.contains_key(id))
             .collect()
     }
@@ -483,6 +485,20 @@ impl TagDefinitions {
             .map(|tag| (tag.tags.as_slice(), &tag.properties))
     }
 
+    /// The tag references available in the resolved project catalog.
+    pub fn tag_names(&self) -> impl Iterator<Item = &str> {
+        [ROOT, TAG, PROPERTY, ARGUMENT, ACTION]
+            .into_iter()
+            .chain(
+                self.custom
+                    .keys()
+                    .chain(self.formats.keys())
+                    .map(String::as_str),
+            )
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+    }
+
     pub fn contains_tag(&self, id: &str) -> bool {
         builtins::tag(id).is_some() || self.custom.contains_key(id) || self.formats.contains_key(id)
     }
@@ -518,15 +534,33 @@ impl TagDefinitions {
     }
 
     pub fn property_definition(&self, key: &str) -> Option<PropertyDefinition> {
+        let mut definition = self.declared_property_definition(key)?;
+        if definition.kind() == Some(ValueType::Tag) {
+            match &mut definition.allowed_values {
+                Some(choices) => {
+                    choices.retain(|v| matches!(v, FieldValue::Text(tag) if self.contains_tag(tag)))
+                }
+                None => {
+                    definition.allowed_values = Some(
+                        self.tag_names()
+                            .map(|tag| FieldValue::Text(tag.into()))
+                            .collect(),
+                    )
+                }
+            }
+        }
+        Some(definition)
+    }
+
+    fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
         if let Some(property) = builtins::property(key) {
             return Some(property);
         }
         let (owner, name) = key.rsplit_once('.')?;
         let extension = self.extensions.get(owner);
         let mut definition = self
-            .declaration(owner)?
-            .1
-            .get(name)
+            .declaration(owner)
+            .and_then(|(_, members)| members.get(name))
             .or_else(|| extension?.properties.get(name))?
             .property_definition();
         if let Some(setting) = extension.and_then(|e| e.property_overrides.get(name)) {
@@ -541,6 +575,12 @@ impl TagDefinitions {
     ) -> Result<(), String> {
         let formats: BTreeSet<_> = formats.map(String::as_str).collect();
         self.validate_extensions(&formats)?;
+        if let Some(tag) = self
+            .configured_tag_values()
+            .find(|tag| !self.contains_tag(tag) && !is_format_reference(tag, &formats))
+        {
+            return Err(format!("unknown tag reference {tag:?}"));
+        }
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
         let mut remaining = BTreeMap::new();
         let mut ready = BTreeSet::new();
@@ -882,7 +922,11 @@ impl TagDefinitions {
             let value = ty
                 .display(value)
                 .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
-            if declaration.property_definition().parse(&value).is_none() {
+            if self
+                .property_definition(key)
+                .and_then(|definition| definition.parse(&value))
+                .is_none()
+            {
                 return Err(AssignmentError::Invalid(format!(
                     "{key}: value is outside its declaration"
                 )));

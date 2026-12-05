@@ -109,6 +109,58 @@ impl MemberDefinition {
 }
 
 impl TagDefinitions {
+    fn project_members(&self) -> impl Iterator<Item = &Members> {
+        self.custom
+            .values()
+            .map(|tag| &tag.properties)
+            .chain(self.extensions.values().map(|tag| &tag.properties))
+    }
+
+    /// Fields with unrestricted tag references need the full catalog of enabled formats.
+    pub fn needs_tag_catalog(&self) -> bool {
+        self.project_members().any(|members| {
+            members.values().any(|member| {
+                matches!(
+                    member,
+                    MemberDefinition::Type(ValueType::Tag)
+                        | MemberDefinition::Detailed {
+                            kind: ValueType::Tag,
+                            allowed_values: None,
+                            ..
+                        }
+                )
+            })
+        })
+    }
+
+    pub(super) fn configured_tag_values(&self) -> impl Iterator<Item = &str> {
+        let choices = self.project_members().flat_map(|members| {
+            members.iter().flat_map(|(_, member)| match member {
+                MemberDefinition::Detailed {
+                    kind: ValueType::Tag,
+                    allowed_values: Some(values),
+                    ..
+                } => values.as_slice(),
+                _ => &[],
+            })
+        });
+        let defaults = self
+            .custom
+            .values()
+            .map(|tag| &tag.child_defaults)
+            .chain(self.extensions.values().map(|tag| &tag.child_defaults))
+            .flat_map(|defaults| defaults.values())
+            .flat_map(|fields| fields.iter())
+            .filter_map(|(key, value)| {
+                let (_, member) = self.project_property_source(key)?;
+                (member.settings().0 == ValueType::Tag).then_some(value)
+            });
+        choices.chain(defaults).filter_map(|value| match value {
+            super::DeclarationValue::Text(tag) => Some(tag.as_str()),
+            _ => None,
+        })
+    }
+
     /// Locate a qualified declaration in the project configuration. Inherited members keep the declaring tag's key.
     pub fn project_property_source(&self, key: &str) -> Option<(&'static str, &MemberDefinition)> {
         let (owner, name) = key.rsplit_once('.')?;

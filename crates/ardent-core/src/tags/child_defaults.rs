@@ -112,7 +112,7 @@ impl TagDefinitions {
                         format!("{owner}: child-defaults for {child:?} names unknown or read-only property {key:?}"))?;
                     if kind
                         .display(&value.value())
-                        .and_then(|text| self.property_definition(key)?.parse(&text))
+                        .and_then(|text| self.declared_property_definition(key)?.parse(&text))
                         .is_none()
                     {
                         return Err(format!(

@@ -11,6 +11,13 @@ of literals of its value type. Entries SHALL store tag IDs in `fields.tags` and 
 declaration-qualified keys in `fields`. Ardent SHALL validate references and value types and preserve invalid user data
 for correction.
 
+#### Scenario: Store a reference to a tag
+
+- **WHEN** a project member declares `value-type: tag`
+- **THEN** its value is a tag ID from the resolved catalog of built-in, project and format tags
+- **AND** an explicit `allowed-values` list restricts that choice to the listed tags
+- **AND** an attempt to write an unknown or disallowed tag fails and preserves the stored value
+
 #### Scenario: Distinguish two stored priorities
 
 - **WHEN** an anchored entry has `tags: [urgent, review]`, `issue.priority: 3` and `review.priority: 1` under `fields`,

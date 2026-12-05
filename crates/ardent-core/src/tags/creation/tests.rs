@@ -407,3 +407,93 @@ fn project_named_children_keep_distinct_owners_even_for_reserved_characters() ->
     );
     Ok(())
 }
+
+#[test]
+fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_creation()
+-> Result<(), String> {
+    let source = CONFIG.replace(
+        "priority: {value-type: string, required: true, allowed-values: [low, high]}",
+        "priority: {value-type: tag, required: true, allowed-values: [review, demo.other]}\n      any: tag"
+    ).replace("review.priority: high", "review.priority: demo.other");
+    let config = |text: &str| {
+        Config::from_yaml(text)
+            .map(|config| config.tag_definitions)
+            .map_err(|e| e.to_string())
+    };
+    let mut defs = config(&source)?;
+    assert!(config(&source.replace("demo.other", "unknown")).is_err());
+    assert!(
+        config(&source.replace("review.priority: demo.other", "review.priority: root")).is_err()
+    );
+    let mut section = FormatTag::default();
+    section.children.push("slot".into());
+    section
+        .child_types
+        .insert("slot".into(), "demo.part".into());
+    let mut formats = BTreeMap::from([
+        ("demo.section".into(), section),
+        ("demo.part".into(), FormatTag::default()),
+    ]);
+    assert!(
+        defs.resolve_formats(formats.clone(), BTreeSet::new())
+            .is_err()
+    );
+    formats.insert("demo.other".into(), FormatTag::default());
+    defs.resolve_formats(formats, BTreeSet::new())?;
+    let restricted = defs
+        .property_definition("review.priority")
+        .expect("restricted tag");
+    assert_eq!(
+        restricted.allowed_values,
+        Some(vec![
+            FieldValue::Text("review".into()),
+            FieldValue::Text("demo.other".into())
+        ])
+    );
+    let unrestricted = defs
+        .property_definition("review.any")
+        .expect("unrestricted tag");
+    for name in ["root", "demo.other", "review"] {
+        assert!(unrestricted.parse(name).is_some());
+    }
+    assert!(unrestricted.parse("missing").is_none());
+    let assignment: Fields = [
+        ("tags".into(), FieldValue::Texts(vec!["review".into()])),
+        ("review.priority".into(), FieldValue::Text("review".into())),
+        ("review.any".into(), FieldValue::Text("root".into())),
+    ]
+    .into();
+    for (key, value, accepted) in [
+        ("review.priority", "demo.other", true),
+        ("review.priority", "root", false),
+        ("review.any", "demo.part", true),
+        ("review.any", "demo.unknown", false),
+    ] {
+        let mut fields = assignment.clone();
+        fields.insert(key.into(), FieldValue::Text(value.into()));
+        assert_eq!(defs.assignment(&fields).is_ok(), accepted, "{key}: {value}");
+        assert_eq!(
+            defs.parse_edit(&assignment, key, value).is_ok(),
+            accepted,
+            "{key}: {value}"
+        );
+    }
+    let mut section = signature("demo.section");
+    defs.resolve_creation(&mut section)?;
+    assert!(
+        section.properties.is_empty(),
+        "the named child inherits demo.other"
+    );
+    let mut part = signature("demo.part");
+    defs.resolve_creation(&mut part)?;
+    for (tag, accepted) in [
+        ("review", true),
+        ("demo.other", true),
+        ("root", false),
+        ("demo.unknown", false),
+    ] {
+        let bindings = part.bind_positional(&[tag.into()])?;
+        assert_eq!(part.resolve_values(&bindings).is_ok(), accepted, "{tag}");
+    }
+    Ok(())
+}

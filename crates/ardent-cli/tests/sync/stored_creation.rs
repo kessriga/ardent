@@ -292,3 +292,55 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn creation_checks_tag_values_against_enabled_formats_and_the_declared_choices() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r##"schema: 1
+formats: {rust: {}, markdown: {}}
+tag-definitions:
+  review:
+    color: '#112233'
+    properties:
+      related: {value-type: tag, required: true}
+      category: {value-type: tag, required: true, allowed-values: [review, rust.fn]}
+tag-extensions:
+  rust.field: {tags: [review]}
+"##,
+    )?;
+    project.write(FILE, SOURCE)?;
+    project.sync()?.assert_success();
+    let run = |related, category| {
+        action(
+            &project,
+            &[
+                "run",
+                PARENT,
+                "create-node",
+                "rust.field",
+                "count",
+                "usize",
+                related,
+                category,
+            ],
+        )
+    };
+    for (related, category) in [("markdown.missing", "review"), ("markdown.heading", "root")] {
+        rejected(run(related, category)?);
+        assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+        assert!(!project.path(SIDECAR).exists());
+    }
+    successful(run("markdown.heading", "rust.fn")?)?;
+    let tags = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(
+        tags.entries[0].fields["review.related"],
+        FieldValue::Text("markdown.heading".into())
+    );
+    assert_eq!(
+        tags.entries[0].fields["review.category"],
+        FieldValue::Text("rust.fn".into())
+    );
+    Ok(())
+}
