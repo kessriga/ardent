@@ -165,7 +165,7 @@ fn action_signatures(
         };
         let mut parameters = vec![parameter(&selector)];
         if kind == ActionVerb::SetProperty {
-            parameters.push(parameter(&ActionParameter::required("value", None)));
+            parameters.push(parameter(&ActionParameter::property_value(None)));
         }
         let offers: Vec<_> = group
             .into_iter()

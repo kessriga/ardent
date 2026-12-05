@@ -91,7 +91,7 @@ fn unavailable(path: &str, declaration: ActionDeclaration) -> Option<ActionChoic
         [declaration.target.clone()],
     )?];
     if declaration.verb == ActionVerb::SetProperty {
-        arguments.push(ActionParameter::required("value", None));
+        arguments.push(ActionParameter::property_value(None));
     }
     Some(ActionChoice {
         node_path: path.to_owned(),

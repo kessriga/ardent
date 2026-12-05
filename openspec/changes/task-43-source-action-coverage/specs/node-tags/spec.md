@@ -129,6 +129,12 @@ A property or argument declaration SHALL support an optional `allowed-values` ru
 Each entry SHALL be a value of the declared type. A reference SHALL identify its existing target. An omitted rule SHALL
 impose no membership restriction. An empty result SHALL allow no selection.
 
+#### Scenario: Describe the value of a selected property
+
+- **WHEN** the action has a concrete property choice with a description
+- **THEN** the `@set-property` value argument uses the description of that property's effective declaration
+- **AND** the generic action and properties without descriptions use a description of the value argument itself
+
 #### Scenario: A tag reference is the selected value
 
 - **WHEN** a braced struct and a tuple struct both permit field creation

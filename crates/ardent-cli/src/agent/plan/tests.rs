@@ -608,6 +608,18 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             .expect("references")
             .contains(&json!("rust.vis-item.visibility"))
     );
+    let set_property = groups
+        .iter()
+        .find(|g| g["verb"] == "set-property")
+        .expect("action");
+    assert_eq!(
+        set_property["parameters"][1]["description"],
+        "The new value of the selected property."
+    );
+    assert_eq!(
+        visibility["parameters"][0]["description"],
+        "The visibility modifier written on the declaration."
+    );
     assert_eq!(visibility["parameters"][0]["name"], "value");
     assert!(visibility["parameters"][0]["constraint"].is_string());
     assert!(

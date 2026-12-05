@@ -241,6 +241,18 @@ mod tests {
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
+    fn description(field: &super::super::Field) -> &str {
+        let Contents::Argument(_, fields) = &field.3 else {
+            unreachable!()
+        };
+        &fields
+            .iter()
+            .find(|f| f.0 == "description")
+            .expect("description")
+            .1
+            .value
+    }
+
     #[test]
     fn actual_action_signatures_fold_under_their_contributing_tag() -> Result<(), String> {
         let actions = [
@@ -261,7 +273,7 @@ mod tests {
                 signature: Signature {
                     arguments: vec![
                         ActionParameter::required("property", None),
-                        ActionParameter::required("value", Some("type".into())),
+                        ActionParameter::property_value(Some("type".into())),
                     ],
                     ..Signature::default()
                 },
@@ -306,7 +318,20 @@ mod tests {
             },
         ];
         let offers = InstanceActions::Ready(&actions);
-        let definitions = TagDefinitions::default();
+        let mut definitions = ardent_core::config::Config::browse_settings(
+            "schema: 1
+tag-extensions:
+  rust.fn: {properties: {return-type: {value-type: string, description: Return type}}}
+  rust.vis-item: {properties: {visibility: {value-type: string, description: Visibility modifier}}}
+formats: {rust: {}}",
+        )
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+        definitions.extend_format_metadata(
+            ["rust.fn", "rust.vis-item"]
+                .map(|tag| (tag.into(), ardent_core::tags::FormatTag::default()))
+                .into(),
+        );
         for action in &actions {
             let grant = action.declaration.as_ref().expect("grant");
             let (_, summary, _, contents) = action_list(
@@ -358,7 +383,13 @@ mod tests {
                 _ => return Err("expected inspectable choice".into()),
             };
             assert!(details.iter().all(|field| field.0 != "signature"));
-            assert!(!details.iter().any(|f| f.0 == "arguments"));
+            if grant.verb == ActionVerb::SetProperty {
+                let group_value = inputs.iter().find(|f| f.0 == "value").expect("value");
+                assert_eq!(
+                    description(group_value),
+                    "The new value of the selected property."
+                );
+            }
             let offers = fields.iter().find(|f| f.0 == "offered").expect("offered");
             assert_eq!(offers.2.as_deref(), Some("action.offered"));
             let Contents::Fields(offers) = &offers.3 else {
@@ -367,14 +398,23 @@ mod tests {
             let Contents::Fields(offer) = &offers[0].3 else {
                 return Err("expected offer".into());
             };
-            let arguments = offer
-                .iter()
-                .find(|f| f.0 == "arguments")
-                .map(|f| f.1.value.as_str());
-            assert_eq!(
-                arguments,
-                (grant.target == "rust.fn.return-type").then_some("value")
-            );
+            for fields in [offer, details] {
+                let arguments = fields.iter().find(|f| f.0 == "arguments");
+                if grant.verb == ActionVerb::SetProperty {
+                    let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
+                        return Err("expected concrete arguments".into());
+                    };
+                    let definition = definitions
+                        .property_definition(&grant.target)
+                        .expect("declaration");
+                    assert_eq!(
+                        description(&inputs[0]),
+                        definition.description.expect("description")
+                    );
+                } else {
+                    assert!(arguments.is_none());
+                }
+            }
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(
                 matches!(details[0].3, Contents::ActionEnabled { .. }),

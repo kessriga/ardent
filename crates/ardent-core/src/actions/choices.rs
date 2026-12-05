@@ -32,10 +32,24 @@ impl ActionParameter {
         })
     }
 
+    /// The second argument of set-property before the caller chooses a declaration.
+    pub fn property_value(constraint: Option<String>) -> Self {
+        Self {
+            description: Some("The new value of the selected property.".into()),
+            ..Self::required("value", constraint)
+        }
+    }
+
     pub fn resolve_property(&mut self, key: &str, definitions: &TagDefinitions) {
         if let Some(definition) = definitions.property_definition(key) {
             self.value_type = definition.kind().unwrap_or(ValueType::String);
             self.allowed_values = definition.allowed_values;
+            if let Some(description) = definition
+                .description
+                .filter(|text| !text.trim().is_empty())
+            {
+                self.description = Some(description);
+            }
         }
     }
 
@@ -83,8 +97,7 @@ impl InspectedActions {
         let properties = self.supported.set_property.iter().filter_map(|offer| {
             let arguments = vec![
                 ActionParameter::selector(ActionVerb::SetProperty, [offer.declaration.clone()])?,
-                ActionParameter::required(
-                    "value",
+                ActionParameter::property_value(
                     (!offer.constraint.is_empty()).then(|| offer.constraint.clone()),
                 ),
             ];

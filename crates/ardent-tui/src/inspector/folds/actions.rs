@@ -70,12 +70,23 @@ impl<'a> Grant<'a> {
         fields
     }
 
-    fn choice(&self, label: &str) -> Field {
+    fn value_argument(&self, definitions: &TagDefinitions) -> Field {
+        let mut value = self
+            .instance
+            .and_then(|action| action.signature.arguments.get(1))
+            .cloned()
+            .unwrap_or_else(|| ActionParameter::property_value(None));
+        value.resolve_property(self.target, definitions);
+        arguments(vec![argument(&value, None)])
+    }
+
+    fn choice(&self, label: &str, definitions: &TagDefinitions) -> Field {
         let (declaration, contents) = match self.verb {
-            ActionVerb::SetProperty => (
-                Some(self.target.to_owned()),
-                Contents::Fields(self.details()),
-            ),
+            ActionVerb::SetProperty => {
+                let mut details = self.details();
+                details.push(self.value_argument(definitions));
+                (Some(self.target.to_owned()), Contents::Fields(details))
+            }
             _ => (
                 None,
                 Contents::AllowedType(self.target.to_owned(), self.details()),
@@ -174,14 +185,14 @@ fn group(
     let references: Vec<_> = choices
         .iter()
         .filter(|g| seen.insert(g.target))
-        .map(|g| g.choice(labels[g.target]))
+        .map(|g| g.choice(labels[g.target], definitions))
         .collect();
     if let Some(selector) =
         ActionParameter::selector(verb, choices.iter().map(|g| g.target.to_owned()))
     {
         let mut entries = vec![argument(&selector, Some(references))];
         if verb == ActionVerb::SetProperty {
-            entries.push(argument(&ActionParameter::required("value", None), None));
+            entries.push(argument(&ActionParameter::property_value(None), None));
         }
         fields.push(arguments(entries));
     }
@@ -200,15 +211,8 @@ fn group(
                 (grant.verb == ActionVerb::SetProperty).then(|| grant.target.into()),
                 reference,
             ));
-            if let [_, parameters @ ..] = action.signature.arguments.as_slice()
-                && !parameters.is_empty()
-            {
-                details.push(arguments(
-                    parameters
-                        .iter()
-                        .map(|parameter| argument(parameter, None))
-                        .collect(),
-                ));
+            if grant.verb == ActionVerb::SetProperty {
+                details.push(grant.value_argument(definitions));
             }
             Some((
                 format!("{} on {}", grant.target, action.node_path),
