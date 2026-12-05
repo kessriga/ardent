@@ -148,11 +148,84 @@ tag-extensions:
     assert_eq!(ready["node_path"], FIELD);
     let digest = Some(ready["digest"].as_str().ok_or("missing digest")?);
     unchanged(&original)?;
-    let changed = original.replace("untouched", "edited elsewhere");
-    project.write(SIDECAR, &changed)?;
-    rejected(run(&complete, digest)?);
-    unchanged(&changed)?;
+    for changed in [
+        original.replace("untouched", "edited elsewhere"),
+        format!("# concurrent editor note\n{original}"),
+        original.replace("8m2tw4g6kp", "8m2tw4g6kq"),
+    ] {
+        project.write(SIDECAR, &changed)?;
+        rejected(run(&complete, digest)?);
+        unchanged(&changed)?;
+    }
+
     project.write(SIDECAR, &original)?;
+    let saved = project.path(".ardent/original-tags");
+    fs::rename(project.path(SIDECAR), &saved)?;
+    let absent = json_preview(preview(Some(scope), &complete)?)?;
+    let empty = "schema: 1\nentries: []\n";
+    project.write(SIDECAR, empty)?;
+    rejected(run(
+        &complete,
+        Some(absent["digest"].as_str().ok_or("missing digest")?),
+    )?);
+    unchanged(empty)?;
+    fs::remove_file(project.path(SIDECAR))?;
+    fs::rename(&saved, project.path(SIDECAR))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sidecar = project.path(SIDECAR);
+        let original_mode = fs::metadata(&sidecar)?.permissions();
+        fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o444))?;
+        let result = run(&complete, digest);
+        fs::set_permissions(&sidecar, original_mode)?;
+        assert!(rejected(result?).contains("@tags.yaml"));
+        unchanged(&original)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        let sidecar = project.path(SIDECAR);
+        assert!(
+            Command::new("chflags")
+                .arg("uchg")
+                .arg(&sidecar)
+                .status()?
+                .success()
+        );
+        let result = run(&complete, digest);
+        assert!(
+            Command::new("chflags")
+                .arg("nouchg")
+                .arg(&sidecar)
+                .status()?
+                .success()
+        );
+        assert!(rejected(result?).contains("@tags.yaml"));
+        unchanged(&original)?;
+    }
+    let old_source = "struct Old { count: u32 }\n";
+    project.write("old.rs", old_source)?;
+    project.sync()?.assert_success();
+    let old = Structure::from_yaml(&project.structure("old.rs")?)?;
+    let fingerprint = &old
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "rust.field")
+        .ok_or("missing old field")?
+        .fingerprint;
+    project.write(".ardent/views/old.rs/@tags.yaml", &format!(
+        "schema: 1\nentries:\n- anchor: {{path: 'old.rs#struct Old/count', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{root.description: old note}}\n"
+    ))?;
+    project.write("old.rs", "struct Old {}\n")?;
+    project.sync()?.assert_success();
+    assert!(rejected(preview(Some(scope), &complete)?).contains("may have moved"));
+    rejected(run(&complete, digest)?);
+    unchanged(&original)?;
+    project.write("old.rs", old_source)?;
+    project.sync()?.assert_success();
 
     assert_eq!(successful(run(&complete, digest)?)?.trim(), FIELD);
     let after = fs::read_to_string(project.path(FILE))?;

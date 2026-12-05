@@ -1,11 +1,12 @@
 //! Resolve a format's prospective nodes against the declarations in force at each draft owner.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{ROOT, TagApplication, TagDefinitions};
+use super::{PropertyDefinition, ROOT, TagApplication, TagDefinitions};
 use crate::actions::{CreateSignature, DraftNode, DraftProperty};
 use crate::view::Fields;
 
-const MAX_DRAFT_NODES: usize = 4096;
+/// Maximum size of one proposed or verified creation subtree.
+pub const MAX_DRAFT_NODES: usize = 4096;
 
 impl TagDefinitions {
     /// Tag applications declared at this site, in package/project order. Each edge has its own requirement.
@@ -207,31 +208,74 @@ impl TagDefinitions {
             {
                 continue;
             }
-            let kind = self
-                .writable_child_property(&node.node_type, &[], key)
-                .map_err(|error| error.to_string())?
-                .map(|(kind, _)| kind)
-                .ok_or_else(|| {
-                    format!(
-                        "required declaration {key} on {} has no value or creation binding",
-                        node.owner
-                    )
-                })?;
-            let field = DraftProperty {
-                owner: node.owner.clone(),
-                declaration: key.clone(),
-                description: definition.description,
-                value_type: kind,
-                allowed_values: definition.allowed_values,
-                constraint: None,
-                default_value: None,
-                required: true,
-                stored: true,
-            };
-            validate_required_choices(&field)?;
-            fields.push(field);
+            fields.push(self.stored_creation_field(
+                &node.node_type,
+                &node.owner,
+                key,
+                definition,
+            )?);
         }
         Ok(())
+    }
+
+    /// Resolve required declarations on an actual new node after parsing the caller's source inputs.
+    pub fn scanned_creation_fields<'a>(
+        &self,
+        node_type: &str,
+        owner: &str,
+        source_value: impl Fn(&str) -> Option<&'a str>,
+        child_default: impl Fn(&str) -> Option<&'a str>,
+    ) -> Result<Vec<DraftProperty>, String> {
+        let meta = self
+            .inspect_tag(node_type)
+            .ok_or_else(|| format!("unresolved draft node type {node_type}"))?;
+        let mut fields = Vec::new();
+        for key in meta.properties {
+            let Some(definition) = self.property_definition(&key).filter(|d| d.required) else {
+                continue;
+            };
+            if self.is_format_member(node_type, &key)
+                && source_value(&key)
+                    .is_some_and(|v| !v.is_empty() && definition.parse(v).is_some())
+            {
+                continue;
+            }
+            let default =
+                child_default(&key).filter(|v| !v.is_empty() && definition.parse(v).is_some());
+            let mut field = self.stored_creation_field(node_type, owner, &key, definition)?;
+            field.default_value = default.map(str::to_owned);
+            fields.push(field);
+        }
+        Ok(fields)
+    }
+
+    fn stored_creation_field(
+        &self,
+        node_type: &str,
+        owner: &str,
+        key: &str,
+        definition: PropertyDefinition,
+    ) -> Result<DraftProperty, String> {
+        let kind = self
+            .writable_child_property(node_type, &[], key)
+            .map_err(|e| e.to_string())?
+            .map(|(kind, _)| kind)
+            .ok_or_else(|| {
+                format!("required declaration {key} on {owner} has no value or creation binding")
+            })?;
+        let field = DraftProperty {
+            owner: owner.into(),
+            declaration: key.into(),
+            description: definition.description,
+            value_type: kind,
+            allowed_values: definition.allowed_values,
+            constraint: None,
+            default_value: None,
+            required: true,
+            stored: true,
+        };
+        validate_required_choices(&field)?;
+        Ok(field)
     }
 
     fn resolve_input(

@@ -33,7 +33,6 @@ entries:
     .map_err(io::Error::other)?;
     let draft = StoredInitialization {
         before: None,
-        bytes: Vec::new(),
         additions: entry.entries.clone(),
         draft: entry,
         digest: String::new(),

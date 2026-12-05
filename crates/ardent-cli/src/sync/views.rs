@@ -98,6 +98,14 @@ pub(super) fn sync(
     let (mut files, mut unreadable) =
         files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
     unreadable.extend(pending);
+    for (path, expected) in &report.reviewed_tags {
+        if files.get(path).and_then(|f| f.digest.as_ref()) != expected.as_ref() {
+            return Err(io::Error::other(format!(
+                "{} changed before refreshing the reviewed plan",
+                path.display()
+            )));
+        }
+    }
     if files.is_empty() {
         return Ok(());
     }
@@ -171,6 +179,9 @@ pub(super) fn sync(
         if next == signature {
             if report.errors.is_empty() {
                 context::save(root, &next)?;
+                for (path, after) in &mut report.reviewed_tags {
+                    *after = files.get(path).and_then(|f| f.digest.clone());
+                }
             }
             return Ok(());
         }

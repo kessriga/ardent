@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ardent_core::actions::{
     ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
@@ -14,6 +14,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::ViewFile;
 use ardent_format::{CreationOffers, FormatPlugin};
 
 mod choices;
@@ -29,7 +30,6 @@ use super::{Project, Report, Run, source, source_insertion, views};
 
 pub(crate) struct Selection {
     tags: views::ActionTags,
-    staged_tags: Option<StoredInitialization>,
     lock: File,
     file: String,
     bytes: Vec<u8>,
@@ -44,7 +44,7 @@ pub(crate) struct Selection {
 
 pub(crate) struct StagedSource {
     bytes: Vec<u8>,
-    tags: Option<StoredInitialization>,
+    tags: Option<(Option<String>, ViewFile)>,
 }
 
 pub(crate) struct PreparedEdit {
@@ -56,6 +56,14 @@ pub(crate) struct PreparedEdit {
 
 impl PreparedEdit {
     pub(crate) fn digest(&self) -> String {
+        let candidate = self.candidate_digest();
+        match &self.stored {
+            Some(stored) => format!("{candidate}:{}", stored.before().unwrap_or("missing")),
+            None => candidate,
+        }
+    }
+
+    pub(crate) fn candidate_digest(&self) -> String {
         let source = structure::content_hash(&self.bytes);
         match &self.stored {
             Some(tags) => format!("{source}:{}", tags.digest()),
@@ -72,8 +80,15 @@ impl Selection {
     ) -> StagedSource {
         StagedSource {
             bytes,
-            tags: stored.or_else(|| self.staged_tags.take()),
+            tags: stored
+                .map(StoredInitialization::into_view)
+                .or_else(|| self.tags.local_view().cloned())
+                .map(|view| (self.tags.disk_revision.clone(), view)),
         }
+    }
+
+    pub(crate) fn tag_revision(&self) -> (&Path, &Option<String>) {
+        (&self.tags.local, &self.tags.disk_revision)
     }
 
     fn tag_outline(&self) -> &Outline {
@@ -108,12 +123,18 @@ pub(crate) fn source_file(node_path: &str) -> String {
     file
 }
 
-fn refresh(project: &Project, file: &str, lock: File) -> io::Result<Report> {
+fn refresh(
+    project: &Project,
+    file: &str,
+    lock: File,
+    track_tags: &TagRevisions,
+) -> io::Result<Report> {
     super::run_with_lock(
         project,
         Run::Browse { verify: Some(file) },
         Some(lock),
         None,
+        track_tags,
     )
     .map_err(|error| io::Error::other(error.to_string()))
 }
@@ -201,8 +222,15 @@ fn permitted_signatures(
     })
 }
 
-fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<()> {
-    let mut report = refresh(project, file, lock)?;
+pub(crate) type TagRevisions = BTreeMap<PathBuf, Option<String>>;
+
+fn refresh_after_edit(
+    project: &Project,
+    file: &str,
+    lock: File,
+    approved: &mut TagRevisions,
+) -> io::Result<()> {
+    let mut report = refresh(project, file, lock, approved)?;
     tracked(&report, file)?;
     for (path, error) in report.files {
         if let Some(error) = error {
@@ -210,6 +238,7 @@ fn refresh_after_edit(project: &Project, file: &str, lock: File) -> io::Result<(
         }
     }
     if report.errors.is_empty() {
+        *approved = report.reviewed_tags;
         Ok(())
     } else {
         Err(io::Error::other(report.errors.join("\n")))
@@ -323,8 +352,11 @@ impl Project {
             .unwrap_or_else(|error| error.into_inner())
             .clone();
         let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
-        if let Some(previous) = &staged_tags {
-            tags.stage_local(previous.view().clone());
+        if let Some((base, view)) = staged_tags {
+            if base != tags.disk_revision {
+                return Err(io::Error::other("The tag view changed during review."));
+            }
+            tags.stage_local(&file, view, &outline, &definitions)?;
         }
         let tag_outline = tags.compose_local(&outline, &definitions)?;
         let anchors = tag_outline.as_ref().unwrap_or(&outline);
@@ -349,7 +381,6 @@ impl Project {
         Ok((
             Selection {
                 tags,
-                staged_tags,
                 disabled_actions,
                 lock,
                 file,
@@ -434,10 +465,27 @@ impl Project {
 
 impl Selection {
     pub(crate) fn commit(
-        mut self,
+        self,
         project: &Project,
         prepare: impl FnOnce(&mut Self) -> io::Result<PreparedEdit>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
+        self.commit_reviewed(project, &mut TagRevisions::new(), prepare)
+    }
+
+    pub(crate) fn commit_reviewed(
+        mut self,
+        project: &Project,
+        approved: &mut TagRevisions,
+        prepare: impl FnOnce(&mut Self) -> io::Result<PreparedEdit>,
+    ) -> io::Result<(Created, String, BTreeSet<String>)> {
+        if approved
+            .get(&self.tags.local)
+            .is_some_and(|expected| *expected != self.tags.disk_revision)
+        {
+            return Err(io::Error::other(
+                "The tag view changed. Review the plan again.",
+            ));
+        }
         let file = Path::new(&self.file).to_owned();
         let target = source_insertion::Target::open(&project.root, &file, &self.bytes)?;
         let edit = prepare(&mut self)?;
@@ -460,9 +508,13 @@ impl Selection {
                         "The source was saved. Run ardent sync to finish the tag entry for {}. {error}",
                         edit.path
                     ))
-                })
+                })?;
+                if let Some(expected) = approved.get_mut(&self.tags.local) {
+                    *expected = Some(receipt.view_after);
+                }
+                Ok(())
             })
-            .and_then(|()| refresh_after_edit(project, &self.file, self.lock))
+            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, approved))
             .err()
             .map(|e| e.to_string());
         Ok((
@@ -561,7 +613,7 @@ impl SourceActions for Project {
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
-        refresh_after_edit(self, &file, lock)
+        refresh_after_edit(self, &file, lock, &mut TagRevisions::new())
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {

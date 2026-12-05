@@ -1,7 +1,7 @@
 //! `ardent sync`: brings the structure files in `.ardent/cache/` up to date with the tracked source files (spec `sync`,
 //! decision-2). Enabled stored views validate their entries under the same project lock.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
@@ -90,6 +90,8 @@ pub struct Report {
     pub(crate) tag_definitions: TagDefinitions,
     pub(crate) authored_view_nodes: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
+    // A hosted plan supplies approved tag revisions and receives the revisions written by sync.
+    reviewed_tags: actions::TagRevisions,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     pub scanned: usize,
@@ -153,7 +155,7 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
         Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
         _ => None,
     };
-    run_with_lock(project, mode, edit_lock, None)
+    run_with_lock(project, mode, edit_lock, None, &BTreeMap::new())
 }
 
 /// Publish progress for verification and scanning before the initial file list is available.
@@ -161,7 +163,13 @@ pub(crate) fn initial_browse(
     project: &Project,
     status: &dyn Fn(String),
 ) -> Result<Report, SyncError> {
-    run_with_lock(project, Run::Browse { verify: None }, None, Some(status))
+    run_with_lock(
+        project,
+        Run::Browse { verify: None },
+        None,
+        Some(status),
+        &BTreeMap::new(),
+    )
 }
 
 fn run_with_lock(
@@ -169,6 +177,7 @@ fn run_with_lock(
     mode: Run,
     held_lock: Option<File>,
     startup_status: Option<&dyn Fn(String)>,
+    track_tags: &actions::TagRevisions,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
@@ -192,7 +201,10 @@ fn run_with_lock(
         path: ardent_dir.clone(),
         source,
     })?;
-    let mut report = Report::default();
+    let mut report = Report {
+        reviewed_tags: track_tags.clone(),
+        ..Report::default()
+    };
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let packages =
         match InstalledPackages::for_sync(&ardent_dir, user_dir.as_deref(), cache_dir.as_deref()) {

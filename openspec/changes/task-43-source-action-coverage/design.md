@@ -109,7 +109,8 @@ correspondence to the resulting parent. Only publication takes the source replac
 
 When a prospective node requires a stored project property, preview collects and validates its typed value alongside the
 source properties. Rescan identifies the new node to anchor in the per-source `@tags.yaml`. A dependent plan step sees
-the staged source and tag view. The approval digest covers both.
+the staged source and tag view. Approval binds the original tag view's exact bytes or its absence. A hosted plan tracks
+the revisions its own approved writes and anchor updates produce. An external change requires a fresh review.
 
 After approval, under the project lock, record the original and approved revisions and the exact new entries in
 `.ardent/.pending-create.yaml` before replacing the source. Save the tag view through its usual revision-checked write,

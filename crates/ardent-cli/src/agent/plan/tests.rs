@@ -536,11 +536,14 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     visibility.declaration = "demo.item.visibility".into();
     let mut step: Step = serde_json::from_value(proposal.clone())?;
     step.bind_offer(&offers, path)?;
-    let plan = super::ReviewedPlan(vec![super::ReviewedStep {
-        action: step,
-        path: path.into(),
-        hash: String::new(),
-    }]);
+    let plan = super::ReviewedPlan {
+        tag_revisions: Default::default(),
+        steps: vec![super::ReviewedStep {
+            action: step,
+            path: path.into(),
+            hash: String::new(),
+        }],
+    };
     assert!(plan.descriptions()[0].contains("demo.item.visibility"));
     let error = plan
         .execute(&project, revisions.clone(), &|| true, &|_, _| {})

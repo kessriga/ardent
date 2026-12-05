@@ -26,7 +26,7 @@ pub(crate) struct Receipt {
     source_before: String,
     source_after: String,
     view_before: Option<String>,
-    view_after: String,
+    pub(in crate::sync) view_after: String,
     additions: Vec<ViewEntry>,
 }
 
@@ -62,6 +62,18 @@ pub(crate) fn recover(root: &Path) -> io::Result<()> {
     Err(receipt.conflict())
 }
 
+fn check_view_access(dir: &Path, path: &Path, current: Option<&[u8]>) -> io::Result<()> {
+    if let Some(bytes) = current {
+        source_insertion::Target::open(dir, path, bytes).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Cannot replace {}: {error}", dir.join(path).display()),
+            )
+        })?;
+    }
+    Ok(())
+}
+
 impl Receipt {
     pub(super) fn stage(
         root: &Path,
@@ -77,6 +89,7 @@ impl Receipt {
         if raw.as_deref().map(structure::content_hash) != stored.before {
             return Err(io::Error::other("The tag view changed before creation"));
         }
+        check_view_access(&dir, &path, raw.as_deref())?;
         let mut used = used_ids(&dir, &path)?;
         let timestamp = view::creation_time();
         let mut additions = stored.additions.clone();
@@ -203,6 +216,7 @@ impl Receipt {
             if digest != self.view_before {
                 return Err(self.conflict());
             }
+            check_view_access(&dir, &path, raw.as_deref())?;
             let view = self.updated_view(raw.as_deref())?;
             let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
             parse(encoded.as_bytes())?;

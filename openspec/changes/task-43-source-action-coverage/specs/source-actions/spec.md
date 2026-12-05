@@ -132,3 +132,29 @@ the verified owner. Sync SHALL recover an interrupted publication under the proj
 
 - **WHEN** publication stops after recording the approved creation and both original files still match
 - **THEN** sync clears the pending creation and leaves both files as they were
+
+#### Scenario: An authored comment changes after preview
+
+- **WHEN** an editor adds a YAML comment to the tag view after a complete preview and before approval
+- **THEN** execution rejects the old approval and preserves the comment and source
+
+#### Scenario: Source input introduces a node with its own requirements
+
+- **WHEN** the supplied Rust generic declaration includes an attribute whose type requires an authored property
+- **THEN** preview requests that property on the attribute before approving the generic declaration
+
+#### Scenario: The parent supplies a named child's required property
+
+- **WHEN** the selected parent supplies a default for `review.score` on its child named `count` and that field is
+  created
+- **THEN** preview accepts the inherited value, and creating the child leaves that value inherited
+
+#### Scenario: Creation would adopt a stored tag entry
+
+- **WHEN** an existing tag entry would resolve to the proposed node or one of its new descendants
+- **THEN** preview reports the conflict before approval, and execution preserves the source and the entry
+
+#### Scenario: A tag file is protected against replacement
+
+- **WHEN** the new node needs an authored tag entry and the operating system denies replacement of its tag file
+- **THEN** approval reports the affected file and leaves the source unchanged

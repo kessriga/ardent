@@ -82,7 +82,7 @@ fn parse_binding(text: &str) -> Result<PropertyBinding, String> {
 impl Action {
     fn request(
         self,
-        selection: &sync::actions::Selection,
+        selection: &mut sync::actions::Selection,
         target: &str,
         scope: Option<String>,
         initialization: Vec<PropertyBinding>,
@@ -187,7 +187,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             let request = action
                 .request(
-                    &selection,
+                    &mut selection,
                     &node_path,
                     bindings.scope,
                     bindings.initialization,
@@ -206,12 +206,12 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
             bindings,
             action,
         } => {
-            let selection = project
+            let mut selection = project
                 .select(&node_path, revision.as_deref(), None)
                 .map_err(|e| e.to_string())?;
             let request = action
                 .request(
-                    &selection,
+                    &mut selection,
                     &node_path,
                     bindings.scope,
                     bindings.initialization,

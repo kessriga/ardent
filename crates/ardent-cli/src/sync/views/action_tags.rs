@@ -18,7 +18,8 @@ use crate::sync::CacheNames;
 /// Authored tag sidecars read once under the action request's project lock.
 pub(in crate::sync) struct ActionTags {
     pub(super) dir: PathBuf,
-    pub(super) local: PathBuf,
+    pub(in crate::sync) local: PathBuf,
+    pub(in crate::sync) disk_revision: Option<String>,
     pub(super) conflicts: BTreeSet<String>,
     pub(super) files: BTreeMap<PathBuf, TagFile>,
 }
@@ -71,6 +72,7 @@ impl ActionTags {
         }
         Ok(Self {
             dir: dir.into(),
+            disk_revision: files.get(&local).and_then(|stored| stored.digest.clone()),
             local,
             conflicts,
             files: files
@@ -88,7 +90,33 @@ impl ActionTags {
         })
     }
 
-    pub(in crate::sync) fn stage_local(&mut self, view: ViewFile) {
+    /// Follow surviving and moved local anchors as sync would after the preceding approved step.
+    pub(in crate::sync) fn stage_local(
+        &mut self,
+        file: &str,
+        mut view: ViewFile,
+        source: &Outline,
+        definitions: &TagDefinitions,
+    ) -> io::Result<()> {
+        let composed = if definitions.has_required_children() {
+            let mut outline = source.clone();
+            super::children::compose_document(
+                Some(&view),
+                &mut outline,
+                definitions,
+                &self.conflicts,
+            )?;
+            Some(outline)
+        } else {
+            None
+        };
+        let index = AnchorIndex::new([(file, composed.as_ref().unwrap_or(source))]);
+        for entry in &mut view.entries {
+            let mut link = entry.anchor.link.clone();
+            if index.resolve(&mut link).is_some() {
+                entry.anchor.link = link;
+            }
+        }
         self.files.insert(
             self.local.clone(),
             TagFile {
@@ -96,6 +124,7 @@ impl ActionTags {
                 source: OnceCell::new(),
             },
         );
+        Ok(())
     }
 
     /// Keep plugin indices on the source scan while resolving authored anchors in the composed outline.
@@ -117,7 +146,46 @@ impl ActionTags {
         Ok(Some(outline))
     }
 
-    fn local_view(&self) -> Option<&ViewFile> {
+    pub(super) fn check_other_files(
+        &self,
+        matches_path: impl Fn(&str) -> bool,
+        matches_fingerprint: impl Fn(&str) -> bool,
+        definitions: &TagDefinitions,
+    ) -> io::Result<()> {
+        for (other, stored) in self.files.iter().filter(|(path, _)| **path != self.local) {
+            if let Some(entry) = stored
+                .view
+                .entries
+                .iter()
+                .find(|e| matches_path(&e.anchor.link.path))
+            {
+                return Err(io::Error::other(duplicate(&entry.anchor.link.path)));
+            }
+            let mut matches = stored
+                .view
+                .entries
+                .iter()
+                .filter(|e| matches_fingerprint(&e.anchor.link.fingerprint))
+                .peekable();
+            if matches.peek().is_none() {
+                continue;
+            }
+            // A missing anchor with the same fingerprint may move onto this node at the next sync.
+            let snapshot = stored.current_outline(&self.dir, other, definitions, &self.conflicts);
+            if !matches.all(|e| {
+                snapshot.is_some_and(|outline| {
+                    outline.nodes.iter().any(|n| n.path == e.anchor.link.path)
+                })
+            }) {
+                return Err(io::Error::other(
+                    "A tag assignment may have moved to the selected node. Run sync and retry.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::sync) fn local_view(&self) -> Option<&ViewFile> {
         self.files.get(&self.local).map(|stored| &stored.view)
     }
 
@@ -171,42 +239,11 @@ impl ActionTagLookup<'_> {
                 return Err(io::Error::other(duplicate(&node.path)));
             }
         }
-        for (other, stored) in self
-            .tags
-            .files
-            .iter()
-            .filter(|(path, _)| **path != self.tags.local)
-        {
-            if stored
-                .view
-                .entries
-                .iter()
-                .any(|e| e.anchor.link.path == node.path)
-            {
-                return Err(io::Error::other(duplicate(&node.path)));
-            }
-            let mut matches = stored
-                .view
-                .entries
-                .iter()
-                .filter(|e| e.anchor.link.fingerprint == node.fingerprint)
-                .peekable();
-            if matches.peek().is_none() {
-                continue;
-            }
-            // A missing anchor with the same fingerprint may move onto this node at the next sync.
-            let snapshot =
-                stored.current_outline(&self.tags.dir, other, definitions, &self.tags.conflicts);
-            if !matches.all(|e| {
-                snapshot.is_some_and(|outline| {
-                    outline.nodes.iter().any(|n| n.path == e.anchor.link.path)
-                })
-            }) {
-                return Err(io::Error::other(
-                    "A tag assignment may have moved to the selected node. Run sync and retry.",
-                ));
-            }
-        }
+        self.tags.check_other_files(
+            |path| path == node.path,
+            |fp| fp == node.fingerprint,
+            definitions,
+        )?;
         Ok(tags)
     }
 }

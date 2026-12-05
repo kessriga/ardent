@@ -61,3 +61,9 @@ SHALL use the actual preceding result and recheck the grant, support, arguments,
 - **THEN** review exposes the same qualified property and constraints as the picker on the equivalent child
 - **AND** a restriction or external edit introduced before execution prevents the affected step and later steps. The
   reader sees which earlier steps committed
+
+#### Scenario: A preceding step refreshes a tag anchor
+
+- **WHEN** the first approved source edit refreshes a tag anchor and the next step adds an authored value in that file
+- **THEN** the host accepts the tag revision produced by its first step and applies the second step
+- **AND** an intervening edit by another writer rejects the remaining step and preserves that edit

@@ -19,7 +19,10 @@ pub(super) struct Plan {
 
 /// Steps whose property arguments are bound to the declarations shown for approval.
 #[derive(Debug)]
-pub(super) struct ReviewedPlan(Vec<ReviewedStep>);
+pub(super) struct ReviewedPlan {
+    steps: Vec<ReviewedStep>,
+    tag_revisions: actions::TagRevisions,
+}
 
 #[derive(Debug)]
 struct ReviewedStep {
@@ -238,6 +241,7 @@ impl Plan {
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
         let mut staged = BTreeMap::new();
+        let mut tag_revisions = actions::TagRevisions::new();
         let mut reviewed = Vec::with_capacity(self.steps.len());
         for (index, mut action) in self.steps.into_iter().enumerate() {
             let path = action.target_path(&results, &rewritten)?;
@@ -266,7 +270,16 @@ impl Plan {
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
-            let hash = edit.digest();
+            if edit.stored.is_some() {
+                let (path, revision) = selected.tag_revision();
+                let first = tag_revisions
+                    .entry(path.to_owned())
+                    .or_insert_with(|| revision.clone());
+                if first != revision {
+                    return Err(io::Error::other("The tag view changed during review."));
+                }
+            }
+            let hash = edit.candidate_digest();
             let stage = selected.stage(edit.bytes, edit.stored);
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());
@@ -277,13 +290,19 @@ impl Plan {
             });
             staged.insert(file, stage);
         }
-        Ok(ReviewedPlan(reviewed))
+        Ok(ReviewedPlan {
+            steps: reviewed,
+            tag_revisions,
+        })
     }
 }
 
 impl ReviewedPlan {
     pub(super) fn descriptions(&self) -> Vec<String> {
-        self.0.iter().map(|step| step.action.describe()).collect()
+        self.steps
+            .iter()
+            .map(|step| step.action.describe())
+            .collect()
     }
 
     pub(super) fn execute(
@@ -295,7 +314,8 @@ impl ReviewedPlan {
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
-        for (index, reviewed) in self.0.into_iter().enumerate() {
+        let mut tag_revisions = self.tag_revisions;
+        for (index, reviewed) in self.steps.into_iter().enumerate() {
             let action = reviewed.action;
             let number = index + 1;
             let rejected = |e: io::Error| {
@@ -308,11 +328,11 @@ impl ReviewedPlan {
             }
             let target = action.target_path(&results, &rewritten).map_err(rejected)?;
             let revision = expected(&revisions, &target).map_err(rejected)?;
-            let result = || {
+            let mut result = || {
                 let selected = project.select(&target, Some(revision), Some(active))?;
-                selected.commit(project, |selected| {
+                selected.commit_reviewed(project, &mut tag_revisions, |selected| {
                     let edit = action.prepare(selected, &target, active)?;
-                    if edit.path != reviewed.path || edit.digest() != reviewed.hash {
+                    if edit.path != reviewed.path || edit.candidate_digest() != reviewed.hash {
                         return Err(io::Error::other(
                             "The proposed edit changed. Review the plan again.",
                         ));

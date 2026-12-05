@@ -428,6 +428,12 @@ impl Directory {
             if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
                 return Err(io::Error::other("expected a regular source file"));
             }
+            #[cfg(target_os = "macos")]
+            {
+                // Darwin's _DELETE_OK checks the destination's delete ACL and immutable flag.
+                let delete_ok = posix::Access::from_bits_retain(1 << 12);
+                posix::accessat(&self.file, name, delete_ok, AtFlags::empty())?;
+            }
             let file = File::from(posix::openat(
                 &self.file,
                 name,
@@ -447,8 +453,10 @@ impl Directory {
             use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
             let path = self.path.join(name);
             // CopyFileEx requires a read-only source handle. Check write access while pinning this name.
+            const GENERIC_WRITE: u32 = 0x4000_0000;
+            const DELETE: u32 = 0x0001_0000;
             let writable = File::options()
-                .write(true)
+                .access_mode(GENERIC_WRITE | DELETE)
                 .share_mode(0x3)
                 .custom_flags(0x00200000)
                 .open(&path)?;

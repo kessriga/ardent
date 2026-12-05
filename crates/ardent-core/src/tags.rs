@@ -20,7 +20,7 @@ mod extensions;
 mod metadata;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
-pub use creation::draft_owner_component;
+pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
 pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;

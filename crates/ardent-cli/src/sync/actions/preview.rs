@@ -1,14 +1,14 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
-use std::io;
+use std::{collections::BTreeMap, io};
 
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, DraftProperty, Initialization, NodeAction,
     PreviewRequest, PropertyBinding,
 };
-use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
+use ardent_core::{outline::Outline, structure};
 
-use crate::sync::creation_store;
+use crate::sync::{creation_store, views::Defaults};
 
 use super::{PreparedEdit, Project, Selection, action_revision, source_insertion};
 
@@ -64,20 +64,54 @@ impl Selection {
     }
 
     pub(crate) fn positional_create(
-        &self,
+        &mut self,
         path: &str,
         child: &str,
         values: &[String],
     ) -> io::Result<PreviewRequest> {
         let signature = self.offered_creation(path, child)?;
-        Ok(PreviewRequest {
+        let source_count = signature
+            .properties
+            .iter()
+            .take_while(|p| !p.stored)
+            .count();
+        let (native, authored) = values.split_at(values.len().min(source_count));
+        let mut request = PreviewRequest {
             verb: ActionVerb::CreateNode,
             arguments: vec![child.to_owned()],
             scope: Some(self.scope(path, signature)?),
             initialization: signature
-                .bind_positional(values)
+                .bind_positional(native)
                 .map_err(io::Error::other)?,
-        })
+        };
+        if !authored.is_empty() {
+            let Preview::Outstanding { scope, properties } =
+                self.preview_action(path, &request, &|| true)?
+            else {
+                return Err(io::Error::other(format!(
+                    "too many initialization values for {child}"
+                )));
+            };
+            if authored.len() > properties.len() {
+                return Err(io::Error::other(format!(
+                    "too many initialization values for {child}"
+                )));
+            }
+            request.scope = Some(scope);
+            request
+                .initialization
+                .extend(
+                    properties
+                        .into_iter()
+                        .zip(authored)
+                        .map(|(p, value)| PropertyBinding {
+                            owner: p.owner,
+                            declaration: p.declaration,
+                            value: value.clone(),
+                        }),
+                );
+        }
+        Ok(request)
     }
 
     pub(crate) fn preview_action(
@@ -96,52 +130,96 @@ impl Selection {
                 "This action has no initialization properties",
             ));
         }
-        let edit = match (request.verb, request.arguments.as_slice()) {
-            (ActionVerb::CreateNode, [child]) => {
-                let signature = self.offered_creation(path, child)?;
-                let scope = self.scope(path, signature)?;
-                if request.scope.as_ref().is_some_and(|old| old != &scope)
-                    || request.scope.is_none() && !request.initialization.is_empty()
-                {
-                    return Err(io::Error::other(
-                        "Initialization belongs to a different preview. Preview the selected action again.",
-                    ));
-                }
-                match signature
-                    .resolve_values(&request.initialization)
-                    .map_err(io::Error::other)?
-                {
-                    Initialization::Outstanding(properties) => {
-                        return Ok(Preview::Outstanding { scope, properties });
-                    }
-                    Initialization::Complete(values) => {
-                        let signature = signature.clone();
-                        self.prepare_creation(&signature, &values, &request.initialization)?
-                    }
-                }
-            }
+        let preview = match (request.verb, request.arguments.as_slice()) {
+            (ActionVerb::CreateNode, [child]) => self.preview_creation(path, child, request)?,
             (ActionVerb::SetProperty, [key, value]) => {
                 let reviewed = key.contains('.').then_some((key.as_str(), active));
-                self.prepare_property(path, key, value, reviewed)?
+                Preview::Complete(self.prepare_property(path, key, value, reviewed)?)
             }
-            (ActionVerb::DeleteNode, []) => self.prepare_delete()?,
+            (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
             (ActionVerb::SetContents, [value]) => {
-                self.prepare_contents(NodeAction::SetContents, value, None)?
+                Preview::Complete(self.prepare_contents(NodeAction::SetContents, value, None)?)
             }
             _ => return Err(io::Error::other("Invalid action arguments")),
         };
         if !active() {
             return Err(io::Error::other("Action preview cancelled"));
         }
+        Ok(preview)
+    }
+
+    fn preview_creation(
+        &mut self,
+        path: &str,
+        child: &str,
+        request: &PreviewRequest,
+    ) -> io::Result<Preview> {
+        let signature = self.offered_creation(path, child)?.clone();
+        let scope = self.scope(path, &signature)?;
+        if request.scope.is_none() && !request.initialization.is_empty()
+            || request
+                .scope
+                .as_deref()
+                .is_some_and(|old| old.split('.').next() != Some(scope.as_str()))
+        {
+            return Err(initialization::stale());
+        }
+        let mut native = signature.clone();
+        native.properties.retain(|field| !field.stored);
+        let source_bindings: Vec<_> = request
+            .initialization
+            .iter()
+            .filter(|binding| {
+                native
+                    .properties
+                    .iter()
+                    .any(|p| p.owner == binding.owner && p.declaration == binding.declaration)
+            })
+            .cloned()
+            .collect();
+        let Initialization::Complete(values) = native
+            .resolve_values(&source_bindings)
+            .map_err(io::Error::other)?
+        else {
+            if request.scope.as_ref().is_some_and(|old| old != &scope) {
+                return Err(initialization::stale());
+            }
+            let Initialization::Outstanding(properties) = signature
+                .resolve_values(&request.initialization)
+                .map_err(io::Error::other)?
+            else {
+                return Err(io::Error::other("Missing source initialization"));
+            };
+            return Ok(Preview::Outstanding { scope, properties });
+        };
+        let (mut edit, outline, resolved) =
+            self.scan_creation(&signature, &values, &source_bindings)?;
+        let candidate_scope = resolved.scope(&scope, &signature, &values, request)?;
+        native
+            .properties
+            .extend(resolved.properties.iter().cloned());
+        if let Initialization::Outstanding(properties) = native
+            .resolve_values(&request.initialization)
+            .map_err(io::Error::other)?
+        {
+            return Ok(Preview::Outstanding {
+                scope: candidate_scope,
+                properties,
+            });
+        }
+        let stored = resolved.stored(&request.initialization)?;
+        if !stored.is_empty() {
+            edit.stored = Some(creation_store::prepare(&self.tags, &outline, stored)?);
+        }
         Ok(Preview::Complete(edit))
     }
 
-    fn prepare_creation(
+    fn scan_creation(
         &mut self,
         signature: &CreateSignature,
         values: &[String],
-        bindings: &[PropertyBinding],
-    ) -> io::Result<PreparedEdit> {
+        source_bindings: &[PropertyBinding],
+    ) -> io::Result<(PreparedEdit, Outline, initialization::ResolvedFields)> {
         let index = self
             .index
             .ok_or_else(|| io::Error::other("The selected parent has no source"))?;
@@ -149,7 +227,7 @@ impl Selection {
             .plugin
             .prepare_create(&self.bytes, index, &signature.child_type, values)
             .map_err(io::Error::other)?;
-        let (mut edit, outline) = source_insertion::prepare(
+        let (edit, outline) = source_insertion::prepare(
             &self.file,
             &self.bytes,
             &self.outline,
@@ -169,17 +247,37 @@ impl Selection {
             &rows,
             &self.definitions,
         );
-        let stored = scanned.verify(signature, bindings, &edit.path)?;
-        if !stored.is_empty() {
-            edit.stored = Some(creation_store::prepare(
-                &self.tags,
-                &self.file,
-                composed.as_ref().unwrap_or(&outline),
-                stored,
-                self.staged_tags.as_ref().map(|tags| tags.candidate_bytes()),
-            )?);
+        let visible = composed.as_ref().unwrap_or(&outline);
+        creation_store::check_unassigned(
+            &self.tags,
+            &self.file,
+            visible,
+            &edit.path,
+            &self.definitions,
+        )?;
+        let defaults = self.creation_defaults(index, visible)?;
+        let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
+        Ok((edit, composed.unwrap_or(outline), fields))
+    }
+
+    fn creation_defaults(&self, index: usize, visible: &Outline) -> io::Result<Defaults<'_>> {
+        let mut parent_tags = BTreeMap::new();
+        if self.definitions.has_child_defaults() {
+            let parent = &self.outline.nodes[index];
+            let assigned = self.tags.lookup(&self.file, self.tag_outline()).assigned(
+                parent,
+                &self.bytes,
+                &self.definitions,
+            )?;
+            let tags = assigned
+                .into_iter()
+                .filter_map(|id| self.definitions.tag_color(&id).map(|color| (id, color)))
+                .collect();
+            if let Some(parent_index) = visible.nodes.iter().position(|n| n.path == parent.path) {
+                parent_tags.insert(parent_index, tags);
+            }
         }
-        Ok(edit)
+        Ok(Defaults::resolve(&self.definitions, visible, &parent_tags))
     }
 
     fn digest(
