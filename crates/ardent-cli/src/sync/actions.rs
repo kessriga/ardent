@@ -31,6 +31,7 @@ struct Selection {
     file: String,
     bytes: Vec<u8>,
     outline: Outline,
+    tag_outline: Option<Outline>,
     index: Option<usize>,
     plugin: FormatPlugin,
     signatures: Vec<CreateSignature>,
@@ -39,6 +40,10 @@ struct Selection {
 }
 
 impl Selection {
+    fn tag_outline(&self) -> &Outline {
+        self.tag_outline.as_ref().unwrap_or(&self.outline)
+    }
+
     fn create_offers(&self) -> impl Iterator<Item = &CreateSignature> {
         let disabled = self
             .index
@@ -233,7 +238,14 @@ impl Project {
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
-        let tags = views::ActionTags::load(&dir, &file)?;
+        let conflicts = self
+            .browse_conflicts
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let tag_outline = tags.compose_local(&outline, &definitions)?;
+        let anchors = tag_outline.as_ref().unwrap_or(&outline);
         let signatures = match index {
             Some(index) => {
                 let node = &outline.nodes[index];
@@ -244,14 +256,14 @@ impl Project {
                     &node.type_tag,
                     &definitions,
                     |definitions| {
-                        tags.lookup(&file, &outline)
-                            .assigned(node, &bytes, definitions, None)
+                        tags.lookup(&file, anchors)
+                            .assigned(node, &bytes, definitions)
                     },
                 )?
             }
             None => Vec::new(),
         };
-        let disabled_actions = tags.disabled_actions(&file, &outline, &definitions)?;
+        let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         Ok(Selection {
             tags,
             disabled_actions,
@@ -259,6 +271,7 @@ impl Project {
             file,
             bytes,
             outline,
+            tag_outline,
             index,
             plugin,
             signatures,
@@ -295,7 +308,7 @@ impl Project {
         views::save_action_enabled(
             &dir,
             &selected.file,
-            (&selected.outline, &selected.definitions),
+            (selected.tag_outline(), &selected.definitions),
             &selected.outline.nodes[index],
             &target.field,
             enabled,
@@ -402,7 +415,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
         self.select_for_inspection(node, revision, active)?
-            .choices(self, node, active)
+            .choices(node, active)
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {

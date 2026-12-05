@@ -413,7 +413,7 @@ fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Resul
     use crate::sync::{self, Run};
     use ardent_core::actions::SourceActions;
 
-    let source = b"fn checked() {}\n";
+    let source = b"fn checked<T>() {}\n";
     let (dir, mut project) = rust_project(source)?;
     fs::write(dir.path().join("b.rs"), source)?;
     fs::write(
@@ -427,7 +427,7 @@ fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Resul
         fs::write(
             sidecar.join("@tags.yaml"),
             format!(
-                "schema: 1\nentries:\n- anchor: {{path: '{parent}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{tags: [review]}}\n- anchor: {{path: '{parent}/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n"
+                "schema: 1\nentries:\n- anchor: {{path: '{parent}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{tags: [review]}}\n- anchor: {{path: '{parent}/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n- anchor: {{path: '{parent}/generic-params/T', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n"
             ),
         )?;
     }
@@ -441,6 +441,23 @@ fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Resul
             .iter()
             .find(|node| node.source_range().is_none())
             .expect("project child");
+        let generic = outline
+            .nodes
+            .iter()
+            .find(|node| node.type_tag == "rust.generic")
+            .expect("source generic");
+        assert_eq!(child.fingerprint, generic.fingerprint);
+        let (_, source_choices) = project.agent_action_choices(&generic.path, &|| true)?;
+        let (_, picker_choices) = project.action_choices(&generic.path, &revision, &|| true)?;
+        assert_eq!(source_choices, picker_choices);
+        assert!(
+            source_choices
+                .iter()
+                .any(|choice| choice.node_path == generic.path
+                    && choice.declaration.target == "rust.fn"
+                    && choice.declaration.granted_by == ["make"]
+                    && !choice.enabled)
+        );
         let (available, choices) = project.agent_action_choices(&child.path, &|| true)?;
         let (_, picker) = project.action_choices(&child.path, &revision, &|| true)?;
         assert_eq!(picker, choices);

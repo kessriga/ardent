@@ -72,8 +72,13 @@ pub(crate) fn disabled_actions(
     file: &str,
     outline: &Outline,
     definitions: &TagDefinitions,
+    conflicts: &BTreeSet<String>,
 ) -> io::Result<BTreeMap<String, BTreeSet<String>>> {
-    action_tags::ActionTags::load(dir, file)?.disabled_actions(file, outline, definitions)
+    action_tags::ActionTags::load(dir, file, conflicts.clone())?.disabled_actions(
+        file,
+        outline,
+        definitions,
+    )
 }
 
 impl action_tags::ActionTags {
@@ -118,7 +123,7 @@ impl action_tags::ActionTags {
                     && stored.path != link.path
                     && !pending_move
                     && file_tags
-                        .current_source(&self.dir, path)
+                        .current_outline(&self.dir, path, definitions, &self.conflicts)
                         .is_some_and(|old| old.nodes.iter().any(|n| n.path == stored.path))
                 {
                     continue;
@@ -364,7 +369,13 @@ mod tests {
         let path = project.path().join(view_path(file, TAG_VIEW));
         fs::create_dir_all(path.parent().ok_or("missing directory")?)?;
         fs::write(path, ardent_core::yaml::to_string(&view)?)?;
-        let keys = disabled_actions(project.path(), file, &outline, &TagDefinitions::default())?;
+        let keys = disabled_actions(
+            project.path(),
+            file,
+            &outline,
+            &TagDefinitions::default(),
+            &BTreeSet::new(),
+        )?;
         assert_eq!(keys.len(), 2);
         for i in [1, 2] {
             assert!(keys[&outline.nodes[i].path].contains("set-contents"));
@@ -406,14 +417,15 @@ mod tests {
             &path,
             stored.replace("set-property root.name", "set root.name"),
         )?;
-        let keys = disabled_actions(root, file, &outline, &schema)?;
+        let restrictions = || disabled_actions(root, file, &outline, &schema, &BTreeSet::new());
+        let keys = restrictions()?;
         assert!(keys[&node.path].contains("set-property root.name"));
         set("create-node rust.fn", false, true)?;
         let stored = fs::read_to_string(&path)?;
         assert!(stored.contains("set-property root.name") && !stored.contains("set root.name"));
         assert!(set("set-property root.name", false, true).is_err());
         assert!(set("set-property root.name", true, false).is_err());
-        let keys = disabled_actions(root, file, &outline, &schema)?;
+        let keys = restrictions()?;
         assert_eq!(
             keys[&node.path],
             [
@@ -423,11 +435,9 @@ mod tests {
             .into()
         );
         set("delete-node", false, true)?;
-        assert!(
-            disabled_actions(root, file, &outline, &schema)?[&node.path].contains("delete-node")
-        );
+        assert!(restrictions()?[&node.path].contains("delete-node"));
         set("delete-node", true, true)?;
-        assert_eq!(disabled_actions(root, file, &outline, &schema)?, keys);
+        assert_eq!(restrictions()?, keys);
         set("set-property root.name", true, true)?;
         set("create-node rust.fn", true, true)?;
         assert_eq!(view::ViewFile::from_yaml(&fs::read_to_string(path)?)?, view);

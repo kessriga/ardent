@@ -1,6 +1,5 @@
 //! Resolve action grants against a single snapshot of project tag assignments.
 
-use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -20,6 +19,7 @@ use crate::sync::CacheNames;
 pub(in crate::sync) struct ActionTags {
     pub(super) dir: PathBuf,
     pub(super) local: PathBuf,
+    pub(super) conflicts: BTreeSet<String>,
     pub(super) files: BTreeMap<PathBuf, TagFile>,
 }
 
@@ -29,15 +29,37 @@ pub(super) struct TagFile {
 }
 
 impl TagFile {
-    pub(super) fn current_source(&self, dir: &Path, path: &Path) -> Option<&Outline> {
+    pub(super) fn current_outline(
+        &self,
+        dir: &Path,
+        path: &Path,
+        definitions: &TagDefinitions,
+        conflicts: &BTreeSet<String>,
+    ) -> Option<&Outline> {
         self.source
-            .get_or_init(|| current_tag_source(dir, path))
+            .get_or_init(|| {
+                let mut outline = current_tag_source(dir, path)?;
+                if definitions.has_required_children() {
+                    super::children::compose_document(
+                        Some(&self.view),
+                        &mut outline,
+                        definitions,
+                        conflicts,
+                    )
+                    .ok()?;
+                }
+                Some(outline)
+            })
             .as_ref()
     }
 }
 
 impl ActionTags {
-    pub(in crate::sync) fn load(dir: &Path, file: &str) -> io::Result<Self> {
+    pub(in crate::sync) fn load(
+        dir: &Path,
+        file: &str,
+        conflicts: BTreeSet<String>,
+    ) -> io::Result<Self> {
         let local = view_path(file, TAG_VIEW);
         let (files, mut unreadable) =
             files::discover_matching(dir, CacheNames::default(), &mut Vec::new(), is_tag_file)?;
@@ -50,6 +72,7 @@ impl ActionTags {
         Ok(Self {
             dir: dir.into(),
             local,
+            conflicts,
             files: files
                 .into_iter()
                 .map(|(path, stored)| {
@@ -65,7 +88,26 @@ impl ActionTags {
         })
     }
 
-    pub(in crate::sync) fn local_view(&self) -> Option<&ViewFile> {
+    /// Keep plugin indices on the source scan while resolving authored anchors in the composed outline.
+    pub(in crate::sync) fn compose_local(
+        &self,
+        source: &Outline,
+        definitions: &TagDefinitions,
+    ) -> io::Result<Option<Outline>> {
+        if !definitions.has_required_children() {
+            return Ok(None);
+        }
+        let mut outline = source.clone();
+        super::children::compose_document(
+            self.local_view(),
+            &mut outline,
+            definitions,
+            &self.conflicts,
+        )?;
+        Ok(Some(outline))
+    }
+
+    fn local_view(&self) -> Option<&ViewFile> {
         self.files.get(&self.local).map(|stored| &stored.view)
     }
 
@@ -96,9 +138,8 @@ impl ActionTagLookup<'_> {
         node: &Node,
         source: &[u8],
         definitions: &TagDefinitions,
-        derived_conflicts: Option<&BTreeSet<String>>,
     ) -> io::Result<Vec<String>> {
-        if derived_conflicts.is_some_and(|conflicts| conflicts.contains(&node.path)) {
+        if self.tags.conflicts.contains(&node.path) {
             return Err(io::Error::other(duplicate(&node.path)));
         }
         let Some(local) = self.tags.local_view() else {
@@ -144,19 +185,10 @@ impl ActionTagLookup<'_> {
                 continue;
             }
             // A missing anchor with the same fingerprint may move onto this node at the next sync.
-            let mut snapshot = stored
-                .current_source(&self.tags.dir, other)
-                .map(Cow::Borrowed);
-            if let (Some(conflicts), Some(outline)) = (derived_conflicts, &mut snapshot) {
-                super::children::compose_document(
-                    Some(&stored.view),
-                    outline.to_mut(),
-                    definitions,
-                    conflicts,
-                )?;
-            }
+            let snapshot =
+                stored.current_outline(&self.tags.dir, other, definitions, &self.tags.conflicts);
             if !matches.all(|e| {
-                snapshot.as_ref().is_some_and(|outline| {
+                snapshot.is_some_and(|outline| {
                     outline.nodes.iter().any(|n| n.path == e.anchor.link.path)
                 })
             }) {
@@ -266,21 +298,21 @@ mod tests {
 
         write(&valid)?;
         let discover = || {
-            ActionTags::load(&dir, file)?
+            ActionTags::load(&dir, file, BTreeSet::new())?
                 .lookup(file, &outline)
-                .assigned(node, source, &definitions, None)
+                .assigned(node, source, &definitions)
         };
         let other = "other.rs";
         let remote = dir.join(view_path(other, TAG_VIEW));
         fs::create_dir_all(remote.parent().ok_or("missing view directory")?)?;
         fs::write(&remote, "unrelated invalid YAML")?;
         assert_eq!(discover()?, ["make"]);
-        let snapshot = ActionTags::load(&dir, file)?;
+        let snapshot = ActionTags::load(&dir, file, BTreeSet::new())?;
         fs::write(&remote, format!("schema: 1\nentries:\n{valid}"))?;
         assert_eq!(
             snapshot
                 .lookup(file, &outline)
-                .assigned(node, source, &definitions, None)?,
+                .assigned(node, source, &definitions)?,
             ["make"]
         );
         assert!(discover().is_err());

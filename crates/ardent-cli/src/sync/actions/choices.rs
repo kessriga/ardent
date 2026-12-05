@@ -5,7 +5,7 @@ use std::io;
 use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions, InspectedActions};
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
-use super::{Project, Selection, views};
+use super::{Project, Selection};
 
 impl Project {
     pub(crate) fn agent_action_choices(
@@ -13,8 +13,7 @@ impl Project {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select(path, None, Some(active))?
-            .choices(self, path, active)
+        self.select(path, None, Some(active))?.choices(path, active)
     }
 }
 
@@ -30,25 +29,10 @@ impl Selection {
 
     pub(super) fn choices(
         mut self,
-        project: &Project,
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
         let inspected = self.inspected(path)?;
-        let conflicts = self.index.is_none().then(|| {
-            project
-                .browse_conflicts
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-        });
-        if let Some(conflicts) = conflicts.as_deref() {
-            views::children::compose_document(
-                self.tags.local_view(),
-                &mut self.outline,
-                &self.definitions,
-                conflicts,
-            )?;
-        }
         let mut by_node = HashMap::<String, HashMap<(ActionVerb, String), ActionChoice>>::new();
         for choice in inspected.choices(path) {
             let key = (choice.declaration.verb, choice.declaration.target.clone());
@@ -58,8 +42,9 @@ impl Selection {
                 .insert(key, choice);
         }
         let mut choices = Vec::new();
-        let assignments = self.tags.lookup(&self.file, &self.outline);
-        for node in &self.outline.nodes {
+        let outline = self.tag_outline();
+        let assignments = self.tags.lookup(&self.file, outline);
+        for node in &outline.nodes {
             if !active() {
                 return Err(io::Error::other("Action discovery cancelled"));
             }
@@ -70,7 +55,7 @@ impl Selection {
             let mut supported = supported.unwrap_or_default();
             // A stale assignment cannot grant an action or revoke an independent type grant.
             let tags = assignments
-                .assigned(node, &self.bytes, &self.definitions, conflicts.as_deref())
+                .assigned(node, &self.bytes, &self.definitions)
                 .unwrap_or_default();
             for declaration in self
                 .definitions

@@ -156,7 +156,10 @@ impl Selection {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
-        let tags = self.tags.lookup(&self.file, &self.outline);
+        let tags = self.tags.lookup(
+            &self.file,
+            self.tag_outline.as_ref().unwrap_or(&self.outline),
+        );
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));
@@ -175,7 +178,7 @@ impl Selection {
                 edits,
                 candidates,
                 &self.definitions,
-                |_, node| tags.assigned(node, &self.bytes, &self.definitions, None),
+                |_, node| tags.assigned(node, &self.bytes, &self.definitions),
             )?);
         }
         if !unambiguous(&grants) {
