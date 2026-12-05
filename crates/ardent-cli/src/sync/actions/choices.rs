@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::io;
 
 use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions, InspectedActions};
-use ardent_core::layout::ARDENT_DIR;
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
 use super::{Project, Selection, views};
@@ -14,18 +13,15 @@ impl Project {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select(path, None, Some(active))?.choices(self, path)
+        self.select(path, None, Some(active))?
+            .choices(self, path, active)
     }
 }
 
 impl Selection {
-    pub(super) fn inspected(
-        &mut self,
-        project: &Project,
-        path: &str,
-    ) -> io::Result<InspectedActions> {
+    pub(super) fn inspected(&mut self, path: &str) -> io::Result<InspectedActions> {
         let disabled = std::mem::take(&mut self.disabled_actions);
-        let (supported, _) = self.collect_offers(project, path, None)?;
+        let (supported, _) = self.collect_offers(path, None)?;
         Ok(InspectedActions {
             supported,
             disabled,
@@ -36,8 +32,23 @@ impl Selection {
         mut self,
         project: &Project,
         path: &str,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        let inspected = self.inspected(project, path)?;
+        let inspected = self.inspected(path)?;
+        let conflicts = self.index.is_none().then(|| {
+            project
+                .browse_conflicts
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+        });
+        if let Some(conflicts) = conflicts.as_deref() {
+            views::children::compose_document(
+                self.tags.local_view(),
+                &mut self.outline,
+                &self.definitions,
+                conflicts,
+            )?;
+        }
         let mut by_node = HashMap::<String, HashMap<(ActionVerb, String), ActionChoice>>::new();
         for choice in inspected.choices(path) {
             let key = (choice.declaration.verb, choice.declaration.target.clone());
@@ -47,23 +58,20 @@ impl Selection {
                 .insert(key, choice);
         }
         let mut choices = Vec::new();
-        let dir = project.root.join(ARDENT_DIR);
+        let assignments = self.tags.lookup(&self.file, &self.outline);
         for node in &self.outline.nodes {
+            if !active() {
+                return Err(io::Error::other("Action discovery cancelled"));
+            }
             let supported = by_node.remove(&node.path);
             if node.path != path && supported.is_none() {
                 continue;
             }
             let mut supported = supported.unwrap_or_default();
             // A stale assignment cannot grant an action or revoke an independent type grant.
-            let tags = views::discovered_tags(
-                &dir,
-                &self.file,
-                &self.outline,
-                node,
-                &self.bytes,
-                &self.definitions,
-            )
-            .unwrap_or_default();
+            let tags = assignments
+                .assigned(node, &self.bytes, &self.definitions, conflicts.as_deref())
+                .unwrap_or_default();
             for declaration in self
                 .definitions
                 .action_declarations(&node.type_tag, &tags)

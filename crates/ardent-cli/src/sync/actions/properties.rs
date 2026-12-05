@@ -11,7 +11,7 @@ use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEd
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion, views};
+use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion};
 
 mod marker;
 
@@ -152,10 +152,11 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
 }
 
 impl Selection {
-    fn property_grants(&mut self, project: &Project) -> io::Result<Vec<Granted>> {
+    fn property_grants(&mut self) -> io::Result<Vec<Granted>> {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
+        let tags = self.tags.lookup(&self.file, &self.outline);
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));
@@ -174,16 +175,7 @@ impl Selection {
                 edits,
                 candidates,
                 &self.definitions,
-                |_, node| {
-                    views::discovered_tags(
-                        &project.root.join(ardent_core::layout::ARDENT_DIR),
-                        &self.file,
-                        &self.outline,
-                        node,
-                        &self.bytes,
-                        &self.definitions,
-                    )
-                },
+                |_, node| tags.assigned(node, &self.bytes, &self.definitions, None),
             )?);
         }
         if !unambiguous(&grants) {
@@ -206,7 +198,7 @@ impl Project {
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
         let mut selection = self.select(path, revision, None)?;
-        let grants = selection.property_grants(self)?;
+        let grants = selection.property_grants()?;
         Ok(selection.property_actions(grants))
     }
 
@@ -227,19 +219,18 @@ impl Project {
         property: Option<&str>,
     ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
         self.select(path, revision, active)?
-            .collect_offers(self, path, property)
+            .collect_offers(path, property)
     }
 }
 
 impl Selection {
     pub(super) fn collect_offers(
         &mut self,
-        project: &Project,
         path: &str,
         property: Option<&str>,
     ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
         let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
-        let grants = self.property_grants(project)?;
+        let grants = self.property_grants()?;
         let displaced = property
             .and_then(|name| {
                 grants
@@ -263,7 +254,7 @@ impl Selection {
 }
 
 impl Selection {
-    pub(super) fn offered_action(&mut self, project: &Project, key: &str) -> io::Result<bool> {
+    pub(super) fn offered_action(&mut self, key: &str) -> io::Result<bool> {
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());
         }
@@ -274,7 +265,7 @@ impl Selection {
         }
         if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
-                .property_grants(project)?
+                .property_grants()?
                 .iter()
                 .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
         }
@@ -350,7 +341,7 @@ impl Project {
         draft: Option<(&str, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let grant = selection
-            .property_grants(self)?
+            .property_grants()?
             .into_iter()
             .find(|g| Some(g.target) == selection.index && g.edit.local_name() == property)
             .ok_or_else(|| {

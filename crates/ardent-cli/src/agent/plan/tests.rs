@@ -409,6 +409,62 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
 }
 
 #[test]
+fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Result<()> {
+    use crate::sync::{self, Run};
+    use ardent_core::actions::SourceActions;
+
+    let source = b"fn checked() {}\n";
+    let (dir, mut project) = rust_project(source)?;
+    fs::write(dir.path().join("b.rs"), source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {color: '#112233', children: [comment]}\n  make: {color: '#223344', actions: [[create-node, rust.fn]]}\n",
+    )?;
+    for file in ["a.rs", "b.rs"] {
+        let sidecar = dir.path().join(".ardent/views").join(file);
+        fs::create_dir_all(&sidecar)?;
+        let parent = format!("{file}#fn checked");
+        fs::write(
+            sidecar.join("@tags.yaml"),
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{parent}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{tags: [review]}}\n- anchor: {{path: '{parent}/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n"
+            ),
+        )?;
+    }
+    let report =
+        sync::run_at(&project, Run::Once).map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    for file in ["a.rs", "b.rs"] {
+        let (outline, revision) = project.agent_outline(file, source, &|| true)?;
+        let child = outline
+            .nodes
+            .iter()
+            .find(|node| node.source_range().is_none())
+            .expect("project child");
+        let (available, choices) = project.agent_action_choices(&child.path, &|| true)?;
+        let (_, picker) = project.action_choices(&child.path, &revision, &|| true)?;
+        assert_eq!(picker, choices);
+        assert!(available.create.is_empty() && available.set_property.is_empty());
+        for (target, grantor) in [("root.name", "root"), ("rust.fn", "make")] {
+            let choice = choices
+                .iter()
+                .find(|choice| choice.declaration.target == target)
+                .expect("declared choice");
+            assert!(!choice.enabled);
+            assert_eq!(choice.node_path, child.path);
+            assert_eq!(choice.declaration.granted_by, [grantor]);
+        }
+        assert!(
+            project
+                .execute(&child.path, Some(&revision), "rust.fn", &["example".into()])
+                .is_err()
+        );
+        assert_eq!(fs::read(dir.path().join(file))?, source);
+    }
+    Ok(())
+}
+
+#[test]
 fn inherited_visibility_on_a_trait_impl_method_is_inspectable_but_cannot_run() -> io::Result<()> {
     let source = b"impl Reset for Engine { fn reset() {} }\n";
     let (dir, project) = rust_project(source)?;

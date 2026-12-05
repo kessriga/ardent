@@ -73,92 +73,89 @@ pub(crate) fn disabled_actions(
     outline: &Outline,
     definitions: &TagDefinitions,
 ) -> io::Result<BTreeMap<String, BTreeSet<String>>> {
-    let local = view_path(file, TAG_VIEW);
-    let (files, mut unreadable) = files::discover_matching(
-        dir,
-        CacheNames::default(),
-        &mut Vec::new(),
-        super::tags::is_tag_file,
-    )?;
-    unreadable.extend(files::pending_endpoints(dir)?);
-    if blocked(dir, &local, &unreadable) {
-        return Err(io::Error::other(
-            "The action settings for this file are unavailable.",
-        ));
-    }
-    let mut result = BTreeMap::<String, BTreeSet<String>>::new();
-    let mut index = None;
-    for (path, stored) in files {
-        let mut other_source = None;
-        for entry in &stored.view.entries {
-            if !entry.fields.contains_key(DISABLED_ACTIONS) {
-                continue;
-            }
-            let index = index.get_or_insert_with(|| AnchorIndex::new([(file, outline)]));
-            if !entry.disabled_action_candidates.is_empty() {
-                let paths = std::iter::once(&entry.anchor.link.path).chain(
-                    entry
-                        .disabled_action_candidates
-                        .iter()
-                        .filter(|_| entry.anchor.link.status != Status::Confirmed),
-                );
-                let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
-                for path in paths.filter(|path| index.node_type(path).is_some()) {
-                    result
-                        .entry(path.clone())
-                        .or_default()
-                        .extend(keys.iter().cloned());
+    action_tags::ActionTags::load(dir, file)?.disabled_actions(file, outline, definitions)
+}
+
+impl action_tags::ActionTags {
+    pub(in crate::sync) fn disabled_actions(
+        &self,
+        file: &str,
+        outline: &Outline,
+        definitions: &TagDefinitions,
+    ) -> io::Result<BTreeMap<String, BTreeSet<String>>> {
+        let mut result = BTreeMap::<String, BTreeSet<String>>::new();
+        let mut index = None;
+        for (path, file_tags) in &self.files {
+            for entry in &file_tags.view.entries {
+                if !entry.fields.contains_key(DISABLED_ACTIONS) {
+                    continue;
                 }
-                continue;
-            }
-            let mut link = entry.anchor.link.clone();
-            if index.resolve(&mut link).is_none() {
-                continue;
-            }
-            let stored = &entry.anchor.link;
-            let pending_move = stored.status == Status::Unconfirmed
-                && stored.was.as_deref().is_some_and(|was| was != stored.path);
-            if path != local
-                && stored.path != link.path
-                && !pending_move
-                && other_source
-                    .get_or_insert_with(|| action_tags::current_tag_source(dir, &path))
-                    .as_ref()
-                    .is_some_and(|old| old.nodes.iter().any(|n| n.path == stored.path))
-            {
-                continue;
-            }
-            let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
-            // Until an ambiguous move is confirmed, only its possible targets inherit the restriction.
-            if link.status == Status::Unconfirmed && (pending_move || stored.path != link.path) {
-                for candidate in outline
-                    .nodes
-                    .iter()
-                    .filter(|n| n.fingerprint == stored.fingerprint)
+                let index = index.get_or_insert_with(|| AnchorIndex::new([(file, outline)]));
+                if !entry.disabled_action_candidates.is_empty() {
+                    let paths = std::iter::once(&entry.anchor.link.path).chain(
+                        entry
+                            .disabled_action_candidates
+                            .iter()
+                            .filter(|_| entry.anchor.link.status != Status::Confirmed),
+                    );
+                    let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
+                    for path in paths.filter(|path| index.node_type(path).is_some()) {
+                        result
+                            .entry(path.clone())
+                            .or_default()
+                            .extend(keys.iter().cloned());
+                    }
+                    continue;
+                }
+                let mut link = entry.anchor.link.clone();
+                if index.resolve(&mut link).is_none() {
+                    continue;
+                }
+                let stored = &entry.anchor.link;
+                let pending_move = stored.status == Status::Unconfirmed
+                    && stored.was.as_deref().is_some_and(|was| was != stored.path);
+                if *path != self.local
+                    && stored.path != link.path
+                    && !pending_move
+                    && file_tags
+                        .current_source(&self.dir, path)
+                        .is_some_and(|old| old.nodes.iter().any(|n| n.path == stored.path))
                 {
-                    result
-                        .entry(candidate.path.clone())
-                        .or_default()
-                        .extend(keys.iter().cloned());
+                    continue;
+                }
+                let keys = tags::disabled_actions(&entry.fields).map_err(io::Error::other)?;
+                // Until an ambiguous move is confirmed, only its possible targets inherit the restriction.
+                if link.status == Status::Unconfirmed && (pending_move || stored.path != link.path)
+                {
+                    for candidate in outline
+                        .nodes
+                        .iter()
+                        .filter(|n| n.fingerprint == stored.fingerprint)
+                    {
+                        result
+                            .entry(candidate.path.clone())
+                            .or_default()
+                            .extend(keys.iter().cloned());
+                    }
+                }
+                result
+                    .entry(link.path)
+                    .or_default()
+                    .extend(keys.iter().cloned());
+            }
+        }
+        if !result.is_empty() {
+            for node in &outline.nodes {
+                if let Some(keys) = result.get_mut(&node.path) {
+                    *keys = keys
+                        .iter()
+                        .map(|key| current_action_key(key, &node.type_tag, definitions))
+                        .collect();
                 }
             }
-            result
-                .entry(link.path)
-                .or_default()
-                .extend(keys.iter().cloned());
         }
+        Ok(result)
     }
-    if !result.is_empty() {
-        for node in &outline.nodes {
-            if let Some(keys) = result.get_mut(&node.path) {
-                *keys = keys
-                    .iter()
-                    .map(|key| current_action_key(key, &node.type_tag, definitions))
-                    .collect();
-            }
-        }
-    }
-    Ok(result)
 }
 
 /// Re-read the sidecar before publishing, preserving unrelated fields and concurrent editor changes.

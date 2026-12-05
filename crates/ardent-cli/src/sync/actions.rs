@@ -26,6 +26,7 @@ pub(crate) use properties::{owner_grants, unambiguous};
 use super::{Project, Report, Run, source, source_insertion, views};
 
 struct Selection {
+    tags: views::ActionTags,
     lock: File,
     file: String,
     bytes: Vec<u8>,
@@ -232,6 +233,7 @@ impl Project {
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
+        let tags = views::ActionTags::load(&dir, &file)?;
         let signatures = match index {
             Some(index) => {
                 let node = &outline.nodes[index];
@@ -242,14 +244,16 @@ impl Project {
                     &node.type_tag,
                     &definitions,
                     |definitions| {
-                        views::discovered_tags(&dir, &file, &outline, node, &bytes, definitions)
+                        tags.lookup(&file, &outline)
+                            .assigned(node, &bytes, definitions, None)
                     },
                 )?
             }
             None => Vec::new(),
         };
-        let disabled_actions = views::disabled_actions(&dir, &file, &outline, &definitions)?;
+        let disabled_actions = tags.disabled_actions(&file, &outline, &definitions)?;
         Ok(Selection {
+            tags,
             disabled_actions,
             lock,
             file,
@@ -279,7 +283,7 @@ impl Project {
         let index = selected
             .index
             .ok_or_else(|| io::Error::other("The action's target no longer exists."))?;
-        let currently_enabled = selected.offered_action(self, &target.field)?;
+        let currently_enabled = selected.offered_action(&target.field)?;
         if original != currently_enabled {
             return Err(io::Error::other(
                 "Action settings changed. Inspect the action again.",
@@ -377,7 +381,7 @@ impl SourceActions for Project {
     ) -> io::Result<AvailableActions> {
         Ok(self
             .select_for_inspection(node, revision, active)?
-            .collect_offers(self, node, None)?
+            .collect_offers(node, None)?
             .0)
     }
 
@@ -388,7 +392,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
         self.select_for_inspection(node, revision, active)?
-            .inspected(self, node)
+            .inspected(node)
     }
 
     fn action_choices(
@@ -398,7 +402,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
         self.select_for_inspection(node, revision, active)?
-            .choices(self, node)
+            .choices(self, node, active)
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {
