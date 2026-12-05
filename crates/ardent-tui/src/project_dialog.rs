@@ -10,7 +10,7 @@ use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-use action_list::ActionList;
+use action_list::{ActionList, Invocation};
 pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
 };
@@ -18,7 +18,7 @@ use ardent_core::actions::SourceActions;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::create::arguments::Arguments;
+use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 
@@ -144,15 +144,19 @@ impl Dialog {
             let mut host = actions
                 .lock()
                 .map_err(|_| io::Error::other("Source actions unavailable"))?;
-            let available = host.available(&target, &revision, &|| feedback.active())?;
             if command == Action::Delete {
+                let available = host.available(&target, &revision, &|| feedback.active())?;
                 return if available.delete.as_deref() == Some(&target) {
                     Ok(Stage::ConfirmDelete)
                 } else {
                     Err(io::Error::other("The selected subtree cannot be deleted."))
                 };
             }
-            Ok(Stage::Available(ActionList::new(&target, available)))
+            let (available, choices) =
+                host.action_choices(&target, &revision, &|| feedback.active())?;
+            Ok(Stage::Available(ActionList::new(
+                &target, available, choices,
+            )))
         });
         if self.worker.is_some() {
             self.stage = Stage::LoadingActions;
@@ -389,8 +393,7 @@ impl Browser {
                         .any(|node| node.path == *path)
                 })
             {
-                page.tree
-                    .show_deletion_parent(&page.document.outline, &path);
+                page.tree.show_hidden_target(&page.document.outline, &path);
                 page.select_created(path);
             }
         }
@@ -469,9 +472,54 @@ impl Browser {
             _ => {}
         }
         match (&mut dialog.stage, key.code) {
-            (Stage::Available(list), KeyCode::Enter) if list.delete_selected() => {
-                dialog.stage = Stage::ConfirmDelete;
-                dialog.scroll = 0;
+            (Stage::Available(list), KeyCode::Enter) => {
+                let Some(invocation) = list.selected_invocation().cloned() else {
+                    return true;
+                };
+                let (node, choice) = match invocation {
+                    Invocation::Close => {
+                        self.dialog = self.background_dialog.take();
+                        return true;
+                    }
+                    Invocation::Delete => {
+                        dialog.stage = Stage::ConfirmDelete;
+                        dialog.scroll = 0;
+                        return true;
+                    }
+                    Invocation::Create { parent, child_type } => {
+                        (parent, Pick::ChildType(child_type))
+                    }
+                    Invocation::SetProperty { node, property } => (node, Pick::Property(property)),
+                };
+                let request = &dialog.request;
+                let page = self
+                    .opened
+                    .as_mut()
+                    .filter(|file| file.path == request.file)
+                    .and_then(|file| match &mut file.screen {
+                        Screen::Outline(page)
+                            if page.document.action_revision == request.revision =>
+                        {
+                            Some(page)
+                        }
+                        _ => None,
+                    });
+                if page.is_some_and(|page| {
+                    page.tree.show_hidden_target(&page.document.outline, &node);
+                    page.tree.reveal(&page.document.outline, &node)
+                }) {
+                    let revision = request.revision.clone();
+                    self.dialog = self.background_dialog.take();
+                    self.set_focus(crate::Focus::Outline);
+                    self.start_picked_action(node, revision, choice);
+                } else {
+                    dialog.log = vec![
+                        "The selected action is no longer available. Reopen the action list."
+                            .into(),
+                    ];
+                    dialog.stage = Stage::Done;
+                    dialog.scroll = 0;
+                }
             }
             (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))
                 if paging.page_height > 0 && paging.width > 0 && !paging.more =>
@@ -508,7 +556,7 @@ impl Browser {
                 }
             }
             (Stage::ConfirmDelete | Stage::Review(_), KeyCode::Char('n' | 'N'))
-            | (Stage::Done | Stage::Updated(_) | Stage::Available(_), KeyCode::Enter) => {
+            | (Stage::Done | Stage::Updated(_), KeyCode::Enter) => {
                 self.dialog = self.background_dialog.take()
             }
             (Stage::Waiting, KeyCode::Tab)

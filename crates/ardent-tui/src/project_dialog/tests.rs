@@ -180,9 +180,23 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
     Ok(())
 }
 
-#[derive(Default)]
 struct Properties {
     reads: usize,
+    offers: Vec<PropertyAction>,
+}
+
+impl Default for Properties {
+    fn default() -> Self {
+        Self {
+            reads: 0,
+            offers: vec![PropertyAction {
+                node_path: "notes.md#fn reset".into(),
+                declaration: "rust.fn.return-type".into(),
+                property: "return-type".into(),
+                constraint: "Rust type".into(),
+            }],
+        }
+    }
 }
 
 struct FailsAfterCommit(Arc<AtomicUsize>);
@@ -563,12 +577,7 @@ impl SourceActions for Properties {
     }
     fn properties(&mut self, _: &str, _: &str) -> io::Result<Vec<PropertyAction>> {
         self.reads += 1;
-        Ok(vec![PropertyAction {
-            node_path: "notes.md#fn reset".into(),
-            declaration: "rust.fn.return-type".into(),
-            property: "return-type".into(),
-            constraint: "Rust type".into(),
-        }])
+        Ok(self.offers.clone())
     }
     fn refresh(&mut self, path: &str) -> io::Result<()> {
         assert_eq!(path, "notes.md#fn reset");
@@ -738,6 +747,83 @@ fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()
 }
 
 #[test]
+fn picker_submits_the_selected_descendants_existing_source_edit() -> io::Result<()> {
+    use ardent_core::properties::EditKind;
+
+    let load = |_: &str| {
+        let mut doc = editing_document("tomorrow")?;
+        let field = doc.edits.get_mut(&(1, 2)).expect("deadline field");
+        field.kind = EditKind::Source {
+            revision: doc.action_revision.clone(),
+        };
+        field.row_name = "demo.deadline".into();
+        Ok(doc)
+    };
+    let doc = load("notes.md")?;
+    let target = doc.outline.nodes[1].path.clone();
+    let expected = doc.edits[&(1, 2)].clone();
+    let root = doc.outline.nodes[0].path.clone();
+    for revoked in [true, false] {
+        let mut browser = Browser::new(files(None));
+        let offers = [&root, &target]
+            .into_iter()
+            .map(|path| PropertyAction {
+                node_path: path.clone(),
+                declaration: "demo.deadline".into(),
+                property: "deadline".into(),
+                constraint: "date".into(),
+            })
+            .collect();
+        let host = Arc::new(Mutex::new(Properties { reads: 0, offers }));
+        browser.actions = Some(host.clone());
+        browser.enter(&load);
+        press(&mut browser, Char('a'));
+        finish_with(&mut browser, &load);
+        if revoked {
+            // A sibling still grants this property, and the target grants a different declaration with the same name.
+            host.lock().expect("action service").offers[1].declaration = "other.deadline".into();
+        }
+        for key in [Enter, Char('l'), Down, Down, Enter] {
+            browser.key(key, 5, false, &load);
+        }
+        assert!(browser.dialog.is_none());
+        let until = Instant::now() + Duration::from_secs(3);
+        while browser.poll_actions(&load).is_none() {
+            assert!(Instant::now() < until, "the property check did not finish");
+            thread::yield_now();
+        }
+        assert_eq!(host.lock().expect("action service").reads, 2);
+        if revoked {
+            assert!(!browser.typing());
+            assert!(
+                browser
+                    .closed_draft_message
+                    .as_ref()
+                    .is_some_and(|m| m.contains("demo.deadline is no longer available"))
+            );
+            continue;
+        }
+        assert!(browser.typing());
+        let mut submitted = false;
+        browser.handle_key(
+            Enter.into(),
+            &Paging::default(),
+            &load,
+            |target, value, _| {
+                assert_eq!(target, &expected);
+                assert_eq!(value, "tomorrow");
+                submitted = true;
+                let (tx, rx) = mpsc::channel();
+                tx.send(Ok(None)).expect("open editor");
+                Ok(rx)
+            },
+        );
+        assert!(submitted);
+    }
+    Ok(())
+}
+
+#[test]
 fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     use crate::keymap::Keymap;
     use ardent_core::actions::AvailableActions;
@@ -762,7 +848,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         property: "property".into(),
         constraint: long.clone(),
     }];
-    dialog.stage = Stage::Available(ActionList::new(
+    dialog.stage = Stage::Available(ActionList::from_offers(
         target,
         AvailableActions {
             delete: None,
@@ -791,13 +877,18 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
         snapshot(&browser, 120, 22)
             .0
             .join("\n")
-            .contains("▸ set-property property")
+            .contains("▸ @set-property")
     );
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
         &Paging::default(),
     );
-    for key in [Down, Down] {
+    press(&mut browser, Down);
+    browser.dialog_key(
+        KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
+        &Paging::default(),
+    );
+    for key in [Down, Down, Down] {
         press(&mut browser, key);
     }
     let mut narrow = snapshot(&browser, 26, 10).1;
@@ -826,7 +917,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
     let path = "src/nested/really_long_directory_name/engine.rs#fn reset";
     for stage in [
         Stage::LoadingActions,
-        Stage::Available(ActionList::new(
+        Stage::Available(ActionList::from_offers(
             path,
             AvailableActions {
                 delete: None,

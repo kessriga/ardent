@@ -278,7 +278,7 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
         browser.key(key, 6, false, &load);
     }
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains("─ set-contents "), "{rows}");
+    assert!(rows.contains("─ @set-contents "), "{rows}");
     browser.key(Char('q'), 6, false, &load);
     browser.handle_key(
         KeyEvent::new(Enter, KeyModifiers::ALT),
@@ -319,7 +319,7 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         for key in [Char('p'), Char('t')] {
             browser.key(key, 6, false, &load);
         }
-        let selected = "> ⚬ edit-action: set-property name";
+        let selected = "> ⚬ edit-action: @set-property name";
         for _ in 0..15 {
             if snapshot(&browser, 100, 40)
                 .0

@@ -4,6 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::structure;
+use ardent_core::tags::{FormatTag, TagDefinitions};
 use serde_json::{Value, json};
 
 use super::{Plan, ReviewedNode, Step};
@@ -27,7 +28,8 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
         {"verb":"set-property","target":{"step":3},"arguments":["visibility","pub"]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
-    let review = plan.review(&project, &mut revisions, &|| true)?;
+    let plan = plan.review(&project, &mut revisions, &|| true)?;
+    let review = plan.descriptions();
     assert!(review[2].ends_with("on the result of step 2"));
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;
@@ -40,9 +42,28 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
 
 #[test]
 fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
-    let previous = [ReviewedNode::Created {
-        child_type: "rust.fn",
+    let mut definitions = TagDefinitions::default();
+    let function = FormatTag {
+        set_properties: vec!["rust.fn.visibility".into()],
+        properties: serde_json::from_value(json!({"visibility":"string"}))?,
+        ..Default::default()
+    };
+    definitions.extend_format_metadata(BTreeMap::from([("rust.fn".into(), function)]));
+    let previous = [ReviewedNode::created("rust.fn", &definitions)?];
+    let mut visibility = serde_json::from_value::<Step>(set_property(1, "visibility"))?;
+    visibility.review_target(&previous)?;
+    assert_eq!(visibility.arguments[0], "rust.fn.visibility");
+    let ambiguous = [ReviewedNode::Created {
+        properties: vec![
+            "rust.fn.visibility".into(),
+            "rust.vis-item.visibility".into(),
+        ],
     }];
+    assert!(
+        serde_json::from_value::<Step>(set_property(1, "visibility"))?
+            .review_target(&ambiguous)
+            .is_err()
+    );
     let mut extra = set_property(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
     let mut wrong_verb = set_property(1, "visibility");
@@ -60,9 +81,7 @@ fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
                 .is_err()
         );
     }
-    let previous = [ReviewedNode::Created {
-        child_type: "rust.mod",
-    }];
+    let previous = [ReviewedNode::created("rust.mod", &definitions)?];
     assert!(
         serde_json::from_value::<Step>(set_property(1, "visibility"))?
             .review_target(&previous)
@@ -118,10 +137,11 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
             {"verb":"set-property","target":{"node_path":"a.rs#fn reset"},"arguments":[property, value]}
         ]}))
     };
-    let return_type = proposal("return-type", "u32")?;
+    let return_type = || proposal("return-type", "u32");
     assert_eq!(
-        return_type
+        return_type()?
             .review(&project, &mut revisions, &|| true)?
+            .descriptions()
             .len(),
         1
     );
@@ -134,7 +154,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     );
     let changed = b"fn reset() { let x = 1; }\n";
     fs::write(&file, changed)?;
-    let stale = return_type
+    let stale = return_type()?
         .review(&project, &mut revisions, &|| true)
         .expect_err("revision changed after discovery");
     assert!(stale.to_string().contains("Source changed"), "{stale}");
@@ -153,7 +173,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
         "{rejected}"
     );
     assert!(
-        return_type
+        return_type()?
             .review(&project, &mut revisions, &|| true)
             .is_err()
     );
@@ -212,7 +232,8 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let reviews = || BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let mut revisions = reviews();
     let plan = serde_json::from_value::<Plan>(steps.clone())?;
-    let summary = plan.review(&project, &mut revisions, &|| true)?;
+    let plan = plan.review(&project, &mut revisions, &|| true)?;
+    let summary = plan.descriptions();
     assert_eq!(summary.len(), 5);
     assert_eq!(fs::read(&file)?, source);
     assert!(
@@ -228,7 +249,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
     let mut revisions = reviews();
     let plan = serde_json::from_value::<Plan>(steps)?;
-    plan.review(&project, &mut revisions, &|| true)?;
+    let plan = plan.review(&project, &mut revisions, &|| true)?;
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read_to_string(&file)?,
@@ -277,7 +298,9 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     let review = |steps| -> io::Result<Vec<String>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
-        plan.review(&project, &mut revisions, &|| true)
+        Ok(plan
+            .review(&project, &mut revisions, &|| true)?
+            .descriptions())
     };
     for invalid in [
         json!([change_type, rename(inner)]),
@@ -299,6 +322,41 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
 }
 
 #[test]
+fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> io::Result<()> {
+    let source = b"fn reset() {}\n";
+    let (dir, project) = rust_project(source)?;
+    let path = "a.rs#fn reset";
+    let mut offers = project.available_actions(path, None, None)?;
+    let revisions = BTreeMap::from([("a.rs".into(), offers.revision.clone())]);
+    let proposal =
+        json!({"verb":"set-property","target":{"node_path":path},"arguments":["visibility","pub"]});
+    // Model the offer from another grant on the same node at review time.
+    let visibility = offers
+        .set_property
+        .iter_mut()
+        .find(|offer| offer.node_path == path && offer.property == "visibility")
+        .expect("fixture offers visibility");
+    visibility.declaration = "demo.item.visibility".into();
+    let mut step: Step = serde_json::from_value(proposal.clone())?;
+    step.bind_offer(&offers, path)?;
+    let plan = super::ReviewedPlan(vec![step]);
+    assert!(plan.descriptions()[0].contains("demo.item.visibility"));
+    let error = plan
+        .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+        .expect_err("same local name cannot substitute for the approved declaration");
+    assert!(error.to_string().contains("declaration changed"), "{error}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+
+    let mut revisions = revisions;
+    let plan: Plan = serde_json::from_value(json!({"steps":[proposal]}))?;
+    let approved = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(approved.descriptions()[0].contains("rust.vis-item.visibility"));
+    approved.execute(&project, revisions, &|| true, &|_, _| {})?;
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, b"pub fn reset() {}\n");
+    Ok(())
+}
+
+#[test]
 fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> io::Result<()> {
     let source = b"fn reset() {}\n";
     let (dir, project) = rust_project(source)?;
@@ -311,7 +369,7 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     let request = json!({"steps":[{"verb":"set-property","target":{"node_path":function.path},"arguments":["visibility","pub"]}]});
     let plan = serde_json::from_value::<Plan>(request.clone())?;
     let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
-    plan.review(&project, &mut observed, &|| true)?;
+    let plan = plan.review(&project, &mut observed, &|| true)?;
     let sidecar = dir.path().join(".ardent/views/a.rs");
     fs::create_dir_all(&sidecar)?;
     fs::write(
@@ -321,6 +379,31 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
             function.path, function.fingerprint,
         ),
     )?;
+    let (available, choices) = project.agent_action_choices(&function.path, &|| true)?;
+    let groups = super::super::action_signatures(&function.path, available, choices);
+    let properties = groups
+        .iter()
+        .find_map(|group| group["allowed-properties"].as_array())
+        .expect("property choices");
+    let visibility = properties
+        .iter()
+        .find(|choice| choice["declaration"] == "rust.vis-item.visibility")
+        .expect("disabled visibility remains inspectable");
+    assert_eq!(visibility["enabled"], false);
+    assert_eq!(visibility["node_path"], function.path);
+    assert_eq!(visibility["granted-by"], json!(["rust.vis-item"]));
+    assert_eq!(
+        visibility["parameters"][0]["allowed"],
+        json!(["visibility"])
+    );
+    assert_eq!(visibility["parameters"][1]["name"], "value");
+    assert!(visibility["parameters"][1]["constraint"].is_string());
+    assert!(
+        properties
+            .iter()
+            .any(|choice| choice["declaration"] == "rust.fn.return-type"
+                && choice["enabled"] == true)
+    );
     assert!(
         plan.execute(&project, observed, &|| true, &|_, _| {})
             .is_err()
@@ -329,6 +412,152 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     assert!(
         serde_json::from_value::<Plan>(request)?
             .review(&project, &mut current, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  make: {color: '#112233', actions: [[create, rust.fn]]}\n",
+    )?;
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let node = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.rs#impl Engine")
+        .expect("impl");
+    let sidecar = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&sidecar)?;
+    fs::write(
+        sidecar.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [make]}}\n",
+            node.path, node.fingerprint,
+        ),
+    )?;
+    let (available, choices) = project.agent_action_choices(&node.path, &|| true)?;
+    assert_eq!(available.revision, revision);
+    let groups = super::super::action_signatures(&node.path, available, choices);
+    let types = groups
+        .iter()
+        .find_map(|group| group["allowed-types"].as_array())
+        .expect("child type choices");
+    assert_eq!(types.len(), 1);
+    let choice = &types[0];
+    assert_eq!(choice["declaration"], "rust.fn");
+    assert_eq!(choice["node_path"], node.path);
+    assert_eq!(choice["granted-by"], json!(["rust.inherent-impl", "make"]));
+    assert_eq!(choice["enabled"], true);
+    let args = choice["parameters"].as_array().expect("ordered parameters");
+    assert_eq!(args.len(), 2);
+    assert_eq!(
+        args[0],
+        json!({"name":"child-type", "required":true, "type":"string", "allowed":["rust.fn"]})
+    );
+    assert_eq!(args[1]["name"], "name");
+    assert_eq!(args[1]["required"], true);
+    assert!(args[1]["constraint"].is_string());
+    Ok(())
+}
+
+#[test]
+fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Result<()> {
+    use crate::sync::{self, Run};
+    use ardent_core::actions::SourceActions;
+
+    let source = b"fn checked<T>() {}\n";
+    let (dir, mut project) = rust_project(source)?;
+    fs::write(dir.path().join("b.rs"), source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {color: '#112233', children: [comment]}\n  make: {color: '#223344', actions: [[create-node, rust.fn]]}\n",
+    )?;
+    for file in ["a.rs", "b.rs"] {
+        let sidecar = dir.path().join(".ardent/views").join(file);
+        fs::create_dir_all(&sidecar)?;
+        let parent = format!("{file}#fn checked");
+        fs::write(
+            sidecar.join("@tags.yaml"),
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{parent}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{tags: [review]}}\n- anchor: {{path: '{parent}/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n- anchor: {{path: '{parent}/generic-params/T', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n  fields: {{tags: [make]}}\n"
+            ),
+        )?;
+    }
+    let report =
+        sync::run_at(&project, Run::Once).map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    for file in ["a.rs", "b.rs"] {
+        let (outline, revision) = project.agent_outline(file, source, &|| true)?;
+        let child = outline
+            .nodes
+            .iter()
+            .find(|node| node.source_range().is_none())
+            .expect("project child");
+        let generic = outline
+            .nodes
+            .iter()
+            .find(|node| node.type_tag == "rust.generic")
+            .expect("source generic");
+        assert_eq!(child.fingerprint, generic.fingerprint);
+        let (_, source_choices) = project.agent_action_choices(&generic.path, &|| true)?;
+        let (_, picker_choices) = project.action_choices(&generic.path, &revision, &|| true)?;
+        assert_eq!(source_choices, picker_choices);
+        assert!(
+            source_choices
+                .iter()
+                .any(|choice| choice.node_path == generic.path
+                    && choice.declaration.target == "rust.fn"
+                    && choice.declaration.granted_by == ["make"]
+                    && !choice.enabled)
+        );
+        let (available, choices) = project.agent_action_choices(&child.path, &|| true)?;
+        let (_, picker) = project.action_choices(&child.path, &revision, &|| true)?;
+        assert_eq!(picker, choices);
+        assert!(available.create.is_empty() && available.set_property.is_empty());
+        for (target, grantor) in [("root.name", "root"), ("rust.fn", "make")] {
+            let choice = choices
+                .iter()
+                .find(|choice| choice.declaration.target == target)
+                .expect("declared choice");
+            assert!(!choice.enabled);
+            assert_eq!(choice.node_path, child.path);
+            assert_eq!(choice.declaration.granted_by, [grantor]);
+        }
+        assert!(
+            project
+                .execute(&child.path, Some(&revision), "rust.fn", &["example".into()])
+                .is_err()
+        );
+        assert_eq!(fs::read(dir.path().join(file))?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn inherited_visibility_on_a_trait_impl_method_is_inspectable_but_cannot_run() -> io::Result<()> {
+    let source = b"impl Reset for Engine { fn reset() {} }\n";
+    let (dir, project) = rust_project(source)?;
+    let path = "a.rs#impl Reset for Engine/fn reset";
+    let (available, choices) = project.agent_action_choices(path, &|| true)?;
+    let visibility = choices
+        .iter()
+        .find(|choice| {
+            choice.node_path == path && choice.declaration.target == "rust.vis-item.visibility"
+        })
+        .expect("inherited visibility choice");
+    assert!(!visibility.enabled);
+    assert_eq!(visibility.declaration.granted_by, ["rust.vis-item"]);
+    assert_eq!(visibility.arguments[1].name, "value");
+    assert!(visibility.arguments[1].constraint.is_none());
+    assert!(
+        project
+            .set_property_at(path, Some(&available.revision), "visibility", "pub")
             .is_err()
     );
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
@@ -348,7 +577,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
-        plan.review(&project, &mut revisions, &|| true)?;
+        let plan = plan.review(&project, &mut revisions, &|| true)?;
         plans.push((plan, revisions));
     }
     fs::create_dir(dir.path().join(".gitignore"))?;
@@ -370,19 +599,18 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
     let source = b"impl Engine {\n    fn old() {}\n}\n";
     let (dir, project) = rust_project(source)?;
     let target = "a.rs#impl Engine/fn old";
-    let offers = super::super::action_signatures(
-        target,
-        project.available_actions(target, None, Some(&|| true))?,
-    );
+    let (available, choices) = project.agent_action_choices(target, &|| true)?;
+    let offers = super::super::action_signatures(target, available, choices);
     assert!(offers.contains(&json!({
-        "verb": "delete-node", "node_path": target, "scope": "subtree", "parameters": []
+        "verb": "delete-node", "node_path": target, "description": ardent_core::actions::DELETE_NODE_DESCRIPTION, "parameters": []
     })));
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
         {"verb":"delete-node","target":{"node_path":target},"arguments":[]},
         {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","fresh"]}
     ]}))?;
-    let review = plan.review(&project, &mut revisions, &|| true)?;
+    let plan = plan.review(&project, &mut revisions, &|| true)?;
+    let review = plan.descriptions();
     assert_eq!(
         review[0],
         format!("delete-node {target:?} and all its descendants")
@@ -418,7 +646,9 @@ fn review_rejects_excess_delete_arguments_and_reassigned_sibling_paths() -> io::
     let review = |steps| -> io::Result<Vec<String>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
-        plan.review(&project, &mut revisions, &|| true)
+        Ok(plan
+            .review(&project, &mut revisions, &|| true)?
+            .descriptions())
     };
     assert!(review(json!([delete(first, json!(["extra"]))])).is_err());
     for path in [first, "a.rs#fn twin.1/params/a", "a.rs#fn twin.2"] {
@@ -439,7 +669,8 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
         {"verb":"set-property","target":{"node_path":"a.rs#impl Gauge/fn read/params/out"},"arguments":["binding-mutable","true"]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
-    assert_eq!(plan.review(&project, &mut revisions, &|| true)?.len(), 2);
+    let plan = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(plan.descriptions().len(), 2);
     let path = dir.path().join("a.rs");
     assert_eq!(fs::read(&path)?, source);
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;

@@ -10,6 +10,56 @@ mod action_writes;
 mod action_properties;
 
 #[test]
+fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResult {
+    use ardent_core::tags::{ActionVerb, TagDefinitions};
+    use ardent_format::FormatPlugin;
+    use std::collections::BTreeSet;
+
+    let project = Project::new()?;
+    for format in ["rust", "markdown"] {
+        let mut plugin =
+            FormatPlugin::load(&project.path(".ardent"), format)?.ok_or("missing format")?;
+        let tags = plugin.tag_definitions()?;
+        let mut definitions = TagDefinitions::default();
+        definitions.extend_format_metadata(tags.clone());
+        for id in tags.keys() {
+            let actions = definitions.action_declarations(id, &[])?;
+            let mut expected = BTreeSet::from([("set-property", "root.name", "root")]);
+            for (owner, tag) in &tags {
+                if definitions.is_format_type(id, owner) {
+                    expected.extend(
+                        tag.actions
+                            .iter()
+                            .map(|g| ("create-node", g.child_type(), owner.as_str())),
+                    );
+                    expected.extend(
+                        tag.set_properties
+                            .iter()
+                            .map(|p| ("set-property", p.as_str(), owner.as_str())),
+                    );
+                }
+            }
+            let mut actual = BTreeSet::new();
+            for action in &actions {
+                let verb = match action.verb {
+                    ActionVerb::CreateNode => "create-node",
+                    ActionVerb::SetProperty => "set-property",
+                    _ => continue,
+                };
+                for owner in &action.granted_by {
+                    assert!(
+                        actual.insert((verb, action.target.as_str(), owner.as_str())),
+                        "{id}: duplicate grant"
+                    );
+                }
+            }
+            assert_eq!(actual, expected, "{id}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let project = Project::new()?;
     let source = "impl Engine {}\n";

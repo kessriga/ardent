@@ -61,7 +61,6 @@ impl NodeGroups {
                 .map(move |(id, _)| (id.as_str(), Header::Assigned(row)))
         });
         let mut members = BTreeMap::new();
-        let mut actions = std::collections::HashSet::new();
         let mut claimed = BTreeSet::new();
         let mut named_children = None;
         let mut tags = BTreeMap::new();
@@ -79,11 +78,10 @@ impl NodeGroups {
                 }
             }
             if let Some(definition) = doc.tag_definitions.inspect_tag(tag) {
-                for action in definition.actions {
-                    if actions.insert((action.verb, action.target)) {
-                        group.declares_actions = true;
-                    }
-                }
+                group.declares_actions = definition.actions.iter().any(|a| {
+                    matches!(header, Header::Type(_))
+                        || a.granted_by.iter().any(|owner| owner != "root")
+                });
                 for key in definition.properties {
                     members.entry(key).or_insert(tag);
                 }

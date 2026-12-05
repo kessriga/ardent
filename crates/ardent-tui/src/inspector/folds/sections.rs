@@ -66,6 +66,7 @@ impl<'a> Projection<'a, '_> {
             }
             let declares_actions = group.is_some_and(|g| g.declares_actions);
             if let Some(field) = action_list(
+                &doc.outline.nodes[node].path,
                 tag,
                 tag == type_tag,
                 declares_actions,
@@ -141,6 +142,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
 }
 
 pub(super) fn action_list(
+    node: &str,
     tag: &str,
     is_type: bool,
     declared: bool,
@@ -153,11 +155,16 @@ pub(super) fn action_list(
             ((*error).to_owned(), Contents::Scalar)
         }
         InstanceActions::Ready(actions) => {
-            let fields: Vec<_> = actions
-                .iter()
-                .filter(|action| action.owner == tag)
-                .map(|action| actions::instance(action, definitions))
-                .collect();
+            let fields = actions::instances(
+                super::ActionOwner::Instance {
+                    node: node.into(),
+                    tag: tag.into(),
+                },
+                actions
+                    .iter()
+                    .filter(|action| action.contributors.iter().any(|id| id == tag)),
+                definitions,
+            );
             if fields.is_empty() && !declared {
                 return None;
             }
@@ -187,10 +194,11 @@ pub(super) fn action_list(
 mod tests {
     use super::*;
     use crate::instance_actions::{InspectorAction, Signature};
+    use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
     #[test]
-    fn actual_action_signatures_fold_under_their_contributing_tag() {
+    fn actual_action_signatures_fold_under_their_contributing_tag() -> Result<(), String> {
         let actions = [
             InspectorAction {
                 declaration: Some(ActionDeclaration {
@@ -198,7 +206,7 @@ mod tests {
                     target: "rust.fn.return-type".into(),
                     granted_by: vec!["rust.fn".into()],
                 }),
-                owner: "rust.fn".into(),
+                contributors: vec!["rust.fn".into()],
                 key: "set-property rust.fn.return-type".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: true,
@@ -206,7 +214,7 @@ mod tests {
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
                 signature: Signature {
-                    arguments: vec!["value (required text): type".into()],
+                    arguments: vec![ActionParameter::required("value", Some("type".into()))],
                     ..Signature::default()
                 },
             },
@@ -216,7 +224,7 @@ mod tests {
                     target: "rust.vis-item.visibility".into(),
                     granted_by: vec!["rust.vis-item".into(), "project-grant".into()],
                 }),
-                owner: "rust.vis-item".into(),
+                contributors: vec!["rust.vis-item".into()],
                 key: "set-property rust.vis-item.visibility".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: false,
@@ -231,59 +239,112 @@ mod tests {
                     target: "comment".into(),
                     granted_by: vec!["review".into()],
                 }),
-                owner: "review".into(),
+                contributors: vec!["review".into()],
                 key: "create-node comment".into(),
                 node_path: "example.rs/#reset".into(),
                 enabled: false,
                 supported: false,
                 can_change_enabled: false,
                 label: "create-node comment".into(),
-                signature: Signature::default(),
+                signature: Signature {
+                    arguments: vec![
+                        ActionParameter::required("child-type", Some("comment".into())),
+                        ActionParameter {
+                            name: "child-type".into(),
+                            required: false,
+                            constraint: Some("identifier".into()),
+                        },
+                    ],
+                    ..Signature::default()
+                },
             },
         ];
         let offers = InstanceActions::Ready(&actions);
-        fn fields(contents: &Contents) -> Option<&[Field]> {
-            match contents {
-                Contents::Fields(fields) => Some(fields),
-                _ => None,
-            }
-        }
         let definitions = TagDefinitions::default();
         for action in &actions {
-            let (_, summary, _, contents) =
-                action_list(&action.owner, true, true, &offers, &definitions)
-                    .expect("offered action");
-            assert_eq!(summary.value, action.label);
-            let list = fields(&contents).expect("expandable actions");
-            assert_eq!(list.len(), 1);
-            let (_, label, _, signature) = &list[0];
-            assert_eq!(label.value, action.label);
-            let arguments = fields(signature).expect("expandable signature");
-            assert_eq!(arguments[0].1.value, action.enabled.to_string());
+            let grant = action.declaration.as_ref().expect("grant");
+            let (_, summary, _, contents) = action_list(
+                &action.node_path,
+                &action.contributors[0],
+                true,
+                true,
+                &offers,
+                &definitions,
+            )
+            .expect("offered action");
+            let Contents::Fields(rows) = contents else {
+                return Err("expected action list".into());
+            };
+            assert_eq!(rows.len(), 1);
+            assert_eq!(summary.value, rows[0].1.value);
+            let Contents::Action(_, fields) = &rows[0].3 else {
+                return Err("expected action".into());
+            };
+            let choices = fields
+                .iter()
+                .find(|f| f.1.name.starts_with("allowed-"))
+                .expect("choices");
+            let Contents::Fields(entries) = &choices.3 else {
+                return Err("expected allowed list".into());
+            };
+            let [choice] = entries.as_slice() else {
+                return Err("expected one choice".into());
+            };
+            let details = match &choice.3 {
+                Contents::Fields(fields) => {
+                    assert_eq!(choice.2.as_deref(), Some(grant.target.as_str()));
+                    fields
+                }
+                Contents::AllowedType(target, fields) => {
+                    assert_eq!(target, &grant.target);
+                    fields
+                }
+                _ => return Err("expected inspectable choice".into()),
+            };
+            assert!(details.iter().all(|field| field.0 != "signature"));
+            let arguments = details
+                .iter()
+                .find(|field| field.0 == "arguments")
+                .expect("arguments");
+            let Contents::Fields(parameters) = &arguments.3 else {
+                return Err("expected argument rows".into());
+            };
+            let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
+                "comment" => (
+                    "child-type, child-type",
+                    &[
+                        "child-type (required text): comment",
+                        "child-type (optional text): identifier",
+                    ],
+                ),
+                "rust.fn.return-type" => ("value", &["value (required text): type"]),
+                _ => ("property, value", &["property", "value"]),
+            };
+            if parameters.len() == 2 {
+                assert_ne!(parameters[0].0, parameters[1].0);
+            }
+            assert_eq!(arguments.1.value, summary);
             assert_eq!(
-                matches!(arguments[0].3, Contents::ActionEnabled { .. }),
+                parameters
+                    .iter()
+                    .map(|f| f.1.value.as_str())
+                    .collect::<Vec<_>>(),
+                labels
+            );
+            assert_eq!(details[0].1.value, action.enabled.to_string());
+            assert_eq!(
+                matches!(details[0].3, Contents::ActionEnabled { .. }),
                 action.can_change_enabled
             );
-            let grant = action.declaration.as_ref().expect("grant");
-            assert_eq!(arguments[1].1.value, grant.target);
-            assert_eq!(arguments[2].1.name, "granted-by");
-            assert_eq!(arguments[2].1.value, grant.granted_by.join(", "));
-            assert_eq!(arguments[3].1.name, "arguments");
-            if action.supported {
-                assert_eq!(arguments[3].1.value, "value (required text): type");
-            } else {
-                let (_, _, _, catalog) = actions::declared(grant, &definitions, None);
-                let catalog = fields(&catalog).expect("catalog signature");
-                assert_eq!(arguments[3].1.value, catalog[3].1.value);
-                if grant.verb == ActionVerb::SetProperty {
-                    assert_eq!(arguments[3].1.value, "value (required text)");
-                    assert!(
-                        matches!(&arguments[1].3, Contents::Declaration(target) if target == &grant.target)
-                    );
-                }
-            }
+            assert_eq!(details[1].1.value, grant.granted_by.join(", "));
+            assert!(
+                details
+                    .iter()
+                    .any(|f| f.1.name == "node-path" && f.1.value == action.node_path)
+            );
         }
         let (_, empty, _, contents) = action_list(
+            "example.rs",
             "rust.fn",
             true,
             true,
@@ -293,5 +354,6 @@ mod tests {
         .expect("declared but no offers");
         assert!(empty.value.is_empty());
         assert!(matches!(contents, Contents::Scalar));
+        Ok(())
     }
 }

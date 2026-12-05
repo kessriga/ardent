@@ -2,6 +2,7 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
+use ardent_core::properties::EditKind;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -36,9 +37,13 @@ pub(super) fn draw(
     frame.render_widget(Clear, area);
     let min_height = if cursor.error.is_some() { 4 } else { 3 };
     let body = if area.height >= min_height && area.width >= 3 {
+        let (marker, color) = match draft.kind() {
+            EditKind::NodeSource { .. } => ("@", Color::Magenta),
+            _ => ("", Color::Cyan),
+        };
         let block = Block::bordered()
-            .border_style(Style::default().fg(Color::Cyan))
-            .title(format!("─ {} ", printable(name)));
+            .border_style(Style::default().fg(color))
+            .title(format!("─ {marker}{} ", printable(name)));
         let inner = block.inner(area);
         frame.render_widget(block, area);
         if show_key_hints {

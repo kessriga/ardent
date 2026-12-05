@@ -15,18 +15,20 @@ impl Row<'_> {
         definitions.property_owner_color(self.declaration.as_deref()?, &self.property.name)
     }
 
-    pub(crate) fn value_tag_colors(&self, doc: &Document) -> Vec<ColorRange> {
+    pub(crate) fn value_tag_colors(&self, doc: &Document, value: &str) -> Vec<ColorRange> {
         let definitions = &doc.tag_definitions;
-        let value = self.property.value.as_str();
         let tag = |id: &str| definitions.tag_color(id).map(|color| (id.len(), color));
         let single = match &self.contents {
             Contents::Tag(id, node) | Contents::TagLeaf(id, node) => {
                 let assigned = node
                     .and_then(|n| doc.tags.get(&n))
                     .and_then(|tags| tags.iter().find(|(name, _)| name == id))
-                    .map(|(_, color)| (id.len(), *color));
-                assigned.or_else(|| tag(id))
+                    .map(|(_, color)| *color);
+                assigned
+                    .or_else(|| definitions.tag_color(id))
+                    .map(|color| (value.len(), color))
             }
+            Contents::AllowedType(id, _) => tag(id),
             Contents::Declaration(id) => {
                 return definitions
                     .property_owner_color(id, value)
@@ -72,6 +74,7 @@ impl Row<'_> {
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
             | Contents::Definition(..)
+            | Contents::Action(..)
             | Contents::Fields(_)
             | Contents::ActionEnabled { .. }
             | Contents::Scalar => None,

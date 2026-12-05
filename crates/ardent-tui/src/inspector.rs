@@ -24,21 +24,41 @@ pub(crate) enum InspectionKind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
+    Action(&'a [folds::Field]),
     Property(&'a str, &'a [Property]),
     Tag(&'a str),
     Child(&'a str, &'a str),
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ActionOwner {
+    Tag(String),
+    Instance { node: String, tag: String },
+}
+
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Action {
+        label: String,
+        owner: ActionOwner,
+        key: String,
+    },
     Property(String),
     Tag(String),
-    Child { owner: String, child: String },
+    Child {
+        owner: String,
+        child: String,
+    },
 }
 
 impl InspectionSubject {
-    fn source<'a>(&'a self, rows: &'a [Property]) -> InspectionRows<'a> {
+    fn source<'a>(
+        &'a self,
+        rows: &'a [Property],
+        fields: &'a [folds::Field],
+    ) -> InspectionRows<'a> {
         match self {
+            Self::Action { .. } => InspectionRows::Action(fields),
             Self::Property(key) => InspectionRows::Property(key, rows),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -47,14 +67,18 @@ impl InspectionSubject {
 
     pub(crate) fn title(&self) -> Cow<'_, str> {
         match self {
-            Self::Property(key) | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Action { label: key, .. } | Self::Property(key) | Self::Tag(key) => {
+                Cow::Borrowed(key)
+            }
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Property(_) | Self::Child { .. } => InspectionKind::Property,
+            Self::Action { .. } | Self::Property(_) | Self::Child { .. } => {
+                InspectionKind::Property
+            }
             Self::Tag(_) => InspectionKind::Tag,
         }
     }
@@ -71,13 +95,14 @@ pub(super) struct Inspection {
     origin: InspectionOrigin,
     pub folds: Folds,
     pub rows: Vec<Property>,
+    action_fields: Vec<folds::Field>,
     pub row: usize,
     pub value: PropertyValue,
 }
 
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
-        self.subject.source(&self.rows)
+        self.subject.source(&self.rows, &self.action_fields)
     }
 
     pub(crate) fn title_tag_color(
@@ -85,6 +110,7 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
+            InspectionSubject::Action { .. } => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -183,7 +209,25 @@ impl Page {
     ) -> Option<Inspection> {
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
+        let mut action_fields = Vec::new();
         let (subject, fields) = match (kind, row.declared_child()) {
+            (InspectionKind::Property, _)
+                if let Some((owner, properties)) = row.action_fields() =>
+            {
+                action_fields = properties.to_vec();
+                (
+                    InspectionSubject::Action {
+                        label: row.property.value.clone(),
+                        owner: owner.clone(),
+                        key: row.path.last()?.clone(),
+                    },
+                    Vec::new(),
+                )
+            }
+            (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
+                self.document.tag_definitions.inspect_tag(id)?;
+                (InspectionSubject::Tag(id.into()), Vec::new())
+            }
             (InspectionKind::Property, Some((owner, child))) => (
                 InspectionSubject::Child {
                     owner: owner.into(),
@@ -221,6 +265,7 @@ impl Page {
             origin,
             folds: Folds::default(),
             rows: fields,
+            action_fields,
             row: 0,
             value: PropertyValue::default(),
         })
@@ -300,7 +345,10 @@ impl Page {
                 }
                 inspection.rows = current.rows;
             }
-            let metadata = inspection.subject.source(&inspection.rows);
+            inspection.action_fields = current.action_fields;
+            let metadata = inspection
+                .subject
+                .source(&inspection.rows, &inspection.action_fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
             let selected = rows
                 .iter()
@@ -313,9 +361,11 @@ impl Page {
                 {
                     inspection.value = PropertyValue::default();
                 } else {
-                    inspection
-                        .value
-                        .refresh_text(&selected.prefix(&inspection.folds), &selected.property);
+                    inspection.value.refresh_text(
+                        &selected.prefix(&inspection.folds),
+                        &selected.property,
+                        selected.declaration.as_deref(),
+                    );
                 }
                 inspection.folds.selected.clone_from(&selected.path);
             }
@@ -419,7 +469,7 @@ mod tests {
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
-            "type: tag",
+            "type: #tag",
             "tags: #rust.vis-item",
             "allow-custom-children: false",
             "allow-custom-properties: false",
@@ -432,7 +482,7 @@ mod tests {
         press(&mut browser, Char('g'));
         let tag = screen(&browser);
         assert!(
-            tag.contains("#tag properties") && tag.contains("type: root"),
+            tag.contains("#tag properties") && tag.contains("type: #root"),
             "{tag}"
         );
         press(&mut browser, Char('g'));
@@ -458,7 +508,7 @@ mod tests {
         }
         let tags = screen(&browser);
         assert!(
-            tags.contains("tag: urgent") && tags.contains("tag: review"),
+            tags.contains("⚬ #urgent") && tags.contains(">   ⚬ #review"),
             "{tags}"
         );
         press(&mut browser, Char('g'));
@@ -538,7 +588,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: rust.fn") && open.contains("actions: Loading…"),
+            open.contains("> ▾ type: #rust.fn") && open.contains("actions: Loading…"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -547,7 +597,7 @@ mod tests {
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
         assert!(
-            missing.contains("> ⚬ type: rust.fn") && !missing.contains("#rust.fn properties"),
+            missing.contains("> ⚬ type: #rust.fn") && !missing.contains("#rust.fn properties"),
             "{missing}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -704,7 +754,7 @@ mod tests {
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
-                "type: property",
+                "type: #property",
                 "When the task is due.",
                 "value-type: String",
                 "inline: true",

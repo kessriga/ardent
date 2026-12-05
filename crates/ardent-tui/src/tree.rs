@@ -180,8 +180,8 @@ impl Tree {
         }
     }
 
-    /// Keep a newly empty parent selectable without changing the saved visibility preference.
-    pub(crate) fn show_deletion_parent(&mut self, outline: &Outline, path: &str) {
+    /// Keep a concrete action target selectable without changing its saved visibility preference.
+    pub(crate) fn show_hidden_target(&mut self, outline: &Outline, path: &str) {
         let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
             return;
         };
@@ -230,7 +230,7 @@ impl Tree {
             }
         }
         if old.revealed_parent == Some(old.selected) {
-            self.show_deletion_parent(outline, selected);
+            self.show_hidden_target(outline, selected);
         }
         self.select(self.selected);
     }
@@ -266,7 +266,7 @@ mod tests {
         let mut tree = Tree::new(&outline, &hidden)?;
         assert!(tree.reveal(&outline, paths[2]));
         assert_eq!(tree.selected, 1);
-        tree.show_deletion_parent(&outline, paths[2]);
+        tree.show_hidden_target(&outline, paths[2]);
         assert!(tree.reveal(&outline, paths[2]));
         assert_eq!(tree.selected, 2);
         assert!(tree.visible().any(|i| i == 2));
@@ -296,7 +296,7 @@ mod tests {
         let outline = outline(&paths);
         let mut tree = Tree::new(&outline, &BTreeSet::from([2, 3]))?;
         let reveal_item = |tree: &mut Tree| {
-            tree.show_deletion_parent(&outline, paths[3]);
+            tree.show_hidden_target(&outline, paths[3]);
             assert!(tree.reveal(&outline, paths[3]));
             assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
         };

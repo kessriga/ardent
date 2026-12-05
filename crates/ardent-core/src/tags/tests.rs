@@ -7,6 +7,31 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml("schema: 1\ntag-definitions: {set-property: {color: '#ffffff'}}")?
+        .tag_definitions;
+    let metadata = defs.inspect_tag("action").ok_or("missing action tag")?;
+    for (key, kind) in [
+        ("root.name", "String"),
+        ("action.enabled", "Boolean"),
+        ("action.arguments", "List<String>"),
+        ("action.granted-by", "List<Tag>"),
+        ("action.allowed-properties", "List<Property>"),
+        ("action.allowed-types", "List<Tag>"),
+    ] {
+        assert!(metadata.properties.iter().any(|name| name == key), "{key}");
+        assert_eq!(
+            defs.property_definition(key)
+                .ok_or("missing declaration")?
+                .value_type,
+            kind
+        );
+    }
+    assert!(defs.tag_color("set-property").is_some());
+    Ok(())
+}
+
+#[test]
 fn create_permissions_are_inherited_and_deduplicated() -> Result<(), Box<dyn Error>> {
     let text = "schema: 1
 formats: {rust: {}}
@@ -106,7 +131,7 @@ fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Err
     let config = "schema: 1
 formats: {example: {}}
 tag-definitions:
-  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item]]}
+  edit: {color: '#110000', actions: [[set-property, example.item.name], [create-node, example.item], [create-node, example.item]]}
   review: {tags: [edit], color: '#001100', actions: [[set-property, example.item.name]]}
 ";
     let mut defs = Config::from_yaml(config)?.tag_definitions;
@@ -154,6 +179,10 @@ tag-definitions:
         ]
     );
     let assigned = ["review".into()];
+    assert_eq!(
+        defs.action_declarations("example.section", &assigned)?,
+        inspected.actions
+    );
     assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
     assert!(!defs.grants_property("example.section", &[], "example.item.name")?);
     assert!(!defs.grants_property("example.other", &assigned, "example.item.name")?);

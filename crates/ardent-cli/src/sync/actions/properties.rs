@@ -11,7 +11,7 @@ use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEd
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion, views};
+use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion};
 
 mod marker;
 
@@ -152,10 +152,14 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
 }
 
 impl Selection {
-    fn property_grants(&mut self, project: &Project) -> io::Result<Vec<Granted>> {
+    fn property_grants(&mut self) -> io::Result<Vec<Granted>> {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
+        let tags = self.tags.lookup(
+            &self.file,
+            self.tag_outline.as_ref().unwrap_or(&self.outline),
+        );
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));
@@ -174,16 +178,7 @@ impl Selection {
                 edits,
                 candidates,
                 &self.definitions,
-                |_, node| {
-                    views::discovered_tags(
-                        &project.root.join(ardent_core::layout::ARDENT_DIR),
-                        &self.file,
-                        &self.outline,
-                        node,
-                        &self.bytes,
-                        &self.definitions,
-                    )
-                },
+                |_, node| tags.assigned(node, &self.bytes, &self.definitions),
             )?);
         }
         if !unambiguous(&grants) {
@@ -206,7 +201,7 @@ impl Project {
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
         let mut selection = self.select(path, revision, None)?;
-        let grants = selection.property_grants(self)?;
+        let grants = selection.property_grants()?;
         Ok(selection.property_actions(grants))
     }
 
@@ -225,21 +220,21 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
         property: Option<&str>,
-    ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
-        self.select(path, revision, active)?
-            .collect_offers(self, path, property)
+    ) -> io::Result<(AvailableActions, BTreeSet<String>, TagDefinitions)> {
+        let mut selection = self.select(path, revision, active)?;
+        let (actions, displaced) = selection.collect_offers(path, property)?;
+        Ok((actions, displaced, selection.definitions))
     }
 }
 
 impl Selection {
     pub(super) fn collect_offers(
         &mut self,
-        project: &Project,
         path: &str,
         property: Option<&str>,
     ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
         let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
-        let grants = self.property_grants(project)?;
+        let grants = self.property_grants()?;
         let displaced = property
             .and_then(|name| {
                 grants
@@ -263,7 +258,7 @@ impl Selection {
 }
 
 impl Selection {
-    pub(super) fn offered_action(&mut self, project: &Project, key: &str) -> io::Result<bool> {
+    pub(super) fn offered_action(&mut self, key: &str) -> io::Result<bool> {
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());
         }
@@ -274,7 +269,7 @@ impl Selection {
         }
         if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
-                .property_grants(project)?
+                .property_grants()?
                 .iter()
                 .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
         }
@@ -305,20 +300,30 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        self.set_property_with_displaced(path, revision, property, value, None)
+        let selection = self.select(path, revision, None)?;
+        self.apply_set(selection, path, property, value, None)
             .map(|(changed, revision, _)| (changed, revision))
     }
 
-    pub(crate) fn set_property_with_displaced(
+    pub(crate) fn set_reviewed_property(
         &self,
         path: &str,
-        revision: Option<&str>,
-        property: &str,
+        revision: &str,
+        declaration: &str,
         value: &str,
-        hosted: Option<&dyn Fn() -> bool>,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let selection = self.select(path, revision, hosted)?;
-        self.apply_set(selection, path, property, value, None)
+        let (_, property) = declaration
+            .rsplit_once('.')
+            .ok_or_else(|| io::Error::other("missing qualified property declaration"))?;
+        let selection = self.select(path, Some(revision), Some(active))?;
+        self.apply_set(
+            selection,
+            path,
+            property,
+            value,
+            Some((declaration, active)),
+        )
     }
 
     pub(crate) fn set_source_field(
@@ -347,10 +352,10 @@ impl Project {
         path: &str,
         property: &str,
         value: &str,
-        draft: Option<(&str, &dyn Fn() -> bool)>,
+        reviewed: Option<(&str, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let grant = selection
-            .property_grants(self)?
+            .property_grants()?
             .into_iter()
             .find(|g| Some(g.target) == selection.index && g.edit.local_name() == property)
             .ok_or_else(|| {
@@ -359,7 +364,7 @@ impl Project {
                 ))
             })?;
         let key = grant.edit.key();
-        if draft.is_some_and(|(saved, _)| saved != key) {
+        if reviewed.is_some_and(|(saved, _)| saved != key) {
             return Err(io::Error::other(
                 "The property declaration changed. Reopen it before editing.",
             ));
@@ -430,7 +435,7 @@ impl Project {
                 "edit did not produce the requested source property",
             ));
         }
-        if draft.is_some_and(|(_, active)| !active()) {
+        if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
         source_insertion::publish(&self.root, &selection.file, &selection.bytes, &candidate)?;

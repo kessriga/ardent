@@ -357,9 +357,13 @@ impl Page {
     fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
         if let Some(entry) = cursor.inspections.last() {
             let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
-            return rows
-                .get(entry.folds.position(&rows, entry.row))?
-                .declaration_edit_target(&self.document, self.tree.selected)
+            let row = rows.get(entry.folds.position(&rows, entry.row))?;
+            if row.can_edit_action_enabled() && !self.action_restriction_ready(&cursor.folds) {
+                return None;
+            }
+            return row
+                .action_enabled_target(&self.document)
+                .or_else(|| row.declaration_edit_target(&self.document, self.tree.selected))
                 .map(Cow::Owned);
         }
         if cursor.list == PropertyList::Modal {
@@ -400,6 +404,24 @@ impl Page {
         let (row, _) = candidates.next()?;
         (candidates.next().is_none() && previous.read_only_named(&old.name).nth(1).is_none())
             .then_some(row)
+    }
+
+    pub(super) fn edit_source_choice(&mut self, property: &str, preset: PropertyEditor) -> bool {
+        let node = self.tree.selected;
+        let Some(((_, row), target)) = self.document.edits.range((node, 0)..=(node, usize::MAX)).find(|(_, target)| {
+            target.row_name == property
+                && matches!(&target.kind, EditKind::Source { revision } if revision == &self.document.action_revision)
+        }) else {
+            return false;
+        };
+        let mut cursor = PropertyCursor {
+            list: PropertyList::Modal,
+            draft: Some(Draft::new(target, preset, None)),
+            ..PropertyCursor::default()
+        };
+        self.select_node_property(&mut cursor, *row);
+        self.cursor = Some(cursor);
+        true
     }
 
     pub(super) fn select_saved_property(&mut self, list: PropertyList, key: &str) {
@@ -489,9 +511,11 @@ impl Page {
         if cursor.list == PropertyList::Modal {
             let visible = self.fold_rows(cursor.list, None, &cursor.folds);
             if let Some(row) = visible.get(cursor.folds.position(&visible, cursor.row)) {
-                cursor
-                    .value
-                    .refresh_text(&row.prefix(&cursor.folds), &row.property);
+                cursor.value.refresh_text(
+                    &row.prefix(&cursor.folds),
+                    &row.property,
+                    row.declaration.as_deref(),
+                );
                 cursor.folds.selected.clone_from(&row.path);
                 cursor.row = row.root;
             }
@@ -563,23 +587,25 @@ impl Page {
             return;
         };
         if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+            if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
+                cursor.row = selected.root;
+                cursor.folds.selected.clone_from(&selected.path);
+                cursor.value.refresh_text(
+                    &selected.prefix(&cursor.folds),
+                    &selected.property,
+                    selected.declaration.as_deref(),
+                );
+            }
+            if !cursor.inspections.is_empty() {
+                self.restore_inspections(&mut cursor);
+            }
             if let Some(draft) = cursor.draft.as_ref()
                 && matches!(draft.kind(), EditKind::ActionEnabled { .. })
                 && !draft.saving()
                 && self.row_target(&cursor).as_deref() != Some(&draft.target)
             {
                 cursor.field_unavailable();
-            }
-            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
-            if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
-                cursor.row = selected.root;
-                cursor.folds.selected.clone_from(&selected.path);
-                cursor
-                    .value
-                    .refresh_text(&selected.prefix(&cursor.folds), &selected.property);
-            }
-            if !cursor.inspections.is_empty() {
-                self.restore_inspections(&mut cursor);
             }
         }
         self.cursor = Some(cursor);

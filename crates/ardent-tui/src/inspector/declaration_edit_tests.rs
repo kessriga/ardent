@@ -153,6 +153,53 @@ fn assert_border(b: &Browser, expected: Color) {
 }
 
 #[test]
+fn following_an_action_switches_from_the_tag_border_to_magenta() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
+        browser.key(key, 5, false, &load);
+    }
+    assert_border(&browser, Color::LightBlue);
+    select(&mut browser, "> ▸ actions:", &load);
+    browser.key(Right, 5, false, &load);
+    for (verb, list) in [
+        ("set-property", "allowed-properties"),
+        ("create-node", "allowed-types"),
+    ] {
+        select(&mut browser, &format!(">   ▸ @{verb}"), &load);
+        browser.key(Char('p'), 5, false, &load);
+        assert_border(&browser, Color::Magenta);
+        let screen = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(
+            screen.contains(&format!("┌─@{verb} properties─")),
+            "{screen}"
+        );
+        assert!(screen.contains(&format!("name: {verb}")), "{screen}");
+        assert!(
+            screen.lines().any(|line| line.contains("type: #action ")),
+            "{screen}"
+        );
+        assert_eq!(screen.matches("allowed-").count(), 1, "{screen}");
+        browser.key(Char('t'), 5, false, &load);
+        let tag = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(tag.contains("┌─#action properties─"), "{tag}");
+        browser.key(Esc, 5, false, &load);
+        let marker = if verb == "set-property" { "▸" } else { "⚬" };
+        select(&mut browser, &format!("> {marker} {list}:"), &load);
+        browser.key(Char('p'), 5, false, &load);
+        let property = snapshot(&browser, 90, 32).0.join("\n");
+        assert!(
+            property.contains(&format!("┌─⁘action.{list} properties─")),
+            "{property}"
+        );
+        browser.key(Esc, 5, false, &load);
+        browser.key(Esc, 5, false, &load);
+        assert_border(&browser, Color::LightBlue);
+    }
+}
+
+#[test]
 fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     let load = |_: &str| {
         let mut doc = document(false)?;
@@ -174,12 +221,12 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     select(&mut browser, ">   ▸ review.priority", &load);
     press(&mut browser, Right);
     select(&mut browser, ">     ⚬ inline: false", &load);
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
     assert_border(&browser, Color::Yellow);
     press(&mut browser, Esc);
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     assert!(
         snapshot(&browser, 90, 32)
             .0
@@ -452,7 +499,7 @@ tag-definitions:
     for key in [Down, Right, Down, Char('t')] {
         press(&mut browser, key);
     }
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ▸ children:", &load);
     press(&mut browser, Right);
     select(&mut browser, ">   ▸ params", &load);
@@ -463,12 +510,12 @@ tag-definitions:
             .join("\n")
             .contains("┌─#review → params properties─")
     );
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ⚬ priority: 2", &load);
     press(&mut browser, Char('e'));
     press(&mut browser, Backspace);
     press(&mut browser, Char('7'));
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
         assert_eq!(target.entry, "tag-definitions");
         assert_eq!(target.field, "review.priority");
@@ -487,7 +534,7 @@ tag-definitions:
             .join("\n")
             .contains("> ⚬ priority: 7")
     );
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     press(&mut browser, Char('p'));
     assert_border(&browser, Color::Yellow);
     select(&mut browser, "> ⚬ inline:", &load);
@@ -503,7 +550,7 @@ tag-definitions:
             .join("\n")
             .contains(">   ▸ params")
     );
-    assert_border(&browser, Color::Magenta);
+    assert_border(&browser, Color::LightBlue);
     press(&mut browser, Right);
     select(&mut browser, ">     ⚬ priority: 7", &load);
     press(&mut browser, Char('e'));

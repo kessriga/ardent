@@ -31,6 +31,13 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
         "action.enabled" => ("Boolean", "Whether this action can run on this node."),
+        "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
+        "action.arguments" => ("List<String>", "Argument names in invocation order."),
+        "action.allowed-properties" => (
+            "List<Property>",
+            "The property declarations this action permits setting.",
+        ),
+        "action.allowed-types" => ("List<Tag>", "The child types this action permits creating."),
         "root.name" => ("String", "The name of this entity."),
         "root.type" => ("Tag", "The tag that defines this entity's type."),
         "root.tags" => (

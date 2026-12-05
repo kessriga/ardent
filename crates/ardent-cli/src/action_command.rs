@@ -42,6 +42,7 @@ pub(crate) enum Action {
     /// Create a child of this type using the format plugin's arguments.
     #[command(alias = "create")]
     CreateNode {
+        #[arg(value_name = "child-type")]
         child_type: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<String>,

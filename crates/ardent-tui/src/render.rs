@@ -407,15 +407,13 @@ fn outline_line(
                 .then_some(draft)
         });
         let read_only = !open.document.edits.contains_key(&(index, row));
-        let name_tag = open
-            .document
-            .declarations
-            .get(&(index, row))
-            .and_then(|key| {
-                open.document
-                    .tag_definitions
-                    .property_owner_color(key, &property.name)
-            });
+        let declaration = open.document.declarations.get(&(index, row));
+        let property = &property_style::display_property(property, declaration.map(String::as_str));
+        let name_tag = declaration.and_then(|key| {
+            open.document
+                .tag_definitions
+                .property_owner_color(key, &property.name)
+        });
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, vec![]);
         return property_line(&prefix, property, &style, draft, width);
     }

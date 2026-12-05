@@ -38,7 +38,7 @@ enum Step {
 }
 
 impl Draft {
-    fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
+    pub(super) fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
         let mut draft = Self {
             parent,
             revision,
@@ -90,7 +90,7 @@ impl Draft {
             "optional"
         };
         let mut help = format!(
-            "create-node {}  {} (text, {requirement})",
+            "@create-node {}  {} (text, {requirement})",
             signature.child_type, argument.name
         );
         if let Some(constraint) = &argument.constraint {
@@ -183,7 +183,16 @@ impl Draft {
     }
 }
 
+pub(super) enum Pick {
+    ChildType(String),
+    Property(String),
+}
+
 impl Browser {
+    pub(super) fn start_picked_action(&mut self, node: String, revision: String, choice: Pick) {
+        self.start_action(node, revision, Operation::Pick(choice));
+    }
+
     pub(super) fn start_create(&mut self) {
         if let Some(failure) = self
             .open_path()
@@ -338,6 +347,17 @@ impl Browser {
                     self.create_key(key, &render::Paging::default());
                 }
             }
+            Ok(Response::Property(declaration)) => {
+                if let Some(page) = page.filter(|_| same_target) {
+                    if page.edit_source_choice(&declaration, self.property_editor) {
+                        return std::mem::take(&mut pending.input);
+                    }
+                    self.closed_draft_message = Some(
+                        "The selected property is no longer available. Reopen the action list."
+                            .into(),
+                    );
+                }
+            }
             Ok(Response::Created(created)) => {
                 if let Some(page) = page {
                     page.create = None;
@@ -390,7 +410,7 @@ impl Browser {
                     }
                 } else {
                     self.closed_draft_message = Some(error.to_string());
-                    if same_target {
+                    if same_target && pending.replays_unavailable_input() {
                         return std::mem::take(&mut pending.input);
                     }
                 }

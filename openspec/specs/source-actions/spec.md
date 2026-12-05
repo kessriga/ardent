@@ -84,16 +84,16 @@ Source actions SHALL support incremental edits without requiring a build or type
 
 ### Requirement: Explain action grants and browse available actions from the outline
 
-A tag definition SHALL expose a read-only `actions` field with an expandable entry for each distinct effective action
-grant. Each entry SHALL identify its verb, target and declaring tags under `granted-by`. From the selected outline node,
-the reader SHALL be able to request the granted actions supported at that revision, with their concrete target paths,
-ordered arguments and available constraints. Inspection SHALL leave source unchanged.
+A tag's read-only `actions` field and the selected node's action list SHALL group properties under `set-property` and
+child types under `create-node`. Each verb present SHALL have one foldable action row in the action list. Each choice
+SHALL identify its concrete node path, qualified property or child type, declaring tags, ordered arguments, constraints
+and availability at the reviewed revision. Inspection SHALL leave source unchanged.
 
 #### Scenario: Inspect a Rust function tag
 
 - **WHEN** a reader inspects the `rust.fn` tag
-- **THEN** the actions field describes the set grants for `rust.fn.visibility` and `rust.fn.return-type`, each with its
-  value argument and `rust.fn` under `granted-by`
+- **THEN** the actions field describes the property grants for `rust.vis-item.visibility` and `rust.fn.return-type`,
+  each with its value argument and the respective granting tag, `rust.vis-item` or `rust.fn`, under `granted-by`
 
 #### Scenario: Trace an inherited grant
 
@@ -103,8 +103,8 @@ ordered arguments and available constraints. Inspection SHALL leave source uncha
 #### Scenario: Inspect the selected function’s actions
 
 - **WHEN** a reader requests available actions with the default outline key `a` on a Rust function
-- **THEN** the result includes the available visibility and return type actions as distinct, foldable entries with their
-  shared function target and each action's arguments and constraints
+- **THEN** the result includes the available visibility and return type actions under one foldable `set-property` row
+  with their shared function target and each choice's arguments and constraints
 - **AND** an empty result or discovery failure is visible to the reader
 
 #### Scenario: Browse several actions
@@ -221,3 +221,34 @@ and allow sync to be retried without another deletion.
 
 - **WHEN** the file replacement succeeds and sync fails
 - **THEN** the caller sees a committed deletion with a sync error and can retry sync without deleting another subtree
+
+### Requirement: Start a specific choice from the action list
+
+Enter on a group SHALL do nothing, even when the group has one choice. Enter on an enabled choice SHALL start the
+existing edit or creation flow for that choice's target and arguments. Disabled choices SHALL remain inspectable. The
+action list, direct invocation and hosted execution SHALL enforce the grant, plugin support, local restriction and
+reviewed revision for the submitted choice.
+
+#### Scenario: A group has one permitted child type
+
+- **WHEN** an inherent impl permits only `rust.fn` and the reader presses Enter on `create-node`
+- **THEN** the selection, folds and source stay as they were
+- **WHEN** the reader unfolds the group and presses Enter on `rust.fn`
+- **THEN** the creation draft targets that impl with `rust.fn` selected and requests the function name
+
+#### Scenario: Two descendants offer the same property
+
+- **WHEN** the action list offers the same qualified property on two different node paths and the reader starts the
+  second choice
+- **THEN** the editor opens the second node's value and saving edits only that target
+
+#### Scenario: Reopen with a saved restriction
+
+- **WHEN** a project reopens with a saved restriction on one function's visibility
+- **THEN** that choice stays inspectable, Enter cannot start it, and a direct request leaves the source intact
+- **AND** the same function can still offer its return type and a sibling can still offer visibility
+
+#### Scenario: Permission changes after the editor opens
+
+- **WHEN** a choice loses permission after selection but before submission
+- **THEN** the host rejects the request and preserves the current source bytes

@@ -100,7 +100,7 @@ type or visibility on a Rust function. An inapplicable source property SHALL rem
 #### Scenario: Human and agent use the same permission
 
 - **WHEN** the current target lacks either the tag grant or plugin support for a property edit
-- **THEN** the outline omits that action and the project host rejects a direct request for it
+- **THEN** the outline cannot start that edit and the project host rejects a direct request for it
 
 #### Scenario: Understand trait visibility
 
@@ -111,12 +111,10 @@ type or visibility on a Rust function. An inapplicable source property SHALL rem
 
 ### Requirement: Inspect properties by contributor
 
-The instance property viewer SHALL show root values first and group other rows by contributor. Each subsequent group
-SHALL begin with a labelled dotted divider. Dividers SHALL be outside keyboard selection. The viewer SHALL show the
-concrete children and inherited actions of the selected node, including disabled ones, as expandable lists where entries
-exist. Expanding an instance action SHALL show its declared target, arguments and granting tags even when its enabled
-value is false. Expanding the type or an assigned tag on an instance SHALL show the actions contributed by that tag with
-the same contextual state and fields as in its contributor section.
+The viewer SHALL show root values first, then group rows by contributor under labelled, nonselectable dotted dividers.
+Readers SHALL be able to unfold nonempty child and action lists. The contributor section and expanded type or assigned
+tag SHALL show the same grants. Every choice, including a disabled one, SHALL show its target, arguments and declaring
+tags. The `arguments` row SHALL list names in order and unfold to show their available details.
 
 #### Scenario: Inspect a reviewed Rust function
 
@@ -128,9 +126,11 @@ the same contextual state and fields as in its contributor section.
 #### Scenario: Inspect the method’s available actions
 
 - **WHEN** the reader expands the trait method’s actions
-- **THEN** the list shows `set-property return-type` enabled and `set-property visibility` disabled
-- **AND** expanding `type: rust.fn → actions` on that method also shows both grants, their arguments and each action’s
+- **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
+- **AND** expanding `type: #rust.fn → actions` on that method also shows both grants, their arguments and each action’s
   enabled value for the method
+- **AND** a choice with known parameter details shows its requirements and constraints under `arguments`, without a
+  separate `signature` row
 - **AND** expanding its children reveals the actual parameter list and body
 
 ### Requirement: Toggle inline properties independently

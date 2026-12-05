@@ -6,8 +6,8 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::{
-    AvailableActions, CreateSignature, Created, InspectedActions, NodeAction, PropertyAction,
-    SourceActions,
+    ActionChoice, AvailableActions, CreateSignature, Created, InspectedActions, NodeAction,
+    PropertyAction, SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
@@ -16,6 +16,7 @@ use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
 use ardent_format::FormatPlugin;
 
+mod choices;
 mod deletion;
 mod discovery;
 mod node_edits;
@@ -25,10 +26,12 @@ pub(crate) use properties::{owner_grants, unambiguous};
 use super::{Project, Report, Run, source, source_insertion, views};
 
 struct Selection {
+    tags: views::ActionTags,
     lock: File,
     file: String,
     bytes: Vec<u8>,
     outline: Outline,
+    tag_outline: Option<Outline>,
     index: Option<usize>,
     plugin: FormatPlugin,
     signatures: Vec<CreateSignature>,
@@ -37,6 +40,10 @@ struct Selection {
 }
 
 impl Selection {
+    fn tag_outline(&self) -> &Outline {
+        self.tag_outline.as_ref().unwrap_or(&self.outline)
+    }
+
     fn create_offers(&self) -> impl Iterator<Item = &CreateSignature> {
         let disabled = self
             .index
@@ -231,6 +238,14 @@ impl Project {
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
+        let conflicts = self
+            .browse_conflicts
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let tag_outline = tags.compose_local(&outline, &definitions)?;
+        let anchors = tag_outline.as_ref().unwrap_or(&outline);
         let signatures = match index {
             Some(index) => {
                 let node = &outline.nodes[index];
@@ -241,19 +256,22 @@ impl Project {
                     &node.type_tag,
                     &definitions,
                     |definitions| {
-                        views::discovered_tags(&dir, &file, &outline, node, &bytes, definitions)
+                        tags.lookup(&file, anchors)
+                            .assigned(node, &bytes, definitions)
                     },
                 )?
             }
             None => Vec::new(),
         };
-        let disabled_actions = views::disabled_actions(&dir, &file, &outline, &definitions)?;
+        let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         Ok(Selection {
+            tags,
             disabled_actions,
             lock,
             file,
             bytes,
             outline,
+            tag_outline,
             index,
             plugin,
             signatures,
@@ -278,7 +296,7 @@ impl Project {
         let index = selected
             .index
             .ok_or_else(|| io::Error::other("The action's target no longer exists."))?;
-        let currently_enabled = selected.offered_action(self, &target.field)?;
+        let currently_enabled = selected.offered_action(&target.field)?;
         if original != currently_enabled {
             return Err(io::Error::other(
                 "Action settings changed. Inspect the action again.",
@@ -290,7 +308,7 @@ impl Project {
         views::save_action_enabled(
             &dir,
             &selected.file,
-            (&selected.outline, &selected.definitions),
+            (selected.tag_outline(), &selected.definitions),
             &selected.outline.nodes[index],
             &target.field,
             enabled,
@@ -376,7 +394,7 @@ impl SourceActions for Project {
     ) -> io::Result<AvailableActions> {
         Ok(self
             .select_for_inspection(node, revision, active)?
-            .collect_offers(self, node, None)?
+            .collect_offers(node, None)?
             .0)
     }
 
@@ -386,13 +404,18 @@ impl SourceActions for Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
-        let mut selection = self.select_for_inspection(node, revision, active)?;
-        let disabled = std::mem::take(&mut selection.disabled_actions);
-        let (supported, _) = selection.collect_offers(self, node, None)?;
-        Ok(InspectedActions {
-            supported,
-            disabled,
-        })
+        self.select_for_inspection(node, revision, active)?
+            .inspected(node)
+    }
+
+    fn action_choices(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
+        self.select_for_inspection(node, revision, active)?
+            .choices(node, active)
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {

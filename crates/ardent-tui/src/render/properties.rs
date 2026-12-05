@@ -11,7 +11,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
-use super::property_style::{PropertyStyle, tag_label};
+use super::property_style::{PropertyStyle, display_property, tag_label};
 use super::source::{self, RowIndex};
 
 mod controls;
@@ -67,16 +67,20 @@ pub(super) fn draw(
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
             Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
-            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::Magenta,
+            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
                 Some(InspectionSubject::Property(_)) => Color::Yellow,
-                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => Color::Magenta,
+                Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
+                    Color::LightBlue
+                }
+                Some(InspectionSubject::Action { .. }) => Color::Magenta,
                 None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
+                InspectionSubject::Action { .. } => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
@@ -92,7 +96,8 @@ pub(super) fn draw(
     let writable = |index: usize| {
         let row = &rows[index];
         if inspection.is_some() {
-            row.declaration_edit_target(&open.document, node).is_some()
+            (row.can_edit_action_enabled() && open.action_restriction_ready(&cursor.folds))
+                || row.declaration_edit_target(&open.document, node).is_some()
         } else {
             row.edit_target(&open.document).is_some() || row.can_edit_action_enabled()
         }
@@ -162,7 +167,7 @@ pub(super) fn draw(
                 DisplayRow::Property(index) => index,
             };
             let row = &rows[index];
-            let property = &row.property;
+            let property = &display_property(&row.property, row.declaration.as_deref());
             let prefix = row.prefix(folds);
             let draft = cursor.draft.as_ref().filter(|draft| {
                 index == selected
@@ -171,7 +176,7 @@ pub(super) fn draw(
             });
             let read_only = !writable(index);
             let value_tags = if draft.is_none() {
-                row.value_tag_colors(&open.document)
+                row.value_tag_colors(&open.document, &property.value)
             } else {
                 Vec::new()
             };
@@ -217,7 +222,13 @@ struct RenderedValue {
 
 impl PropertyValue {
     /// Preserve the reading position on refresh while the selected property's text stays the same.
-    pub(crate) fn refresh_text(&mut self, prefix: &str, property: &Property) {
+    pub(crate) fn refresh_text(
+        &mut self,
+        prefix: &str,
+        property: &Property,
+        declaration: Option<&str>,
+    ) {
+        let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
             && rendered.text != property_text(prefix, &property.name, &property.value)
@@ -317,13 +328,38 @@ mod tests {
         let prefix = "⚬ ";
         let _ = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         value.scroll = 40;
-        value.refresh_text(prefix, &property);
+        value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
-        value.refresh_text(prefix, &property);
+        value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
+    }
+
+    #[test]
+    fn refreshing_a_type_preserves_its_displayed_page() {
+        let mut value = PropertyValue::default();
+        let mut property = Property {
+            name: "type".into(),
+            value: "very-long-format-tag".repeat(12),
+            inline: false,
+        };
+        let key = Some("root.type");
+        let (_, page) = value.page(
+            "▸ ",
+            &display_property(&property, key),
+            &PropertyStyle::default(),
+            12,
+            2,
+        );
+        assert!(page.more);
+        value.scroll = 3;
+        value.refresh_text("▸ ", &property, key);
+        assert_eq!(value.scroll, 3);
+        property.value.push('x');
+        value.refresh_text("▸ ", &property, key);
+        assert_eq!(value.scroll, 0);
     }
 
     #[test]

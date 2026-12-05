@@ -437,3 +437,58 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
         "notes.md#fn retry"
     );
 }
+
+#[test]
+fn picker_rechecks_only_the_chosen_child_type_before_opening_the_draft() {
+    let load = |_: &str| Ok(document(None));
+    for revoked in [false, true] {
+        let mut browser = Browser::new(files(None));
+        let host = Arc::new(Mutex::new(Fixture {
+            types: vec![
+                signature("rust.fn", &[("old-name", true)]),
+                signature("rust.mod", &[]),
+            ],
+            submissions: Arc::default(),
+        }));
+        browser.actions = Some(host.clone());
+        browser.enter(&load);
+        browser.key(Char('a'), 8, false, &load);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !snapshot(&browser, 90, 22)
+            .0
+            .join("\n")
+            .contains("@create-node")
+        {
+            browser.poll_dialog(&load);
+            assert!(Instant::now() < deadline, "picker did not load");
+            std::thread::yield_now();
+        }
+        let mut fresh = vec![signature("rust.mod", &[])];
+        if !revoked {
+            fresh.push(signature("rust.fn", &[("new-name", true)]));
+        }
+        host.lock().expect("source actions").types = fresh;
+        browser.refresh(files(None), &load);
+        for key in [Char('l'), Down, Enter] {
+            browser.key(key, 8, false, &load);
+        }
+        assert!(browser.dialog.is_none());
+        browser.key(Char('q'), 8, false, &load);
+        assert!(browser.finish_action(&load).is_empty());
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            unreachable!()
+        };
+        if revoked {
+            assert!(page.create.is_none());
+            assert!(
+                browser
+                    .closed_draft_message
+                    .as_deref()
+                    .is_some_and(|m| m.contains("rust.fn is no longer available"))
+            );
+        } else {
+            let draft = page.create.as_ref().expect("chosen child draft");
+            assert_eq!(draft.types, [signature("rust.fn", &[("new-name", true)])]);
+        }
+    }
+}

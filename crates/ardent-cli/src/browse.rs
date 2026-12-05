@@ -283,6 +283,7 @@ fn load(
         path,
         &document.outline,
         &document.tag_definitions,
+        &plugins.conflicting_tag_nodes,
     )
     .and_then(|disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled))
     {

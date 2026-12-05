@@ -3,6 +3,60 @@ use std::fs;
 use super::super::{Project, TestResult, common};
 
 #[test]
+fn a_tag_child_restriction_stays_on_that_child_when_source_fingerprints_match() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions: {review: {color: '#112233', children: [comment]}}\n",
+    )?;
+    for file in ["local.rs", "remote.rs"] {
+        project.write(file, "fn checked<T>() {}\n")?;
+    }
+    project.write(
+        ".ardent/views/local.rs/@tags.yaml",
+        "schema: 1
+entries:
+- anchor: {path: 'local.rs#fn checked', fingerprint: '0000000000000000', status: confirmed}
+  fields: {tags: [review]}
+- anchor: {path: 'local.rs#fn checked/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}
+  fields: {disabled-actions: [set-property root.name]}
+",
+    )?;
+    project.sync()?.assert_success();
+    for file in ["local.rs", "remote.rs"] {
+        let target = format!("{file}#fn checked/generic-params/T");
+        let action = |args: &[&str]| {
+            common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+                .arg("action")
+                .args(args)
+                .current_dir(project.root())
+                .output()
+        };
+        let offered = action(&["list", &target])?;
+        assert!(
+            offered.status.success(),
+            "{}",
+            String::from_utf8_lossy(&offered.stderr)
+        );
+        assert!(
+            String::from_utf8(offered.stdout)?
+                .contains(&format!("set-property name <value> on {target}"))
+        );
+        let applied = action(&["run", &target, "set-property", "name", "U"])?;
+        assert!(
+            applied.status.success(),
+            "{}",
+            String::from_utf8_lossy(&applied.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            "fn checked<U>() {}\n"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn edit_function_properties_incrementally_through_the_project_host() -> TestResult {
     let project = Project::new()?;
     let file = "src/engine.rs";

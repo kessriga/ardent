@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Fields, ParentMoves, ViewEntry};
+use ardent_core::view::{AnchorIndex, Fields, ParentMoves, ViewEntry, ViewFile};
 
 use super::{Context, Files, blocked, parse, read_regular, resolve, tags, view_path};
 
@@ -160,9 +160,18 @@ pub(crate) fn document(
         return Ok(());
     }
     let file = read_regular(root, &view_path(path, TAG_VIEW)).and_then(|bytes| parse(&bytes));
+    compose_document(file.as_ref().ok(), outline, definitions, conflicts)
+}
+
+pub(in crate::sync) fn compose_document(
+    file: Option<&ViewFile>,
+    outline: &mut Outline,
+    definitions: &TagDefinitions,
+    conflicts: &BTreeSet<String>,
+) -> io::Result<()> {
     let mut assignments = Assignments::default();
     // tag_properties reports invalid YAML in the browser; the source outline remains available.
-    if let Ok(ref file) = file {
+    if let Some(file) = file {
         for entry in &file.entries {
             if !conflicts.contains(&entry.anchor.link.path) {
                 assignments.insert(entry.anchor.link.path.clone(), entry);

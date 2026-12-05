@@ -6,8 +6,11 @@ use std::thread::{self, JoinHandle};
 use ardent_core::actions::{CreateSignature, Created, SourceActions};
 use crossterm::event::KeyEvent;
 
+use super::Pick;
+
 pub(super) enum Operation {
     List,
+    Pick(Pick),
     Refresh {
         selected: Option<String>,
     },
@@ -19,6 +22,7 @@ pub(super) enum Operation {
 
 pub(super) enum Response {
     Types(Vec<CreateSignature>),
+    Property(String),
     Created(Created),
     Refreshed { selected: Option<String> },
 }
@@ -26,6 +30,7 @@ pub(super) enum Response {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Activity {
     List,
+    Pick,
     Create,
     Refresh,
 }
@@ -54,6 +59,7 @@ impl Pending {
     ) -> io::Result<Self> {
         let activity = match &operation {
             Operation::List => Activity::List,
+            Operation::Pick(_) => Activity::Pick,
             Operation::Create { .. } => Activity::Create,
             Operation::Refresh { .. } => Activity::Refresh,
         };
@@ -72,6 +78,33 @@ impl Pending {
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 match operation {
                     Operation::List => service.list(&target, &hash).map(Response::Types),
+                    Operation::Pick(Pick::ChildType(child_type)) => {
+                        let signature = service
+                            .list(&target, &hash)?
+                            .into_iter()
+                            .find(|signature| signature.child_type == child_type)
+                            .ok_or_else(|| {
+                                io::Error::other(format!(
+                                    "@create-node {child_type} is no longer available on {target}"
+                                ))
+                            })?;
+                        Ok(Response::Types(vec![signature]))
+                    }
+                    Operation::Pick(Pick::Property(declaration)) => {
+                        let available = service.available(&target, &hash, &|| {
+                            active.load(Ordering::Acquire) != CANCELLED
+                        })?;
+                        if available.revision != hash
+                            || !available.set_property.iter().any(|offer| {
+                                offer.node_path == target && offer.declaration == declaration
+                            })
+                        {
+                            return Err(io::Error::other(format!(
+                                "@set-property {declaration} is no longer available on {target}"
+                            )));
+                        }
+                        Ok(Response::Property(declaration))
+                    }
                     Operation::Refresh { selected } => service
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
@@ -92,6 +125,10 @@ impl Pending {
     }
 
     pub(super) fn listing(&self) -> bool {
+        matches!(self.activity, Activity::List | Activity::Pick)
+    }
+
+    pub(super) fn replays_unavailable_input(&self) -> bool {
         self.activity == Activity::List
     }
     pub(super) fn refreshing(&self) -> bool {
@@ -107,6 +144,7 @@ impl Pending {
         } else {
             Some(match self.activity {
                 Activity::List => "Loading child types…",
+                Activity::Pick => "Checking the selected action…",
                 Activity::Create => "Creating child…",
                 Activity::Refresh => "Refreshing created child…",
             })

@@ -219,19 +219,19 @@ unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` t
 your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
 the list. Press `e` on a writable value to edit it. When hints are on, the footer shows the editing controls.
 
-On a Rust function, unfold `type: rust.fn` to see the values the Rust tag supplies for this function, such as a written
+On a Rust function, unfold `type: #rust.fn` to see the values the Rust tag supplies for this function, such as a written
 visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
-`type: rust.where` and its effective `show-when-empty: false`.
+`type: #rust.where` and its effective `show-when-empty: false`.
 
-Unfold `tags` to list the node's additional tags. For example, `reviewer: Ada` appears at the top level and under
-`review`. Editing either row updates the same value. A shared inherited property appears in the first tag group that
-supplies it, starting with the node's type. Stored view and computed values stay at the top level. Tab on the outline
-node shows the properties marked `inline` in a flat list.
+Unfold `tags` to see each additional tag on its own row, such as `#review`. For example, `reviewer: Ada` appears at the
+top level and under `#review`. Editing either row updates the same value. A shared inherited property appears in the
+first tag group that supplies it, starting with the node's type. Stored view and computed values stay at the top level.
+Tab on the outline node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
-`actions` to see `set-property visibility` and `set-property return-type`. Press `a` on a function in the outline to see
-which actions apply to that function. Esc takes you back to the row you selected.
+`actions` and inspect `@set-property` to see the properties the tag permits setting. Press `a` on a function in the
+outline to see which actions apply to that function. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
@@ -254,7 +254,7 @@ clear an existing one. To describe or recolor a project tag, select the tag, pre
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
 To show empty parameter lists on every Rust function in this project, open a function’s properties with `p` and press
-`t` on `type: rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
+`t` on `type: #rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
 `#rust.fn → params properties`. The row shows `show-when-empty: false`, inherited from `rust.params`. Press `e` on that
 row, replace `false` with `true` and save with Enter. An explicit setting on an individual parameter list takes
 precedence. Clear the field to restore the inherited value. The same steps on `generic-params` control empty generic
@@ -271,8 +271,9 @@ tag-extensions:
 The list shows editable properties from the child's type and its contributing tags. It also shows defaults already
 configured for that child. For example, a saved `review.priority` default appears there and applies to children tagged
 with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
-Node property windows use a cyan border. Tag definitions and their child defaults use magenta. Property declarations use
-yellow. The window title identifies the subject in each case.
+Node property windows have cyan borders. Tag definitions and their child defaults have light blue borders. Property
+declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property` and
+`type: #action`.
 
 To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
 select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
@@ -492,22 +493,25 @@ act on the surviving parent. For example, after deleting a method, the agent can
 
 Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
 type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
-the function's properties, children and inherited actions. Expanding its `type: rust.fn` row also shows those actions
+the function's properties, children and inherited actions. Expanding its `type: #rust.fn` row also shows those actions
 with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
 both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
-To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`, then
-`set-property visibility`, to see the qualified property `rust.vis-item.visibility`, its required value argument and the
-tags listed under `granted-by`. The visibility grant comes from `rust.vis-item`, also listed in the function tag’s
-`tags`. The function’s own tag grants `set-property return-type`. Both declarations keep their target, argument and
-granting tags when inspected on a concrete function.
+To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
+select `@set-property` and press `p` to open the action's properties. Unfold `allowed-properties` and press `p` on
+`visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its granting tag is
+`rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a `@create-node` action,
+press `p` on a child type in `allowed-types` to open its tag declaration. On a node, unfold a choice and then
+`arguments` to see which arguments are required and what values they accept.
 
-Press `q` to return to the function in the outline, then `a` to browse its actions. The window title shows the selected
-node path. Select `set-property return-type` and press Right to see its arguments and constraints. Press Left to fold it
-or `q` to close the list. To change the shortcut, bind `outline.show_actions` in your keymap.
+Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
+select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
+child type to start its draft. Enter on either group leaves the list as it is, even with a single choice. The list
+identifies the target and arguments for each choice. Press Left to fold or `q` to close. To change the shortcut, bind
+`outline.show_actions` in your keymap.
 
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
-key). You can also press `a`, select `delete-node` and press Enter. Review the node path. If the confirmation spans
+key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
 several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
 Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. If its
 visibility setting hides empty nodes, it disappears when you move to another node. Every node type inherits
@@ -518,12 +522,13 @@ descendants.
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
 same way. The editor uses the same granted `set-property` action as an approved agent plan. A trait method inherits its
-visibility, so its visibility row is read-only. Expand `actions → set-property visibility` in its property viewer to see
-`enabled` set to `false`. The same action is enabled on a free function and on the static `EAST_LADDER`. On either node,
-select `visibility` in the property viewer and press `e` to change the modifier. To turn it off for the selected node,
-edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again. The action picker, CLI and
-agent offer only enabled actions. If sync finds several possible destinations for a moved node, its restrictions apply
-to the original candidates until you confirm the anchor.
+visibility, so its visibility row is read-only. Inspect `visibility` under `@set-property → allowed-properties` in its
+property viewer to see `enabled` set to `false`. The same action is enabled on a free function and on the static
+`EAST_LADDER`. On either node, select `visibility` in the property viewer and press `e` to change the modifier. To turn
+it off for the selected node, edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again.
+The action list and hosted agent can show disabled choices. All callers enforce the setting when an edit starts. If sync
+finds several possible destinations for a moved node, its restrictions apply to the original candidates until you
+confirm the anchor.
 
 The `set-property name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to
 change its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children

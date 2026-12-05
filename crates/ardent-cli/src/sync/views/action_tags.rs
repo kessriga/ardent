@@ -1,7 +1,9 @@
-//! Read the selected source node's tag assignments when checking create permissions.
+//! Resolve action grants against a single snapshot of project tag assignments.
 
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ardent_core::layout;
 use ardent_core::outline::{Node, Outline};
@@ -13,75 +15,193 @@ use super::tags::{assignment, duplicate, is_tag_file};
 use super::{files, read_regular, view_path};
 use crate::sync::CacheNames;
 
-/// Inspect authored tag files without running anchor recovery or rewriting their locations.
-pub(in crate::sync) fn discovered_tags(
-    dir: &Path,
-    file: &str,
-    outline: &Outline,
-    node: &Node,
-    source: &[u8],
-    definitions: &TagDefinitions,
-) -> io::Result<Vec<String>> {
-    let path = view_path(file, TAG_VIEW);
-    let (mut files, mut unreadable) =
-        files::discover_matching(dir, CacheNames::default(), &mut Vec::new(), is_tag_file)?;
-    unreadable.extend(files::pending_endpoints(dir)?);
-    if super::blocked(dir, &path, &unreadable) {
-        return Err(io::Error::other(
-            "The selected tag assignment is unavailable.",
-        ));
-    }
-    let Some(local) = files.remove(&path) else {
-        return Ok(Vec::new());
-    };
-    let tags = exact_assignment(&local.view, node, source, definitions)?;
-    if tags.is_empty() {
-        return Ok(tags);
-    }
-    let index = AnchorIndex::new([(file, outline)]);
-    for entry in &local.view.entries {
-        if entry.anchor.link.path == node.path {
-            continue;
-        }
-        let mut link = entry.anchor.link.clone();
-        if index.resolve(&mut link).is_some() && link.path == node.path {
-            return Err(io::Error::other(duplicate(&node.path)));
-        }
-    }
-    for (other, stored) in files {
-        if stored
-            .view
-            .entries
-            .iter()
-            .any(|e| e.anchor.link.path == node.path)
-        {
-            return Err(io::Error::other(duplicate(&node.path)));
-        }
-        let mut matches = stored
-            .view
-            .entries
-            .iter()
-            .filter(|e| e.anchor.link.fingerprint == node.fingerprint)
-            .peekable();
-        if matches.peek().is_none() {
-            continue;
-        }
-        // A missing anchor with the same fingerprint may move onto this node at the next sync.
-        let snapshot = current_tag_source(dir, &other);
-        if !matches.all(|e| {
-            snapshot
-                .as_ref()
-                .is_some_and(|outline| outline.nodes.iter().any(|n| n.path == e.anchor.link.path))
-        }) {
-            return Err(io::Error::other(
-                "A tag assignment may have moved to the selected node. Run sync and retry.",
-            ));
-        }
-    }
-    Ok(tags)
+/// Authored tag sidecars read once under the action request's project lock.
+pub(in crate::sync) struct ActionTags {
+    pub(super) dir: PathBuf,
+    pub(super) local: PathBuf,
+    pub(super) conflicts: BTreeSet<String>,
+    pub(super) files: BTreeMap<PathBuf, TagFile>,
 }
 
-pub(super) fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
+pub(super) struct TagFile {
+    pub(super) view: ViewFile,
+    source: OnceCell<Option<Outline>>,
+}
+
+impl TagFile {
+    pub(super) fn current_outline(
+        &self,
+        dir: &Path,
+        path: &Path,
+        definitions: &TagDefinitions,
+        conflicts: &BTreeSet<String>,
+    ) -> Option<&Outline> {
+        self.source
+            .get_or_init(|| {
+                let mut outline = current_tag_source(dir, path)?;
+                if definitions.has_required_children() {
+                    super::children::compose_document(
+                        Some(&self.view),
+                        &mut outline,
+                        definitions,
+                        conflicts,
+                    )
+                    .ok()?;
+                }
+                Some(outline)
+            })
+            .as_ref()
+    }
+}
+
+impl ActionTags {
+    pub(in crate::sync) fn load(
+        dir: &Path,
+        file: &str,
+        conflicts: BTreeSet<String>,
+    ) -> io::Result<Self> {
+        let local = view_path(file, TAG_VIEW);
+        let (files, mut unreadable) =
+            files::discover_matching(dir, CacheNames::default(), &mut Vec::new(), is_tag_file)?;
+        unreadable.extend(files::pending_endpoints(dir)?);
+        if super::blocked(dir, &local, &unreadable) {
+            return Err(io::Error::other(
+                "The action settings for this file are unavailable.",
+            ));
+        }
+        Ok(Self {
+            dir: dir.into(),
+            local,
+            conflicts,
+            files: files
+                .into_iter()
+                .map(|(path, stored)| {
+                    (
+                        path,
+                        TagFile {
+                            view: stored.view,
+                            source: OnceCell::new(),
+                        },
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    /// Keep plugin indices on the source scan while resolving authored anchors in the composed outline.
+    pub(in crate::sync) fn compose_local(
+        &self,
+        source: &Outline,
+        definitions: &TagDefinitions,
+    ) -> io::Result<Option<Outline>> {
+        if !definitions.has_required_children() {
+            return Ok(None);
+        }
+        let mut outline = source.clone();
+        super::children::compose_document(
+            self.local_view(),
+            &mut outline,
+            definitions,
+            &self.conflicts,
+        )?;
+        Ok(Some(outline))
+    }
+
+    fn local_view(&self) -> Option<&ViewFile> {
+        self.files.get(&self.local).map(|stored| &stored.view)
+    }
+
+    pub(in crate::sync) fn lookup<'a>(
+        &'a self,
+        file: &'a str,
+        outline: &'a Outline,
+    ) -> ActionTagLookup<'a> {
+        ActionTagLookup {
+            tags: self,
+            file,
+            outline,
+            index: OnceCell::new(),
+        }
+    }
+}
+
+pub(in crate::sync) struct ActionTagLookup<'a> {
+    tags: &'a ActionTags,
+    file: &'a str,
+    outline: &'a Outline,
+    index: OnceCell<AnchorIndex<'a>>,
+}
+
+impl ActionTagLookup<'_> {
+    pub(in crate::sync) fn assigned(
+        &self,
+        node: &Node,
+        source: &[u8],
+        definitions: &TagDefinitions,
+    ) -> io::Result<Vec<String>> {
+        if self.tags.conflicts.contains(&node.path) {
+            return Err(io::Error::other(duplicate(&node.path)));
+        }
+        let Some(local) = self.tags.local_view() else {
+            return Ok(Vec::new());
+        };
+        let tags = exact_assignment(local, node, source, definitions)?;
+        if tags.is_empty() {
+            return Ok(tags);
+        }
+        let index = self
+            .index
+            .get_or_init(|| AnchorIndex::new([(self.file, self.outline)]));
+        for entry in &local.entries {
+            if entry.anchor.link.path == node.path {
+                continue;
+            }
+            let mut link = entry.anchor.link.clone();
+            if index.resolve(&mut link).is_some() && link.path == node.path {
+                return Err(io::Error::other(duplicate(&node.path)));
+            }
+        }
+        for (other, stored) in self
+            .tags
+            .files
+            .iter()
+            .filter(|(path, _)| **path != self.tags.local)
+        {
+            if stored
+                .view
+                .entries
+                .iter()
+                .any(|e| e.anchor.link.path == node.path)
+            {
+                return Err(io::Error::other(duplicate(&node.path)));
+            }
+            let mut matches = stored
+                .view
+                .entries
+                .iter()
+                .filter(|e| e.anchor.link.fingerprint == node.fingerprint)
+                .peekable();
+            if matches.peek().is_none() {
+                continue;
+            }
+            // A missing anchor with the same fingerprint may move onto this node at the next sync.
+            let snapshot =
+                stored.current_outline(&self.tags.dir, other, definitions, &self.tags.conflicts);
+            if !matches.all(|e| {
+                snapshot.is_some_and(|outline| {
+                    outline.nodes.iter().any(|n| n.path == e.anchor.link.path)
+                })
+            }) {
+                return Err(io::Error::other(
+                    "A tag assignment may have moved to the selected node. Run sync and retry.",
+                ));
+            }
+        }
+        Ok(tags)
+    }
+}
+
+fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
     let file = tag_file.parent()?.strip_prefix("views").ok()?;
     let bytes = read_regular(dir.parent()?, file).ok()?;
     let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
@@ -177,13 +297,24 @@ mod tests {
         assert!(lookup()?.is_empty());
 
         write(&valid)?;
-        let discover = || discovered_tags(&dir, file, &outline, node, source, &definitions);
+        let discover = || {
+            ActionTags::load(&dir, file, BTreeSet::new())?
+                .lookup(file, &outline)
+                .assigned(node, source, &definitions)
+        };
         let other = "other.rs";
         let remote = dir.join(view_path(other, TAG_VIEW));
         fs::create_dir_all(remote.parent().ok_or("missing view directory")?)?;
         fs::write(&remote, "unrelated invalid YAML")?;
         assert_eq!(discover()?, ["make"]);
+        let snapshot = ActionTags::load(&dir, file, BTreeSet::new())?;
         fs::write(&remote, format!("schema: 1\nentries:\n{valid}"))?;
+        assert_eq!(
+            snapshot
+                .lookup(file, &outline)
+                .assigned(node, source, &definitions)?,
+            ["make"]
+        );
         assert!(discover().is_err());
         fs::write(&remote, format!("schema: 1\nentries:\n{unrelated}"))?;
         assert!(discover().is_err());

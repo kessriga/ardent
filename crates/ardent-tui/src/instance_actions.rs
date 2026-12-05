@@ -3,13 +3,14 @@
 #[cfg(test)]
 mod projection_tests;
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 
-use ardent_core::actions::{ArgumentEditor, AvailableActions, InspectedActions, SourceActions};
+use ardent_core::actions::{
+    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SourceActions,
+};
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
 use crate::{Browser, Document, Page, PropertyList, Screen};
@@ -21,75 +22,61 @@ pub(crate) struct InspectorAction {
     pub(crate) enabled: bool,
     pub(crate) can_change_enabled: bool,
     pub(crate) supported: bool,
-    pub(crate) owner: String,
+    pub(crate) contributors: Vec<String>,
     pub(crate) label: String,
     pub(crate) signature: Signature,
 }
 
 #[derive(Default)]
 pub(crate) struct Signature {
-    pub(crate) bound_target: Option<String>,
-    pub(crate) arguments: Vec<String>,
+    pub(crate) arguments: Vec<ActionParameter>,
     pub(crate) editor: Option<ArgumentEditor>,
 }
 
-impl Signature {
-    pub(crate) fn lines(&self) -> impl Iterator<Item = Cow<'_, str>> {
-        self.bound_target
-            .iter()
-            .chain(&self.arguments)
-            .map(|line| Cow::Borrowed(line.as_str()))
-            .chain(
-                self.editor
-                    .map(|editor| Cow::Owned(format!("editor: {}", editor.as_str()))),
-            )
+pub(crate) fn parameter_label(arg: &ActionParameter) -> String {
+    let required = if arg.required { "required" } else { "optional" };
+    let mut text = format!("{} ({required} text)", arg.name);
+    if let Some(constraint) = &arg.constraint {
+        text.push_str(": ");
+        text.push_str(constraint);
     }
+    text
 }
 
 impl InspectorAction {
     pub(crate) fn explain(target: &str, actions: AvailableActions) -> Vec<Self> {
-        let mut entries = Vec::new();
-        for action in actions.create {
-            let mut arguments = Vec::new();
-            for arg in action.arguments {
-                let required = if arg.required { "required" } else { "optional" };
-                let constraint = arg.constraint.map(|c| format!(": {c}")).unwrap_or_default();
-                arguments.push(format!("{} ({required} text){constraint}", arg.name));
-            }
-            entries.push(Self::offer(
-                target,
-                target,
-                format!("create-node {}", action.child_type),
-                Signature {
-                    bound_target: Some(format!(
-                        "child_type (required text): {}",
-                        action.child_type
-                    )),
-                    arguments,
-                    editor: None,
-                },
-            ));
-        }
-        for action in actions.set_property {
-            entries.push(Self::offer(
-                target,
-                &action.node_path,
-                format!("set-property {}", action.declaration),
-                Signature {
-                    bound_target: Some(format!("property (required text): {}", action.property)),
-                    arguments: vec![format!("value (required text): {}", action.constraint)],
-                    editor: None,
-                },
-            ));
-        }
+        let snapshot = InspectedActions {
+            supported: actions,
+            disabled: BTreeMap::new(),
+        };
+        let mut entries: Vec<_> = snapshot
+            .choices(target)
+            .into_iter()
+            .map(|choice| {
+                let verb = if choice.declaration.verb == ActionVerb::CreateNode {
+                    "create-node"
+                } else {
+                    "set-property"
+                };
+                Self::offer(
+                    target,
+                    &choice.node_path,
+                    format!("{verb} {}", choice.declaration.target),
+                    Signature {
+                        arguments: choice.arguments,
+                        ..Signature::default()
+                    },
+                )
+            })
+            .collect();
+        let actions = snapshot.supported;
         for action in actions.node_edits {
             entries.push(Self::offer(
                 target,
                 &action.node_path,
                 action.action.as_str().into(),
                 Signature {
-                    bound_target: None,
-                    arguments: vec!["value (required text)".into()],
+                    arguments: vec![ActionParameter::required("value", None)],
                     editor: Some(action.editor),
                 },
             ));
@@ -99,10 +86,7 @@ impl InspectorAction {
                 target,
                 &path,
                 "delete-node".into(),
-                Signature {
-                    bound_target: Some("scope: selected node and all its descendants".into()),
-                    ..Default::default()
-                },
+                Signature::default(),
             ));
         }
         entries
@@ -126,7 +110,7 @@ impl InspectorAction {
             enabled: true,
             supported: true,
             can_change_enabled: path == target,
-            owner: String::new(),
+            contributors: Vec::new(),
             node_path: path.into(),
         }
     }
@@ -140,7 +124,7 @@ impl InspectorAction {
             supported: false,
             enabled: false,
             can_change_enabled: overridden,
-            owner: String::new(),
+            contributors: Vec::new(),
             node_path: path.into(),
         }
     }
@@ -172,6 +156,13 @@ impl Page {
     pub(crate) fn instance_actions(&self, node: usize) -> InstanceActions<'_> {
         self.inspected_actions
             .get(&self.document.outline.nodes[node].path)
+    }
+
+    pub(crate) fn action_restriction_ready(&self, folds: &crate::inspector::Folds) -> bool {
+        let path = folds
+            .selected_action_child()
+            .unwrap_or(&self.document.outline.nodes[self.tree.selected].path);
+        matches!(self.inspected_actions.get(path), InstanceActions::Ready(_))
     }
 
     fn next_action_subject(&self) -> Option<usize> {
@@ -219,21 +210,21 @@ fn describe_instance(
     let mut own = BTreeMap::new();
     let mut descendants = Vec::new();
     for mut action in InspectorAction::explain(path, snapshot.supported) {
-        action.owner.clone_from(&selected.type_tag);
+        action.contributors = vec![selected.type_tag.clone()];
         action.enabled = snapshot
             .disabled
             .get(&action.node_path)
             .is_none_or(|keys| !keys.contains(&action.key));
         if action.node_path == *path {
             own.insert(action.key.clone(), action);
-        } else if action.enabled {
+        } else {
             descendants.push(action);
         }
     }
 
     let mut overrides = snapshot.disabled.remove(path).unwrap_or_default();
     let mut rows = Vec::new();
-    for (owner, key, declaration) in inherited_grants(doc, node) {
+    for (contributors, key, declaration) in inherited_grants(doc, node) {
         let mut action = if let Some(key) = key {
             let overridden = overrides.remove(&key);
             own.remove(&key)
@@ -244,14 +235,14 @@ fn describe_instance(
             action
         };
         action.declaration = Some(declaration);
-        action.owner = owner;
+        action.contributors = contributors;
         rows.push(action);
     }
     for key in overrides {
         let mut action = own
             .remove(&key)
             .unwrap_or_else(|| InspectorAction::unavailable(path, key, true));
-        action.owner.clone_from(&selected.type_tag);
+        action.contributors = vec![selected.type_tag.clone()];
         rows.push(action);
     }
     attach_descendant_grants(doc, &mut descendants);
@@ -284,11 +275,11 @@ fn attach_descendant_grants(doc: &Document, descendants: &mut [InspectorAction])
     }
 }
 
-/// Keep the first contribution group and every distinct grantor of the same action.
+/// A choice may appear under several contributing tags but only once in each effective list.
 fn inherited_grants(
     doc: &Document,
     node: usize,
-) -> Vec<(String, Option<String>, ActionDeclaration)> {
+) -> Vec<(Vec<String>, Option<String>, ActionDeclaration)> {
     let type_tag = &doc.outline.nodes[node].type_tag;
     let edit_owner = doc
         .tag_definitions
@@ -301,7 +292,7 @@ fn inherited_grants(
             .flatten()
             .map(|(tag, _)| tag),
     );
-    let mut rows: Vec<(String, Option<String>, ActionDeclaration)> = Vec::new();
+    let mut rows: Vec<(Vec<String>, Option<String>, ActionDeclaration)> = Vec::new();
     let mut indices = HashMap::<_, usize>::new();
     for tag in routes {
         let Some(metadata) = doc.tag_definitions.inspect_tag(tag) else {
@@ -310,7 +301,14 @@ fn inherited_grants(
         for grant in metadata.actions {
             let identity = (grant.verb, grant.target.clone());
             if let Some(index) = indices.get(&identity) {
-                let origins = &mut rows[*index].2.granted_by;
+                let (contributors, _, existing) = &mut rows[*index];
+                // Every type already contributes root's universal grants.
+                if grant.granted_by.iter().any(|owner| owner != "root")
+                    && !contributors.contains(tag)
+                {
+                    contributors.push(tag.to_owned());
+                }
+                let origins = &mut existing.granted_by;
                 for owner in grant.granted_by {
                     if !origins.contains(&owner) {
                         origins.push(owner);
@@ -326,7 +324,7 @@ fn inherited_grants(
                         (edit_owner == Some(grant.target.as_str())).then(|| "set-contents".into())
                     }
                 };
-                rows.push((tag.to_owned(), key, grant));
+                rows.push((vec![tag.to_owned()], key, grant));
             }
         }
     }
