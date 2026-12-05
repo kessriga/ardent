@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-04 23:56'
+updated_date: '2026-12-05 01:19'
 labels: []
 dependencies: []
 references:
@@ -64,6 +64,9 @@ must keep the same choices and per-node restrictions when existing grants are gr
    to the edit and creation flows.
 3. Expose the same choices to the hosted agent and verify direct submission, saved restrictions and reviewed plans.
 4. Follow the linked OpenSpec tasks for documentation, checks and finalization.
+
+5. Fix the six review findings in discovery, picker permission checks and property viewer navigation. Add regressions
+   and rerun the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -91,4 +94,10 @@ exposes only the list for its verb. Following the type opens #action; inspecting
 The inspector now shows parameter requirements and constraints under arguments for allowed properties and child types.
 Create-node advertises its first argument as child-type in the property viewer, action list, CLI help and hosted
 discovery.
+
+Review fixes preserve disabled choices on project-added children, share one tag snapshot per discovery request and check
+the selected child type again before opening a creation draft. The property viewer distinguishes actions by owner, keeps
+duplicate argument names navigable and preserves the page of an unchanged type value. The fast gate passed 297 tests. A
+live two-file Rust fixture showed the disabled create choice, rejected direct creation on both children and opened the
+nested catalog action. Strict OpenSpec validation passed all 16 items.
 <!-- SECTION:NOTES:END -->
