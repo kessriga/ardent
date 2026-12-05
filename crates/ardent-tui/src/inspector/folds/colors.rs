@@ -74,7 +74,7 @@ impl Row<'_> {
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
             | Contents::Definition(..)
-            | Contents::Action(_)
+            | Contents::Action(..)
             | Contents::Fields(_)
             | Contents::ActionEnabled { .. }
             | Contents::Scalar => None,

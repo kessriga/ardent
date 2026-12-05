@@ -66,6 +66,7 @@ impl<'a> Projection<'a, '_> {
             }
             let declares_actions = group.is_some_and(|g| g.declares_actions);
             if let Some(field) = action_list(
+                &doc.outline.nodes[node].path,
                 tag,
                 tag == type_tag,
                 declares_actions,
@@ -141,6 +142,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
 }
 
 pub(super) fn action_list(
+    node: &str,
     tag: &str,
     is_type: bool,
     declared: bool,
@@ -154,6 +156,10 @@ pub(super) fn action_list(
         }
         InstanceActions::Ready(actions) => {
             let fields = actions::instances(
+                super::ActionOwner::Instance {
+                    node: node.into(),
+                    tag: tag.into(),
+                },
                 actions
                     .iter()
                     .filter(|action| action.contributors.iter().any(|id| id == tag)),
@@ -244,7 +250,7 @@ mod tests {
                     arguments: vec![
                         ActionParameter::required("child-type", Some("comment".into())),
                         ActionParameter {
-                            name: "name".into(),
+                            name: "child-type".into(),
                             required: false,
                             constraint: Some("identifier".into()),
                         },
@@ -257,15 +263,21 @@ mod tests {
         let definitions = TagDefinitions::default();
         for action in &actions {
             let grant = action.declaration.as_ref().expect("grant");
-            let (_, summary, _, contents) =
-                action_list(&action.contributors[0], true, true, &offers, &definitions)
-                    .expect("offered action");
+            let (_, summary, _, contents) = action_list(
+                &action.node_path,
+                &action.contributors[0],
+                true,
+                true,
+                &offers,
+                &definitions,
+            )
+            .expect("offered action");
             let Contents::Fields(rows) = contents else {
                 return Err("expected action list".into());
             };
             assert_eq!(rows.len(), 1);
             assert_eq!(summary.value, rows[0].1.value);
-            let Contents::Action(fields) = &rows[0].3 else {
+            let Contents::Action(_, fields) = &rows[0].3 else {
                 return Err("expected action".into());
             };
             let choices = fields
@@ -299,15 +311,18 @@ mod tests {
             };
             let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
                 "comment" => (
-                    "child-type, name",
+                    "child-type, child-type",
                     &[
                         "child-type (required text): comment",
-                        "name (optional text): identifier",
+                        "child-type (optional text): identifier",
                     ],
                 ),
                 "rust.fn.return-type" => ("value", &["value (required text): type"]),
                 _ => ("property, value", &["property", "value"]),
             };
+            if parameters.len() == 2 {
+                assert_ne!(parameters[0].0, parameters[1].0);
+            }
             assert_eq!(arguments.1.value, summary);
             assert_eq!(
                 parameters
@@ -329,6 +344,7 @@ mod tests {
             );
         }
         let (_, empty, _, contents) = action_list(
+            "example.rs",
             "rust.fn",
             true,
             true,

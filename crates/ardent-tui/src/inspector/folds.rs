@@ -11,7 +11,7 @@ mod actions;
 mod colors;
 mod sections;
 mod values;
-use super::InspectionRows;
+use super::{ActionOwner, InspectionRows};
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::Action;
 use crate::{Document, Page};
@@ -35,7 +35,7 @@ pub(crate) struct Row<'a> {
 
 #[derive(Clone)]
 pub(crate) enum Contents {
-    Action(Vec<Field>),
+    Action(ActionOwner, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
     ActionEnabled { key: String, node_path: String },
@@ -134,9 +134,9 @@ impl Row<'_> {
         }
     }
 
-    pub(super) fn action_fields(&self) -> Option<&[Field]> {
+    pub(super) fn action_fields(&self) -> Option<(&ActionOwner, &[Field])> {
         match &self.contents {
-            Contents::Action(fields) => Some(fields),
+            Contents::Action(owner, fields) => Some((owner, fields)),
             _ => None,
         }
     }
@@ -591,6 +591,7 @@ impl<'a> Projection<'a, '_> {
                 });
                 let action_list = if open || !has_members {
                     sections::action_list(
+                        &doc.outline.nodes[node].path,
                         id,
                         id == &doc.outline.nodes[node].type_tag,
                         group.is_some_and(|g| g.declares_actions),
@@ -653,7 +654,7 @@ impl<'a> Projection<'a, '_> {
         }
         let mut new_ancestor = false;
         let fields = match &mut row.contents {
-            Contents::Action(fields) if open => fields.clone(),
+            Contents::Action(_, fields) if open => fields.clone(),
             Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
                 std::mem::take(fields)
             }
@@ -876,7 +877,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Properties, meta.properties),
     );
-    let actions = actions::declarations(&meta.actions, definitions);
+    let actions = actions::declarations(ActionOwner::Tag(owner.into()), &meta.actions, definitions);
     let summary = actions
         .iter()
         .map(|(_, p, _, _)| p.value.as_str())

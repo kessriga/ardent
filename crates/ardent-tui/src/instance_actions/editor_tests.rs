@@ -104,3 +104,29 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
         "{screen}"
     );
 }
+
+#[test]
+fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
+    let mut browser = Browser::new(files(None));
+    browser.enter(&document);
+    set_offers(&mut browser, true);
+    press(
+        &mut browser,
+        &[Char('p'), Down, Char('l'), Down, Char('p'), Char('t')],
+    );
+    let screen = |browser: &Browser| crate::render::snapshot(browser, 100, 32).0.join("\n");
+    assert!(screen(&browser).contains("#action properties"));
+    for _ in 0..16 {
+        if screen(&browser).contains("> ▸ actions:") {
+            break;
+        }
+        press(&mut browser, &[Down]);
+    }
+    press(&mut browser, &[Char('l'), Down]);
+    let catalog = screen(&browser);
+    assert!(catalog.contains(">   ▸ @set-property"), "{catalog}");
+    press(&mut browser, &[Char('p')]);
+    assert!(screen(&browser).contains("allowed-properties: name"));
+    press(&mut browser, &[KeyCode::Esc]);
+    assert_eq!(screen(&browser), catalog);
+}

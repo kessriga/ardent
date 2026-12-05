@@ -520,9 +520,11 @@ impl Page {
         if cursor.list == PropertyList::Modal {
             let visible = self.fold_rows(cursor.list, None, &cursor.folds);
             if let Some(row) = visible.get(cursor.folds.position(&visible, cursor.row)) {
-                cursor
-                    .value
-                    .refresh_text(&row.prefix(&cursor.folds), &row.property);
+                cursor.value.refresh_text(
+                    &row.prefix(&cursor.folds),
+                    &row.property,
+                    row.declaration.as_deref(),
+                );
                 cursor.folds.selected.clone_from(&row.path);
                 cursor.row = row.root;
             }
@@ -598,9 +600,11 @@ impl Page {
             if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
                 cursor.row = selected.root;
                 cursor.folds.selected.clone_from(&selected.path);
-                cursor
-                    .value
-                    .refresh_text(&selected.prefix(&cursor.folds), &selected.property);
+                cursor.value.refresh_text(
+                    &selected.prefix(&cursor.folds),
+                    &selected.property,
+                    selected.declaration.as_deref(),
+                );
             }
             if !cursor.inspections.is_empty() {
                 self.restore_inspections(&mut cursor);

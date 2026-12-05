@@ -73,14 +73,14 @@ pub(super) fn draw(
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
                     Color::LightBlue
                 }
-                Some(InspectionSubject::Action(_)) => Color::Magenta,
+                Some(InspectionSubject::Action { .. }) => Color::Magenta,
                 None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
-                InspectionSubject::Action(_) => "",
+                InspectionSubject::Action { .. } => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
@@ -222,7 +222,13 @@ struct RenderedValue {
 
 impl PropertyValue {
     /// Preserve the reading position on refresh while the selected property's text stays the same.
-    pub(crate) fn refresh_text(&mut self, prefix: &str, property: &Property) {
+    pub(crate) fn refresh_text(
+        &mut self,
+        prefix: &str,
+        property: &Property,
+        declaration: Option<&str>,
+    ) {
+        let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
             && rendered.text != property_text(prefix, &property.name, &property.value)
@@ -322,13 +328,38 @@ mod tests {
         let prefix = "⚬ ";
         let _ = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         value.scroll = 40;
-        value.refresh_text(prefix, &property);
+        value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
-        value.refresh_text(prefix, &property);
+        value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
+    }
+
+    #[test]
+    fn refreshing_a_type_preserves_its_displayed_page() {
+        let mut value = PropertyValue::default();
+        let mut property = Property {
+            name: "type".into(),
+            value: "very-long-format-tag".repeat(12),
+            inline: false,
+        };
+        let key = Some("root.type");
+        let (_, page) = value.page(
+            "▸ ",
+            &display_property(&property, key),
+            &PropertyStyle::default(),
+            12,
+            2,
+        );
+        assert!(page.more);
+        value.scroll = 3;
+        value.refresh_text("▸ ", &property, key);
+        assert_eq!(value.scroll, 3);
+        property.value.push('x');
+        value.refresh_text("▸ ", &property, key);
+        assert_eq!(value.scroll, 0);
     }
 
     #[test]

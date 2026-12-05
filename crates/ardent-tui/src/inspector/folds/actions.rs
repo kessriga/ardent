@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use ardent_core::actions::{ActionParameter, DELETE_NODE_DESCRIPTION};
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
-use super::{Contents, Field, Items, property};
+use super::{ActionOwner, Contents, Field, Items, property};
 use crate::instance_actions::{self, InspectorAction};
 
 struct Grant<'a> {
@@ -97,10 +97,12 @@ impl<'a> Grant<'a> {
 }
 
 pub(super) fn instances<'a>(
+    owner: ActionOwner,
     actions: impl Iterator<Item = &'a InspectorAction>,
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
     rows(
+        owner,
         actions.filter_map(Grant::instance).collect(),
         &[],
         definitions,
@@ -108,10 +110,12 @@ pub(super) fn instances<'a>(
 }
 
 pub(super) fn declarations(
+    owner: ActionOwner,
     actions: &[ActionDeclaration],
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
     rows(
+        owner,
         actions.iter().map(|a| Grant::declared(a, None)).collect(),
         &[ActionVerb::SetProperty, ActionVerb::CreateNode],
         definitions,
@@ -119,6 +123,7 @@ pub(super) fn declarations(
 }
 
 fn rows(
+    owner: ActionOwner,
     grants: Vec<Grant<'_>>,
     declared_groups: &[ActionVerb],
     definitions: &TagDefinitions,
@@ -128,21 +133,26 @@ fn rows(
     for grant in &grants {
         match grant.verb {
             ActionVerb::SetContents | ActionVerb::DeleteNode => {
-                rows.push(standalone(grant, definitions))
+                rows.push(standalone(&owner, grant, definitions))
             }
-            verb if grouped.insert(verb) => rows.push(group(verb, &grants, definitions)),
+            verb if grouped.insert(verb) => rows.push(group(&owner, verb, &grants, definitions)),
             _ => {}
         }
     }
     for &verb in declared_groups {
         if grouped.insert(verb) {
-            rows.push(group(verb, &[], definitions));
+            rows.push(group(&owner, verb, &[], definitions));
         }
     }
     rows
 }
 
-fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -> Field {
+fn group(
+    owner: &ActionOwner,
+    verb: ActionVerb,
+    grants: &[Grant<'_>],
+    definitions: &TagDefinitions,
+) -> Field {
     let (name, list, description) = if verb == ActionVerb::SetProperty {
         (
             "set-property",
@@ -197,11 +207,11 @@ fn group(verb: ActionVerb, grants: &[Grant<'_>], definitions: &TagDefinitions) -
         name.into(),
         property("", format!("@{name}")),
         None,
-        Contents::Action(fields),
+        Contents::Action(owner.clone(), fields),
     )
 }
 
-fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
+fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     let (name, description) = match grant.verb {
         ActionVerb::SetContents => (
             "set-contents",
@@ -236,7 +246,7 @@ fn standalone(grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
         key,
         property("", format!("@{label}")),
         None,
-        Contents::Action(fields),
+        Contents::Action(owner.clone(), fields),
     )
 }
 
@@ -298,26 +308,40 @@ fn scalar(name: &str, value: &str, key: Option<&str>) -> Field {
 }
 
 fn arguments(verb: ActionVerb, parameters: &[ActionParameter]) -> Field {
-    let entry = |name: &str, label| (name.into(), property("", label), None, Contents::Scalar);
-    let entries: Vec<Field> = if parameters.is_empty() {
-        let names: &[&str] = match verb {
-            ActionVerb::SetProperty => &["property", "value"],
-            ActionVerb::CreateNode => &["child-type"],
-            ActionVerb::SetContents => &["value"],
-            ActionVerb::DeleteNode => &[],
-        };
-        names.iter().map(|&name| entry(name, name.into())).collect()
+    let defaults: &[&str] = match verb {
+        ActionVerb::SetProperty => &["property", "value"],
+        ActionVerb::CreateNode => &["child-type"],
+        ActionVerb::SetContents => &["value"],
+        ActionVerb::DeleteNode => &[],
+    };
+    let arguments: Vec<_> = if parameters.is_empty() {
+        defaults
+            .iter()
+            .map(|&name| (name, name.to_owned()))
+            .collect()
     } else {
         parameters
             .iter()
-            .map(|arg| entry(&arg.name, instance_actions::parameter_label(arg)))
+            .map(|arg| (arg.name.as_str(), instance_actions::parameter_label(arg)))
             .collect()
     };
-    let names = entries
+    let names = arguments
         .iter()
-        .map(|f| f.0.as_str())
+        .map(|(name, _)| *name)
         .collect::<Vec<_>>()
         .join(", ");
+    let entries: Vec<Field> = arguments
+        .into_iter()
+        .enumerate()
+        .map(|(index, (name, label))| {
+            (
+                format!("{index}/{name}"),
+                property("", label),
+                None,
+                Contents::Scalar,
+            )
+        })
+        .collect();
     (
         "arguments".into(),
         property("arguments", names),

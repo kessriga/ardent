@@ -21,8 +21,15 @@ fn delete_properties_explain_the_subtree_once() {
             ..Default::default()
         },
     );
-    let rows = actions::instances(offered.iter(), &TagDefinitions::default());
-    let Contents::Action(fields) = &rows[0].3 else {
+    let rows = actions::instances(
+        ActionOwner::Instance {
+            node: target.into(),
+            tag: "root".into(),
+        },
+        offered.iter(),
+        &TagDefinitions::default(),
+    );
+    let Contents::Action(_, fields) = &rows[0].3 else {
         unreachable!()
     };
     let value = |name: &str| {
@@ -83,7 +90,7 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
             .iter()
             .find(|f| f.0 == "create-node")
             .expect("create-node");
-        let Contents::Action(properties) = &create.3 else {
+        let Contents::Action(_, properties) = &create.3 else {
             unreachable!()
         };
         let allowed = properties
