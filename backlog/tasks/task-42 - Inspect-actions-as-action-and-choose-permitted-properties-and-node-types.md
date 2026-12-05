@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 21:18'
-updated_date: '2026-12-05 01:19'
+updated_date: '2026-12-05 09:15'
 labels: []
 dependencies: []
 references:
@@ -67,6 +67,9 @@ must keep the same choices and per-node restrictions when existing grants are gr
 
 5. Fix the six review findings in discovery, picker permission checks and property viewer navigation. Add regressions
    and rerun the fast gate.
+
+6. Bind reviewed property edits to their qualified declaration, resolve action grants against the full outline, and
+   recheck property permission when the picker opens an editor. Cover each case with a regression test.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -100,4 +103,10 @@ the selected child type again before opening a creation draft. The property view
 duplicate argument names navigable and preserves the page of an unchanged type value. The fast gate passed 297 tests. A
 live two-file Rust fixture showed the disabled create choice, rejected direct creation on both children and opened the
 nested catalog action. Strict OpenSpec validation passed all 16 items.
+
+Hosted plans bind each property to the qualified declaration shown for approval. The picker rechecks that declaration
+before opening its editor. Grants and restrictions resolve against source nodes and tag-defined children in the same
+outline. All 298 fast tests and all 16 OpenSpec checks passed. A terminal replay confirmed the Rust predicate kept its
+grant and a revoked visibility choice kept the editor closed and the source unchanged. The hosted-plan unit tests run in
+the full gate at finalization.
 <!-- SECTION:NOTES:END -->
