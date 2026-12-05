@@ -102,26 +102,25 @@ impl Session {
 
     fn wait_selected_property(&mut self, field: &str) -> io::Result<String> {
         self.wait_until(&format!("select {field}"), |screen| {
-            screen
-                .contents()
-                .lines()
-                .any(|line| line.contains("> ") && line.contains(field))
+            selected_property_row(&screen.contents()).is_some_and(|row| row.starts_with(field))
         })
     }
 
     fn select_lower_property_row(&mut self, selected: &str, target: &str) -> io::Result<()> {
-        let view = self.wait_screen(&[selected, target], &[])?;
-        let steps = view
-            .lines()
-            .skip_while(|line| !line.contains(selected))
-            .filter(|line| !line.contains("┄"))
-            .position(|line| line.contains(target))
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "{target} is not below {selected} in the property viewer"
-                ))
+        let selected = selected.strip_prefix("> ").unwrap_or(selected);
+        let mut view = self.wait_selected_property(selected)?;
+        while let Some(current) = selected_property_row(&view) {
+            if current.starts_with(target) {
+                return Ok(());
+            }
+            self.keys(b"j")?;
+            view = self.wait_until(target, |screen| {
+                selected_property_row(&screen.contents()).is_some_and(|row| row != current)
             })?;
-        self.keys(&vec![b'j'; steps])
+        }
+        Err(io::Error::other(format!(
+            "lost selection while moving to {target}"
+        )))
     }
 
     // Diagnostics can wrap in the middle of a word after the absolute project path.
@@ -212,6 +211,14 @@ impl Session {
             thread::sleep(Duration::from_millis(15));
         }
     }
+}
+
+fn selected_property_row(view: &str) -> Option<&str> {
+    view.lines()
+        .flat_map(|line| line.split('│'))
+        .filter_map(|cell| cell.trim().strip_prefix("> "))
+        .map(str::trim_start)
+        .find(|row| row.starts_with(['▸', '▾', '⚬']))
 }
 
 fn set_terminal_size(terminal: &mut Parser, slave: &File) -> io::Result<()> {
@@ -437,9 +444,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
             let text = screen.contents();
             !text.contains("Editing")
                 && !text.contains("Saving…")
-                && text
-                    .lines()
-                    .any(|line| line.contains("> ") && line.contains(&saved))
+                && selected_property_row(&text).is_some_and(|row| row.starts_with(&saved))
         })?;
         session.keys(b"qa")?;
         session.select_lower_property_row("> ▸", "▸ @set-property")?;
