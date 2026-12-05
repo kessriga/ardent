@@ -90,6 +90,8 @@ guest::node_edits::export!(Component with_types_in guest::node_edits);
 #[cfg(target_arch = "wasm32")]
 guest::actions::export!(Component with_types_in guest::actions);
 #[cfg(target_arch = "wasm32")]
+guest::creation_arguments::export!(Component with_types_in guest::creation_arguments);
+#[cfg(target_arch = "wasm32")]
 guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);

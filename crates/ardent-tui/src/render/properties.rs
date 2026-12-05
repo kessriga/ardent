@@ -73,14 +73,16 @@ pub(super) fn draw(
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
                     Color::LightBlue
                 }
-                Some(InspectionSubject::Action { .. }) => Color::Magenta,
+                Some(InspectionSubject::Action { .. } | InspectionSubject::Argument(_)) => {
+                    Color::Magenta
+                }
                 None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
-                InspectionSubject::Action { .. } => "",
+                InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };

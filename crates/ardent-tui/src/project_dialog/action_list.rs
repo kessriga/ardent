@@ -80,8 +80,26 @@ impl ActionList {
             if choices.peek().is_some() {
                 entries.push(Entry::branch(0, format!("@{label}"), None));
             }
+            let choices: Vec<_> = choices.collect();
+            let keys: std::collections::BTreeSet<_> = choices
+                .iter()
+                .map(|c| c.declaration.target.as_str())
+                .collect();
+            let labels = ardent_core::tags::label_suffixes(keys.into_iter().map(|key| {
+                let local = if verb == ActionVerb::SetProperty {
+                    key.rsplit('.').next().unwrap_or(key)
+                } else {
+                    key
+                };
+                (key, local)
+            }));
             for choice in choices {
-                Self::push_choice(&mut entries, target, choice);
+                Self::push_choice(
+                    &mut entries,
+                    target,
+                    choice,
+                    labels[choice.declaration.target.as_str()],
+                );
             }
         }
         actions.create.clear();
@@ -121,14 +139,10 @@ impl ActionList {
         }
     }
 
-    fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice) {
+    fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice, label: &str) {
         let declaration = &choice.declaration;
         let key = &declaration.target;
-        let mut label = if declaration.verb == ActionVerb::SetProperty {
-            key.rsplit('.').next().unwrap_or(key).to_owned()
-        } else {
-            key.clone()
-        };
+        let mut label = label.to_owned();
         if choice.node_path != target {
             let relative = choice
                 .node_path
@@ -160,12 +174,14 @@ impl ActionList {
                 format!("granted-by: {}", declaration.granted_by.join(", ")),
             ));
         }
-        entries.extend(
-            choice
-                .arguments
-                .iter()
-                .map(|arg| Entry::detail(2, instance_actions::parameter_label(arg))),
-        );
+        entries.extend(choice.arguments.iter().skip(1).flat_map(|arg| {
+            let row = Entry::detail(2, instance_actions::parameter_label(arg));
+            std::iter::once(row).chain(
+                arg.constraint
+                    .as_ref()
+                    .map(|text| Entry::detail(2, format!("constraint: {text}"))),
+            )
+        }));
     }
 
     fn visible_indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -315,9 +331,8 @@ mod tests {
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
                 arguments: vec![CreateArgument {
-                    name: "name".into(),
-                    required: true,
-                    constraint: Some("identifier".into()),
+                    description: Some("The name of the function".into()),
+                    ..CreateArgument::required("name", Some("identifier".into()))
                 }],
             }],
             set_property: [
@@ -356,8 +371,8 @@ mod tests {
         );
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("⚬ child-type (required text): rust.fn"));
-        assert!(rows.contains("⚬ name (required text): identifier"));
+        assert!(!rows.contains("⚬ child-type"));
+        assert!(rows.contains("⚬ name: The name of the function"));
         for action in [
             Action::Fold,
             Action::Fold,
@@ -397,7 +412,7 @@ mod tests {
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
         assert!(rows.contains("▾ @set-contents"));
-        assert!(rows.contains("⚬ value (required text)"));
+        assert!(rows.contains("⚬ value"));
         assert!(rows.contains("⚬ editor: multiline"));
     }
 
@@ -429,10 +444,13 @@ mod tests {
         list.navigate(Action::Next);
         list.navigate(Action::Next);
         let (first, page) = view(&list, 25, 3, 0);
-        assert!(first.contains(">     ⚬ value"));
+        assert!(first.contains(">     ⚬ constraint:"));
         assert!(page.more);
-        let (last, page) = view(&list, 25, 3, page.page_height);
-        assert!(last.contains(r"END\u{202e}"));
+        let (last, page) = view(&list, 25, 3, usize::MAX);
+        assert!(
+            last.replace(['\n', ' '], "").contains(r"END\u{202e}"),
+            "{last}"
+        );
         assert!(!page.more);
         assert!(view(&list, 70, 5, 30).0.contains(r"END\u{202e}"));
     }

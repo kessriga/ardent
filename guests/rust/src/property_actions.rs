@@ -1,7 +1,9 @@
 use std::ops::Range;
 
 use ardent_format_guest::property_actions::{Grant, Guest, PropertyEdit, Replacement};
-use syn::{Lifetime, Receiver, Type, Visibility};
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
+use syn::{Lifetime, Receiver, Token, Type, TypeParamBound, Visibility};
 use tree_sitter::Node;
 
 use super::{Component, ENGINE, actions, parameters, properties};
@@ -55,6 +57,12 @@ impl Guest for Component {
             ("vis-item", "visibility"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
+            ("field", "declared-type"),
+            ("static", "declared-type"),
+            ("const", "declared-type"),
+            ("type", "declared-type"),
+            ("generic", "declared-type"),
+            ("generic", "bound"),
             ("parameter", "binding-mutable"),
             ("receiver", "receiver-form"),
         ]
@@ -67,8 +75,7 @@ impl Guest for Component {
     }
 
     fn creation_constraint(child_type: String, argument: String) -> Option<String> {
-        (child_type == "rust.fn" && argument == "name")
-            .then(|| "One Rust identifier whose value name is available in this block".to_owned())
+        actions::constraint(&child_type, &argument).map(String::from)
     }
 
     fn edits(source: Vec<u8>, owner: u32) -> Result<Vec<PropertyEdit>, String> {
@@ -131,6 +138,22 @@ impl Guest for Component {
                 }
                 value
             }
+            "bound" => {
+                let lifetime = edit.constraint == LIFETIME_BOUNDS;
+                let valid = if lifetime {
+                    Punctuated::<Lifetime, Token![+]>::parse_separated_nonempty
+                        .parse_str(&value)
+                        .is_ok()
+                } else {
+                    Punctuated::<TypeParamBound, Token![+]>::parse_separated_nonempty
+                        .parse_str(&value)
+                        .is_ok()
+                };
+                if !valid {
+                    return Err(edit.constraint);
+                }
+                if insert { format!(": {value}") } else { value }
+            }
             "receiver-form" if syn::parse_str::<Receiver>(&value).is_ok() => value,
             "declared-type" if syn::parse_str::<Type>(&value).is_ok() => value,
             _ => return Err(edit.constraint),
@@ -182,7 +205,10 @@ fn edits_for_node(
                 "identifier" | "type_identifier" | "field_identifier" | "lifetime"
             )
     });
-    if !matches!(kind, "fn" | "parameter") && visibility.is_none() && name.is_none() {
+    if !matches!(kind, "fn" | "parameter" | "field" | "generic")
+        && visibility.is_none()
+        && name.is_none()
+    {
         return None;
     }
     Some(item_edits(kind, node, visibility, name, source))
@@ -218,15 +244,23 @@ fn item_edits(
             "One Rust type, such as u32 or Result<u32, E>",
         )?);
     }
-    if kind == "parameter"
-        && let Some(ty) = properties::declared_type(kind, node)
-    {
+    if let Some(ty) = properties::declared_type(kind, node) {
         edits.push(property_edit(
-            "rust.parameter",
+            &format!("rust.{kind}"),
             "declared-type",
             ty.byte_range(),
             "One Rust type, such as u32 or Result<u32, E>",
         )?);
+    }
+    if kind == "generic"
+        && let Some(range) = properties::bound_range(node)
+    {
+        let constraint = if node.kind() == "lifetime_parameter" {
+            LIFETIME_BOUNDS
+        } else {
+            "One or more Rust type bounds separated by +"
+        };
+        edits.push(property_edit("rust.generic", "bound", range, constraint)?);
     }
     if kind == "parameter" {
         if parameters::is_receiver(node) {
@@ -260,6 +294,8 @@ fn item_edits(
     }
     Ok(edits)
 }
+
+const LIFETIME_BOUNDS: &str = "One or more Rust lifetimes separated by +";
 
 fn property_edit(
     target_type: &str,
@@ -303,6 +339,47 @@ mod tests {
             replacement.bytes,
         );
         String::from_utf8(bytes).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn declared_types_use_only_the_written_type_in_each_container() -> Result<(), String> {
+        for (source, key) in [
+            ("struct S { /* keep */ n: u32 }", "rust.field.declared-type"),
+            ("enum E { V(#[keep] u32) }", "rust.field.declared-type"),
+            ("static S: u32 = 1;", "rust.static.declared-type"),
+            ("const C: u32 = 1;", "rust.const.declared-type"),
+            ("type Alias = u32;", "rust.type.declared-type"),
+            ("impl T for S { type A = u32; }", "rust.type.declared-type"),
+            ("fn f<const N: u32>() {}", "rust.generic.declared-type"),
+        ] {
+            assert_eq!(
+                set_parameter(source, key, "Option<u64>")?,
+                source.replace("u32", "Option<u64>")
+            );
+            assert!(set_parameter(source, key, "u8, extra: i32").is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn generic_bound_edits_preserve_colons_spacing_and_defaults() -> Result<(), String> {
+        let key = "rust.generic.bound";
+        for (source, before, after, value) in [
+            ("fn f<T:  Send + Sync>() {}", "Send + Sync", "Copy", "Copy"),
+            ("fn f<T: /* keep */ Send>() {}", "Send", "Copy", "Copy"),
+            ("fn f<T = usize>() {}", "T =", "T: Copy =", "Copy"),
+            ("fn f<'a>() {}", "'a", "'a: 'static", "'static"),
+            ("fn f<'b: 'static>() {}", "'static", "'a + 'c", "'a + 'c"),
+        ] {
+            assert_eq!(
+                set_parameter(source, key, value)?,
+                source.replacen(before, after, 1)
+            );
+        }
+        assert!(set_parameter("fn f<'a>() {}", key, "Send").is_err());
+        assert!(set_parameter("fn f<T>() {}", key, "Send, U: Clone").is_err());
+        assert!(set_parameter("fn f<const N: usize>() {}", key, "Send").is_err());
+        Ok(())
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::yaml;
+use ardent_core::{tags::ValueType, yaml};
 
 fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
     let source = fs::read(
@@ -90,5 +90,85 @@ fn quoted_fences_end_before_the_next_blocks_indentation() -> Result<(), Box<dyn 
             .collect();
         assert_eq!(actual, expected, "{source:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<dyn Error>> {
+    let mut plugin = common::plugin("markdown")?;
+    let mut source = b"## Notes\r\n\r\n> 1) Keep\r\n".to_vec();
+    let outline = plugin.outline("tasks.md", &source)?;
+    let list = outline
+        .nodes
+        .iter()
+        .position(|node| node.kind == "list")
+        .ok_or("missing list")?;
+    let grant = plugin.tag_definitions()?;
+    assert!(
+        grant["markdown.list"]
+            .actions
+            .iter()
+            .any(|action| action.child_type() == "markdown.checkbox")
+    );
+    let signature = plugin
+        .create_signatures(&source, list)?
+        .into_iter()
+        .find(|choice| choice.child_type == "markdown.checkbox")
+        .ok_or("missing checkbox signature")?;
+    assert_eq!(signature.arguments.len(), 1);
+    assert_eq!(signature.arguments[0].name, "text");
+    let argument = &signature.arguments[0];
+    assert!(argument.required);
+    assert_eq!(argument.value_type, ValueType::String);
+    assert_eq!(
+        argument.description.as_deref(),
+        Some("The text of the list item.")
+    );
+    assert_eq!(
+        argument.constraint.as_deref(),
+        Some("Nonempty text on one line.")
+    );
+
+    let (offset, bytes) =
+        plugin.prepare_create(&source, list, "markdown.checkbox", &["Send notes".into()])?;
+    source.splice(offset..offset, bytes);
+    assert_eq!(
+        source,
+        b"## Notes\r\n\r\n> 1) Keep\r\n> 2) [ ] Send notes\r\n"
+    );
+    let outline = plugin.outline("tasks.md", &source)?;
+    let index = outline
+        .nodes
+        .iter()
+        .position(|node| node.type_tag == "markdown.checkbox")
+        .ok_or("missing created checkbox")?;
+    let path = &outline.nodes[index].path;
+    assert_eq!(path, &format!("{}/item.2", outline.nodes[list].path));
+    let registry = plugin
+        .editable_properties(&source, &outline)?
+        .ok_or("missing editable properties")?;
+    assert_eq!(registry[&index], ["markdown.checkbox.checked"]);
+    assert_eq!(registry[&1], ["root.name"]);
+    assert!(plugin.prepare_property(&source, 1, "level", "3").is_err());
+    let edits = plugin.property_edits(&source, index)?;
+    let edit = edits.first().ok_or("missing checkbox state edit")?;
+    assert_eq!(edit.key(), "markdown.checkbox.checked");
+    let (range, bytes) = plugin.prepare_property(&source, index, "checked", "true")?;
+    assert_eq!(range, edit.range);
+    source.splice(range, bytes);
+    assert_eq!(
+        source,
+        b"## Notes\r\n\r\n> 1) Keep\r\n> 2) [x] Send notes\r\n"
+    );
+    assert_eq!(
+        &plugin.outline("tasks.md", &source)?.nodes[index].path,
+        path
+    );
+    let (range, bytes) = plugin.prepare_property(&source, index, "checked", "false")?;
+    source.splice(range, bytes);
+    assert_eq!(
+        source,
+        b"## Notes\r\n\r\n> 1) Keep\r\n> 2) [ ] Send notes\r\n"
+    );
     Ok(())
 }

@@ -4,10 +4,9 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::structure;
-use ardent_core::tags::{FormatTag, TagDefinitions};
 use serde_json::{Value, json};
 
-use super::{Plan, ReviewedNode, Step};
+use super::{Plan, Step};
 use crate::sync::Project;
 
 fn create() -> Value {
@@ -41,52 +40,143 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
 }
 
 #[test]
-fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
-    let mut definitions = TagDefinitions::default();
-    let function = FormatTag {
-        set_properties: vec!["rust.fn.visibility".into()],
-        properties: serde_json::from_value(json!({"visibility":"string"}))?,
-        ..Default::default()
+fn previews_the_properties_of_the_created_field_before_writing() -> io::Result<()> {
+    let source = b"struct Counters { total: usize }\nstruct Tuple(u8);\n";
+    let (dir, project) = rust_project(source)?;
+    let metadata = dir.path().join(".ardent");
+    let config = fs::read(metadata.join("config.yaml"))?;
+    let propose = |parent, args, property, value| -> io::Result<Plan> {
+        Ok(serde_json::from_value(json!({"steps":[
+            {"verb":"create-node","target":{"node_path":parent},"arguments":args},
+            {"verb":"set-property","target":{"step":1},"arguments":[property,value]}
+        ]}))?)
     };
-    definitions.extend_format_metadata(BTreeMap::from([("rust.fn".into(), function)]));
-    let previous = [ReviewedNode::created("rust.fn", &definitions)?];
-    let mut visibility = serde_json::from_value::<Step>(set_property(1, "visibility"))?;
-    visibility.review_target(&previous)?;
-    assert_eq!(visibility.arguments[0], "rust.fn.visibility");
-    let ambiguous = [ReviewedNode::Created {
-        properties: vec![
-            "rust.fn.visibility".into(),
-            "rust.vis-item.visibility".into(),
-        ],
-    }];
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let tuple = propose(
+        "a.rs#struct Tuple",
+        json!(["rust.field", "u32"]),
+        "root.name",
+        "count",
+    )?;
+    assert!(tuple.review(&project, &mut revisions, &|| true).is_err());
+    let named = propose(
+        "a.rs#struct Counters",
+        json!(["rust.field", "count", "u32"]),
+        "declared-type",
+        "u64",
+    )?;
+    let approved = named.review(&project, &mut revisions, &|| true)?;
+    let path = dir.path().join("a.rs");
+    assert_eq!(fs::read(&path)?, source);
+    assert_eq!(fs::read(metadata.join("config.yaml"))?, config);
     assert!(
-        serde_json::from_value::<Step>(set_property(1, "visibility"))?
-            .review_target(&ambiguous)
-            .is_err()
+        !metadata
+            .join(ardent_core::layout::structure_path("a.rs"))
+            .exists()
     );
+    assert!(!metadata.join("views/a.rs/@tags.yaml").exists());
+    approved.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let written = fs::read_to_string(path)?;
+    assert!(
+        written.contains("count: u64") && written.contains("total: usize"),
+        "{written}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_previewed_checkbox_exposes_its_qualified_boolean_property() -> io::Result<()> {
+    let source = b"- keep\r\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let (outline, revision) = project.agent_outline("a.md", source, &|| true)?;
+    let list = outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "markdown.list")
+        .expect("list")
+        .path
+        .as_str();
+    let proposal = json!({"steps":[
+        {"verb":"create-node","target":{"node_path":list},"arguments":["markdown.checkbox","review"]},
+        {"verb":"set-property","target":{"step":1},"arguments":["markdown.checkbox.checked","true"]}
+    ]});
+    let mut revisions = BTreeMap::from([("a.md".into(), revision)]);
+    let plan =
+        serde_json::from_value::<Plan>(proposal)?.review(&project, &mut revisions, &|| true)?;
+    let path = dir.path().join("a.md");
+    assert_eq!(fs::read(&path)?, source);
+    plan.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let written = fs::read_to_string(path)?;
+    assert!(
+        written.contains("- [x] review") && written.contains("- keep\r\n"),
+        "{written:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_generic_bound_can_be_added_then_replaced_on_the_result() -> io::Result<()> {
+    let source = b"fn run<T>() {}\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"set-property","target":{"node_path":"a.rs#fn run/generic-params/T"},"arguments":["rust.generic.bound","Copy"]},
+        {"verb":"set-property","target":{"step":1},"arguments":["bound","Clone + Send"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let approved = plan.review(&project, &mut revisions, &|| true)?;
+    approved.execute(&project, revisions, &|| true, &|_, _| {})?;
+    assert_eq!(
+        fs::read(dir.path().join("a.rs"))?,
+        b"fn run<T: Clone + Send>() {}\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn cancellation_after_creation_reports_the_committed_step_and_skips_its_follow_up() -> io::Result<()>
+{
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
+        {"verb":"set-property","target":{"step":1},"arguments":["return-type","u32"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let approved = plan.review(&project, &mut revisions, &|| true)?;
+    let running = std::cell::Cell::new(true);
+    let error = approved
+        .execute(&project, revisions, &|| running.get(), &|_, _| {
+            running.set(false)
+        })
+        .expect_err("cancelled after the first edit");
+    assert!(error.to_string().contains("after 1 completed"), "{error}");
+    let written = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(
+        written.contains("fn reset() {}") && !written.contains("u32"),
+        "{written}"
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_result_steps_actions_and_properties() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
     let mut extra = set_property(1, "visibility");
     extra["arguments"] = json!(["visibility", "pub", "extra"]);
     let mut wrong_verb = set_property(1, "visibility");
     wrong_verb["verb"] = json!("create-node");
     for action in [
         set_property(0, "visibility"),
-        set_property(2, "return-type"),
+        set_property(2, "visibility"),
         set_property(1, "declared-type"),
         extra,
         wrong_verb,
     ] {
-        assert!(
-            serde_json::from_value::<Step>(action)?
-                .review_target(&previous)
-                .is_err()
-        );
+        let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),action]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+        assert!(plan.review(&project, &mut revisions, &|| true).is_err());
     }
-    let previous = [ReviewedNode::created("rust.mod", &definitions)?];
-    assert!(
-        serde_json::from_value::<Step>(set_property(1, "visibility"))?
-            .review_target(&previous)
-            .is_err()
-    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }
 
@@ -259,18 +349,28 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
 }
 
 fn rust_project(source: &[u8]) -> io::Result<(tempfile::TempDir, Project)> {
+    format_project("rust", "a.rs", source)
+}
+
+fn format_project(
+    format: &str,
+    file: &str,
+    source: &[u8],
+) -> io::Result<(tempfile::TempDir, Project)> {
     let dir = tempfile::tempdir()?;
-    let package = dir.path().join(".ardent/plugins/rust");
+    let package = dir.path().join(".ardent/plugins").join(format);
     fs::create_dir_all(&package)?;
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\n",
+        format!("schema: 1\nformats: {{{format}: {{}}}}\n"),
     )?;
-    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins")
+        .join(format);
     for name in ["plugin.yaml", "format.wasm"] {
         fs::copy(bundled.join(name), package.join(name))?;
     }
-    fs::write(dir.path().join("a.rs"), source)?;
+    fs::write(dir.path().join(file), source)?;
     let project = Project::new(dir.path());
     Ok((dir, project))
 }
@@ -339,7 +439,11 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     visibility.declaration = "demo.item.visibility".into();
     let mut step: Step = serde_json::from_value(proposal.clone())?;
     step.bind_offer(&offers, path)?;
-    let plan = super::ReviewedPlan(vec![step]);
+    let plan = super::ReviewedPlan(vec![super::ReviewedStep {
+        action: step,
+        path: path.into(),
+        hash: String::new(),
+    }]);
     assert!(plan.descriptions()[0].contains("demo.item.visibility"));
     let error = plan
         .execute(&project, revisions.clone(), &|| true, &|_, _| {})
@@ -383,7 +487,8 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     let groups = super::super::action_signatures(&function.path, available, choices);
     let properties = groups
         .iter()
-        .find_map(|group| group["allowed-properties"].as_array())
+        .find(|group| group["verb"] == "set-property")
+        .and_then(|g| g["offers"].as_array())
         .expect("property choices");
     let visibility = properties
         .iter()
@@ -392,12 +497,19 @@ fn disabling_a_reviewed_action_prevents_its_execution_on_unchanged_source() -> i
     assert_eq!(visibility["enabled"], false);
     assert_eq!(visibility["node_path"], function.path);
     assert_eq!(visibility["granted-by"], json!(["rust.vis-item"]));
-    assert_eq!(
-        visibility["parameters"][0]["allowed"],
-        json!(["visibility"])
+    let selector = &groups
+        .iter()
+        .find(|g| g["verb"] == "set-property")
+        .expect("action")["parameters"][0];
+    assert_eq!(selector["type"], "Property");
+    assert!(
+        selector["allowed-values"]
+            .as_array()
+            .expect("references")
+            .contains(&json!("rust.vis-item.visibility"))
     );
-    assert_eq!(visibility["parameters"][1]["name"], "value");
-    assert!(visibility["parameters"][1]["constraint"].is_string());
+    assert_eq!(visibility["parameters"][0]["name"], "value");
+    assert!(visibility["parameters"][0]["constraint"].is_string());
     assert!(
         properties
             .iter()
@@ -446,23 +558,38 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     let groups = super::super::action_signatures(&node.path, available, choices);
     let types = groups
         .iter()
-        .find_map(|group| group["allowed-types"].as_array())
+        .find(|group| group["verb"] == "create-node")
+        .and_then(|g| g["offers"].as_array())
         .expect("child type choices");
-    assert_eq!(types.len(), 1);
-    let choice = &types[0];
+    let choice = types
+        .iter()
+        .find(|offer| offer["declaration"] == "rust.fn")
+        .expect("function offer");
     assert_eq!(choice["declaration"], "rust.fn");
     assert_eq!(choice["node_path"], node.path);
     assert_eq!(choice["granted-by"], json!(["rust.inherent-impl", "make"]));
     assert_eq!(choice["enabled"], true);
     let args = choice["parameters"].as_array().expect("ordered parameters");
-    assert_eq!(args.len(), 2);
+    assert_eq!(args.len(), 1);
+    assert_eq!(args[0]["name"], "name");
+    assert_eq!(args[0]["required"], true);
+    assert_eq!(args[0]["description"], "The name of the function");
+    assert!(args[0]["constraint"].is_string());
+    let selector = &groups
+        .iter()
+        .find(|g| g["verb"] == "create-node")
+        .expect("action")["parameters"][0];
+    assert_eq!(selector["name"], "child-type");
+    assert_eq!(selector["type"], "Tag");
     assert_eq!(
-        args[0],
-        json!({"name":"child-type", "required":true, "type":"string", "allowed":["rust.fn"]})
+        selector["allowed-values"]
+            .as_array()
+            .expect("references")
+            .iter()
+            .filter(|v| *v == "rust.fn")
+            .count(),
+        1
     );
-    assert_eq!(args[1]["name"], "name");
-    assert_eq!(args[1]["required"], true);
-    assert!(args[1]["constraint"].is_string());
     Ok(())
 }
 

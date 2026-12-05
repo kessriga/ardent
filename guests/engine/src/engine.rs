@@ -232,6 +232,24 @@ impl QueryEngine {
             .collect())
     }
 
+    /// Read the selected source node, including its section span or a declared child's insertion point.
+    /// A missing index selects the file root.
+    pub fn with_target<T>(
+        &self,
+        source: &[u8],
+        index: Option<u32>,
+        read: impl FnOnce(&str, Option<Node<'_>>, Range<usize>) -> T,
+    ) -> Result<Option<T>, ScanError> {
+        let tree = self.parse(source)?;
+        let root = tree.root_node();
+        let Some(index) = index else {
+            return Ok(Some(read("file", Some(root), 0..source.len())));
+        };
+        Ok(preorder(self.outline(root, source))
+            .nth(index as usize)
+            .map(|target| read(&target.kind, target.syntax, target.range)))
+    }
+
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
         let mut parser = Parser::new();
         parser

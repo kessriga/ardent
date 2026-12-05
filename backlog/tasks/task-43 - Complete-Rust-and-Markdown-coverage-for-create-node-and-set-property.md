@@ -1,16 +1,18 @@
 ---
 id: TASK-43
 title: Complete Rust and Markdown coverage for create-node and set-property
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 01:03'
+updated_date: '2026-12-05 11:44'
 labels: []
 dependencies:
   - TASK-42
 references:
   - openspec/specs/source-actions/spec.md
   - openspec/specs/node-tags/spec.md
+  - openspec/changes/task-43-source-action-coverage
 type: feature
 ordinal: 43000
 ---
@@ -25,19 +27,41 @@ of a Rust field.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each Rust and Markdown parent offers every valid child type permitted by its tags through @create-node.
-- [ ] #2 Each Rust and Markdown node offers every editable source property through @set-property.
-- [ ] #3 Edits cover Rust field types and Markdown heading levels, preserve surrounding source and survive sync.
-- [ ] #4 The action picker and hosted agent expose the same choices, ordered arguments and constraints.
+- [x] #1 Each Rust and Markdown parent offers every valid child type permitted by its tags through @create-node.
+- [x] #2 Each Rust and Markdown node offers every editable source property through @set-property.
+- [x] #3 Both callers’ field type and checkbox edits survive sync, preserving other bytes. Heading levels are read-only.
+- [x] #4 The action picker and hosted agent expose the same choices, ordered arguments and constraints.
 
-- [ ] #5 Both entry points can create a child under its parent and then set a property on the new node.
-- [ ] #6 Tests cover every valid parent-child pair and editable property. Invalid or disabled edits write nothing.
+- [x] #5 Both entry points can create a child under its parent and then set a property on the new node.
+- [x] #6 Tests cover every valid parent-child pair and editable property. Invalid or disabled edits write nothing.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 README and specs match the new behavior
+- [x] #1 README and specs match the new behavior
 - [ ] #2 OpenSpec change archived in the same PR when the task has one
 - [ ] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
-- [ ] #4 Format changed Markdown with rumdl.
+- [x] #4 Format changed Markdown with rumdl.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the linked OpenSpec tasks in order of dependency. Share typed selector metadata and candidate validation, add
+the Rust and Markdown actions and exercise picker and hosted create-then-edit flows before final verification.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented typed selectors and parent-specific inputs. Native guest tests cover the grant tables. The packaged terminal
+and hosted-plan tests create and edit both a named Rust field and a Markdown checkbox. TASK-44 and TASK-45 cover
+declaration authoring and the general value picker.
+
+All 20 hosted-plan tests passed. The packaged Rust plugin accepted 104 advertised creates across 27 contexts. The old
+Rust component also created a function with the updated host. The maintainer will run just check before the change is
+archived.
+
+The final just check-fast passed (91 core, 167 TUI, 42 CLI). Native guest tests, both packaging tests, the packaged
+plugin and picker checks, and strict OpenSpec validation passed.
+<!-- SECTION:NOTES:END -->

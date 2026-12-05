@@ -1,4 +1,6 @@
-use super::{ACTION, MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType};
+use super::{
+    ACTION, ARGUMENT, MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
+};
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
 pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {
@@ -22,6 +24,7 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
     match id {
         ROOT => Some((&[], "The common prototype for all nodes.")),
         TAG => Some((&[ROOT], "Describes a tag definition.")),
+        ARGUMENT => Some((&[ROOT], "Describes one input to an action.")),
         ACTION => Some((&[ROOT], "Describes an action on a node.")),
         PROPERTY => Some((&[ROOT], "Describes a property declaration.")),
         _ => None,
@@ -32,12 +35,12 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
         "action.enabled" => ("Boolean", "Whether this action can run on this node."),
         "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
-        "action.arguments" => ("List<String>", "Argument names in invocation order."),
-        "action.allowed-properties" => (
-            "List<Property>",
-            "The property declarations this action permits setting.",
-        ),
-        "action.allowed-types" => ("List<Tag>", "The child types this action permits creating."),
+        "action.arguments" => ("List<Argument>", "The arguments in invocation order."),
+        "argument.required" => ("Boolean", "Whether this argument must be supplied."),
+        "argument.value-type" => ("ValueType", "The type of value this argument accepts."),
+        "argument.allowed-values" | "property.allowed-values" => {
+            ("List<Value>", "The values permitted in this context.")
+        }
         "root.name" => ("String", "The name of this entity."),
         "root.type" => ("Tag", "The tag that defines this entity's type."),
         "root.tags" => (

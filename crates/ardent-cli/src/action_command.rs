@@ -74,11 +74,22 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 }
                 writeln!(output, "{line}").map_err(|e| e.to_string())?;
             }
-            for action in actions.set_property {
+            let mut names = std::collections::BTreeMap::new();
+            for action in &actions.set_property {
+                *names
+                    .entry((&action.node_path, &action.property))
+                    .or_insert(0usize) += 1;
+            }
+            for action in &actions.set_property {
+                let key = if names[&(&action.node_path, &action.property)] > 1 {
+                    &action.declaration
+                } else {
+                    &action.property
+                };
                 writeln!(
                     output,
                     "set-property {} <value> on {} ({})",
-                    action.property, action.node_path, action.constraint
+                    key, action.node_path, action.constraint
                 )
                 .map_err(|e| e.to_string())?;
             }

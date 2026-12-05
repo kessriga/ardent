@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
+use crate::tags::ValueType;
+use crate::view::FieldValue;
 use serde::{Deserialize, Serialize};
 
 /// Describes the extent of deletion in interactive and hosted action discovery.
@@ -33,17 +35,50 @@ impl CreateGrant {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CreateSignature {
     pub child_type: String,
     pub arguments: Vec<CreateArgument>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CreateArgument {
     pub name: String,
     pub required: bool,
+    pub description: Option<String>,
+    pub value_type: ValueType,
+    pub allowed_values: Option<Vec<FieldValue>>,
     pub constraint: Option<String>,
+}
+
+impl CreateSignature {
+    pub fn accepts(&self, values: &[String]) -> bool {
+        self.validate_arguments(values).is_ok()
+    }
+
+    pub fn validate_arguments(&self, values: &[String]) -> Result<(), String> {
+        if values.len() > self.arguments.len() {
+            return Err(format!("too many arguments for {}", self.child_type));
+        }
+        for (index, argument) in self.arguments.iter().enumerate() {
+            let value = values.get(index);
+            if argument.required && value.is_none_or(String::is_empty) {
+                return Err(format!("{} is required", argument.name));
+            }
+            if let Some(value) = value
+                && argument
+                    .value_type
+                    .parse_allowed(value, argument.allowed_values.as_deref())
+                    .is_none()
+            {
+                return Err(format!(
+                    "{} expects a permitted {:?} value",
+                    argument.name, argument.value_type
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One property the owning format can edit at the given revision.

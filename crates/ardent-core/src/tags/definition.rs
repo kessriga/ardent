@@ -7,19 +7,40 @@ use serde::{Deserialize, Serialize};
 use super::{TagDefinitions, ValueType};
 
 /// Metadata displayed when inspecting a property declaration.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
     pub value_type: String,
+    pub allowed_values: Option<Vec<crate::view::FieldValue>>,
     pub inline: bool,
     pub show_when_empty: Option<bool>,
     pub description: Option<String>,
 }
 
 impl PropertyDefinition {
+    /// Read an editor value using the same type and membership checks as an action argument.
+    pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
+        self.kind()?
+            .parse_allowed(draft, self.allowed_values.as_deref())
+    }
+
+    pub fn kind(&self) -> Option<ValueType> {
+        match self.value_type.as_str() {
+            "String" => Some(ValueType::String),
+            "Boolean" => Some(ValueType::Boolean),
+            "Number" => Some(ValueType::Number),
+            "Integer" => Some(ValueType::Integer),
+            "Tag" => Some(ValueType::Tag),
+            "Property" => Some(ValueType::Property),
+            "ValueType" | "TypeReference" => Some(ValueType::TypeReference),
+            _ => None,
+        }
+    }
+
     pub fn new(value_type: impl Into<String>, inline: bool) -> Self {
         Self {
             value_type: value_type.into(),
             inline,
+            allowed_values: None,
             show_when_empty: None,
             description: None,
         }

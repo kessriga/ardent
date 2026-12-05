@@ -147,3 +147,8 @@ fn flatten(children: Vec<ScannedNode>, parent: Option<u32>, nodes: &mut Vec<Node
         flatten(child.children, Some(index), nodes);
     }
 }
+
+pub mod creation_arguments {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-creation-arguments", pub_export_macro: true });
+    pub use exports::ardent::format::creation_arguments::{Guest, Metadata, ValueType};
+}

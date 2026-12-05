@@ -27,6 +27,7 @@ impl Arguments {
             .iter()
             .rposition(|v| !v.is_empty())
             .map_or(0, |i| i + 1);
+        signature.validate_arguments(&self.values[..end])?;
         Ok(self.values[..end].to_vec())
     }
 

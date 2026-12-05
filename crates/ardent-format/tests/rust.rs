@@ -21,21 +21,30 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     let definitions = rust.tag_definitions()?;
     let ty = &definitions[&parent.type_tag];
     assert_eq!(ty.tags, ["rust.impl"]);
-    assert_eq!(ty.actions[0].child_type(), "rust.fn");
+    assert!(ty.actions.iter().any(|a| a.child_type() == "rust.fn"));
     let signature = rust
         .create_signatures(source, 2)?
-        .pop()
+        .into_iter()
+        .find(|s| s.child_type == "rust.fn")
         .ok_or("missing signature")?;
     assert_eq!(signature.child_type, "rust.fn");
     assert_eq!(signature.arguments[0].name, "name");
     assert!(signature.arguments[0].required);
+    assert_eq!(
+        signature.arguments[0].description.as_deref(),
+        Some("The name of the function")
+    );
     assert!(
         signature.arguments[0]
             .constraint
             .as_deref()
             .is_some_and(|text| text.contains("identifier"))
     );
-    assert!(rust.create_signatures(source, 3)?.is_empty());
+    assert!(
+        rust.create_signatures(source, 3)?
+            .iter()
+            .all(|s| s.child_type != "rust.fn")
+    );
     assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
     let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
     let mut candidate = source.to_vec();
@@ -47,6 +56,42 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
             .nodes
             .iter()
             .any(|node| node.type_tag == "rust.fn" && node.path == expected)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_created_field_exposes_its_writable_declared_type() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let mut bytes = b"struct Counters { #[keep] total: usize }".to_vec();
+    let signature = rust
+        .create_signatures(&bytes, 1)?
+        .into_iter()
+        .find(|s| s.child_type == "rust.field")
+        .ok_or("missing rust.field")?;
+    assert_eq!(
+        signature
+            .arguments
+            .iter()
+            .map(|a| (a.name.as_str(), a.required))
+            .collect::<Vec<_>>(),
+        [("name", true), ("declared-type", true)]
+    );
+    let (offset, insert) =
+        rust.prepare_create(&bytes, 1, "rust.field", &["count".into(), "u32".into()])?;
+    bytes.splice(offset..offset, insert);
+    let outline = rust.outline("sample.rs", &bytes)?;
+    let field = outline
+        .nodes
+        .iter()
+        .position(|n| n.path == "sample.rs#struct Counters/count")
+        .ok_or("missing created field")?;
+    let (range, replacement) =
+        rust.prepare_property(&bytes, field, "declared-type", "Option<u64>")?;
+    bytes.splice(range, replacement);
+    assert_eq!(
+        bytes,
+        b"struct Counters { #[keep] total: usize, count: Option<u64> }"
     );
     Ok(())
 }

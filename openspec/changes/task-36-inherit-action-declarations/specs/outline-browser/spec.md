@@ -129,8 +129,8 @@ tags. The `arguments` row SHALL list names in order and unfold to show their ava
 - **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
 - **AND** expanding `type: #rust.fn → actions` on that method also shows both grants, their arguments and each action’s
   enabled value for the method
-- **AND** a choice with known parameter details shows its requirements and constraints under `arguments`, without a
-  separate `signature` row
+- **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
+  value type and applicable constraint
 - **AND** expanding its children reveals the actual parameter list and body
 
 ### Requirement: Toggle inline properties independently

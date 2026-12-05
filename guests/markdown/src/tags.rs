@@ -39,10 +39,20 @@ impl Guest for Component {
                             tags::field("checkbox", "checked", Value::Boolean(checked)),
                         )
                     };
+                    let mut fields = vec![field];
+                    if kind == "heading"
+                        && let Some(range) = properties::heading_title(syntax, &source)
+                    {
+                        fields.push(tags::field(
+                            "root",
+                            "name",
+                            Value::Text(std::str::from_utf8(&source[range]).ok()?.into()),
+                        ));
+                    }
                     Some(Group {
                         node: index,
                         tag: tag.into(),
-                        fields: vec![field],
+                        fields,
                     })
                 })
                 .map_err(|error| error.to_string())

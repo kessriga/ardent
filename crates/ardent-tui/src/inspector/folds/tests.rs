@@ -93,11 +93,21 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
         let Contents::Action(_, properties) = &create.3 else {
             unreachable!()
         };
-        let allowed = properties
+        let inputs = properties
             .iter()
-            .find(|f| f.0 == "allowed-types")
+            .find(|f| f.0 == "arguments")
+            .expect("arguments");
+        let Contents::Fields(entries) = &inputs.3 else {
+            unreachable!()
+        };
+        let Contents::Argument(_, selector) = &entries[0].3 else {
+            unreachable!()
+        };
+        let allowed = selector
+            .iter()
+            .find(|f| f.0 == "allowed-values")
             .expect("allowed types");
-        assert_eq!(allowed.2.as_deref(), Some("action.allowed-types"));
+        assert_eq!(allowed.2.as_deref(), Some("argument.allowed-values"));
         assert!(allowed.1.value.is_empty());
         assert!(matches!(allowed.3, Contents::Scalar));
     }
@@ -318,7 +328,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(page(&mut browser), &child_path);
     child_path.push("set-property");
     unfold(page(&mut browser), &child_path);
-    child_path.push("allowed-properties");
+    for name in ["arguments", "property"] {
+        child_path.push(name);
+        unfold(page(&mut browser), &child_path);
+    }
+    child_path.push("allowed-values");
     unfold(page(&mut browser), &child_path);
     let child_name = format!("root.name on {child}");
     child_path.push(&child_name);

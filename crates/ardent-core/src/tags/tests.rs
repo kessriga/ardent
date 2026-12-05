@@ -14,10 +14,8 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     for (key, kind) in [
         ("root.name", "String"),
         ("action.enabled", "Boolean"),
-        ("action.arguments", "List<String>"),
+        ("action.arguments", "List<Argument>"),
         ("action.granted-by", "List<Tag>"),
-        ("action.allowed-properties", "List<Property>"),
-        ("action.allowed-types", "List<Tag>"),
     ] {
         assert!(metadata.properties.iter().any(|name| name == key), "{key}");
         assert_eq!(
@@ -27,6 +25,21 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
             kind
         );
     }
+    let argument = defs.inspect_tag("argument").ok_or("missing argument tag")?;
+    assert_eq!(defs.prototypes("argument"), Some(vec!["root"]));
+    for key in [
+        "root.name",
+        "root.description",
+        "argument.required",
+        "argument.value-type",
+        "argument.allowed-values",
+    ] {
+        assert!(argument.properties.iter().any(|p| p == key));
+    }
+    assert!(
+        defs.property_definition("property.allowed-values")
+            .is_some()
+    );
     assert!(defs.tag_color("set-property").is_some());
     Ok(())
 }
@@ -438,6 +451,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
             value_type: "Integer".into(),
             inline: true,
             show_when_empty: None,
+            allowed_values: None,
             description: Some("Priority of the issue.".into())
         })
     );
@@ -1124,4 +1138,46 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
         ]
     );
     Ok(())
+}
+
+#[test]
+fn property_and_argument_rules_distinguish_types_and_empty_choices() {
+    let mut property = PropertyDefinition::new("String", false);
+    assert_eq!(
+        property.parse("done"),
+        Some(FieldValue::Text("done".into()))
+    );
+    property.allowed_values = Some(vec![]);
+    assert_eq!(property.parse("done"), None);
+    property.allowed_values = Some(vec![
+        FieldValue::Text("todo".into()),
+        FieldValue::Text("done".into()),
+    ]);
+    assert!(property.parse("done").is_some());
+    assert!(property.parse("other").is_none());
+    property.value_type = "Number".into();
+    property.allowed_values = Some(vec![FieldValue::Number(1.0)]);
+    assert_eq!(property.parse("1"), Some(FieldValue::Number(1.0)));
+    property.value_type = "Boolean".into();
+    property.allowed_values = Some(vec![FieldValue::Flag(false)]);
+    assert_eq!(property.parse("false"), Some(FieldValue::Flag(false)));
+    assert!(property.parse("true").is_none());
+    for (verb, reference, kind) in [
+        (ActionVerb::CreateNode, "rust.field", ValueType::Tag),
+        (
+            ActionVerb::SetProperty,
+            "rust.field.declared-type",
+            ValueType::Property,
+        ),
+    ] {
+        let selector =
+            crate::actions::ActionParameter::selector(verb, [reference.into()]).expect("selector");
+        assert_eq!(selector.value_type, kind);
+        let choices = selector.allowed_values.as_deref();
+        assert_eq!(
+            kind.parse_allowed(reference, choices),
+            Some(FieldValue::Text(reference.into()))
+        );
+        assert!(kind.parse_allowed("other.name", choices).is_none());
+    }
 }

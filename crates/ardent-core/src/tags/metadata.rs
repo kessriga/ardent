@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ACTION, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{
+    ACTION, ARGUMENT, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions,
+};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -231,14 +233,17 @@ impl TagDefinitions {
                     "tag.allow-custom-children",
                     "tag.allow-custom-properties",
                 ],
-                ACTION => &[
-                    "action.enabled",
-                    "action.granted-by",
-                    "action.arguments",
-                    "action.allowed-properties",
-                    "action.allowed-types",
+                ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
+                PROPERTY => &[
+                    "property.value-type",
+                    "property.inline",
+                    "property.allowed-values",
                 ],
-                PROPERTY => &["property.value-type", "property.inline"],
+                ARGUMENT => &[
+                    "argument.required",
+                    "argument.value-type",
+                    "argument.allowed-values",
+                ],
                 _ => &[],
             };
             properties.extend(builtins.iter().copied().map(String::from));

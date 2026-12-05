@@ -34,13 +34,10 @@ pub(crate) struct Signature {
 }
 
 pub(crate) fn parameter_label(arg: &ActionParameter) -> String {
-    let required = if arg.required { "required" } else { "optional" };
-    let mut text = format!("{} ({required} text)", arg.name);
-    if let Some(constraint) = &arg.constraint {
-        text.push_str(": ");
-        text.push_str(constraint);
+    match &arg.description {
+        Some(description) => format!("{}: {description}", arg.name),
+        None => arg.name.clone(),
     }
-    text
 }
 
 impl InspectorAction {
@@ -248,6 +245,13 @@ fn describe_instance(
     attach_descendant_grants(doc, &mut descendants);
     rows.extend(own.into_values());
     rows.extend(descendants);
+    for action in &mut rows {
+        if let Some(key) = action.key.strip_prefix("set-property ")
+            && let Some(value) = action.signature.arguments.get_mut(1)
+        {
+            value.resolve_property(key, &doc.tag_definitions);
+        }
+    }
     rows
 }
 
