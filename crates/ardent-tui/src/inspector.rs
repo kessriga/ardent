@@ -38,6 +38,7 @@ pub(crate) enum ActionOwner {
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Argument(String),
     Action {
         label: String,
         owner: ActionOwner,
@@ -58,7 +59,7 @@ impl InspectionSubject {
         fields: &'a [folds::Field],
     ) -> InspectionRows<'a> {
         match self {
-            Self::Action { .. } => InspectionRows::Action(fields),
+            Self::Action { .. } | Self::Argument(_) => InspectionRows::Action(fields),
             Self::Property(key) => InspectionRows::Property(key, rows),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -67,16 +68,17 @@ impl InspectionSubject {
 
     pub(crate) fn title(&self) -> Cow<'_, str> {
         match self {
-            Self::Action { label: key, .. } | Self::Property(key) | Self::Tag(key) => {
-                Cow::Borrowed(key)
-            }
+            Self::Action { label: key, .. }
+            | Self::Argument(key)
+            | Self::Property(key)
+            | Self::Tag(key) => Cow::Borrowed(key),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Action { .. } | Self::Property(_) | Self::Child { .. } => {
+            Self::Action { .. } | Self::Argument(_) | Self::Property(_) | Self::Child { .. } => {
                 InspectionKind::Property
             }
             Self::Tag(_) => InspectionKind::Tag,
@@ -110,7 +112,7 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
-            InspectionSubject::Action { .. } => None,
+            InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -124,6 +126,14 @@ fn metadata(
     owner: &str,
     definitions: &TagDefinitions,
 ) -> Vec<Property> {
+    let allowed = definition.allowed_values.as_ref().map(|values| {
+        let kind = definition.kind();
+        values
+            .iter()
+            .filter_map(|value| kind?.display(value))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
     let description = definition.description.or_else(|| {
         definitions
             .project_property_source(owner)
@@ -134,6 +144,7 @@ fn metadata(
         ("description", description),
         ("value-type", Some(definition.value_type)),
         ("inline", Some(definition.inline.to_string())),
+        ("allowed-values", allowed),
         (
             "show-when-empty",
             Some(
@@ -165,6 +176,7 @@ fn metadata_key(name: &str) -> Option<&'static str> {
         "name" => Some("root.name"),
         "value-type" => Some("property.value-type"),
         "inline" => Some("property.inline"),
+        "allowed-values" => Some("property.allowed-values"),
         "show-when-empty" => Some("root.show-when-empty"),
         "description" => Some("root.description"),
         _ => None,
@@ -223,6 +235,10 @@ impl Page {
                     },
                     Vec::new(),
                 )
+            }
+            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => {
+                action_fields = properties.to_vec();
+                (InspectionSubject::Argument(name.to_owned()), Vec::new())
             }
             (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
                 self.document.tag_definitions.inspect_tag(id)?;
@@ -725,6 +741,7 @@ mod tests {
                     inline: true,
                     show_when_empty: None,
                     description: Some("When the task is due.".into()),
+                    allowed_values: None,
                 },
             );
             Ok(doc)

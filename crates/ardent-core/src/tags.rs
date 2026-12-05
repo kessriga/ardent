@@ -56,6 +56,7 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
 const ROOT: &str = "root";
 const TAG: &str = "tag";
 const PROPERTY: &str = "property";
+const ARGUMENT: &str = "argument";
 const ACTION: &str = "action";
 const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
@@ -173,12 +174,18 @@ pub enum ValueType {
     Number,
     #[serde(skip)]
     TypeReference,
+    #[serde(skip)]
+    Tag,
+    #[serde(skip)]
+    Property,
 }
 
 impl ValueType {
     pub fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
-            (Self::TypeReference, FieldValue::Text(v)) => self.parse(v).map(|_| v.clone()),
+            (Self::TypeReference | Self::Tag | Self::Property, FieldValue::Text(v)) => {
+                self.parse(v).map(|_| v.clone())
+            }
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
@@ -188,9 +195,24 @@ impl ValueType {
         }
     }
 
+    /// Parse the wire spelling and enforce the declaration's contextual membership rule.
+    pub fn parse_allowed(self, draft: &str, allowed: Option<&[FieldValue]>) -> Option<FieldValue> {
+        let value = self.parse(draft)?;
+        let Some(choices) = allowed else {
+            return Some(value);
+        };
+        let spelling = self.display(&value)?;
+        choices
+            .iter()
+            .find(|choice| **choice == value || self.display(choice).as_deref() == Some(&spelling))
+            .cloned()
+    }
+
     pub fn parse(self, draft: &str) -> Option<FieldValue> {
         match self {
-            Self::String => Some(FieldValue::Text(draft.to_owned())),
+            Self::Tag | Self::Property if draft.is_empty() => None,
+            Self::Property if !draft.contains('.') => None,
+            Self::Tag | Self::Property | Self::String => Some(FieldValue::Text(draft.to_owned())),
             Self::Boolean => draft.parse().ok().map(FieldValue::Flag),
             Self::Integer => draft
                 .parse()
@@ -211,6 +233,9 @@ impl ValueType {
                 "Number",
                 "ValueType",
                 "Tag",
+                "Property",
+                "List<Value>",
+                "List<Argument>",
                 "List<Tag>",
                 "Color",
                 "Dyn",
@@ -793,7 +818,11 @@ impl TagDefinitions {
             .find(|property| property.key == key)
             .ok_or_else(|| format!("no writable property {key:?}"))?
             .kind;
-        ty.parse(draft)
+        let definition = self
+            .property_definition(key)
+            .ok_or_else(|| format!("unknown declaration {key}"))?;
+        definition
+            .parse(draft)
             .ok_or_else(|| format!("{key}: expected {ty:?}"))
     }
 }

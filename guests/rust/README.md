@@ -36,6 +36,23 @@ An inherent implementation has type `rust.inherent-impl`. A trait implementation
 type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
 `impl`. Use the refined names for exact type comparisons.
 
+## Create other Rust nodes
+
+Select a file, inline module or written function body to add an item. Select an inherent implementation, trait or extern
+block to see the items it accepts. A trait method starts as a signature. A function in a module starts with an empty
+body.
+
+Select a braced struct, union or braced variant to add a named field. For example, `create-node rust.field count u32`
+adds `count: u32`. Select a tuple struct or tuple variant to add a field by type alone, such as
+`create-node rust.field u32`. Select an enum to add a variant.
+
+Use the function’s `params`, `generic-params` and `where` parts to add an input, generic parameter or predicate. A
+method with no receiver also offers `rust.receiver`. Select a declaration to attach an outer attribute or doc comment.
+At the file root or inside a written function body, the same actions create inner annotations.
+
+Fields, statics, constants, type aliases and const generics expose `declared-type` when they have a written type. On a
+type or lifetime generic, set `bound` to replace its bounds or supply the first bound.
+
 ## Set a function property
 
 Set `visibility` on a function to insert or replace a written modifier such as `pub` or `pub(crate)`. Functions in a

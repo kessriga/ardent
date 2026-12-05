@@ -90,9 +90,13 @@ impl Draft {
             "optional"
         };
         let mut help = format!(
-            "@create-node {}  {} (text, {requirement})",
-            signature.child_type, argument.name
+            "@create-node {}  {} ({:?}, {requirement})",
+            signature.child_type, argument.name, argument.value_type
         );
+        if let Some(description) = &argument.description {
+            help.push_str(" — ");
+            help.push_str(description);
+        }
         if let Some(constraint) = &argument.constraint {
             help.push_str(" — ");
             help.push_str(constraint);

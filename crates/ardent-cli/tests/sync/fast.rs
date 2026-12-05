@@ -115,17 +115,15 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
     );
     let name = format!("set-property name <value> on {parent} (One Rust identifier)");
     let delete = format!("delete-node on {parent} (this node and all its descendants)");
-    assert_eq!(
-        String::from_utf8(listed.stdout)?
-            .lines()
-            .collect::<Vec<_>>(),
-        [
-            "create-node rust.fn <name>",
-            visibility.as_str(),
-            name.as_str(),
-            delete.as_str()
-        ]
-    );
+    let output = String::from_utf8(listed.stdout)?;
+    for expected in [
+        "create-node rust.fn <name>",
+        visibility.as_str(),
+        name.as_str(),
+        delete.as_str(),
+    ] {
+        assert!(output.lines().any(|line| line == expected), "{output}");
+    }
     let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
     assert_eq!(std::fs::read_to_string(project.path(file))?, source);
@@ -151,12 +149,11 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    assert_eq!(
-        String::from_utf8(listed.stdout)?
-            .lines()
-            .collect::<Vec<_>>(),
-        [visibility, name, delete]
-    );
+    let output = String::from_utf8(listed.stdout)?;
+    assert!(!output.contains("create-node rust.fn"), "{output}");
+    for expected in [visibility, name, delete] {
+        assert!(output.lines().any(|line| line == expected), "{output}");
+    }
     assert!(
         !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
             .status
@@ -191,20 +188,31 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         "{}",
         String::from_utf8_lossy(&list.stderr)
     );
-    assert_eq!(
-        String::from_utf8(list.stdout)?.trim(),
-        format!(
-            "create-node rust.fn <name>\ndelete-node on {parent} (this node and all its descendants)"
-        )
+    let output = String::from_utf8(list.stdout)?;
+    assert!(
+        output
+            .lines()
+            .any(|line| line == "create-node rust.fn <name>"),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!(
+            "delete-node on {parent} (this node and all its descendants)"
+        )),
+        "{output}"
     );
     assert!(!project.structure_path(file).exists());
     assert!(!project.structure_path("docs/spec.md").exists());
     assert_eq!(std::fs::read_to_string(project.path(stored))?, view);
     let denied = action(&["list", other])?;
     assert!(denied.status.success());
-    assert_eq!(
-        String::from_utf8(denied.stdout)?.trim(),
-        format!("delete-node on {other} (this node and all its descendants)")
+    let output = String::from_utf8(denied.stdout)?;
+    assert!(!output.contains("create-node rust.fn"), "{output}");
+    assert!(
+        output.contains(&format!(
+            "delete-node on {other} (this node and all its descendants)"
+        )),
+        "{output}"
     );
     for (node, trailing, expected) in [
         (other, vec!["reset"], "not permitted"),

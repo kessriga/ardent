@@ -5,7 +5,9 @@ mod plan;
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::actions::{ActionChoice, AvailableActions, DELETE_NODE_DESCRIPTION};
+use ardent_core::actions::{
+    ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION,
+};
 use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
 use serde_json::{Value, json};
@@ -145,27 +147,28 @@ fn action_signatures(
             json!({"verb":"delete-node","node_path":target,"parameters":[],"description":DELETE_NODE_DESCRIPTION}),
         );
     }
-    for (verb, list, kind) in [
-        ("create-node", "allowed-types", ActionVerb::CreateNode),
-        (
-            "set-property",
-            "allowed-properties",
-            ActionVerb::SetProperty,
-        ),
+    for (verb, kind) in [
+        ("create-node", ActionVerb::CreateNode),
+        ("set-property", ActionVerb::SetProperty),
     ] {
-        let entries: Vec<_> = choices
+        let group: Vec<_> = choices
             .iter()
-            .filter(|choice| choice.declaration.verb == kind)
-            .map(choice_signature)
+            .filter(|c| c.declaration.verb == kind)
             .collect();
-        if !entries.is_empty() {
-            actions.push(json!({"verb":verb,"node_path":node,(list):entries}));
+        if group.is_empty() {
+            continue;
         }
+        let targets = group.iter().map(|choice| choice.declaration.target.clone());
+        let Some(selector) = ActionParameter::selector(kind, targets) else {
+            continue;
+        };
+        let offers: Vec<_> = group.into_iter().map(choice_signature).collect();
+        actions.push(json!({"verb":verb,"node_path":node,"parameters":[parameter(&selector)],"offers":offers}));
     }
     for offer in available.node_edits {
         actions.push(
             json!({"verb":offer.action.as_str(),"node_path":offer.node_path,"parameters":[
-                {"name":"value","type":"string","required":true,"editor":offer.editor}
+                {"name":"value","type":"String","required":true,"editor":offer.editor}
             ]}),
         );
     }
@@ -173,26 +176,25 @@ fn action_signatures(
 }
 
 fn choice_signature(choice: &ActionChoice) -> Value {
-    let parameters: Vec<_> = choice
-        .arguments
-        .iter()
-        .enumerate()
-        .map(|(index, arg)| {
-            let mut param = json!({"name":arg.name,"type":"string","required":arg.required});
-            if let Some(constraint) = &arg.constraint {
-                if index == 0 {
-                    param["allowed"] = json!([constraint]);
-                } else {
-                    param["constraint"] = json!(constraint);
-                }
-            }
-            param
-        })
-        .collect();
+    let parameters: Vec<_> = choice.arguments.iter().skip(1).map(parameter).collect();
     json!({
         "declaration":choice.declaration.target,"node_path":choice.node_path,"enabled":choice.enabled,
         "granted-by":choice.declaration.granted_by,"parameters":parameters
     })
+}
+
+fn parameter(argument: &ActionParameter) -> Value {
+    let mut value = json!({"name":argument.name,"type":format!("{:?}",argument.value_type),"required":argument.required});
+    if let Some(description) = &argument.description {
+        value["description"] = json!(description);
+    }
+    if let Some(constraint) = &argument.constraint {
+        value["constraint"] = json!(constraint);
+    }
+    if let Some(allowed) = &argument.allowed_values {
+        value["allowed-values"] = json!(allowed);
+    }
+    value
 }
 
 impl codex::Tools for ProjectTools<'_> {

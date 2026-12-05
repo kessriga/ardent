@@ -36,6 +36,7 @@ pub(crate) struct Row<'a> {
 #[derive(Clone)]
 pub(crate) enum Contents {
     Action(ActionOwner, Vec<Field>),
+    Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
     ActionEnabled { key: String, node_path: String },
@@ -137,6 +138,13 @@ impl Row<'_> {
     pub(super) fn action_fields(&self) -> Option<(&ActionOwner, &[Field])> {
         match &self.contents {
             Contents::Action(owner, fields) => Some((owner, fields)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn argument(&self) -> Option<(&str, &[Field])> {
+        match &self.contents {
+            Contents::Argument(name, fields) => Some((name, fields)),
             _ => None,
         }
     }
@@ -654,7 +662,7 @@ impl<'a> Projection<'a, '_> {
         }
         let mut new_ancestor = false;
         let fields = match &mut row.contents {
-            Contents::Action(_, fields) if open => fields.clone(),
+            Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
                 std::mem::take(fields)
             }

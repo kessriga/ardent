@@ -111,6 +111,12 @@ source, parent, qualified child type and trailing arguments. Validate the comple
 offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
 advertises `rust.fn` with one required argument named `name` on an inherent implementation.
 
+Export the optional `source-creation-arguments` world to describe an argument on a concrete parent. Its `describe`
+function receives the same source and scanner index, the selected child type and the trailing argument name. Return a
+description, a value type (text, Boolean, integer or number), and an optional constraint. Without metadata the host
+keeps the ordered names and required flags from `signatures`, accepts String inputs and uses the constraint from
+`property-actions` when present.
+
 The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
 `grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner
 index, `edits` names the type that declares the property, its name, its accepted value and its source range. Derived

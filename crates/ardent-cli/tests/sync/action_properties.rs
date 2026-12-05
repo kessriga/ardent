@@ -553,3 +553,70 @@ fn edit_a_receiver_and_a_binding_through_their_property_actions() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn create_then_check_a_markdown_task_and_keep_heading_depth() -> TestResult {
+    let project = Project::new()?;
+    let file = "notes.md";
+    let heading = "notes.md#Notes";
+    let list = "notes.md#Notes/list.1";
+    let before = "## Notes\r\n\r\n- Existing\r\n";
+    project.write(file, before)?;
+    project.write(".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {color: '#123456', actions: [[set-property, markdown.heading.level]]}\n")?;
+    project.write(".ardent/views/notes.md/@tags.yaml",
+        "schema: 1\nentries:\n- anchor: {path: 'notes.md#Notes', fingerprint: '0000000000000000', status: confirmed}\n  fields: {tags: [review]}\n")?;
+    let run = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let result = run(&[
+        "run",
+        list,
+        "create-node",
+        "markdown.checkbox",
+        "Send notes",
+    ])?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let path = String::from_utf8(result.stdout)?.trim().to_owned();
+    assert_eq!(path, format!("{list}/item.2"));
+    for (requested, marker) in [("true", "[x]"), ("false", "[ ]")] {
+        let saved = run(&["run", &path, "set-property", "checked", requested])?;
+        assert!(
+            saved.status.success(),
+            "{}",
+            String::from_utf8_lossy(&saved.stderr)
+        );
+        assert_eq!(String::from_utf8(saved.stdout)?.trim(), path);
+        assert_eq!(
+            fs::read_to_string(project.path(file))?,
+            format!("{before}- {marker} Send notes\r\n")
+        );
+    }
+    let before = fs::read(project.path(file))?;
+    assert!(
+        !run(&["run", heading, "set-property", "level", "1"])?
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(project.path(file))?, before);
+    let renamed = run(&["run", heading, "set-property", "name", "Tasks"])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    assert_eq!(String::from_utf8(renamed.stdout)?.trim(), "notes.md#Tasks");
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        "## Tasks\r\n\r\n- Existing\r\n- [ ] Send notes\r\n"
+    );
+    Ok(())
+}

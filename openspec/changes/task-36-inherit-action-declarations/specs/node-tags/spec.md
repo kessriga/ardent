@@ -2,15 +2,16 @@
 
 ### Requirement: Resolve source action permissions
 
-Each tag SHALL declare the properties it grants under `set-property.allowed-properties` and the child types it grants
-under `create-node.allowed-types`. The effective lists SHALL collect grants from the node's type, its additional tags
-and their bases. Each distinct choice SHALL identify every declaring tag. Execution SHALL require plugin support and
-permission on that node. An empty child requires an edit location from the plugin.
+Each tag SHALL declare the qualified child types it grants for creation and the qualified properties it grants for
+editing. Each selector's allowed values SHALL resolve grants from the node's type, its additional tags and their bases.
+Each distinct grant SHALL identify all declaring tags. Execution requires permission and plugin support on the target.
+An empty child requires an edit location from the plugin.
 
 #### Scenario: Two tags grant the same action
 
 - **WHEN** an inherent impl and an additional tag both grant creation of `rust.fn`
-- **THEN** the effective list contains one `rust.fn` choice with both declaring tags and the Rust plugin's name argument
+- **THEN** the effective list contains one `rust.fn` choice with both declaring tags, and choosing it on the impl
+  resolves the Rust plugin's name argument
 
 #### Scenario: A grant reaches an unsupported parent
 
@@ -31,7 +32,7 @@ permission on that node. An empty child requires an edit location from the plugi
 #### Scenario: Inspect the packaged format tags
 
 - **WHEN** a reader inspects any Rust or Markdown tag's effective choices
-- **THEN** the two lists account for every property and child type granted by that tag or its bases
+- **THEN** the two selectors account for every property and child type granted by that tag or its bases
 - **AND** a declared field or structural child alone confers no permission to set it or create it
 
 ### Requirement: Built-in tag hierarchy

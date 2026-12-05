@@ -11,7 +11,7 @@ use ardent_core::actions::{AvailableActions, Created, PropertyAction, PropertyEd
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Project, Selection, node_edits, refresh_after_edit, source_insertion};
+use super::{PreparedEdit, Project, Selection, node_edits};
 
 mod marker;
 
@@ -73,10 +73,12 @@ impl Granted {
             .iter()
             .position(|node| node.path == original.path && node.type_tag == original.type_tag)
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
-        if before
-            .definitions
-            .boolean_marker(&self.edit.key())
-            .is_some()
+        let checkbox = self.edit.key() == "markdown.checkbox.checked";
+        if checkbox
+            || before
+                .definitions
+                .boolean_marker(&self.edit.key())
+                .is_some()
         {
             let edits = before
                 .plugin
@@ -87,12 +89,16 @@ impl Granted {
                 || !edits.iter().any(|edit| {
                     edit.target_type == self.edit.target_type
                         && edit.property == self.edit.property
-                        && marker::projects_requested(
-                            &edit.range,
-                            &after.nodes[index].range,
-                            &inserted,
-                            requested,
-                        )
+                        && if checkbox {
+                            edit.range == inserted
+                        } else {
+                            marker::projects_requested(
+                                &edit.range,
+                                &after.nodes[index].range,
+                                &inserted,
+                                requested,
+                            )
+                        }
                 })
             {
                 return Err(io::Error::other(
@@ -145,9 +151,9 @@ pub(crate) fn owner_grants<'a>(
 }
 
 pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
-    let mut locals = std::collections::BTreeSet::new();
+    let mut declarations = BTreeSet::new();
     grants.iter().all(|grant| {
-        !grant.ambiguous_target && locals.insert((grant.target, grant.edit.local_name()))
+        !grant.ambiguous_target && declarations.insert((grant.target, grant.edit.key()))
     })
 }
 
@@ -211,49 +217,22 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
-        Ok(self.review_actions(path, revision, active, None)?.0)
-    }
-
-    pub(crate) fn review_actions(
-        &self,
-        path: &str,
-        revision: Option<&str>,
-        active: Option<&dyn Fn() -> bool>,
-        property: Option<&str>,
-    ) -> io::Result<(AvailableActions, BTreeSet<String>, TagDefinitions)> {
-        let mut selection = self.select(path, revision, active)?;
-        let (actions, displaced) = selection.collect_offers(path, property)?;
-        Ok((actions, displaced, selection.definitions))
+        self.select(path, revision, active)?.collect_offers(path)
     }
 }
 
 impl Selection {
-    pub(super) fn collect_offers(
-        &mut self,
-        path: &str,
-        property: Option<&str>,
-    ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
+    pub(crate) fn collect_offers(&mut self, path: &str) -> io::Result<AvailableActions> {
         let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
         let grants = self.property_grants()?;
-        let displaced = property
-            .and_then(|name| {
-                grants
-                    .iter()
-                    .find(|g| Some(g.target) == self.index && g.edit.local_name() == name)
-            })
-            .map(|grant| changed_paths(&self.outline, path, &grant.edit))
-            .unwrap_or_default();
         let set_property = self.property_actions(grants);
-        Ok((
-            AvailableActions {
-                revision,
-                set_property,
-                node_edits: self.node_action_offers()?,
-                delete: self.deletion()?.map(|_| path.to_owned()),
-                create: self.create_offers().cloned().collect(),
-            },
-            displaced,
-        ))
+        Ok(AvailableActions {
+            revision,
+            set_property,
+            node_edits: self.node_action_offers()?,
+            delete: self.deletion()?.map(|_| path.to_owned()),
+            create: self.create_offers().cloned().collect(),
+        })
     }
 }
 
@@ -305,27 +284,6 @@ impl Project {
             .map(|(changed, revision, _)| (changed, revision))
     }
 
-    pub(crate) fn set_reviewed_property(
-        &self,
-        path: &str,
-        revision: &str,
-        declaration: &str,
-        value: &str,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let (_, property) = declaration
-            .rsplit_once('.')
-            .ok_or_else(|| io::Error::other("missing qualified property declaration"))?;
-        let selection = self.select(path, Some(revision), Some(active))?;
-        self.apply_set(
-            selection,
-            path,
-            property,
-            value,
-            Some((declaration, active)),
-        )
-    }
-
     pub(crate) fn set_source_field(
         &self,
         target: &EditTarget,
@@ -348,50 +306,95 @@ impl Project {
 
     fn apply_set(
         &self,
-        mut selection: Selection,
+        selection: Selection,
         path: &str,
         property: &str,
         value: &str,
         reviewed: Option<(&str, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let grant = selection
-            .property_grants()?
-            .into_iter()
-            .find(|g| Some(g.target) == selection.index && g.edit.local_name() == property)
-            .ok_or_else(|| {
-                io::Error::other(format!(
-                    "set-property {property} is not permitted on {path}"
-                ))
-            })?;
-        let key = grant.edit.key();
-        if reviewed.is_some_and(|(saved, _)| saved != key) {
-            return Err(io::Error::other(
-                "The property declaration changed. Reopen it before editing.",
-            ));
+        selection.commit(self, |selected| {
+            selected.prepare_property(path, property, value, reviewed)
+        })
+    }
+}
+
+impl Selection {
+    pub(crate) fn prepare_property(
+        &mut self,
+        path: &str,
+        property: &str,
+        value: &str,
+        reviewed: Option<(&str, &dyn Fn() -> bool)>,
+    ) -> io::Result<PreparedEdit> {
+        let mut matches = self.property_grants()?.into_iter().filter(|grant| {
+            Some(grant.target) == self.index
+                && (grant.edit.local_name() == property || grant.edit.key() == property)
+                && reviewed.is_none_or(|(saved, _)| grant.edit.key() == saved)
+        });
+        let Some(grant) = matches.next() else {
+            if reviewed.is_some() {
+                return Err(io::Error::other(
+                    "The property declaration changed or is no longer permitted. Reopen it before editing.",
+                ));
+            }
+            return Err(io::Error::other(format!(
+                "set-property {property} is not permitted on {path}"
+            )));
+        };
+        if matches.next().is_some() {
+            return Err(io::Error::other(format!(
+                "set-property {property} is ambiguous on {path}; specify its qualified declaration"
+            )));
         }
-        let (range, replacement) = selection
+        let key = grant.edit.key();
+        if self
+            .definitions
+            .property_definition(&key)
+            .is_some_and(|definition| {
+                definition.allowed_values.is_some() && definition.parse(value).is_none()
+            })
+        {
+            return Err(io::Error::other(format!(
+                "{value:?} is not an allowed value of {key}"
+            )));
+        }
+        let (range, replacement) = self
             .plugin
-            .prepare_property(&selection.bytes, grant.owner, &grant.edit.property, value)
+            .prepare_property(&self.bytes, grant.owner, &grant.edit.property, value)
             .map_err(io::Error::other)?;
         if range != grant.edit.range
-            || selection.bytes.get(range.clone()).is_none()
-            || (selection.bytes.len() - range.len()).saturating_add(replacement.len())
-                > MAX_SOURCE_BYTES
+            || self.bytes.get(range.clone()).is_none()
+            || (self.bytes.len() - range.len()).saturating_add(replacement.len()) > MAX_SOURCE_BYTES
         {
             return Err(io::Error::other(
                 "property edit exceeds its permitted source range",
             ));
         }
-        let before = selection
+        let before = self
             .plugin
-            .source_properties(&selection.bytes, &selection.outline)
+            .source_properties(&self.bytes, &self.outline)
             .map_err(io::Error::other)?;
         let current = property_value(&before, grant.target, &key)
-            .or_else(|| (key == "root.name").then(|| selection.outline.nodes[grant.target].name()));
-        let matches = if let Some(token) = selection.definitions.boolean_marker(&key) {
+            .or_else(|| (key == "root.name").then(|| self.outline.nodes[grant.target].name()));
+        let matches = if key == "markdown.checkbox.checked" {
+            marker::declared_boolean(&before, &key)
+                && marker::checkbox(
+                    &self.bytes,
+                    self.outline.nodes[grant.target].range.start,
+                    range.clone(),
+                    current,
+                    &replacement,
+                    value,
+                )
+        } else if key == "rust.generic.bound" && current.is_none() {
+            range.is_empty()
+                && replacement.strip_prefix(b": ").is_some_and(|text| {
+                    text == value.as_bytes() || text.strip_suffix(b" ") == Some(value.as_bytes())
+                })
+        } else if let Some(token) = self.definitions.boolean_marker(&key) {
             marker::declared_boolean(&before, &key)
                 && marker::matches_edit(
-                    &selection.bytes,
+                    &self.bytes,
                     range.clone(),
                     current,
                     &replacement,
@@ -401,7 +404,7 @@ impl Project {
         } else {
             (key != "root.name" || replacement == value.as_bytes())
                 && matches_property_edit(
-                    &selection.bytes[range.clone()],
+                    &self.bytes[range.clone()],
                     current,
                     &replacement,
                     value.as_bytes(),
@@ -413,22 +416,23 @@ impl Project {
             ));
         }
         let inserted = range.start..range.start + replacement.len();
-        let mut candidate = selection.bytes.clone();
+        let mut candidate = self.bytes.clone();
         candidate.splice(range.clone(), replacement);
-        let outline = selection
+        let outline = self
             .plugin
-            .outline(&selection.file, &candidate)
+            .outline(&self.file, &candidate)
             .map_err(io::Error::other)?;
         let (index, displaced) =
-            grant.verify_candidate(&mut selection, &outline, &candidate, inserted, value)?;
-        let rows = selection
+            grant.verify_candidate(self, &outline, &candidate, inserted, value)?;
+        let rows = self
             .plugin
             .source_properties(&candidate, &outline)
             .map_err(io::Error::other)?;
         let written = property_value(&rows, index, &key)
             .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
         if written != Some(value)
-            || selection.definitions.boolean_marker(&key).is_some()
+            || (key == "markdown.checkbox.checked"
+                || self.definitions.boolean_marker(&key).is_some())
                 && !marker::declared_boolean(&rows, &key)
         {
             return Err(io::Error::other(
@@ -438,18 +442,11 @@ impl Project {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
-        source_insertion::publish(&self.root, &selection.file, &selection.bytes, &candidate)?;
-        let refresh_error = refresh_after_edit(self, &selection.file, selection.lock)
-            .err()
-            .map(|e| e.to_string());
-        Ok((
-            Created {
-                node_path: outline.nodes[index].path.clone(),
-                refresh_error,
-            },
-            super::action_revision(&selection.plugin, &structure::content_hash(&candidate)),
+        Ok(PreparedEdit {
+            bytes: candidate,
+            path: outline.nodes[index].path.clone(),
             displaced,
-        ))
+        })
     }
 }
 

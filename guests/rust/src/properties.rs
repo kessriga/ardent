@@ -39,13 +39,29 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
         }
     }
     if kind == "generic"
-        && let Some(bounds) = node.child_by_field_name("bounds")
-        && let Ok(text) = bounds.utf8_text(source)
-        && let Some(value) = text.strip_prefix(':')
+        && let Some(range) = bound_range(node)
+        && !range.is_empty()
+        && let Ok(value) = std::str::from_utf8(&source[range])
     {
-        result.push(properties::inline("bound", value.trim()));
+        result.push(properties::inline("bound", value));
     }
     result
+}
+
+pub(super) fn bound_range(node: Node<'_>) -> Option<Range<usize>> {
+    if !matches!(node.kind(), "type_parameter" | "lifetime_parameter") {
+        return None;
+    }
+    if let Some(bounds) = node.child_by_field_name("bounds") {
+        let mut cursor = bounds.walk();
+        let mut terms = bounds.named_children(&mut cursor).filter(|n| !n.is_extra());
+        let first = terms.next()?;
+        let last = terms.last().unwrap_or(first);
+        Some(first.start_byte()..last.end_byte())
+    } else {
+        let end = node.child_by_field_name("name")?.end_byte();
+        Some(end..end)
+    }
 }
 
 pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {

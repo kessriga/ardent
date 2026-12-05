@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::actions::{CreateArgument, CreateGrant, CreateSignature};
-use ardent_core::tags::FormatTag;
+use ardent_core::tags::{FormatTag, ValueType};
 
 use super::{
     CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
@@ -10,7 +10,30 @@ use super::{
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions" });
 use exports::ardent::format::source_creation::Insertion;
 
+mod rich {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "source-creation-arguments" });
+    pub use exports::ardent::format::creation_arguments::{Metadata, ValueType};
+}
+
 impl Instance {
+    fn argument_metadata(&mut self) -> wasmtime::Result<Option<rich::SourceCreationArguments>> {
+        if self
+            .component
+            .get_export_index(
+                &mut self.store,
+                None,
+                "ardent:format/creation-arguments@0.1.0",
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let bindings = rich::SourceCreationArguments::new(&mut self.store, &self.component)?;
+        self.prepare()?;
+        self.store.set_fuel(CALL_FUEL)?;
+        Ok(Some(bindings))
+    }
+
     fn source_actions(&mut self) -> wasmtime::Result<Option<SourceActions>> {
         if self
             .component
@@ -88,16 +111,30 @@ impl Runtime {
             let mut names = BTreeSet::new();
             let mut arguments = Vec::new();
             for arg in signature.arguments {
-                if !super::tags::segment(&arg.name) || !names.insert(arg.name.clone()) {
+                if arg.name == "child-type"
+                    || !super::tags::segment(&arg.name)
+                    || !names.insert(arg.name.clone())
+                {
                     return Err(RuntimeError::Invalid(
                         "invalid or duplicate create argument",
                     ));
                 }
-                arguments.push(CreateArgument {
-                    constraint: self.creation_constraint(child, &arg.name)?,
-                    name: arg.name,
-                    required: arg.required,
-                });
+                let metadata =
+                    self.call(|i| match i.argument_metadata()? {
+                        Some(bindings) => bindings
+                            .ardent_format_creation_arguments()
+                            .call_describe(&mut i.store, source, parent, child, &arg.name),
+                        None => Ok(None),
+                    })?;
+                let mut argument = CreateArgument::required(
+                    &arg.name,
+                    self.creation_constraint(child, &arg.name)?,
+                );
+                argument.required = arg.required;
+                if let Some(metadata) = metadata {
+                    apply_metadata(&mut argument, metadata)?;
+                }
+                arguments.push(argument);
             }
             result.push(CreateSignature {
                 child_type: signature.child_type,
@@ -131,6 +168,34 @@ impl Runtime {
     }
 }
 
+fn apply_metadata(
+    argument: &mut CreateArgument,
+    metadata: rich::Metadata,
+) -> Result<(), RuntimeError> {
+    let valid = |text: &str| {
+        !text.trim().is_empty() && text.len() <= 1024 && !text.chars().any(char::is_control)
+    };
+    if !valid(&metadata.description)
+        || metadata
+            .constraint
+            .as_deref()
+            .is_some_and(|text| !valid(text))
+    {
+        return Err(RuntimeError::Invalid("invalid creation argument metadata"));
+    }
+    argument.value_type = match metadata.value_type {
+        rich::ValueType::Text => ValueType::String,
+        rich::ValueType::Boolean => ValueType::Boolean,
+        rich::ValueType::Integer => ValueType::Integer,
+        rich::ValueType::Number => ValueType::Number,
+    };
+    argument.description = Some(metadata.description);
+    if metadata.constraint.is_some() {
+        argument.constraint = metadata.constraint;
+    }
+    Ok(())
+}
+
 fn checked_insertion(
     insertion: Insertion,
     source_len: usize,
@@ -151,6 +216,24 @@ fn checked_insertion(
 mod tests {
     use super::*;
     use ardent_core::actions::NodeAction;
+    #[test]
+    fn creation_metadata_rejects_blank_descriptions_and_control_characters() {
+        for (description, constraint) in [(" ", None), ("A type", Some("line\nbreak"))] {
+            let mut arg = CreateArgument::required("type", None);
+            assert!(
+                apply_metadata(
+                    &mut arg,
+                    rich::Metadata {
+                        description: description.into(),
+                        value_type: rich::ValueType::Text,
+                        constraint: constraint.map(str::to_owned),
+                    }
+                )
+                .is_err()
+            );
+        }
+    }
+
     #[test]
     fn rejects_empty_or_out_of_bounds_insertions() {
         for (offset, bytes) in [(0, vec![]), (2, vec![1])] {

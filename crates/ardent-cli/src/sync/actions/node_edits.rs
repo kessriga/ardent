@@ -8,10 +8,9 @@ use ardent_core::actions::{
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::structure;
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Project, Selection, action_revision, refresh_after_edit, source_insertion};
+use super::{PreparedEdit, Project, Selection};
 
 impl Selection {
     fn node_edit(&mut self) -> io::Result<Option<(usize, NodeEditDeclaration, NodeEditRange)>> {
@@ -92,12 +91,27 @@ impl Project {
 
     fn apply_node_edit(
         &self,
-        mut selection: Selection,
+        selection: Selection,
         action: NodeAction,
         value: &str,
         draft: Option<(&EditTarget, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String)> {
-        let (index, declaration, edit) = selection
+        selection
+            .commit(self, |selected| {
+                selected.prepare_contents(action, value, draft)
+            })
+            .map(|(created, revision, _)| (created, revision))
+    }
+}
+
+impl Selection {
+    pub(crate) fn prepare_contents(
+        &mut self,
+        action: NodeAction,
+        value: &str,
+        draft: Option<(&EditTarget, &dyn Fn() -> bool)>,
+    ) -> io::Result<PreparedEdit> {
+        let (index, declaration, edit) = self
             .node_edit()?
             .filter(|(_, decl, _)| decl.action == action.into())
             .ok_or_else(|| {
@@ -111,46 +125,45 @@ impl Project {
         }
         if let Some((target, _)) = draft
             && (!matches!(&target.kind, EditKind::NodeSource {editor, ..} if *editor == declaration.editor)
-                || target.plugin != selection.plugin.name
-                || target.file != selection.file
+                || target.plugin != self.plugin.name
+                || target.file != self.file
                 || target.field != action.as_str()
                 || target.row_name != action.as_str()
-                || selection.bytes.get(edit.range.clone()) != Some(target.original.as_bytes()))
+                || self.bytes.get(edit.range.clone()) != Some(target.original.as_bytes()))
         {
             return Err(io::Error::other(
                 "The node's editable text changed. Reopen it before editing.",
             ));
         }
-        let (range, replacement) = selection
+        let (range, replacement) = self
             .plugin
-            .prepare_node_edit(&selection.bytes, index, action, value)
+            .prepare_node_edit(&self.bytes, index, action, value)
             .map_err(io::Error::other)?;
         if range != edit.range
             || replacement != value.as_bytes()
-            || selection.bytes.get(range.clone()).is_none()
-            || (selection.bytes.len() - range.len()).saturating_add(replacement.len())
-                > MAX_SOURCE_BYTES
+            || self.bytes.get(range.clone()).is_none()
+            || (self.bytes.len() - range.len()).saturating_add(replacement.len()) > MAX_SOURCE_BYTES
         {
             return Err(io::Error::other(
                 "node edit exceeds its permitted source range or requested text",
             ));
         }
         let added = range.start..range.start + replacement.len();
-        let mut candidate = selection.bytes.clone();
+        let mut candidate = self.bytes.clone();
         candidate.splice(range.clone(), replacement);
-        let after = selection
+        let after = self
             .plugin
-            .outline(&selection.file, &candidate)
+            .outline(&self.file, &candidate)
             .map_err(io::Error::other)?;
         let target = verify_structure(
-            &selection.outline,
+            &self.outline,
             index,
             range,
             &after,
             added.clone(),
             StructureChange::Contents,
         )?;
-        let post = selection
+        let post = self
             .plugin
             .node_edits(&candidate)
             .map_err(io::Error::other)?
@@ -163,17 +176,11 @@ impl Project {
         if draft.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
-        source_insertion::publish(&self.root, &selection.file, &selection.bytes, &candidate)?;
-        let refresh_error = refresh_after_edit(self, &selection.file, selection.lock)
-            .err()
-            .map(|e| e.to_string());
-        Ok((
-            Created {
-                node_path: target.path.clone(),
-                refresh_error,
-            },
-            action_revision(&selection.plugin, &structure::content_hash(&candidate)),
-        ))
+        Ok(PreparedEdit {
+            bytes: candidate,
+            path: target.path.clone(),
+            displaced: BTreeSet::new(),
+        })
     }
 }
 

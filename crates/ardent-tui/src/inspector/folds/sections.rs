@@ -214,7 +214,10 @@ mod tests {
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
                 signature: Signature {
-                    arguments: vec![ActionParameter::required("value", Some("type".into()))],
+                    arguments: vec![
+                        ActionParameter::required("property", None),
+                        ActionParameter::required("value", Some("type".into())),
+                    ],
                     ..Signature::default()
                 },
             },
@@ -250,9 +253,8 @@ mod tests {
                     arguments: vec![
                         ActionParameter::required("child-type", Some("comment".into())),
                         ActionParameter {
-                            name: "child-type".into(),
                             required: false,
-                            constraint: Some("identifier".into()),
+                            ..ActionParameter::required("name", Some("identifier".into()))
                         },
                     ],
                     ..Signature::default()
@@ -280,9 +282,19 @@ mod tests {
             let Contents::Action(_, fields) = &rows[0].3 else {
                 return Err("expected action".into());
             };
-            let choices = fields
+            let arguments = fields
                 .iter()
-                .find(|f| f.1.name.starts_with("allowed-"))
+                .find(|f| f.0 == "arguments")
+                .expect("arguments");
+            let Contents::Fields(inputs) = &arguments.3 else {
+                return Err("expected inputs".into());
+            };
+            let Contents::Argument(_, selector) = &inputs[0].3 else {
+                return Err("expected selector".into());
+            };
+            let choices = selector
+                .iter()
+                .find(|f| f.0 == "allowed-values")
                 .expect("choices");
             let Contents::Fields(entries) = &choices.3 else {
                 return Err("expected allowed list".into());
@@ -302,35 +314,24 @@ mod tests {
                 _ => return Err("expected inspectable choice".into()),
             };
             assert!(details.iter().all(|field| field.0 != "signature"));
-            let arguments = details
+            assert!(!details.iter().any(|f| f.0 == "arguments"));
+            let offers = fields.iter().find(|f| f.0 == "offers").expect("offers");
+            let Contents::Fields(offers) = &offers.3 else {
+                return Err("expected offers".into());
+            };
+            let Contents::Fields(offer) = &offers[0].3 else {
+                return Err("expected offer".into());
+            };
+            let arguments = offer
                 .iter()
-                .find(|field| field.0 == "arguments")
-                .expect("arguments");
-            let Contents::Fields(parameters) = &arguments.3 else {
-                return Err("expected argument rows".into());
+                .find(|f| f.0 == "arguments")
+                .expect("signature");
+            let expected = match grant.target.as_str() {
+                "comment" => "name",
+                "rust.fn.return-type" => "value",
+                _ => "",
             };
-            let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
-                "comment" => (
-                    "child-type, child-type",
-                    &[
-                        "child-type (required text): comment",
-                        "child-type (optional text): identifier",
-                    ],
-                ),
-                "rust.fn.return-type" => ("value", &["value (required text): type"]),
-                _ => ("property, value", &["property", "value"]),
-            };
-            if parameters.len() == 2 {
-                assert_ne!(parameters[0].0, parameters[1].0);
-            }
-            assert_eq!(arguments.1.value, summary);
-            assert_eq!(
-                parameters
-                    .iter()
-                    .map(|f| f.1.value.as_str())
-                    .collect::<Vec<_>>(),
-                labels
-            );
+            assert_eq!(arguments.1.value, expected);
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(
                 matches!(details[0].3, Contents::ActionEnabled { .. }),
