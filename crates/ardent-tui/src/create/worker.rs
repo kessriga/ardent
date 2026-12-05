@@ -6,9 +6,11 @@ use std::thread::{self, JoinHandle};
 use ardent_core::actions::{CreateSignature, Created, SourceActions};
 use crossterm::event::KeyEvent;
 
+use super::Pick;
+
 pub(super) enum Operation {
     List,
-    Pick(String),
+    Pick(Pick),
     Refresh {
         selected: Option<String>,
     },
@@ -20,6 +22,7 @@ pub(super) enum Operation {
 
 pub(super) enum Response {
     Types(Vec<CreateSignature>),
+    Property(String),
     Created(Created),
     Refreshed { selected: Option<String> },
 }
@@ -75,7 +78,7 @@ impl Pending {
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 match operation {
                     Operation::List => service.list(&target, &hash).map(Response::Types),
-                    Operation::Pick(child_type) => {
+                    Operation::Pick(Pick::ChildType(child_type)) => {
                         let signature = service
                             .list(&target, &hash)?
                             .into_iter()
@@ -86,6 +89,21 @@ impl Pending {
                                 ))
                             })?;
                         Ok(Response::Types(vec![signature]))
+                    }
+                    Operation::Pick(Pick::Property(declaration)) => {
+                        let available = service.available(&target, &hash, &|| {
+                            active.load(Ordering::Acquire) != CANCELLED
+                        })?;
+                        if available.revision != hash
+                            || !available.set_property.iter().any(|offer| {
+                                offer.node_path == target && offer.declaration == declaration
+                            })
+                        {
+                            return Err(io::Error::other(format!(
+                                "@set-property {declaration} is no longer available on {target}"
+                            )));
+                        }
+                        Ok(Response::Property(declaration))
                     }
                     Operation::Refresh { selected } => service
                         .refresh(&target)
@@ -125,7 +143,8 @@ impl Pending {
             None
         } else {
             Some(match self.activity {
-                Activity::List | Activity::Pick => "Loading child types…",
+                Activity::List => "Loading child types…",
+                Activity::Pick => "Checking the selected action…",
                 Activity::Create => "Creating child…",
                 Activity::Refresh => "Refreshing created child…",
             })

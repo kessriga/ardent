@@ -406,14 +406,10 @@ impl Page {
             .then_some(row)
     }
 
-    pub(super) fn edit_source_choice(
-        &mut self,
-        node_path: &str,
-        property: &str,
-        preset: PropertyEditor,
-    ) -> bool {
-        let Some(((_, row), target)) = self.document.edits.iter().find(|(_, target)| {
-            target.node == node_path && target.row_name == property
+    pub(super) fn edit_source_choice(&mut self, property: &str, preset: PropertyEditor) -> bool {
+        let node = self.tree.selected;
+        let Some(((_, row), target)) = self.document.edits.range((node, 0)..=(node, usize::MAX)).find(|(_, target)| {
+            target.row_name == property
                 && matches!(&target.kind, EditKind::Source { revision } if revision == &self.document.action_revision)
         }) else {
             return false;
@@ -423,11 +419,6 @@ impl Page {
             draft: Some(Draft::new(target, preset, None)),
             ..PropertyCursor::default()
         };
-        self.tree
-            .show_hidden_target(&self.document.outline, node_path);
-        if !self.tree.reveal(&self.document.outline, node_path) {
-            return false;
-        }
         self.select_node_property(&mut cursor, *row);
         self.cursor = Some(cursor);
         true

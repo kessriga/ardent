@@ -18,7 +18,7 @@ use ardent_core::actions::SourceActions;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::create::arguments::Arguments;
+use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 
@@ -476,15 +476,21 @@ impl Browser {
                 let Some(invocation) = list.selected_invocation().cloned() else {
                     return true;
                 };
-                if matches!(invocation, Invocation::Close) {
-                    self.dialog = self.background_dialog.take();
-                    return true;
-                }
-                if matches!(invocation, Invocation::Delete) {
-                    dialog.stage = Stage::ConfirmDelete;
-                    dialog.scroll = 0;
-                    return true;
-                }
+                let (node, choice) = match invocation {
+                    Invocation::Close => {
+                        self.dialog = self.background_dialog.take();
+                        return true;
+                    }
+                    Invocation::Delete => {
+                        dialog.stage = Stage::ConfirmDelete;
+                        dialog.scroll = 0;
+                        return true;
+                    }
+                    Invocation::Create { parent, child_type } => {
+                        (parent, Pick::ChildType(child_type))
+                    }
+                    Invocation::SetProperty { node, property } => (node, Pick::Property(property)),
+                };
                 let request = &dialog.request;
                 let page = self
                     .opened
@@ -498,28 +504,14 @@ impl Browser {
                         }
                         _ => None,
                     });
-                let mut picked_type = None;
-                let started = page.is_some_and(|page| match invocation {
-                    Invocation::Create { parent, child_type } => {
-                        page.tree
-                            .show_hidden_target(&page.document.outline, &parent);
-                        if !page.tree.reveal(&page.document.outline, &parent) {
-                            return false;
-                        }
-                        picked_type = Some((parent, request.revision.clone(), child_type));
-                        true
-                    }
-                    Invocation::SetProperty { node, property } => {
-                        page.edit_source_choice(&node, &property, self.property_editor)
-                    }
-                    Invocation::Delete | Invocation::Close => false,
-                });
-                if started {
+                if page.is_some_and(|page| {
+                    page.tree.show_hidden_target(&page.document.outline, &node);
+                    page.tree.reveal(&page.document.outline, &node)
+                }) {
+                    let revision = request.revision.clone();
                     self.dialog = self.background_dialog.take();
                     self.set_focus(crate::Focus::Outline);
-                    if let Some((parent, revision, child_type)) = picked_type {
-                        self.start_picked_create(parent, revision, child_type);
-                    }
+                    self.start_picked_action(node, revision, choice);
                 } else {
                     dialog.log = vec![
                         "The selected action is no longer available. Reopen the action list."

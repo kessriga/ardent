@@ -183,14 +183,14 @@ impl Draft {
     }
 }
 
+pub(super) enum Pick {
+    ChildType(String),
+    Property(String),
+}
+
 impl Browser {
-    pub(super) fn start_picked_create(
-        &mut self,
-        parent: String,
-        revision: String,
-        child_type: String,
-    ) {
-        self.start_action(parent, revision, Operation::Pick(child_type));
+    pub(super) fn start_picked_action(&mut self, node: String, revision: String, choice: Pick) {
+        self.start_action(node, revision, Operation::Pick(choice));
     }
 
     pub(super) fn start_create(&mut self) {
@@ -345,6 +345,17 @@ impl Browser {
                 page.tree.navigate(Action::Unfold);
                 for key in std::mem::take(&mut pending.input) {
                     self.create_key(key, &render::Paging::default());
+                }
+            }
+            Ok(Response::Property(declaration)) => {
+                if let Some(page) = page.filter(|_| same_target) {
+                    if page.edit_source_choice(&declaration, self.property_editor) {
+                        return std::mem::take(&mut pending.input);
+                    }
+                    self.closed_draft_message = Some(
+                        "The selected property is no longer available. Reopen the action list."
+                            .into(),
+                    );
                 }
             }
             Ok(Response::Created(created)) => {
