@@ -159,12 +159,7 @@ fn name_correction_and_creation_run_through_outline_input() {
     };
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
-    assert!(
-        snapshot(&browser, 110, 30)
-            .0
-            .join("\n")
-            .contains("+ rust.fn  name:")
-    );
+    assert!(snapshot(&browser, 110, 30).0.join("\n").contains("⚬ name:"));
     for c in "duplicate".chars() {
         press(&mut browser, Char(c), &load);
     }
@@ -290,7 +285,12 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
-    assert!(!snapshot(&browser, 110, 30).0.join("\n").contains("+ rust."));
+    assert!(
+        !snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Child type")
+    );
     browser.actions = Some(Arc::new(Mutex::new(Fixture {
         types: vec![
             signature("rust.fn", &[("name", true)]),
@@ -300,12 +300,34 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     })));
     press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
-    assert!(picker.contains("+ rust.fn"));
-    assert!(picker.contains("+ rust.empty"));
-    press(&mut browser, Esc, &load);
-    press(&mut browser, Char('o'), &load);
-    press(&mut browser, Down, &load);
-    press(&mut browser, Enter, &load);
+    assert!(
+        picker.contains("┌Child type") && picker.contains("│> rust.fn"),
+        "{picker}"
+    );
+    assert!(
+        picker.contains("│  rust.empty") && !picker.contains("+ rust."),
+        "{picker}"
+    );
+    for key in [Char('h'), KeyCode::Left, Esc] {
+        press(&mut browser, key, &load);
+        assert!(
+            !snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("┌Child type")
+        );
+        press(&mut browser, Char('o'), &load);
+    }
+    for key in [Down, Char('k'), Char('j'), KeyCode::Up, Down] {
+        press(&mut browser, key, &load);
+    }
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("│> rust.empty")
+    );
+    press(&mut browser, KeyCode::Right, &load);
     assert!(submissions.lock().expect("submissions").is_empty());
     assert!(
         snapshot(&browser, 110, 30)
@@ -318,6 +340,37 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         submissions.lock().expect("submissions").as_slice(),
         &[Vec::<String>::new()]
     );
+}
+
+#[test]
+fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: (1..=16)
+            .map(|i| signature(&format!("rust.kind{i}"), &[("name", true)]))
+            .collect(),
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for _ in 1..16 {
+        press(&mut browser, Char('j'), &load);
+    }
+    let menu = snapshot(&browser, 70, 18).0.join("\n");
+    assert!(
+        menu.contains("> rust.kind16") && !menu.contains("rust.kind5"),
+        "{menu}"
+    );
+    press(&mut browser, Char('l'), &load);
+    for c in "hjkl".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let ready = snapshot(&browser, 80, 24).0.join("\n");
+    assert!(ready.contains("⚬ root.name: hjkl"), "{ready}");
+    assert!(calls.lock().expect("submissions").is_empty());
 }
 
 #[test]
@@ -516,7 +569,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     assert_eq!(unchanged.scope.as_deref(), Some("generated"));
     assert_eq!(unchanged.initialization[1].value, "a\nb");
     assert_eq!(unchanged.initialization[1].owner, "generated/child");
-    assert_eq!(draft.lines(0, 80).len(), 3);
+    assert_eq!(draft.lines(0, 80).len(), 4);
     draft.key(Char('V').into());
     if let Step::Fields(properties, _) = &mut draft.step {
         properties[1].allowed_values = Some(Vec::new());
@@ -537,6 +590,9 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     for _ in 0..5 {
         draft.key(Down.into());
     }
+    let preview_rows = draft.lines(0, 80);
+    assert_eq!(preview_rows[1].to_string(), "  ⚬ root.name: U");
+    assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
     assert_eq!(draft.focused_row(), 3);
     assert!(draft.lines(0, 80)[3].to_string().contains('b'));
 }

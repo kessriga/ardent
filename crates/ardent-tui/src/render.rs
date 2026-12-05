@@ -10,6 +10,7 @@ use property_style::PropertyStyle;
 pub(super) mod source;
 use source::styled_rows;
 
+use ardent_core::actions::CreateSignature;
 use ardent_core::properties::Property;
 use ardent_core::theme::{Rgb, Theme};
 use ratatui::Frame;
@@ -17,7 +18,7 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyList};
@@ -317,6 +318,8 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
     )
 }
 
+pub(super) const PROPERTY_MARKER: char = '⚬';
+
 fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
@@ -329,7 +332,10 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let selected = open.tree.selected;
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
-    if let Some(draft) = &open.create {
+    let choices = open.create.as_ref().and_then(|draft| draft.type_choices());
+    if let Some(draft) = &open.create
+        && choices.is_none()
+    {
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
@@ -353,7 +359,9 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
-        Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
+        Some(cursor)
+            if choices.is_none() && cursor.list == PropertyList::Inline && properties > 0 =>
+        {
             let position = node_position + 1 + cursor.row;
             let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
             (
@@ -373,6 +381,64 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
         .take(height)
         .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
     selected_list(frame, nodes, visible, position - start);
+    if let Some((types, chosen)) = choices {
+        let indent = 2 * (open.tree.row_prefix(selected).0 + 1);
+        child_type_menu(frame, nodes, node_position - start, indent, types, chosen);
+    }
+}
+
+fn child_type_menu(
+    frame: &mut Frame<'_>,
+    pane: Rect,
+    parent_row: usize,
+    indent: usize,
+    types: &[CreateSignature],
+    chosen: usize,
+) {
+    if pane.is_empty() {
+        return;
+    }
+    let labels: Vec<_> = types
+        .iter()
+        .map(|kind| Line::from(printable(&kind.child_type)))
+        .collect();
+    let title = "Child type";
+    let width = labels
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(4)
+        .max(title.len() + 2)
+        .min(usize::from(pane.width)) as u16;
+    let x = pane.x
+        + indent
+            .saturating_add(2)
+            .min(usize::from(pane.width - width)) as u16;
+    let anchor = (parent_row as u16).min(pane.height - 1);
+    let below = pane.height - anchor - 1;
+    let wanted = labels.len().min(8) as u16 + 2;
+    let open_below = below >= wanted || below >= anchor;
+    let space = if open_below { below } else { anchor };
+    let height = wanted.min(space.max(1));
+    let y = if open_below {
+        pane.y + (anchor + 1).min(pane.height - 1)
+    } else {
+        pane.y + anchor - height
+    };
+    let area = Rect::new(x, y, width, height);
+    frame.render_widget(Clear, area);
+    let mut list = List::new(labels)
+        .highlight_symbol("> ")
+        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    if height > 2 && width > 4 {
+        list = list.block(Block::bordered().title(title));
+    }
+    frame.render_stateful_widget(
+        list,
+        area,
+        &mut ListState::default().with_selected(Some(chosen)),
+    );
 }
 
 fn outline_line(
@@ -391,7 +457,10 @@ fn outline_line(
         .min(width / 2)
         .min(max_indent.saturating_sub(1));
     if let Some((row, property)) = property {
-        let prefix = format!("{}⚬ ", " ".repeat((node_indent + 2).min(max_indent)));
+        let prefix = format!(
+            "{}{PROPERTY_MARKER} ",
+            " ".repeat((node_indent + 2).min(max_indent))
+        );
         let cursor = open
             .cursor
             .as_ref()

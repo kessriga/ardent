@@ -274,17 +274,24 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
-    session.wait_for("+ rust.fn")?;
-    session.keys(b"\r")?;
-    session.wait_screen(&["+ rust.fn", "name:"], &["impl Engine properties"])?;
+    session.wait_screen(&["┌Child type", "│> rust.fn"], &["+ rust.fn"])?;
+    session.keys(b"h")?;
+    session.wait_screen(&["impl Engine"], &["┌Child type"])?;
+    session.keys(b"o")?;
+    session.wait_for("┌Child type")?;
+    session.keys(b"jkl")?;
+    session.wait_screen(
+        &["rust.fn", "⚬ name:"],
+        &["impl Engine properties", "┌Child type"],
+    )?;
     session.keys(b"\x1b")?;
-    session.wait_screen(&["impl Engine"], &["+ rust.fn"])?;
+    session.wait_screen(&["impl Engine"], &["⚬ name:"])?;
     session.keys(b"a")?;
     session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["> ▸ @create-node"], &["+ rust.fn"])?;
+    session.wait_screen(&["> ▸ @create-node"], &["┌Child type"])?;
     session.keys(b"lj\r")?;
-    session.wait_screen(&["+ rust.fn", "name:"], &["Actions:"])?;
+    session.wait_screen(&["rust.fn", "⚬ name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
     session.wait_for("Enter to create")?;
     assert_eq!(
@@ -350,13 +357,10 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
         session.keys(b"\r")?;
         let initial = if format == "rust" { "name:" } else { "text:" };
-        session.wait_for(&format!("+ {child}  {initial}"))?;
+        session.wait_screen(&[child, &format!("⚬ {initial}")], &[])?;
         if format == "rust" {
             session.keys(b"count\r")?;
-            session.wait_screen(
-                &["+ rust.field  declared-type:"],
-                &["+ rust.field  name:", "Enter to create"],
-            )?;
+            session.wait_screen(&["⚬ declared-type:"], &["⚬ name:", "Enter to create"])?;
             assert_eq!(fs::read_to_string(&path)?, source);
         }
         session.keys(arguments)?;
@@ -429,7 +433,7 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
         session.keys(b"\r")?;
         session.wait_screen(
-            &[&format!("+ {child}  {argument}:"), "Alt+Enter newline"],
+            &[child, &format!("⚬ {argument}:"), "Alt+Enter newline"],
             &[],
         )?;
         session.keys(text)?;

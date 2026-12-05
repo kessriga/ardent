@@ -142,15 +142,22 @@ impl Draft {
         fields.selected = true;
     }
 
+    pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
+        matches!(self.step, Step::Type).then_some((&self.types, self.chosen))
+    }
+
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
             Step::Type => self.chosen,
-            Step::Fields(_, fields) => fields.focused_row(),
+            Step::Fields(_, fields) => 1 + fields.focused_row(),
             Step::Ready { row, .. } => *row,
         }
     }
 
     pub(super) fn argument_help(&self) -> Option<String> {
+        if matches!(self.step, Step::Type) {
+            return Some("j/k or ↑/↓ choose · l/→/Enter select · h/←/Esc cancel".into());
+        }
         if matches!(self.step, Step::Ready { .. }) && !self.request.initialization.is_empty() {
             return Some("↑/↓ review values · Enter create · Esc cancel".into());
         }
@@ -194,24 +201,25 @@ impl Draft {
     }
 
     pub(super) fn lines(&self, indent: usize, width: usize) -> Vec<Line<'static>> {
-        let lead = format!("{}+ ", " ".repeat(indent));
+        let lead = " ".repeat(indent);
+        let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
-            Step::Type => self
-                .types
-                .iter()
-                .map(|kind| Line::from(format!("{lead}{}", render::printable(&kind.child_type))))
-                .collect(),
+            Step::Type => Vec::new(),
             Step::Ready { node_path, .. } => {
                 let mut rows = vec![Line::from(format!(
                     "{lead}{}  Enter to create",
                     render::printable(node_path)
                 ))];
                 for binding in &self.request.initialization {
-                    let label = format!(
-                        "{lead}{} {}: ",
-                        render::printable(&binding.owner),
-                        render::printable(&binding.declaration)
-                    );
+                    let declaration = render::printable(&binding.declaration);
+                    let label = if binding.owner == "." {
+                        format!("{property_lead}{declaration}: ")
+                    } else {
+                        format!(
+                            "{property_lead}{} / {declaration}: ",
+                            render::printable(&binding.owner)
+                        )
+                    };
                     rows.extend(arguments::value_lines(
                         label,
                         &binding.value,
@@ -224,13 +232,11 @@ impl Draft {
             }
             Step::Fields(properties, fields) => {
                 let kind = render::printable(&self.types[self.chosen].child_type);
-                properties
-                    .iter()
-                    .zip(&fields.values)
-                    .enumerate()
-                    .flat_map(|(i, (property, value))| {
+                let mut rows = vec![Line::from(format!("{lead}{kind}"))];
+                rows.extend(properties.iter().zip(&fields.values).enumerate().flat_map(
+                    |(i, (property, value))| {
                         let label =
-                            format!("{lead}{kind}  {}: ", render::printable(&property.label()));
+                            format!("{property_lead}{}: ", render::printable(&property.label()));
                         let focused = i == fields.focus;
                         arguments::value_lines(
                             label,
@@ -239,8 +245,9 @@ impl Draft {
                             focused && fields.selected,
                             width,
                         )
-                    })
-                    .collect()
+                    },
+                ));
+                rows
             }
         }
     }
@@ -267,11 +274,13 @@ impl Draft {
         let signature = &self.types[self.chosen];
         match &mut self.step {
             Step::Type => match event.code {
-                KeyCode::Up | KeyCode::BackTab => self.chosen = self.chosen.saturating_sub(1),
-                KeyCode::Down | KeyCode::Tab => {
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                    self.chosen = self.chosen.saturating_sub(1)
+                }
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                     self.chosen = (self.chosen + 1).min(self.types.len() - 1)
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
                     return Some(Operation::Preview(create_request(&signature.child_type)));
                 }
                 _ => {}
@@ -417,7 +426,9 @@ impl Browser {
         let Some(draft) = &mut page.create else {
             return false;
         };
-        if event.code == KeyCode::Esc && event.modifiers.is_empty() {
+        let dismiss_type = matches!(draft.step, Step::Type)
+            && matches!(event.code, KeyCode::Left | KeyCode::Char('h'));
+        if event.modifiers.is_empty() && (event.code == KeyCode::Esc || dismiss_type) {
             page.create = None;
             return true;
         }
@@ -511,16 +522,20 @@ impl Browser {
                 let mut draft = Draft::new(pending.parent.clone(), pending.revision.clone(), types);
                 if let Some((request, preview)) = preview {
                     draft.receive(request, preview);
+                    page.tree.navigate(Action::Unfold);
                 }
                 let ready = matches!(draft.step, Step::Ready { .. });
                 page.create = Some(Box::new(draft));
-                page.tree.navigate(Action::Unfold);
                 if !ready {
                     self.replay_draft_input(&mut pending);
                 }
             }
             Ok(Response::Preview(request, preview)) => {
-                if same_target && let Some(draft) = page.and_then(|p| p.create.as_mut()) {
+                if same_target
+                    && let Some(page) = page
+                    && let Some(draft) = page.create.as_mut()
+                {
+                    page.tree.navigate(Action::Unfold);
                     draft.receive(request, preview);
                     if matches!(draft.step, Step::Fields(..)) {
                         self.replay_draft_input(&mut pending);
