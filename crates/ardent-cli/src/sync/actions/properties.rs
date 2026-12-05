@@ -220,9 +220,10 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
         property: Option<&str>,
-    ) -> io::Result<(AvailableActions, BTreeSet<String>)> {
-        self.select(path, revision, active)?
-            .collect_offers(path, property)
+    ) -> io::Result<(AvailableActions, BTreeSet<String>, TagDefinitions)> {
+        let mut selection = self.select(path, revision, active)?;
+        let (actions, displaced) = selection.collect_offers(path, property)?;
+        Ok((actions, displaced, selection.definitions))
     }
 }
 
@@ -299,20 +300,30 @@ impl Project {
         property: &str,
         value: &str,
     ) -> io::Result<(Created, String)> {
-        self.set_property_with_displaced(path, revision, property, value, None)
+        let selection = self.select(path, revision, None)?;
+        self.apply_set(selection, path, property, value, None)
             .map(|(changed, revision, _)| (changed, revision))
     }
 
-    pub(crate) fn set_property_with_displaced(
+    pub(crate) fn set_reviewed_property(
         &self,
         path: &str,
-        revision: Option<&str>,
-        property: &str,
+        revision: &str,
+        declaration: &str,
         value: &str,
-        hosted: Option<&dyn Fn() -> bool>,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let selection = self.select(path, revision, hosted)?;
-        self.apply_set(selection, path, property, value, None)
+        let (_, property) = declaration
+            .rsplit_once('.')
+            .ok_or_else(|| io::Error::other("missing qualified property declaration"))?;
+        let selection = self.select(path, Some(revision), Some(active))?;
+        self.apply_set(
+            selection,
+            path,
+            property,
+            value,
+            Some((declaration, active)),
+        )
     }
 
     pub(crate) fn set_source_field(
@@ -341,7 +352,7 @@ impl Project {
         path: &str,
         property: &str,
         value: &str,
-        draft: Option<(&str, &dyn Fn() -> bool)>,
+        reviewed: Option<(&str, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let grant = selection
             .property_grants()?
@@ -353,7 +364,7 @@ impl Project {
                 ))
             })?;
         let key = grant.edit.key();
-        if draft.is_some_and(|(saved, _)| saved != key) {
+        if reviewed.is_some_and(|(saved, _)| saved != key) {
             return Err(io::Error::other(
                 "The property declaration changed. Reopen it before editing.",
             ));
@@ -424,7 +435,7 @@ impl Project {
                 "edit did not produce the requested source property",
             ));
         }
-        if draft.is_some_and(|(_, active)| !active()) {
+        if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
         source_insertion::publish(&self.root, &selection.file, &selection.bytes, &candidate)?;

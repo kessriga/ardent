@@ -88,11 +88,11 @@ impl HostedAgent for Project {
                 return Err(io::Error::other("Codex returned an empty question"));
             }
         };
-        let descriptions = plan.review(self, &mut tools.revisions, &active)?;
+        let reviewed = plan.review(self, &mut tools.revisions, &active)?;
         let revisions = tools.revisions;
         let project = self.clone();
-        AgentPlan::new(descriptions, move |feedback| {
-            plan.execute(
+        AgentPlan::new(reviewed.descriptions(), move |feedback| {
+            reviewed.execute(
                 &project,
                 revisions,
                 &|| feedback.active(),

@@ -3,6 +3,7 @@ use std::io;
 
 use ardent_core::actions::{ArgumentEditor, AvailableActions, NodeAction};
 use ardent_core::outline;
+use ardent_core::tags::{ActionVerb, TagDefinitions};
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -14,7 +15,11 @@ pub(super) struct Plan {
     steps: Vec<Step>,
 }
 
-#[derive(Deserialize)]
+/// Steps whose property arguments are bound to the declarations shown for approval.
+#[derive(Debug)]
+pub(super) struct ReviewedPlan(Vec<Step>);
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
     verb: Verb,
@@ -22,7 +27,7 @@ struct Step {
     arguments: Vec<String>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Verb {
     #[serde(alias = "create")]
@@ -66,7 +71,7 @@ impl ChangedTargets {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Target {
     Node { node_path: String },
@@ -87,16 +92,37 @@ impl Target {
 }
 
 #[derive(Clone)]
-enum ReviewedNode<'a> {
+enum ReviewedNode {
     Existing(String),
-    Created { child_type: &'a str },
+    Created { properties: Vec<String> },
+}
+
+impl ReviewedNode {
+    fn created(child_type: &str, definitions: &TagDefinitions) -> io::Result<Self> {
+        // The hosted contract supports these follow-up edits on a newly created Rust function.
+        let mut properties = Vec::new();
+        if child_type == "rust.fn" && definitions.contains_tag(child_type) {
+            for choice in definitions
+                .action_declarations(child_type, &[])
+                .map_err(io::Error::other)?
+            {
+                let Some((_, local)) = choice.target.rsplit_once('.') else {
+                    continue;
+                };
+                if choice.verb == ActionVerb::SetProperty
+                    && matches!(local, "name" | "visibility" | "return-type")
+                    && definitions.is_format_member(child_type, &choice.target)
+                {
+                    properties.push(choice.target);
+                }
+            }
+        }
+        Ok(Self::Created { properties })
+    }
 }
 
 impl Step {
-    fn review_target<'a>(
-        &'a self,
-        results: &[ReviewedNode<'a>],
-    ) -> io::Result<(ReviewedNode<'a>, usize)> {
+    fn review_target(&mut self, results: &[ReviewedNode]) -> io::Result<(ReviewedNode, usize)> {
         let step = match &self.target {
             Target::Node { node_path } => {
                 return Ok((ReviewedNode::Existing(node_path.clone()), 0));
@@ -107,30 +133,45 @@ impl Step {
             .checked_sub(1)
             .and_then(|index| results.get(index))
             .ok_or_else(|| io::Error::other(format!("Invalid reference to step {step}")))?;
-        if let ReviewedNode::Created { child_type } = target {
-            let allowed = *child_type == "rust.fn"
-                && matches!(self.verb, Verb::SetProperty)
-                && matches!(self.arguments.as_slice(), [name, _] if matches!(name.as_str(), "name" | "visibility" | "return-type"));
-            if !allowed {
-                return Err(io::Error::other(format!(
+        if let ReviewedNode::Created { properties } = target {
+            let unavailable = || {
+                io::Error::other(format!(
                     "Invalid reference to step {step}: unavailable action for this step result"
-                )));
-            }
+                ))
+            };
+            let (Verb::SetProperty, [name, _]) = (self.verb, self.arguments.as_mut_slice()) else {
+                return Err(unavailable());
+            };
+            let mut matches = properties
+                .iter()
+                .filter(|key| key.rsplit_once('.').is_some_and(|(_, local)| local == name));
+            let (Some(key), None) = (matches.next(), matches.next()) else {
+                return Err(unavailable());
+            };
+            name.clone_from(key);
         }
         Ok((target.clone(), step))
     }
 
-    fn check_offer(&self, available: &AvailableActions, path: &str) -> io::Result<()> {
-        let permitted = match (self.verb, self.arguments.as_slice()) {
+    fn bind_offer(&mut self, available: &AvailableActions, path: &str) -> io::Result<()> {
+        let permitted = match (self.verb, self.arguments.as_mut_slice()) {
             (Verb::CreateNode, [child, args @ ..]) => available.create.iter().any(|s| {
                 s.child_type == *child
                     && args.len() <= s.arguments.len()
                     && !s.arguments.iter().skip(args.len()).any(|a| a.required)
             }),
-            (Verb::SetProperty, [property, _]) => available
-                .set_property
-                .iter()
-                .any(|p| p.node_path == path && p.property == *property),
+            (Verb::SetProperty, [property, _]) => {
+                if let Some(offer) = available
+                    .set_property
+                    .iter()
+                    .find(|offer| offer.node_path == path && offer.property == *property)
+                {
+                    property.clone_from(&offer.declaration);
+                    true
+                } else {
+                    false
+                }
+            }
             (Verb::SetContents, [value]) => {
                 let offer = available
                     .node_edits
@@ -183,17 +224,17 @@ impl Step {
 
 impl Plan {
     pub(super) fn review(
-        &self,
+        mut self,
         project: &Project,
         revisions: &mut BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<String>> {
+    ) -> io::Result<ReviewedPlan> {
         if self.steps.is_empty() {
             return Err(io::Error::other("The agent proposed no actions"));
         }
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
-        for (index, action) in self.steps.iter().enumerate() {
+        for (index, action) in self.steps.iter_mut().enumerate() {
             if !matches!(
                 (action.verb, action.arguments.as_slice()),
                 (Verb::DeleteNode, [])
@@ -221,20 +262,25 @@ impl Plan {
                 }
                 let property =
                     matches!(action.verb, Verb::SetProperty).then(|| action.arguments[0].as_str());
-                let (available, displaced) =
+                let (available, displaced, definitions) =
                     project.review_actions(path, None, Some(active), property)?;
                 super::observe(revisions, &actions::source_file(path), &available.revision)?;
-                action.check_offer(&available, path)?;
+                action.bind_offer(&available, path)?;
                 rewritten.record(index, action.verb, path, displaced);
+                if matches!(action.verb, Verb::CreateNode) {
+                    results.push(ReviewedNode::created(&action.arguments[0], &definitions)?);
+                    continue;
+                }
             }
-            results.push(match action.verb {
-                Verb::CreateNode => ReviewedNode::Created {
-                    child_type: &action.arguments[0],
-                },
-                _ => target,
-            });
+            results.push(target);
         }
-        Ok(self.steps.iter().map(Step::describe).collect())
+        Ok(ReviewedPlan(self.steps))
+    }
+}
+
+impl ReviewedPlan {
+    pub(super) fn descriptions(&self) -> Vec<String> {
+        self.0.iter().map(Step::describe).collect()
     }
 
     pub(super) fn execute(
@@ -246,7 +292,7 @@ impl Plan {
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
-        for (index, action) in self.steps.into_iter().enumerate() {
+        for (index, action) in self.0.into_iter().enumerate() {
             if !active() {
                 return Err(io::Error::other("Plan execution cancelled"));
             }
@@ -266,14 +312,8 @@ impl Plan {
                 (Verb::CreateNode, [child_type, args @ ..]) => {
                     project.create_at(&target, Some(revision), child_type, args, Some(active))
                 }
-                (Verb::SetProperty, [property, value]) => project
-                    .set_property_with_displaced(
-                        &target,
-                        Some(revision),
-                        property,
-                        value,
-                        Some(active),
-                    )
+                (Verb::SetProperty, [declaration, value]) => project
+                    .set_reviewed_property(&target, revision, declaration, value, active)
                     .map(|(changed, revision, paths)| {
                         displaced = paths;
                         (changed, revision)
