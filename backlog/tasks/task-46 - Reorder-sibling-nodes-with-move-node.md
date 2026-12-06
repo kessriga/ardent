@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 12:09'
+updated_date: '2026-12-06 12:33'
 labels: []
 milestone: m-4
 dependencies: []
@@ -80,6 +80,11 @@ Address PR review: preserve view file metadata and bind receipt recovery to the 
 ownership into format plugins; verify differently indented Markdown siblings; avoid unrelated placement discovery during
 agent review and batch public discovery; validate the active picker target and display all error messages outside the
 Explorer. Add regressions and run the fast gate.
+
+Second review: enforce Rust lexical owners, accept Markdown scanner indentation outside the moved interval, preflight
+stored creation with the same metadata rules used to publish, and identify missing reorder sources. Preserve queued
+shortcuts and pageable diagnostics, fix unbound retry hints, and avoid reparsing unrelated views when binding action
+revisions. Verify all reported cases and rerun the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -97,4 +102,11 @@ reported punctuation, indentation and line-ending cases. The sidecar test preser
 sync and reorder and rejected a different source file with identical bytes during recovery. With compiled plugins
 cached, listing 498 placements on a 250-item Markdown checklist took 0.29 seconds, including when a heading followed the
 list. Strict OpenSpec validation passed all 16 items. The maintainer's full gate and archive remain pending.
+
+Second review fixes passed all 355 tests in just check-fast. The bundled Rust plugin preserves lexical blocks, and
+Markdown can move the last of three list items to the first position, including inside a quote. Stored creation rejects
+an unsupported macOS sidecar flag before changing source. The terminal retained queued movement after a rejection, paged
+project warnings alongside a refresh error, and showed the configured retry key. With 15,000 unrelated saved entries,
+listing actions took a median of 0.54 seconds over five runs (0.33 seconds with those entries removed, 2.7 seconds
+before the fix). Changing an incoming reference in a different view still changes the action revision.
 <!-- SECTION:NOTES:END -->

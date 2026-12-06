@@ -208,7 +208,13 @@ impl Project {
         path: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
-        self.select(path, revision, None)?.available_properties()
+        self.inspect(
+            path,
+            revision,
+            None,
+            |dir| super::project_lock(dir, revision),
+            Selection::available_properties,
+        )
     }
 
     pub(crate) fn available_actions(
@@ -217,10 +223,19 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
-        self.select(path, revision, active)?
-            .inspect_snapshot(|selection| {
-                selection.collect_offers(path, active.unwrap_or(&|| true))
-            })
+        self.inspect(
+            path,
+            revision,
+            active,
+            |dir| {
+                if active.is_some() {
+                    super::try_project_lock(dir)
+                } else {
+                    super::project_lock(dir, revision)
+                }
+            },
+            |selection| selection.collect_offers(path, active.unwrap_or(&|| true)),
+        )
     }
 }
 

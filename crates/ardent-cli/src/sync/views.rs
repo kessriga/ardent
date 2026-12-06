@@ -113,6 +113,9 @@ pub(super) fn sync(
     }
     let mut signature = context::signature(report, plugins, complete, &files);
     let verified = report.errors.is_empty() && context::cached(root, &signature);
+    if verified {
+        identity::remember(root, &files);
+    }
     if verified && matches!(mode, super::Run::Once) {
         return Ok(());
     }
@@ -182,6 +185,7 @@ pub(super) fn sync(
         )?;
         let next = context::signature(report, plugins, complete, &files);
         if next == signature {
+            identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
                 report.positions = identity::positions(&files);
             }

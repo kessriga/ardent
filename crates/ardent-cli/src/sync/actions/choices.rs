@@ -13,8 +13,13 @@ impl Project {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select(path, None, Some(active))?
-            .inspect_snapshot(|selection| selection.choices(path, active))
+        self.inspect(
+            path,
+            None,
+            Some(active),
+            super::try_project_lock,
+            |selection| selection.choices(path, active),
+        )
     }
 }
 

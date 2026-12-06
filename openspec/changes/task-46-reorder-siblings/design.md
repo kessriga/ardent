@@ -34,6 +34,10 @@ and plugin support. The parent stays the same and needs no receipt grant. An exp
 current order can return the existing path and revision without touching disk. A request using the source itself as the
 sibling is invalid.
 
+Sync indexes the source files referenced by numbered paths under each saved view's content hash. Action discovery reads
+the current view bytes before taking the project lock. An edit that adds an incoming reference therefore changes the
+reviewed revision even when it occurs in another file's view. Execution checks the live revision under the lock.
+
 ### Let the format describe the boundaries
 
 Add an optional sibling placement interface in `wit/format.wit` following the optional deletion export and Decision 8.

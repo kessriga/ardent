@@ -31,15 +31,37 @@ pub(super) fn discover(
 
 pub(super) fn discover_matching(
     root: &Path,
-    mut names: CacheNames<'_>,
+    names: CacheNames<'_>,
     errors: &mut Vec<String>,
     include: impl Fn(&Path) -> bool,
 ) -> io::Result<(Files, HashSet<PathBuf>)> {
-    let mut unreadable = HashSet::new();
     let mut files = Files::new();
+    let unreadable = visit(root, names, errors, |relative| {
+        if include(relative) {
+            let bytes = read_regular(root, relative)?;
+            files.insert(
+                relative.to_owned(),
+                Stored {
+                    view: parse(&bytes)?,
+                    digest: Some(structure::content_hash(&bytes)),
+                },
+            );
+        }
+        Ok(())
+    })?;
+    Ok((files, unreadable))
+}
+
+pub(super) fn visit(
+    root: &Path,
+    mut names: CacheNames<'_>,
+    errors: &mut Vec<String>,
+    mut visit_file: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<HashSet<PathBuf>> {
+    let mut unreadable = HashSet::new();
     let base = root.join("views");
     match base.symlink_metadata() {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((files, unreadable)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(unreadable),
         Ok(meta) if !meta.is_dir() => {
             return Err(io::Error::other(format!(
                 "{} must be a directory",
@@ -97,26 +119,14 @@ pub(super) fn discover_matching(
                 dirs.push(relative.to_owned());
             } else if !source.as_os_str().is_empty()
                 && relative.extension().is_some_and(|ext| ext == "yaml")
-                && include(relative)
+                && let Err(err) = visit_file(relative)
             {
-                match read_regular(root, relative).and_then(|bytes| {
-                    Ok(Stored {
-                        view: parse(&bytes)?,
-                        digest: Some(structure::content_hash(&bytes)),
-                    })
-                }) {
-                    Ok(stored) => {
-                        files.insert(relative.to_owned(), stored);
-                    }
-                    Err(err) => {
-                        unreadable.insert(relative.to_owned());
-                        errors.push(format!("{}: {err}", path.display()));
-                    }
-                }
+                unreadable.insert(relative.to_owned());
+                errors.push(format!("{}: {err}", path.display()));
             }
         }
     }
-    Ok((files, unreadable))
+    Ok(unreadable)
 }
 
 impl Stored {

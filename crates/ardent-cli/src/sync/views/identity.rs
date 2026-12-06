@@ -6,8 +6,11 @@ use std::sync::{Arc, RwLock};
 
 use ardent_core::outline;
 
-use super::files::{self, Files};
+use super::files::Files;
+
+mod sources;
 use crate::sync::actions;
+pub(super) use sources::remember;
 
 #[derive(Clone, Default)]
 pub(crate) struct Snapshot(Arc<RwLock<BTreeMap<String, String>>>);
@@ -23,9 +26,9 @@ impl Snapshot {
     }
 }
 
-pub(crate) fn bind(root: &Path, file: &str, revision: String) -> io::Result<String> {
-    let (views, _) = files::discover(root, Default::default(), &mut Vec::new())?;
-    Ok(with_suffix(revision, positions(&views).remove(file)))
+pub(crate) fn suffix(root: &Path, file: &str) -> io::Result<Option<String>> {
+    let views = sources::for_source(root, file)?;
+    Ok(positions(&views).remove(file))
 }
 
 pub(crate) fn with_suffix(mut revision: String, suffix: Option<String>) -> String {
@@ -80,6 +83,7 @@ fn numbered(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::files;
     use super::*;
     use ardent_core::view::ViewFile;
 

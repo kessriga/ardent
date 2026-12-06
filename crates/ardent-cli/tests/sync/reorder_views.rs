@@ -221,3 +221,51 @@ fn tuple_field_restrictions_follow_the_displaced_field() -> TestResult {
     assert_eq!(identity, same_file::Handle::from_path(project.path(file))?);
     Ok(())
 }
+
+#[test]
+fn action_revision_detects_new_incoming_references_in_an_unrelated_view() -> TestResult {
+    let project = Project::new()?;
+    project.write("one.md", "- a\n- b\n")?;
+    project.write("other.md", "# Other\n")?;
+    let path = ".ardent/views/other.md/notes.yaml";
+    let view = |reference: &str| {
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: 'other.md', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: \"@[{reference}#list.1/item.1]\"}}\n"
+        )
+    };
+    let revision = || -> Result<String, Box<dyn std::error::Error>> {
+        let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(project.root())
+            .args(["action", "list", "--with-revision", "one.md#list.1/item.1"])
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?
+            .lines()
+            .next()
+            .ok_or("missing revision")?
+            .to_owned())
+    };
+    project.write(path, &view("two.md"))?;
+    let original = revision()?;
+    let index = project.path(".ardent/cache/verified/views/position-sources-v1.json");
+    assert!(!index.exists(), "action discovery must be read-only");
+    project.sync()?.assert_success();
+    assert!(index.is_file());
+    assert_eq!(original, revision()?);
+    // The change is the same size and can arrive via replacement. YAML escapes must also resolve.
+    let replacement = project.path("replacement");
+    fs::write(&replacement, view("one.md"))?;
+    fs::rename(replacement, project.path(path))?;
+    let referenced = revision()?;
+    assert_ne!(original, referenced);
+    fs::remove_file(&index)?;
+    project.write(path, &view(r"o\x6Ee.md"))?;
+    assert_eq!(referenced, revision()?);
+    project.write(path, &view("two.md"))?;
+    assert_eq!(original, revision()?);
+    Ok(())
+}
