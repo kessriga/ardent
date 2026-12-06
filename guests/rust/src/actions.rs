@@ -1,12 +1,12 @@
 use ardent_format_guest::actions::{Argument, Grant, Guest, Insertion, Signature};
 use tree_sitter::Node;
-use unicode_normalization::UnicodeNormalization;
 
 use super::{Component, ENGINE, parameters, tags};
 use declaration::Form;
 
 mod declaration;
 mod insertion;
+mod names;
 
 pub(super) fn constraint(child: &str, argument: &str) -> Option<&'static str> {
     declaration::constraint(child, argument)
@@ -229,7 +229,7 @@ impl<'tree> Target<'_, 'tree> {
             return insertion::at(self.start, content);
         };
         if declaration::inputs(child, self.form()).first() == Some(&"name") {
-            check_name(container, source, child, &args[0])?;
+            names::check(container, source, child, &args[0])?;
         }
         match self.tag {
             "where" | "params" | "generic-params" | "enum" | "struct" | "union" | "variant" => {
@@ -246,8 +246,9 @@ impl<'tree> Target<'_, 'tree> {
             syn::parse_str::<GenericParam>(text).map_err(|_| "expected one generic parameter")?;
         let (ident, prefix) = match &parameter {
             GenericParam::Lifetime(p) => (&p.lifetime.ident, "'"),
-            GenericParam::Type(p) => (&p.ident, ""),
-            GenericParam::Const(p) => (&p.ident, ""),
+            GenericParam::Type(p) if p.default.is_none() => (&p.ident, ""),
+            GenericParam::Const(p) if p.default.is_none() => (&p.ident, ""),
+            _ => return Err("function generic parameters cannot have defaults".into()),
         };
         let name = ident.to_string();
         if !valid_identifier(&name) {
@@ -256,7 +257,7 @@ impl<'tree> Target<'_, 'tree> {
         let Some(container) = self.syntax else {
             return insertion::at(self.start, format!("<{text}>"));
         };
-        check_name(container, source, "generic", &format!("{prefix}{name}"))?;
+        names::check(container, source, "generic", &format!("{prefix}{name}"))?;
         if matches!(parameter, GenericParam::Lifetime(_)) {
             insertion::prepend_list(container, text)
         } else {
@@ -312,56 +313,6 @@ fn can_accept_receiver(params: Node<'_>) -> bool {
         && !params
             .named_children(&mut params.walk())
             .any(parameters::is_receiver)
-}
-
-fn check_name(container: Node<'_>, source: &[u8], child: &str, name: &str) -> Result<(), String> {
-    let in_namespace = |node: Node<'_>| match child {
-        "fn" | "const" | "static" => match node.kind() {
-            "function_item" | "function_signature_item" | "const_item" | "static_item" => true,
-            "struct_item" => node
-                .child_by_field_name("body")
-                .is_none_or(|n| n.kind() == "ordered_field_declaration_list"),
-            _ => false,
-        },
-        "mod" | "struct" | "enum" | "union" | "type" | "trait" => matches!(
-            node.kind(),
-            "mod_item"
-                | "struct_item"
-                | "enum_item"
-                | "union_item"
-                | "type_item"
-                | "associated_type"
-                | "trait_item"
-        ),
-        "macro" => node.kind() == "macro_definition",
-        "generic" => matches!(
-            node.kind(),
-            "type_parameter" | "lifetime_parameter" | "const_parameter"
-        ),
-        "field" => node.kind() == "field_declaration",
-        "variant" => node.kind() == "enum_variant",
-        "parameter" => matches!(node.kind(), "parameter" | "variadic_parameter"),
-        _ => false,
-    };
-    let spelling = name.strip_prefix("r#").unwrap_or(name);
-    for member in container
-        .named_children(&mut container.walk())
-        .filter(|n| in_namespace(*n))
-    {
-        if let Some(existing) = member
-            .child_by_field_name("name")
-            .or_else(|| member.child_by_field_name("pattern"))
-            .and_then(|n| n.utf8_text(source).ok())
-            && existing
-                .strip_prefix("r#")
-                .unwrap_or(existing)
-                .nfc()
-                .eq(spelling.nfc())
-        {
-            return Err(format!("name {name} is already in use in this block"));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

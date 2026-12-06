@@ -469,3 +469,65 @@ fn appending_a_field_leaves_the_previous_fields_trailing_comment_on_its_line() -
     outline(&draft)?;
     Ok(())
 }
+
+#[test]
+fn function_generics_reject_defaults_even_in_an_empty_list() {
+    for source in ["fn f() {}", "fn f<U>() {}"] {
+        for declaration in ["T = u8", "const N: usize = 1"] {
+            let result = create(
+                source,
+                "a.rs#fn f/generic-params",
+                "generic",
+                &[declaration],
+            );
+            assert!(
+                result.is_err_and(|e| e.contains("cannot have defaults")),
+                "{declaration}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parameter_names_check_nested_bindings_and_ignore_field_labels() {
+    let source = "fn f((x, y): (u8, u8), Point { source: ref alias, short }: Point) {}";
+    let add = |name| create(source, "a.rs#fn f/params", "parameter", &[name, "u8"]);
+    for name in ["x", "y", "alias", "short"] {
+        assert!(
+            add(name).is_err_and(|e| e.contains("already in use")),
+            "{name}"
+        );
+    }
+    for name in ["source", "Point", "fresh"] {
+        assert!(add(name).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn explicit_imports_bind_the_alias_in_the_selected_scope() {
+    let source = "mod m { pub use std::io::{self, Read, Write as Writer}; use std::fmt::*; }";
+    let add = |name| create(source, "a.rs#mod m", "struct", &[name]);
+    for name in ["io", "Read", "Writer"] {
+        assert!(
+            add(name).is_err_and(|e| e.contains("already in use")),
+            "{name}"
+        );
+    }
+    for name in ["Write", "fmt", "Display"] {
+        assert!(add(name).is_ok(), "{name}");
+    }
+    assert!(create(source, "a.rs#mod m", "fn", &["io"]).is_ok());
+    assert!(create(source, "a.rs", "struct", &["Read"]).is_ok());
+}
+
+#[test]
+fn known_local_imports_only_reserve_their_own_namespace() {
+    let source =
+        "mod m { pub struct Record {} pub fn f() {} } use self::m::{Record as Item, f as F};";
+    assert!(create(source, "a.rs", "struct", &["Item"]).is_err());
+    assert!(create(source, "a.rs", "fn", &["Item"]).is_ok());
+    assert!(create(source, "a.rs", "fn", &["F"]).is_err());
+    assert!(create(source, "a.rs", "struct", &["F"]).is_ok());
+    let both = "mod m { pub struct Record {} pub use std::mem::drop as Record; } use self::m::Record as Item;";
+    assert!(create(both, "a.rs", "fn", &["Item"]).is_err());
+}
