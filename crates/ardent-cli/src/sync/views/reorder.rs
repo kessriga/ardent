@@ -189,9 +189,12 @@ impl Receipt {
     }
 
     fn current_source(&self, root: &Path) -> io::Result<(FileIdentity, String)> {
-        let file = source_insertion::open_project_file(root, Path::new(&self.file))?;
-        let bytes = source::read(&file, file.metadata()?.len(), MAX_SOURCE_BYTES)?;
-        Ok((FileIdentity::read(&file)?, structure::content_hash(&bytes)))
+        source_insertion::open_project_file(root, Path::new(&self.file))
+            .and_then(|file| {
+                let bytes = source::read(&file, file.metadata()?.len(), MAX_SOURCE_BYTES)?;
+                Ok((FileIdentity::read(&file)?, structure::content_hash(&bytes)))
+            })
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", self.file)))
     }
 
     fn is_published_source(&self, identity: FileIdentity, digest: &str) -> bool {

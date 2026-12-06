@@ -137,6 +137,11 @@ fn swap_checkboxes(second: &str) -> TestResult {
     if unchanged_bytes {
         let backup = project.path("published-source");
         fs::rename(&source_path, &backup)?;
+        let missing = project.sync()?;
+        assert!(!missing.0.status.success());
+        assert!(missing.stderr().contains(file), "{}", missing.stderr());
+        assert_eq!(fs::read(project.path(incoming))?, original_links);
+        assert!(project.path(".ardent/.pending-reorder.yaml").exists());
         fs::write(&source_path, &original_source)?;
         let failed = project.sync()?;
         assert!(!failed.0.status.success());

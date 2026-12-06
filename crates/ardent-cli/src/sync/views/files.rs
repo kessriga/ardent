@@ -153,7 +153,18 @@ impl Stored {
     }
 
     /// Exercise the destination's creation and replacement access before a paired source write.
-    pub(super) fn preflight_save(&self, root: &Path, path: &Path) -> io::Result<()> {
+    pub(super) fn preflight_save(
+        &self,
+        root: &Path,
+        path: &Path,
+        original: Option<&[u8]>,
+        candidate: &[u8],
+    ) -> io::Result<()> {
+        if let Some(bytes) = original {
+            let target = Target::open(root, path, bytes)?;
+            target.stage(candidate)?;
+            return target.verify(bytes);
+        }
         let parent = path
             .parent()
             .and_then(Path::to_str)
@@ -161,24 +172,23 @@ impl Stored {
         let directory = layout::create_dir(root, parent)?;
         let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
         let probe = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-        let file = self.stage_file(stage.path(), root, path, path)?;
+        let file = Self::stage_new_file(stage.path(), root, path, path)?;
         file.persist(&probe).map_err(|e| e.error)?;
         probe.close()?;
         self.check_revision(root, path)
     }
 
-    fn stage_file(
-        &self,
+    fn stage_new_file(
         stage: &Path,
         root: &Path,
         path: &Path,
         source: &Path,
     ) -> io::Result<tempfile::NamedTempFile> {
         let file = tempfile::NamedTempFile::new_in(stage)?;
-        let reference = root.join(if self.digest.is_some() { path } else { source });
+        let reference = root.join(source);
         // A new sidecar inherits creation permissions from its destination directory.
         let new_reference;
-        let reference = if self.digest.is_none() && source == path {
+        let reference = if source == path {
             let parent = reference
                 .parent()
                 .ok_or_else(|| io::Error::other("missing view directory"))?;
@@ -238,7 +248,7 @@ impl Stored {
                 root,
                 path,
                 text.as_bytes(),
-                |_| self.stage_file(stage.path(), root, path, source),
+                |_| Self::stage_new_file(stage.path(), root, path, source),
                 || self.check_revision(root, path),
             )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));
