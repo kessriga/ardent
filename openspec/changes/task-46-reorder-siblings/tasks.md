@@ -47,7 +47,10 @@
       steps. Test dismissal, approval, a substituted destination, an external edit and a later step whose old path now
       names another node. Document a reviewed move.
 
-- [x] 4.3 Declare the move arguments once and expose eligible direction-and-sibling pairs in discovery and inspection.
+- [x] 4.3 Declare the move arguments once and expose eligible direction-and-sibling pairs in action discovery.
+
+- [x] 4.4 Remove the concrete choice list from action properties. Preview long node paths in one row and unfold them to
+      read their full text.
 
 ## 5. Verify the integrated change
 

@@ -489,10 +489,9 @@ ardent action run --revision TOKEN 'notes.md#list.1/item.2' move-node before 'no
 
 The move prints the resulting node path and revision. Use `after` to place the subtree immediately after its sibling. In
 Outline, use Alt+j or Alt+k for an adjacent sibling, or expand `@move-node` in the action list and press Enter on a
-placement. In the property viewer, expand `@move-node → offered` to see which direction is available for each sibling.
-Deadlines, tags, restrictions and references stay with their nodes when positions change. An earlier revision or preview
-expires if the move exchanges numbered paths with different saved entries or incoming references, even when the source
-bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
+placement. Deadlines, tags, restrictions and references stay with their nodes when positions change. An earlier revision
+or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
+the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
 The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
 
@@ -588,8 +587,8 @@ press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibilit
 granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a
 `@create-node` action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag
 declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values. On
-a concrete action, `offered` lists the offers for that selection and `enabled` shows whether it can run. Choose a child
-type in the action picker to see the properties it needs.
+a concrete action, `enabled` shows whether it can run. Choose a child type in the action picker to see the properties it
+needs.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the

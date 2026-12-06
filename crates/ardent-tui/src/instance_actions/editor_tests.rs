@@ -66,8 +66,28 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
             && screen.contains("arguments: property, value"),
         "{screen}"
     );
-    press(&mut browser, &[Down; 8]);
-    press(&mut browser, &[Char('l'), Down, Char('l'), Down, Char('e')]);
+    for name in [
+        "▸ arguments:",
+        "▸ property:",
+        "▸ allowed-values:",
+        "▸ visibility",
+    ] {
+        let selected = |browser: &Browser| {
+            crate::render::snapshot(browser, 90, 30)
+                .0
+                .iter()
+                .any(|line| line.contains('>') && line.contains(name))
+        };
+        for _ in 0..16 {
+            if selected(&browser) {
+                break;
+            }
+            press(&mut browser, &[Down]);
+        }
+        assert!(selected(&browser), "expected to select {name}");
+        press(&mut browser, &[Char('l')]);
+    }
+    press(&mut browser, &[Down, Char('e')]);
     let cursor = browser.property_cursor().expect("viewer");
     let draft = cursor.draft.as_ref().expect("enabled editor");
     assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));

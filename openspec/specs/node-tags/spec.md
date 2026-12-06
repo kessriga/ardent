@@ -212,10 +212,9 @@ action is enabled there. Disabling it on a node SHALL restrict direct deletion o
 ### Requirement: Inspect the properties of an action
 
 Every action SHALL have type `#action` and inherit from `#root`. Its common properties SHALL include Boolean `enabled`,
-the ordered list of concrete offers `offered`, `granted-by` (tag references) and `arguments` (ordered argument
-instances). The sole argument of `create-node`, `child-type`, SHALL be required and take one Tag reference. The required
-`property` selector SHALL take one qualified property declaration reference. Each selector SHALL expose its choices in
-`allowed-values`.
+`granted-by` (tag references) and `arguments` (ordered argument instances). The sole argument of `create-node`,
+`child-type`, SHALL be required and take one Tag reference. The required `property` selector SHALL take one qualified
+property declaration reference. Each selector SHALL expose its choices in `allowed-values`.
 
 #### Scenario: Inspect inherited and local grants on a Rust function
 
@@ -225,11 +224,11 @@ instances). The sole argument of `create-node`, `child-type`, SHALL be required 
 - **AND** the choices identify `root.name` from `#root`, `rust.vis-item.visibility` from `#rust.vis-item` and
   `rust.fn.return-type` from `#rust.fn`
 
-#### Scenario: Inspect concrete offers
+#### Scenario: Inspect a move with several eligible placements
 
-- **WHEN** an action has concrete offers for the selection
-- **THEN** its `offered` property lists those offers and their targets
-- **AND** inspecting the `#action` declaration shows both `offered` and `enabled`
+- **WHEN** a reader opens the properties of a move action
+- **THEN** the inspector shows its grant, enabled state, target node path and argument declarations
+- **AND** the action picker lists the eligible direction-and-sibling pairs
 
 #### Scenario: Inspect an action with no arguments
 

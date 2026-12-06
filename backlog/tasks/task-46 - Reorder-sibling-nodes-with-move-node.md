@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 12:54'
+updated_date: '2026-12-06 19:13'
 labels: []
 milestone: m-4
 dependencies: []
@@ -88,6 +88,9 @@ revisions. Verify all reported cases and rerun the fast gate.
 
 Keep move argument metadata independent of the current outline. Describe direction and the required sibling node path
 once, offer legal pairs to the picker and agent, and verify asymmetric placements and rejection of an unoffered move.
+
+Remove the offered property from all action declarations and inspector projections. Display long node paths with the
+same one-line ellipsis and full-text access as descriptions. Verify both interfaces and update the specs.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,4 +120,9 @@ The move signature now declares before and after plus a required NodePath. The i
 use the computed direction-and-sibling pairs. With Markdown headings at different levels, the packaged CLI offered and
 accepted before Install, rejected after Install at the same revision, and preserved the file on rejection. All 356 tests
 in just check-fast and all 16 items in strict OpenSpec validation passed.
+
+Removed the offered property from the action declaration and all action inspectors. The picker and hosted agent still
+list executable choices. Long node paths now fit on one row with an ellipsis. Terminal regression tests cover the
+screenshot path, folding and unfolding it, and choosing a move by its full path. The fast gate passed 357 tests, and all
+16 items passed strict OpenSpec validation.
 <!-- SECTION:NOTES:END -->

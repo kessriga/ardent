@@ -37,10 +37,6 @@ pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
 
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (kind, description) = match key {
-        "action.offered" => (
-            "List<Action>",
-            "The concrete choices for this action on the inspected node.",
-        ),
         "action.enabled" => ("Boolean", "Whether this action can run on this node."),
         "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
         "action.arguments" => ("List<Argument>", "The arguments in invocation order."),

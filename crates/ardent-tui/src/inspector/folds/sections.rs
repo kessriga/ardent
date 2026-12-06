@@ -390,30 +390,21 @@ formats: {rust: {}}",
                     "The new value of the selected property."
                 );
             }
-            let offers = fields.iter().find(|f| f.0 == "offered").expect("offered");
-            assert_eq!(offers.2.as_deref(), Some("action.offered"));
-            let Contents::Fields(offers) = &offers.3 else {
-                return Err("expected offers".into());
-            };
-            let Contents::Fields(offer) = &offers[0].3 else {
-                return Err("expected offer".into());
-            };
-            for fields in [offer, details] {
-                let arguments = fields.iter().find(|f| f.0 == "arguments");
-                if grant.verb == ActionVerb::SetProperty {
-                    let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
-                        return Err("expected concrete arguments".into());
-                    };
-                    let definition = definitions
-                        .property_definition(&grant.target)
-                        .expect("declaration");
-                    assert_eq!(
-                        description(&inputs[0]),
-                        definition.description.expect("description")
-                    );
-                } else {
-                    assert!(arguments.is_none());
-                }
+            assert!(fields.iter().all(|f| f.0 != "offered"));
+            let arguments = details.iter().find(|f| f.0 == "arguments");
+            if grant.verb == ActionVerb::SetProperty {
+                let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
+                    return Err("expected concrete arguments".into());
+                };
+                let definition = definitions
+                    .property_definition(&grant.target)
+                    .expect("declaration");
+                assert_eq!(
+                    description(&inputs[0]),
+                    definition.description.expect("description")
+                );
+            } else {
+                assert!(arguments.is_none());
             }
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(

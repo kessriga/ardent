@@ -266,12 +266,7 @@ impl TagDefinitions {
                     "root.name",
                 ],
                 TAG => &["tag.color", "tag.edit-action", "tag.final"],
-                ACTION => &[
-                    "action.enabled",
-                    "action.granted-by",
-                    "action.arguments",
-                    "action.offered",
-                ],
+                ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
                 PROPERTY => &[
                     "property.required",
                     "property.value-type",

@@ -13,8 +13,8 @@ targets and the source grant before writing.
 
 - **WHEN** a node can move before a particular sibling but cannot move after it
 - **THEN** the argument signature declares the directions `before` and `after` and a required sibling node path
-- **AND** the sibling argument has no `allowed-values`. The inspector, action picker and hosted agent list only the
-  eligible pairs, and submitting the unoffered pair fails.
+- **AND** the sibling argument has no `allowed-values`. The action picker and hosted agent list only the eligible pairs,
+  and submitting the unoffered pair fails.
 
 #### Scenario: Move a section directly to the first or last position
 

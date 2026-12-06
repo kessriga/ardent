@@ -202,33 +202,6 @@ fn group(
         }
         fields.push(arguments(entries));
     }
-    let offers: Vec<_> = choices
-        .iter()
-        .filter_map(|grant| {
-            let action = grant.instance?;
-            let mut details = grant.details();
-            let reference = match grant.verb {
-                ActionVerb::SetProperty => Contents::Declaration(grant.target.into()),
-                _ => Contents::AllowedType(grant.target.into(), Vec::new()),
-            };
-            details.push((
-                "declaration".into(),
-                property("declaration", grant.target.into()),
-                (grant.verb == ActionVerb::SetProperty).then(|| grant.target.into()),
-                reference,
-            ));
-            if grant.verb == ActionVerb::SetProperty {
-                details.push(grant.value_argument(definitions));
-            }
-            Some((
-                format!("{} on {}", grant.target, action.node_path),
-                property("", action.label.clone()),
-                None,
-                Contents::Fields(details),
-            ))
-        })
-        .collect();
-    fields.push(list("offered", Some("action.offered"), offers));
     (
         name.into(),
         property("", format!("@{name}")),
@@ -271,25 +244,6 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             fields.push(scalar("editor", editor.as_str(), None));
         }
     }
-    let offers = match grant.instance {
-        Some(action) if grant.verb == ActionVerb::MoveNode => action
-            .signature
-            .placements
-            .iter()
-            .map(|placement| {
-                let label = format!("{} {}", placement.direction.as_str(), placement.sibling);
-                (label.clone(), property("", label), None, Contents::Scalar)
-            })
-            .collect(),
-        Some(action) => vec![(
-            action.node_path.clone(),
-            property("", action.label.clone()),
-            None,
-            Contents::Fields(grant.details()),
-        )],
-        None => Vec::new(),
-    };
-    fields.push(list("offered", Some("action.offered"), offers));
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = format!("{name} {}", grant.target);
     if let Some(instance) = grant.instance {

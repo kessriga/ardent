@@ -14,7 +14,6 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     for (key, kind) in [
         ("root.name", "String"),
         ("action.enabled", "Boolean"),
-        ("action.offered", "List<Action>"),
         ("action.arguments", "List<Argument>"),
         ("action.granted-by", "List<Tag>"),
     ] {
@@ -26,6 +25,7 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
             kind
         );
     }
+    assert!(defs.property_definition("action.offered").is_none());
     let argument = defs.inspect_tag("argument").ok_or("missing argument tag")?;
     assert_eq!(defs.prototypes("argument"), Some(vec!["root"]));
     for key in [

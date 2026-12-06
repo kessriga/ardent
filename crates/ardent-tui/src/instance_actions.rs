@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 
 use ardent_core::actions::{
-    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SiblingPlacement,
-    SourceActions,
+    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SourceActions,
 };
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
@@ -33,7 +32,6 @@ pub(crate) struct InspectorAction {
 pub(crate) struct Signature {
     pub(crate) arguments: Vec<ActionParameter>,
     pub(crate) editor: Option<ArgumentEditor>,
-    pub(crate) placements: Vec<SiblingPlacement>,
 }
 
 impl InspectorAction {
@@ -71,7 +69,6 @@ impl InspectorAction {
                 Signature {
                     arguments: vec![ActionParameter::required("value", None)],
                     editor: Some(action.editor),
-                    ..Signature::default()
                 },
             ));
         }
@@ -80,10 +77,7 @@ impl InspectorAction {
                 target,
                 target,
                 "move-node".into(),
-                Signature {
-                    placements: actions.moves,
-                    ..Signature::default()
-                },
+                Signature::default(),
             ));
         }
         if let Some(path) = actions.delete {

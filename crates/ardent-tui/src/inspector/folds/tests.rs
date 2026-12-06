@@ -36,7 +36,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
         unreachable!()
     };
     let field = |key| fields.iter().find(|f| f.0 == key).expect("action field");
-    assert_eq!(field("offered").1.value, "before guide.md#Guide/Install");
+    assert!(fields.iter().all(|f| f.0 != "offered"));
     let Contents::Fields(inputs) = &field("arguments").3 else {
         unreachable!()
     };
@@ -1006,7 +1006,7 @@ fn action_tag_groups_top_level_fields_and_keeps_unfolded_declarations_together()
         .filter(|row| row.path.len() == 2 && row.path[0] == "properties")
         .collect();
     assert!(members.iter().all(|row| row.section.is_none()));
-    for key in ["root.type", "action.offered", "action.enabled"] {
+    for key in ["root.type", "action.arguments", "action.enabled"] {
         assert!(
             members
                 .iter()
@@ -1017,7 +1017,7 @@ fn action_tag_groups_top_level_fields_and_keeps_unfolded_declarations_together()
 }
 
 #[test]
-fn inspecting_an_actions_offered_list_and_enabled_opens_their_declarations() -> io::Result<()> {
+fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     use crate::instance_actions::InspectorAction;
     use ardent_core::actions::AvailableActions;
     let page = Page::new(function_document(false))?;
@@ -1047,30 +1047,29 @@ fn inspecting_an_actions_offered_list_and_enabled_opens_their_declarations() -> 
         rows.iter()
             .any(|row| row.section.as_deref() == Some("#action"))
     );
-    for (field, kind) in [("offered", "List<Action>"), ("enabled", "Boolean")] {
-        let row = rows
+    assert!(rows.iter().all(|r| r.property.name != "offered"));
+    let row = rows
+        .iter()
+        .find(|row| row.property.name == "enabled")
+        .expect("action field");
+    let info = page
+        .selected_inspection(
+            super::super::InspectionKind::Property,
+            PropertyList::Modal,
+            Some(inspected),
+            row.root,
+            &folds,
+        )
+        .expect("declaration viewer");
+    assert_eq!(info.subject.title(), "action.enabled");
+    let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
+    assert!(
+        metadata
             .iter()
-            .find(|row| row.property.name == field)
-            .expect("action field");
-        let info = page
-            .selected_inspection(
-                super::super::InspectionKind::Property,
-                PropertyList::Modal,
-                Some(inspected),
-                row.root,
-                &folds,
-            )
-            .expect("declaration viewer");
-        assert_eq!(info.subject.title(), format!("action.{field}"));
-        let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
-        assert!(
-            metadata
-                .iter()
-                .any(|r| r.section.as_deref() == Some("#property")
-                    && r.property.name == "value-type"
-                    && r.property.value == kind)
-        );
-    }
+            .any(|r| r.section.as_deref() == Some("#property")
+                && r.property.name == "value-type"
+                && r.property.value == "Boolean")
+    );
     Ok(())
 }
 
