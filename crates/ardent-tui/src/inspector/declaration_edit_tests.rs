@@ -516,6 +516,12 @@ tag-definitions:
             .join("\n")
             .contains("┌─#review → params properties─")
     );
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("type: #node")
+    );
     assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ⚬ priority: 2", &load);
     press(&mut browser, Char('e'));

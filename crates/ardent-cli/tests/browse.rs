@@ -1214,16 +1214,14 @@ fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
     session.keys(b"ljl")?;
     session.wait_screen(&["#rust.fn properties", "▾ generic-params"], &["reviewer:"])?;
     session.keys(b"p")?;
-    let child = session.wait_screen(
-        &["#rust.fn → generic-params properties", "⚬ show-when-empty:"],
+    session.wait_screen(
+        &[
+            "#rust.fn → generic-params properties",
+            "type: #rust.generic-params",
+        ],
         &["reviewer:"],
     )?;
-    let field = child
-        .lines()
-        .skip_while(|line| !line.contains("> ⚬"))
-        .position(|line| line.contains("⚬ show-when-empty:"))
-        .expect("editable empty-node default");
-    session.keys(&vec![b'j'; field])
+    session.select_lower_property_row("> ▸ type:", "⚬ show-when-empty:")
 }
 
 #[test]

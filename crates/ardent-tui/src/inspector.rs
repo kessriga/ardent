@@ -28,6 +28,7 @@ pub(crate) enum InspectionRows<'a> {
     Property(&'a str, &'a [folds::Field]),
     Tag(&'a str),
     Child(&'a str, &'a str),
+    Node(&'a str),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub(crate) enum InspectionSubject {
         key: String,
     },
     Property(String),
+    Node(String),
     Tag(String),
     Child {
         owner: String,
@@ -60,6 +62,7 @@ impl InspectionSubject {
                 InspectionRows::Action(label, fields)
             }
             Self::Property(key) | Self::Reference(key) => InspectionRows::Property(key, fields),
+            Self::Node(path) => InspectionRows::Node(path),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
         }
@@ -70,6 +73,7 @@ impl InspectionSubject {
             Self::Action { label: key, .. }
             | Self::Argument(key)
             | Self::Property(key)
+            | Self::Node(key)
             | Self::Tag(key) => Cow::Borrowed(key),
             Self::Reference(key) => Cow::Owned(format!("#{key} reference")),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
@@ -82,6 +86,7 @@ impl InspectionSubject {
             | Self::Argument(_)
             | Self::Property(_)
             | Self::Reference(_)
+            | Self::Node(_)
             | Self::Child { .. } => InspectionKind::Property,
             Self::Tag(_) => InspectionKind::Tag,
         }
@@ -104,6 +109,13 @@ pub(super) struct Inspection {
 }
 
 impl Inspection {
+    pub(crate) fn node_path(&self) -> Option<&str> {
+        match &self.subject {
+            InspectionSubject::Node(path) => Some(path),
+            _ => None,
+        }
+    }
+
     pub(crate) fn source(&self) -> InspectionRows<'_> {
         self.subject.source(&self.fields)
     }
@@ -115,7 +127,8 @@ impl Inspection {
         match &self.subject {
             InspectionSubject::Action { .. }
             | InspectionSubject::Argument(_)
-            | InspectionSubject::Reference(_) => None,
+            | InspectionSubject::Reference(_)
+            | InspectionSubject::Node(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -194,8 +207,11 @@ impl Page {
                 },
                 Vec::new(),
             ),
-            (InspectionKind::Property, None) => {
-                let key = row.declaration.as_deref()?;
+            (InspectionKind::Property, _) if let Some(node) = row.child_node() => (
+                InspectionSubject::Node(self.document.outline.nodes[node].path.clone()),
+                Vec::new(),
+            ),
+            (InspectionKind::Property, None) if let Some(key) = row.declaration.as_deref() => {
                 let definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
                 } else {
@@ -206,8 +222,11 @@ impl Page {
                     folds::property_fields(definition, key, &self.document.tag_definitions),
                 )
             }
-            (InspectionKind::Tag, _) => {
-                let tag = row.tag_value()?;
+            _ => {
+                let tag = match kind {
+                    InspectionKind::Tag => row.inspection_tag(&self.document)?,
+                    InspectionKind::Property => row.tag_value()?,
+                };
                 self.document.tag_definitions.inspect_tag(tag)?;
                 (InspectionSubject::Tag(tag.into()), Vec::new())
             }
@@ -470,6 +489,8 @@ mod tests {
         assert!(root.contains("#root properties"), "{root}");
         assert!(!root.contains("type: "), "{root}");
         press(&mut browser, Char('g'));
+        assert!(screen(&browser).contains("#property properties"));
+        press(&mut browser, Esc);
         assert_eq!(screen(&browser), root);
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), tag);
@@ -493,8 +514,11 @@ mod tests {
             tags.contains("▸ #urgent") && tags.contains(">   ▸ #review"),
             "{tags}"
         );
-        press(&mut browser, Char('g'));
+        press(&mut browser, Char('p'));
         let review = screen(&browser);
+        press(&mut browser, Esc);
+        press(&mut browser, Char('g'));
+        assert_eq!(screen(&browser), review);
         assert!(review.contains("#review properties"), "{review}");
         assert!(review.contains("description: Read this"), "{review}");
         assert!(review.contains("color: #123456"), "{review}");
@@ -751,6 +775,14 @@ mod tests {
                         .any(|line| line.contains("┌─passage properties─"))
                 );
             }
+            press(&mut browser, Char('t'));
+            assert!(
+                snapshot(&browser, 80, 36)
+                    .0
+                    .join("\n")
+                    .contains("┌─#property properties─")
+            );
+            press(&mut browser, Esc);
             press(&mut browser, Char('v'));
             let inspected = snapshot(&browser, 80, 36).0.join("\n");
             assert!(inspected.contains("┌─⁘task.deadline properties─"));

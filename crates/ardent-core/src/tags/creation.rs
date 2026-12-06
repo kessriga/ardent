@@ -1,7 +1,7 @@
 //! Resolve a format's prospective nodes against the declarations in force at each draft owner.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{PropertyDefinition, ROOT, TagApplication, TagDefinitions, TagReference};
+use super::{NODE, PropertyDefinition, TagApplication, TagDefinitions, TagReference};
 use crate::actions::{CreateSignature, DraftNode, DraftProperty};
 use crate::view::Fields;
 
@@ -140,11 +140,11 @@ impl TagDefinitions {
                 }
                 let ty = self
                     .declared_child_type(&node.node_type, child)
-                    .unwrap_or(ROOT)
+                    .unwrap_or(NODE)
                     .to_owned();
                 if let Some(existing) = owners.get(&owner) {
                     let actual = &draft.nodes[*existing].node_type;
-                    if ty != ROOT && actual != &ty && !self.is_format_type(actual, &ty) {
+                    if ty != NODE && actual != &ty && !self.is_format_type(actual, &ty) {
                         return Err(format!(
                             "required child {owner} has type {actual}, expected {ty}"
                         ));

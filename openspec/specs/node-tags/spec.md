@@ -10,7 +10,7 @@ inherited from a common base.
 ### Requirement: Type and additional tags
 
 Every source node SHALL have one immutable type supplied by its format plugin. A child supplied solely by a project tag
-SHALL have the built-in type `root`. Both kinds of node MAY carry additional custom tags. The type and additional tags
+SHALL have the built-in type `node`. Both kinds of node MAY carry additional custom tags. The type and additional tags
 supply property and child definitions. Applying a tag SHALL preserve the receiving node’s type, path, label, kind and
 fingerprint.
 

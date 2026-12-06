@@ -140,6 +140,32 @@ impl Row<'_> {
         }
     }
 
+    pub(super) fn inspection_tag<'a>(&'a self, doc: &'a Document) -> Option<&'a str> {
+        if let Some(tag) = self.tag_value().filter(|tag| !tag.is_empty()) {
+            return Some(tag);
+        }
+        match &self.contents {
+            Contents::Action(_, fields) | Contents::Argument(_, fields) => field_type(fields),
+            Contents::Node(node) => Some(&doc.outline.nodes[*node].type_tag),
+            Contents::DeclaredChild(owner, child) => {
+                doc.tag_definitions.declared_child_type(owner, child)
+            }
+            _ if self.section.is_none()
+                && (self.declaration.is_some() || !self.property.name.is_empty()) =>
+            {
+                Some("property")
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn child_node(&self) -> Option<usize> {
+        match self.contents {
+            Contents::Node(node) => Some(node),
+            _ => None,
+        }
+    }
+
     pub(super) fn declared_child(&self) -> Option<(&str, &str)> {
         match &self.contents {
             Contents::DeclaredChild(owner, child) => Some((owner, child)),
@@ -182,8 +208,11 @@ impl Row<'_> {
         doc.edits.get(&self.node_property?)
     }
 
-    pub(crate) fn can_edit_action_enabled(&self) -> bool {
-        matches!(self.contents, Contents::ActionEnabled { .. })
+    pub(crate) fn action_enabled_node(&self) -> Option<&str> {
+        match &self.contents {
+            Contents::ActionEnabled { node_path, .. } => Some(node_path),
+            _ => None,
+        }
     }
 
     pub(crate) fn action_enabled_target(&self, doc: &Document) -> Option<EditTarget> {
@@ -431,6 +460,17 @@ impl Page {
             ) => {
                 projection.entity(entity, fields.to_vec(), None, &[], &mut Vec::new());
             }
+            Some(InspectionRows::Node(path)) => {
+                if let Some(node) = self
+                    .document
+                    .outline
+                    .nodes
+                    .iter()
+                    .position(|n| n.path == path)
+                {
+                    projection.sections(node, None, &[]);
+                }
+            }
             Some(InspectionRows::Child(owner, child)) => {
                 let fields = child_fields(owner, child, &self.document.tag_definitions);
                 projection.entity(child, fields, None, &[], &mut Vec::new());
@@ -606,10 +646,7 @@ impl<'a> Projection<'a, '_> {
         ancestors: &mut Vec<String>,
     ) {
         let schema = &self.page.document.tag_definitions;
-        let kind = fields
-            .iter()
-            .find(|f| f.2.as_deref() == Some("root.type"))
-            .map(|f| f.1.value.as_str());
+        let kind = field_type(&fields);
         let tags = fields
             .iter()
             .find_map(|f| match (&f.3, f.2.as_deref()) {
@@ -667,9 +704,6 @@ impl<'a> Projection<'a, '_> {
             return;
         }
         if let Contents::Node(node) = row.contents {
-            if self.page.properties(node).is_empty() {
-                row.contents = Contents::Scalar;
-            }
             self.rows.push(row);
             if open {
                 self.sections(node, Some(root), &path);
@@ -734,6 +768,13 @@ impl<'a> Projection<'a, '_> {
 }
 
 pub(super) type Field = (String, Property, Option<String>, Contents);
+
+fn field_type(fields: &[Field]) -> Option<&str> {
+    fields
+        .iter()
+        .find(|field| field.2.as_deref() == Some("root.type"))
+        .map(|field| field.1.value.as_str())
+}
 
 fn property(name: &str, value: String) -> Property {
     Property {
@@ -817,24 +858,32 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
     let Some(fields) = definitions.child_default_fields(owner, child) else {
         return Vec::new();
     };
-    let keys: Vec<_> = fields.iter().map(|field| field.key.clone()).collect();
+    let Some(child_type) = definitions.declared_child_type(owner, child) else {
+        return Vec::new();
+    };
+    let mut keys = vec![String::from("root.type")];
+    keys.extend(fields.iter().map(|field| field.key.clone()));
     let labels = tags::distinct_labels(&keys);
-    fields
-        .into_iter()
-        .map(|field| {
-            let key = field.key.clone();
-            let value = property(
-                labels[key.as_str()],
-                field.value.clone().unwrap_or_default(),
-            );
-            (
-                key.clone(),
-                value,
-                Some(key),
-                Contents::ChildDefault(owner.into(), child.into(), field),
-            )
-        })
-        .collect()
+    let mut defaults = vec![(
+        "root.type".into(),
+        property(labels["root.type"], child_type.into()),
+        Some("root.type".into()),
+        Contents::Tag(child_type.into()),
+    )];
+    for field in fields {
+        let key = field.key.clone();
+        let value = property(
+            labels[key.as_str()],
+            field.value.clone().unwrap_or_default(),
+        );
+        defaults.push((
+            key.clone(),
+            value,
+            Some(key),
+            Contents::ChildDefault(owner.into(), child.into(), field),
+        ));
+    }
+    defaults
 }
 
 /// Bind contextual values and interactions to the declarations inherited through type and tags.

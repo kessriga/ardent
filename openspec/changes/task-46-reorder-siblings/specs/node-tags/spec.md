@@ -2,6 +2,19 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Type and additional tags
+
+Every source node SHALL have one immutable type supplied by its format plugin. A child supplied solely by a project tag
+SHALL have the built-in type `node`. Both kinds of node MAY carry additional custom tags. The type and additional tags
+supply property and child definitions. Applying a tag SHALL preserve the receiving node’s type, path, label, kind and
+fingerprint.
+
+#### Scenario: Two checkboxes share a type
+
+- **WHEN** a reader inspects two checkbox siblings and only the second carries `urgent` and `review`
+- **THEN** each has type `markdown.checkbox` and its own checkbox state, and only the second has the two extra tags
+- **AND** a stored assignment attempting to replace the type produces a diagnostic and leaves the plugin type in effect
+
 ### Requirement: Identity of an inherited property
 
 A property SHALL retain the identity of its declaration through all direct and indirect bases. A node SHALL hold at most

@@ -55,7 +55,7 @@ impl<'a> ScannedCreation<'a> {
             .iter()
             .enumerate()
             .filter(|(_, n)| outline::parent_path(&n.path) == Some(&parent.path));
-        if ty == "root" {
+        if ty == tags::NODE {
             let parent_index = nodes.iter().position(|n| n.path == parent.path)?;
             let named = self
                 .outline
@@ -122,7 +122,7 @@ impl<'a> ScannedCreation<'a> {
                 ))
             })?;
             // An untyped named requirement may describe the same child as a format binding.
-            if node.node_type != "root" && !resolved.insert(&actual.path) {
+            if node.node_type != tags::NODE && !resolved.insert(&actual.path) {
                 return Err(io::Error::other(format!(
                     "Multiple draft owners resolve to {}",
                     actual.path
@@ -202,7 +202,7 @@ impl<'a> ScannedCreation<'a> {
         }
         let mut declared = BTreeMap::new();
         for (&owner, &(node, ty)) in &owners {
-            if ty == "root" {
+            if ty == tags::NODE {
                 declared
                     .entry(node.path.as_str())
                     .or_insert((owner, node.type_tag.as_str()));

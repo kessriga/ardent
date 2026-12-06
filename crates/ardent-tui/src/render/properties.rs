@@ -78,13 +78,14 @@ pub(super) fn draw(
                 Some(InspectionSubject::Action { .. } | InspectionSubject::Argument(_)) => {
                     Color::Magenta
                 }
-                None => Color::Cyan,
+                None | Some(InspectionSubject::Node(_)) => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
-                InspectionSubject::Action { .. }
+                InspectionSubject::Node(_)
+                | InspectionSubject::Action { .. }
                 | InspectionSubject::Argument(_)
                 | InspectionSubject::Reference(_) => "",
                 InspectionSubject::Property(_) => "⁘",
@@ -103,7 +104,9 @@ pub(super) fn draw(
         let row = &rows[index];
         row.edit_target(&open.document).is_some()
             || row.declaration_edit_target(&open.document, node).is_some()
-            || (row.can_edit_action_enabled() && open.action_restriction_ready(&cursor.folds))
+            || (row
+                .action_enabled_node()
+                .is_some_and(|path| open.action_restriction_ready(path)))
     };
     let body = if browser.show_key_hints {
         controls::draw(
@@ -112,7 +115,7 @@ pub(super) fn draw(
             cursor,
             &browser.keymap,
             rows.get(selected)
-                .is_some_and(|row| row.can_edit_action_enabled()),
+                .is_some_and(|row| row.action_enabled_node().is_some()),
         )
     } else {
         body
@@ -165,7 +168,7 @@ pub(super) fn draw(
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
                         && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
-                            || row.can_edit_action_enabled())
+                            || row.action_enabled_node().is_some())
                 });
                 let read_only = !writable(index);
                 let value_tags = if draft.is_none() {

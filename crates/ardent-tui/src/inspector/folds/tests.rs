@@ -789,6 +789,83 @@ fn structural_leaf_keeps_its_empty_children_declaration() -> io::Result<()> {
 }
 
 #[test]
+fn inspecting_a_hidden_child_retains_its_own_values_and_type_on_refresh() -> io::Result<()> {
+    let mut page = function_view(false)?;
+    let parent = page.tree.selected;
+    let child = page.document.outline.nodes[2].path.clone();
+    unfold(&mut page, &["@children/rust.fn"]);
+    focus(&mut page, &["@children/rust.fn", &child]);
+    page.show_properties();
+    let mut refreshed = Page::new(function_document(true))?;
+    refreshed.restore(page);
+    let cursor = refreshed.cursor.as_ref().expect("viewer");
+    let entry = cursor.inspections.last().expect("child inspector");
+    assert_eq!(entry.node_path(), Some(child.as_str()));
+    assert_eq!(refreshed.tree.selected, parent);
+    let rows = refreshed.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
+    let value = |key| {
+        rows.iter()
+            .find(|row| row.declaration.as_deref() == Some(key))
+            .map(|row| row.property.value.as_str())
+    };
+    assert_eq!(value("root.type"), Some("rust.where"));
+    assert_eq!(value("root.show-when-empty"), Some("true"));
+    Ok(())
+}
+
+#[test]
+fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result<()> {
+    let mut page = function_view(false)?;
+    unfold(&mut page, &["@children/rust.fn"]);
+    let child = page.document.outline.nodes[2].path.clone();
+    focus(&mut page, &["@children/rust.fn", &child]);
+    page.show_tag();
+    let cursor = page.cursor.as_mut().expect("viewer");
+    assert_eq!(
+        cursor
+            .inspections
+            .pop()
+            .expect("child type")
+            .subject
+            .title(),
+        "rust.where"
+    );
+
+    let tag = InspectionRows::Tag("rust.fn");
+    let mut folds = Folds::default();
+    let action_path = ["tag.actions", "set-property"];
+    for (path, expected) in [
+        (action_path.as_slice(), "action"),
+        (
+            [
+                "tag.actions",
+                "set-property",
+                "action.arguments",
+                "property",
+            ]
+            .as_slice(),
+            "argument",
+        ),
+    ] {
+        folds.selected = path.iter().map(|id| (*id).into()).collect();
+        for end in 1..path.len() {
+            folds.opened.insert(folds.selected[..end].to_vec());
+        }
+        let inspected = page
+            .selected_inspection(
+                super::super::InspectionKind::Tag,
+                PropertyList::Modal,
+                Some(tag),
+                0,
+                &folds,
+            )
+            .expect("tag inspection");
+        assert_eq!(inspected.subject.title(), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Result<()> {
     let mut page = function_view(false)?;
     page.tree.navigate(Action::Unfold);

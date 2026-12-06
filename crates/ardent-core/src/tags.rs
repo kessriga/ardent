@@ -59,7 +59,8 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
 }
 const ROOT: &str = "root";
 const TAG: &str = "tag";
-const NODE: &str = "node";
+/// Intrinsic type of an outline node without a more specific format type.
+pub const NODE: &str = "node";
 const PROPERTY: &str = "property";
 const ARGUMENT: &str = "argument";
 const ACTION: &str = "action";

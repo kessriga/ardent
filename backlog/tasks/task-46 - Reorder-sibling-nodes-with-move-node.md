@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 22:52'
+updated_date: '2026-12-06 23:22'
 labels: []
 milestone: m-4
 dependencies: []
@@ -117,6 +117,12 @@ editing, namespace sharing, collision handling and existing deadline files.
 
 Compose view mixins as prototypes of the target type. Verify the checkbox type, the tags on each instance, and editing
 an inherited deadline.
+
+Update the type of project-supplied fixed children to node, preserve format-specific types and source boundaries, and
+let p inspect concrete child rows using their own properties.
+
+Resolve t from the selected inspector row, following displayed tag references first and otherwise opening the property,
+action, argument or child type.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -190,4 +196,9 @@ Package regeneration reproduced the shipped manifests and components.
 Corrected view mixin composition to use a prototype on the target type. In the running browser, Inventory supplies has
 no assigned tags and Send the report has only #urgent and #review. Both inherit deadline through #markdown.checkbox.
 Saving the first deadline preserved notes.md and its tag assignments.
+
+Project-supplied fixed children have type #node. Pressing p on a concrete child opens that node, including a hidden Rust
+child. In a tag declaration, p opens the named child’s defaults. In the terminal, editing the review child’s description
+wrote to its own anchor and Esc restored the parent selection. Verified t on the checkbox type, deadline, @set-property
+and its property argument: the targets were #markdown.checkbox, #property, #action and #argument.
 <!-- SECTION:NOTES:END -->

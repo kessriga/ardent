@@ -236,9 +236,12 @@ outline to see which actions apply to that function. Esc takes you back to the r
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
-`⁘root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. Esc returns to the row you
-selected. Press `p` on `children` to open the `tag.children` declaration. Unfold it to read the fixed children. Select
-any other property directly and press `p` for its declaration. Use Page Down and Page Up to read long scalar values.
+`⁘root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. On an ordinary property, `t`
+opens `#property`. On an action or argument entry, it opens `#action` or `#argument`. Esc returns to the row you
+selected. Press `p` on `children` to open the `tag.children` declaration. Unfold it, select a child and press `p` to
+open its own properties. On a tag definition, the same key opens the child’s defaults. A child supplied solely by a
+project tag has type `#node`. Select any other property directly and press `p` for its declaration. Use Page Down and
+Page Up to read long scalar values.
 
 On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
 `review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept

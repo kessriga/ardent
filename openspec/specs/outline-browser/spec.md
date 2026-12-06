@@ -794,10 +794,10 @@ individual tag entries SHALL display `#` before the tag name. Each entry SHALL s
 
 ### Requirement: Inspect children contributed by a node’s tags
 
-The `tag.children` property SHALL list fixed children declared by the subject's type or tags. In a tag definition it
-SHALL expose the declarations and their defaults. On a concrete node it SHALL expose the matching children with their
-own properties, including hidden children. Pressing `p` on the property SHALL open the `tag.children` declaration.
-Inspection SHALL preserve the selected outline node and source preview.
+The `tag.children` property SHALL list the fixed children declared by a type or tag, including hidden children. Pressing
+`p` on the list SHALL open its declaration. Pressing `p` on a child SHALL open its defaults in a tag definition or its
+own properties on a concrete node. Esc SHALL return to that child in the list. Inspection SHALL preserve the outline
+selection and source preview.
 
 #### Scenario: Inspect an omitted Rust clause
 
@@ -808,7 +808,7 @@ Inspection SHALL preserve the selected outline node and source preview.
 #### Scenario: Inspect a project contribution
 
 - **WHEN** a function carries `review` and the reader opens its fixed `review` child under `children`
-- **THEN** the reader can inspect the child's type `root` and its own visibility value
+- **THEN** the reader can inspect the child's type `node` and its own visibility value
 
 #### Scenario: Inspect a struct with fields
 
@@ -820,6 +820,18 @@ Inspection SHALL preserve the selected outline node and source preview.
 - **WHEN** the outline identifies a numbered group of direct siblings as satisfying a required name
 - **THEN** the reader can distinguish those nodes by their numbered labels and inspect each one's properties
 - **AND** a group whose members all have anonymous fallback labels does not satisfy the declaration
+
+### Requirement: Inspect the type of the selected entity
+
+The `properties.show_tag` action SHALL follow a displayed tag reference. Otherwise it SHALL open the selected entity’s
+type. Esc SHALL restore the selected row.
+
+#### Scenario: Follow a property, action, argument or child to its type
+
+- **WHEN** a reader presses `t` on an ordinary property, an action entry or an argument entry
+- **THEN** the viewer opens `#property`, `#action` or `#argument`, respectively
+- **AND** pressing `t` on a fixed child opens its node type
+- **AND** pressing `t` on `type: #markdown.checkbox` opens `#markdown.checkbox`
 
 ### Requirement: Open a tag definition explicitly
 

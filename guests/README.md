@@ -225,7 +225,7 @@ Export `source-tag-child-types` to identify a named child's type before the host
 local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the
 `generic-params` tag. The property viewer can then show the child type's default for `show-when-empty`. The scanner must
 give that child the declared type or a type derived from it. Without a scoped override, the catalog uses the declared
-child type’s default (`root` for an untyped slot). An individual node uses its concrete type’s default.
+child type’s default (`node` for an untyped slot). An individual node uses its concrete type’s default.
 
 Use `show-when-empty` to supply a type's default visibility for empty nodes. A type can also supply an `empty-spelling`
 such as `()` for an empty parameter list. Whitespace between delimiters still counts as empty. Comments, parameters and

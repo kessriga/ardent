@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use crate::tags::NODE;
+
 use super::{Node, Outline, fingerprint, named_segment, parent_path};
 
 impl Node {
@@ -13,7 +15,7 @@ impl Node {
 
     /// Project tag children have no corresponding source syntax.
     pub fn source_range(&self) -> Option<Range<usize>> {
-        (self.type_tag != "root").then(|| self.range.clone())
+        (!matches!(self.type_tag.as_str(), NODE | "root")).then(|| self.range.clone())
     }
     /// Match the numbered label and the unescaped position suffix in its node path.
     fn numbered_name(&self, parent: &str) -> Option<(&str, &str, &str)> {
@@ -194,7 +196,7 @@ impl<'a> MissingChildren<'a> {
                 label: name.to_owned(),
                 kind: "tag-child".into(),
                 named_sibling: None,
-                type_tag: "root".into(),
+                type_tag: NODE.into(),
                 range: 0..0,
                 fingerprint: self.empty_fingerprint.clone(),
             });
@@ -294,6 +296,7 @@ mod tests {
         assert_eq!(children["heading.1"], [6]);
         assert_eq!(children["heading"], [8]);
         assert_eq!(outline.nodes[8].kind, "tag-child");
+        assert_eq!(outline.nodes[8].type_tag, NODE);
         assert!(!children.contains_key("paragraph"));
         assert_eq!(outline.named_children(0, [1, 9])[name], [9]);
         Ok(())

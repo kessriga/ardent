@@ -52,6 +52,18 @@ pub(super) struct PropertyCursor {
 }
 
 impl PropertyCursor {
+    fn instance_action_path<'a>(&'a self, outline_selection: &'a str) -> Option<&'a str> {
+        let (folds, owner) = self
+            .inspections
+            .iter()
+            .rev()
+            .find_map(|entry| Some((&entry.folds, entry.node_path()?)))
+            .unwrap_or((&self.folds, outline_selection));
+        folds
+            .instance_action_selected()
+            .then(|| folds.selected_action_child().unwrap_or(owner))
+    }
+
     fn field_unavailable(&mut self) {
         self.draft = None;
         self.error = Some("The selected field is no longer available.".into());
@@ -473,7 +485,10 @@ impl Page {
             let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
             let rows = self.fold_rows(cursor.list, entry.map(|e| e.source()), folds);
             let row = rows.get(folds.position(&rows, root))?;
-            if row.can_edit_action_enabled() && !self.action_restriction_ready(&cursor.folds) {
+            if row
+                .action_enabled_node()
+                .is_some_and(|path| !self.action_restriction_ready(path))
+            {
                 return None;
             }
             return row
@@ -580,7 +595,11 @@ impl Page {
             return;
         }
         // A new document obtains instance offers asynchronously. Keep the concrete action path until they arrive.
-        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+        if cursor.list == PropertyList::Modal
+            && cursor
+                .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+                .is_some()
+        {
             cursor.value = PropertyValue::default();
             self.cursor = Some(cursor);
             return;
@@ -694,7 +713,9 @@ impl Page {
         if self
             .cursor
             .as_ref()
-            .and_then(|c| c.folds.selected_action_child())
+            .and_then(|c| {
+                c.instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+            })
             .and_then(|path| {
                 self.document
                     .outline
@@ -714,7 +735,11 @@ impl Page {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };
-        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+        if cursor.list == PropertyList::Modal
+            && cursor
+                .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+                .is_some()
+        {
             let rows = self.fold_rows(cursor.list, None, &cursor.folds);
             if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
                 cursor.row = selected.root;
