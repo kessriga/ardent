@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use ardent_core::actions::{
-    ArgumentEditor, AvailableActions, NodeAction, PreviewRequest, PropertyBinding, SiblingPlacement,
+    NodeAction, PreviewRequest, PropertyAction, PropertyBinding, SiblingPlacement,
 };
 use ardent_core::outline;
 use ardent_core::tags::ActionVerb;
@@ -164,51 +164,25 @@ impl Step {
         Ok((edit, hash))
     }
 
-    fn bind_offer(&mut self, available: &AvailableActions, path: &str) -> io::Result<()> {
-        let permitted = match (self.verb, self.arguments.as_mut_slice()) {
-            (Verb::MoveNode, args) => available.moves.contains(&SiblingPlacement::parse(args)?),
-            (Verb::DeleteNode, []) => available.delete.as_deref() == Some(path),
-            (Verb::CreateNode, [child, ..]) => {
-                if let Some(reason) = available.rejected_creations.get(child) {
-                    return Err(io::Error::other(format!(
-                        "Cannot initialize {child} on {path}: {reason}"
-                    )));
-                }
-                available.create.iter().any(|s| s.child_type == *child)
-            }
-            (Verb::SetProperty, [property, _]) => {
-                let mut matching = available.set_property.iter().filter(|offer| {
-                    offer.node_path == path
-                        && (offer.property == *property || offer.declaration == *property)
-                });
-                if let (Some(offer), None) = (matching.next(), matching.next()) {
-                    property.clone_from(&offer.declaration);
-                    true
-                } else {
-                    false
-                }
-            }
-            (Verb::SetContents, [value]) => {
-                let offer = available
-                    .node_edits
-                    .iter()
-                    .find(|p| p.node_path == path && p.action == NodeAction::SetContents);
-                if offer.is_some_and(|p| p.editor == ArgumentEditor::SingleLine)
-                    && value.contains(['\r', '\n'])
-                {
-                    return Err(io::Error::other("this action requires one line of text"));
-                }
-                offer.is_some()
-            }
-            _ => false,
+    fn bind_property(&mut self, offers: &[PropertyAction], path: &str) -> io::Result<()> {
+        let [property, _] = self.arguments.as_mut_slice() else {
+            return Err(io::Error::other(
+                "set-property requires a property and a value",
+            ));
         };
-        if !permitted {
-            return Err(io::Error::other(format!(
+        let mut matching = offers.iter().filter(|offer| {
+            offer.node_path == path
+                && (offer.property == *property || offer.declaration == *property)
+        });
+        if let (Some(offer), None) = (matching.next(), matching.next()) {
+            property.clone_from(&offer.declaration);
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
                 "Action is unavailable: {}",
                 self.describe(Some(path))
-            )));
+            )))
         }
-        Ok(())
     }
 
     fn verb(&self) -> &'static str {
@@ -273,8 +247,10 @@ impl Plan {
             let (mut selected, disk_revision) =
                 project.select_preview(&path, active, staged.remove(&file))?;
             super::observe(revisions, &file, &disk_revision)?;
-            let available = selected.collect_offers(&path, active)?;
-            action.bind_offer(&available, &path)?;
+            // Other verbs validate their exact arguments and grants in prepare().
+            if matches!(action.verb, Verb::SetProperty) {
+                action.bind_property(&selected.available_properties()?, &path)?;
+            }
             if let (Verb::CreateNode, [child, values @ ..]) =
                 (action.verb, action.arguments.as_slice())
                 && !values.is_empty()

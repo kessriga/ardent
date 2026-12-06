@@ -1,7 +1,10 @@
 use ardent_format_guest::{
     WrittenSibling,
-    placement::{Extent, Guest},
+    placement::{self, Extent, Guest, Placement},
 };
+
+use std::ops::Range;
+use tree_sitter::Node;
 
 use super::{Component, ENGINE, parameters};
 
@@ -11,7 +14,7 @@ impl Guest for Component {
         siblings: Vec<u32>,
         from: u32,
         to: u32,
-    ) -> Result<Option<Vec<Extent>>, String> {
+    ) -> Result<Option<Placement>, String> {
         ENGINE.with(|engine| {
             engine
                 .as_ref()
@@ -32,7 +35,7 @@ fn payloads(
     nodes: Vec<WrittenSibling<'_>>,
     from: usize,
     to: usize,
-) -> Option<Vec<Extent>> {
+) -> Option<Placement> {
     let source_node = nodes.get(from)?;
     nodes.get(to)?;
     if nodes.iter().any(|n| {
@@ -78,11 +81,79 @@ fn payloads(
             }
         }
     }
-    Some(extents)
+    let root = std::iter::successors(Some(source_node.syntax), |n| n.parent()).last()?;
+    placement::with_boundaries(extents, from, to, |gap| {
+        gap_separator(source, root, gap, from < to)
+    })
+}
+
+fn gap_separator(
+    source: &[u8],
+    root: Node<'_>,
+    gap: Range<usize>,
+    later: bool,
+) -> Option<Vec<Extent>> {
+    let bytes = &source[gap.clone()];
+    let candidate = skip_trivia(source, root, gap.clone());
+    let comma = (candidate < gap.end
+        && source[candidate] == b','
+        && skip_trivia(source, root, candidate + 1..gap.end) == gap.end)
+        .then_some(candidate - gap.start);
+    let substantive = |(i, b): (usize, &u8)| !b.is_ascii_whitespace() && Some(i) != comma;
+    let first = bytes.iter().enumerate().position(substantive)?;
+    let last = bytes.iter().enumerate().rposition(substantive)?;
+    let padding = if later {
+        0..first
+    } else {
+        let offset = gap.start + last;
+        let line_comment =
+            comment_at(root, offset).is_some_and(|node| node.kind() == "line_comment");
+        let end = if line_comment {
+            // Moving this newline away would extend the comment over the following token.
+            bytes[last..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |lf| last + lf + 1)
+        } else {
+            last + 1
+        };
+        end..bytes.len()
+    };
+    let mut parts = Vec::new();
+    if let Some(i) = comma.filter(|i| !padding.contains(i)) {
+        parts.push(placement::extent(gap.start + i..gap.start + i + 1));
+    }
+    if !padding.is_empty() {
+        parts.push(placement::extent(
+            gap.start + padding.start..gap.start + padding.end,
+        ));
+    }
+    parts.sort_unstable_by_key(|r| r.start);
+    Some(parts)
+}
+
+fn comment_at(root: Node<'_>, offset: usize) -> Option<Node<'_>> {
+    let token = root.descendant_for_byte_range(offset, offset + 1);
+    std::iter::successors(token, |n| n.parent())
+        .find(|n| matches!(n.kind(), "line_comment" | "block_comment"))
+}
+
+fn skip_trivia(source: &[u8], root: Node<'_>, range: Range<usize>) -> usize {
+    let mut at = range.start;
+    while at < range.end {
+        if source[at].is_ascii_whitespace() {
+            at += 1;
+        } else if let Some(comment) = comment_at(root, at) {
+            at = comment.end_byte().min(range.end);
+        } else {
+            break;
+        }
+    }
+    at
 }
 
 /// Only declarations with the same ordering constraints may cross each other.
-fn ordering_rank(node: &WrittenSibling<'_>) -> u8 {
+pub(super) fn ordering_rank(node: &WrittenSibling<'_>) -> u8 {
     match node.syntax.kind() {
         _ if parameters::is_receiver(node.syntax) => 0,
         "lifetime_parameter" | "inner_attribute_item" => 0,
@@ -118,11 +189,34 @@ mod tests {
             .collect();
         Ok(
             Component::payloads(text.as_bytes().into(), indices, from, to)?.map(|v| {
-                v.into_iter()
+                v.ranges
+                    .into_iter()
                     .map(|r| text[r.start as usize..r.end as usize].to_owned())
                     .collect()
             }),
         )
+    }
+
+    #[test]
+    fn nested_comments_keep_their_commas_and_line_ending() -> Result<(), String> {
+        let text = "struct S { a:u8 /* /* , */ x */ , // see Vec<u8>\r\n b:u8 }";
+        let nodes = Component::scan(text.as_bytes().into()).map_err(|e| format!("{e:?}"))?;
+        let fields = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == "field")
+            .map(|(i, _)| i as u32)
+            .collect();
+        let placement =
+            Component::payloads(text.as_bytes().into(), fields, 1, 0)?.ok_or("missing move")?;
+        let pieces = placement
+            .separator
+            .ok_or("missing separator")?
+            .into_iter()
+            .map(|r| &text[r.start as usize..r.end as usize])
+            .collect::<Vec<_>>();
+        assert_eq!(pieces, [",", " "]);
+        Ok(())
     }
 
     #[test]

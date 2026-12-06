@@ -109,7 +109,9 @@ execution, including when a previously approved step changed the revision.
   and conflict reporting. Exercise interruption between each publication stage, repeated recovery and a conflicting view
   edit.
 - A bulk discovery implementation that rescans every pair would slow single-key movement. For a shortcut, prepare only
-  the adjacent placement. Reuse the loaded format and selection for explicit discovery.
+  the adjacent placement. For explicit discovery, let the format certify interchangeable siblings in one call. For other
+  groups, reuse the original parse and reuse a candidate scan when two consecutive placements produce identical bytes.
+  Hosted review prepares only the action proposed in the plan.
 
 ## Compatibility
 

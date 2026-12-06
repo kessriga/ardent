@@ -86,6 +86,15 @@ impl PreparedEdit {
 }
 
 impl Selection {
+    /// Discovery reads a captured revision. Only a locked selection can be consumed to publish an edit.
+    fn inspect_snapshot<T>(
+        mut self,
+        inspect: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.lock.unlock()?;
+        inspect(&mut self)
+    }
+
     pub(crate) fn stage(
         &mut self,
         bytes: Vec<u8>,
@@ -611,7 +620,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<AvailableActions> {
         self.select_for_inspection(node, revision, active)?
-            .collect_offers(node, active)
+            .inspect_snapshot(|selection| selection.collect_offers(node, active))
     }
 
     fn inspect_actions(
@@ -621,7 +630,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
         self.select_for_inspection(node, revision, active)?
-            .inspected(node, active)
+            .inspect_snapshot(|selection| selection.inspected(node, active))
     }
 
     fn action_choices(
@@ -631,7 +640,7 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
         self.select_for_inspection(node, revision, active)?
-            .choices(node, active)
+            .inspect_snapshot(|selection| selection.choices(node, active))
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {

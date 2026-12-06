@@ -89,11 +89,11 @@ mod tests {
             b"# Guide\r\n\r\n## A\r\n\r\nprose\r\n\r\n---\r\n\r\n### Child\r\n\r\ntext\r\n\r\n## B";
         let ranges = Component::payloads(text.to_vec(), vec![1, 5], 1, 0)?.ok_or("missing move")?;
         assert_eq!(
-            &text[ranges[0].start as usize..ranges[0].end as usize],
+            &text[ranges.ranges[0].start as usize..ranges.ranges[0].end as usize],
             b"## A\r\n\r\nprose\r\n\r\n---\r\n\r\n### Child\r\n\r\ntext"
         );
         assert_eq!(
-            &text[ranges[1].start as usize..ranges[1].end as usize],
+            &text[ranges.ranges[1].start as usize..ranges.ranges[1].end as usize],
             b"## B"
         );
         Ok(())

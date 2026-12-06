@@ -146,9 +146,14 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8(created.stdout)?.trim(),
         "gauge.rs#mod gauge/fn calibrate"
     );
+    let module = source
+        .find("pub mod gauge {")
+        .ok_or("missing gauge module")?;
+    let (before, gauge) = source.split_at(module);
+    let expected = gauge.replacen("\n}\n", "\n    fn calibrate() {}\n}\n", 1);
     assert_eq!(
         std::fs::read_to_string(project.path(file))?,
-        source.replacen("\n}\n", "\n    fn calibrate() {}\n}\n", 1)
+        format!("{before}{expected}")
     );
 
     project.write(file, "mod gauge;\n")?;

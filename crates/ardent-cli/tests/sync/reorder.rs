@@ -139,6 +139,61 @@ fn moves_complete_markdown_sections_and_keeps_mixed_block_boundaries() -> TestRe
 }
 
 #[test]
+fn uneven_markdown_bullets_carry_their_indent_both_ways() -> TestResult {
+    let p = Project::new()?;
+    for (header, prefix, list) in [
+        ("", "", "list.md#list.1"),
+        ("", "> ", "list.md#quote.1/list.1"),
+        ("- outer\r\n", "  ", "list.md#list.1/item.1/list.1"),
+    ] {
+        let first = format!("{list}/item.1");
+        let last = format!("{list}/item.2");
+        let source = format!("{header}{prefix} - a\r\n{prefix}- b\r\n");
+        p.write("list.md", &source)?;
+        run(&p, &last, "before", &first)?;
+        assert_eq!(
+            fs::read_to_string(p.path("list.md"))?,
+            format!("{header}{prefix}- b\r\n{prefix} - a\r\n")
+        );
+        run(&p, &first, "after", &last)?;
+        assert_eq!(fs::read_to_string(p.path("list.md"))?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn format_separators_preserve_unoutlined_comments_and_punctuation() -> TestResult {
+    let p = Project::new()?;
+    p.write("a.rs", "struct S { a:u8, // see Vec<u8>\r\n b:u16 }")?;
+    run(&p, "a.rs#struct S/b", "before", "a.rs#struct S/a")?;
+    assert_eq!(
+        fs::read_to_string(p.path("a.rs"))?,
+        "struct S { b:u16, a:u8 // see Vec<u8>\r\n }"
+    );
+    let list = "> - a";
+    let code = "> ```\n> x\n> ```";
+    let blank = "\n>\n";
+    for prose in ["> ,", "> ---"] {
+        let source = format!("{list}{blank}{prose}{blank}{code}\n");
+        p.write("a.md", &source)?;
+        let list_path = "a.md#quote.1/list.1";
+        let code_path = "a.md#quote.1/code.1";
+        run(&p, list_path, "after", code_path)?;
+        assert_eq!(
+            fs::read_to_string(p.path("a.md"))?,
+            format!("{prose}{blank}{code}{blank}{list}\n")
+        );
+        p.write("a.md", &source)?;
+        run(&p, code_path, "before", list_path)?;
+        assert_eq!(
+            fs::read_to_string(p.path("a.md"))?,
+            format!("{code}{blank}{list}{blank}{prose}\n")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn retrying_sync_after_a_committed_move_keeps_the_new_order() -> TestResult {
     let project = Project::new()?;
     project.write("guide.md", "# A\n# B\n")?;

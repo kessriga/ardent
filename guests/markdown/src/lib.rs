@@ -11,6 +11,7 @@ mod deletion;
 mod highlight;
 mod parse;
 mod placement;
+mod placement_discovery;
 mod properties;
 mod property_actions;
 mod tags;

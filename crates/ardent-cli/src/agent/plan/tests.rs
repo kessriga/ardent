@@ -535,7 +535,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
         .expect("fixture offers visibility");
     visibility.declaration = "demo.item.visibility".into();
     let mut step: Step = serde_json::from_value(proposal.clone())?;
-    step.bind_offer(&offers, path)?;
+    step.bind_property(&offers.set_property, path)?;
     let plan = super::ReviewedPlan {
         tag_revisions: Default::default(),
         steps: vec![super::ReviewedStep {

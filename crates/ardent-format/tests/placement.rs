@@ -16,7 +16,7 @@ fn swap(plugin: &mut FormatPlugin, parent: &str, source: &str) -> Result<String,
     let ranges = plugin
         .sibling_payloads(source.as_bytes(), &indices, 0, 1)?
         .ok_or("missing placement export")?;
-    let [first, second] = ranges.as_slice() else {
+    let [first, second] = ranges.ranges.as_slice() else {
         return Err("expected two sibling payloads".into());
     };
     let edited = format!(
@@ -58,5 +58,43 @@ fn markdown_component_moves_mixed_blocks_with_their_children() -> Result<(), Box
         )?,
         "# A\n\n- [x] item\n  - nested\n\n> quote\n"
     );
+    Ok(())
+}
+
+#[test]
+fn discovery_certifies_interchangeable_groups_and_falls_back_for_constraints()
+-> Result<(), Box<dyn Error>> {
+    for (format, source, kind, expected) in [
+        (
+            "markdown",
+            "- [ ] one\n- [x] two\n- [ ] three\n",
+            "item",
+            true,
+        ),
+        (
+            "markdown",
+            "# Today\n\n- [ ] a\n- [x] b\n\n# Tomorrow\n",
+            "item",
+            true,
+        ),
+        ("markdown", "- a\r\n \t\r\n- b\r\n", "item", true),
+        ("markdown", "- a\n  continued\n- b\n", "item", false),
+        ("markdown", "- a\n  - nested\n- b\n", "item", false),
+        ("rust", "struct S { a:u8, b:u16, c:u32 }", "field", true),
+        ("rust", "fn f<'a,T>(){}", "generic", false),
+    ] {
+        let mut plugin = common::plugin(format)?;
+        let nodes = plugin.outline("example", source.as_bytes())?.nodes;
+        let siblings = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| (n.kind == kind).then_some(i))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            plugin.independent_siblings(source.as_bytes(), &siblings)?,
+            Some(expected),
+            "{source}"
+        );
+    }
     Ok(())
 }

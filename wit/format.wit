@@ -259,8 +259,15 @@ interface subtree-deletion {
 /// Nonoverlapping subtree payloads in source order. Leave separators and intervening unrelated source outside them.
 interface sibling-placement {
     record extent { start: u32, end: u32 }
+    record placement {
+        ranges: list<extent>,
+        /// When present, rotate the crossed gaps along with the stationary siblings. Take these ordered
+        /// source ranges from the gap next to the mover as the separator at its destination. Keep the
+        /// remaining bytes at the removal site. When absent, leave each gap in its original slot.
+        separator: option<list<extent>>,
+    }
     /// Siblings are scanner indices. Original and destination are offsets into that ordered interval.
-    payloads: func(source: list<u8>, siblings: list<u32>, original: u32, destination: u32) -> result<option<list<extent>>, string>;
+    payloads: func(source: list<u8>, siblings: list<u32>, original: u32, destination: u32) -> result<option<placement>, string>;
 }
 
 world source-placement {

@@ -1,7 +1,9 @@
 use ardent_format_guest::{
     WrittenSibling,
-    placement::{Extent, Guest},
+    placement::{self, Extent, Guest, Placement},
 };
+
+use std::ops::Range;
 
 use super::{Component, ENGINE};
 
@@ -11,7 +13,7 @@ impl Guest for Component {
         siblings: Vec<u32>,
         from: u32,
         to: u32,
-    ) -> Result<Option<Vec<Extent>>, String> {
+    ) -> Result<Option<Placement>, String> {
         ENGINE.with(|engine| {
             engine
                 .as_ref()
@@ -32,7 +34,7 @@ fn payloads(
     nodes: Vec<WrittenSibling<'_>>,
     from: usize,
     to: usize,
-) -> Option<Vec<Extent>> {
+) -> Option<Placement> {
     nodes.get(from)?;
     nodes.get(to)?;
     if from != to
@@ -42,10 +44,56 @@ fn payloads(
     {
         return None;
     }
-    nodes
+    let depth = std::iter::successors(nodes[from].syntax.parent(), |n| n.parent())
+        .filter(|n| n.kind() == "block_quote")
+        .count();
+    let ranges = nodes
         .into_iter()
         .map(|node| payload(source, node))
-        .collect()
+        .collect::<Option<_>>()?;
+    placement::with_boundaries(ranges, from, to, |gap| {
+        gap_separator(source, gap, depth, from < to)
+    })
+}
+
+fn gap_separator(
+    source: &[u8],
+    gap: Range<usize>,
+    depth: usize,
+    later: bool,
+) -> Option<Vec<Extent>> {
+    let mut first = None;
+    let mut last = gap.start;
+    let mut offset = gap.start;
+    for line in source[gap.clone()].split_inclusive(|&byte| byte == b'\n') {
+        let mut quotes = 0;
+        let mut prefix = true;
+        for (i, &byte) in line.iter().enumerate() {
+            if byte.is_ascii_whitespace() {
+                continue;
+            }
+            if prefix && byte == b'>' && quotes < depth {
+                quotes += 1;
+                continue;
+            }
+            prefix = false;
+            first.get_or_insert(offset + i);
+            last = offset + i + 1;
+        }
+        offset += line.len();
+    }
+    let first = first?;
+    let padding = if later {
+        gap.start..first
+    } else {
+        last..gap.end
+    };
+    Some(
+        (!padding.is_empty())
+            .then(|| placement::extent(padding))
+            .into_iter()
+            .collect(),
+    )
 }
 
 fn payload(source: &[u8], node: WrittenSibling<'_>) -> Option<Extent> {
@@ -71,8 +119,29 @@ fn payload(source: &[u8], node: WrittenSibling<'_>) -> Option<Extent> {
         }
         end -= line.len();
     }
-    (span.start < end).then_some(Extent {
-        start: span.start as u32,
+    // A preceding item can claim the indentation before the next marker. Preserve the
+    // enclosing list's physical prefix and carry only the item's additional indentation.
+    let mut start = span.start;
+    if node.kind == "item"
+        && let Some(list) = node.syntax.parent()
+    {
+        let line_start = |at| {
+            source[..at]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |lf| lf + 1)
+        };
+        let prefix = &source[line_start(list.start_byte())..list.start_byte()];
+        let line = line_start(start);
+        if source[line..start]
+            .strip_prefix(prefix)
+            .is_some_and(|indent| indent.iter().all(|b| matches!(b, b' ' | b'\t')))
+        {
+            start = line + prefix.len();
+        }
+    }
+    (start < end).then_some(Extent {
+        start: start as u32,
         end: end as u32,
     })
 }
@@ -92,6 +161,7 @@ mod tests {
         )?
         .ok_or_else(|| format!("no placement in {nodes:?}"))?;
         let payloads: Vec<_> = ranges
+            .ranges
             .into_iter()
             .map(|r| &text[r.start as usize..r.end as usize])
             .collect();

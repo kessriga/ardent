@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 11:08'
+updated_date: '2026-12-06 12:09'
 labels: []
 milestone: m-4
 dependencies: []
@@ -75,6 +75,11 @@ annotations. Each move preserves the selected subtree and the syntax required at
 <!-- SECTION:PLAN:BEGIN -->
 Follow openspec/changes/task-46-reorder-siblings/tasks.md. Verify the sibling permutation and format boundaries,
 preserve saved data through publication, then connect the outline and hosted agent to the shared action.
+
+Address PR review: preserve view file metadata and bind receipt recovery to the published source file; move separator
+ownership into format plugins; verify differently indented Markdown siblings; avoid unrelated placement discovery during
+agent review and batch public discovery; validate the active picker target and display all error messages outside the
+Explorer. Add regressions and run the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -84,4 +89,12 @@ Implemented same-parent move-node for the outline, CLI and approved agent plans.
 Markdown source permutations through the packaged CLI. A terminal session moved a checkbox with Alt+j and Alt+k,
 including rapid presses and the last-sibling boundary, and checked its saved deadline after reopening. The fast gate
 passed all 348 tests. The hosted-plan unit tests and final just check remain for maintainer verification before archive.
+
+Review fixes passed all 352 tests in just check-fast. In a terminal, Alt+j on a Rust doc comment above a function kept
+selection and source unchanged and showed the error only in the message bar. Removing a file while its move picker was
+open blocked submission. Replayed 17 Rust and Markdown source permutations through the packaged CLI and checked the
+reported punctuation, indentation and line-ending cases. The sidecar test preserved extended attributes through ordinary
+sync and reorder and rejected a different source file with identical bytes during recovery. With compiled plugins
+cached, listing 498 placements on a 250-item Markdown checklist took 0.29 seconds, including when a heading followed the
+list. Strict OpenSpec validation passed all 16 items. The maintainer's full gate and archive remain pending.
 <!-- SECTION:NOTES:END -->

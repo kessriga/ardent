@@ -39,6 +39,7 @@ pub mod tag_child_types {
 }
 
 pub mod creation_drafts;
+pub mod placement_discovery;
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;
@@ -57,10 +58,7 @@ pub mod node_edits {
     };
 }
 
-pub mod placement {
-    wit_bindgen::generate!({ path: "../../wit", world: "source-placement", pub_export_macro: true });
-    pub use exports::ardent::format::sibling_placement::{Extent, Guest};
-}
+pub mod placement;
 
 pub mod deletion {
     wit_bindgen::generate!({ path: "../../wit", world: "source-deletion", pub_export_macro: true });

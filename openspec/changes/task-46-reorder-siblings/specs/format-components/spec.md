@@ -18,3 +18,9 @@ unrelated bytes and rescans to exactly the requested sibling order with the same
 - **WHEN** a plugin proposes a move that also rewrites a neighboring item's contents, supplies an out-of-range extent,
   or makes an existing descendant change parents
 - **THEN** Ardent rejects the candidate before publishing any source or view edits
+
+#### Scenario: Discovery in a long list of interchangeable siblings
+
+- **WHEN** a format plugin certifies that every placement within a group of siblings preserves the outline
+- **THEN** discovery lists the eligible positions from that single result, and executing a move still verifies the
+  chosen permutation against the current source

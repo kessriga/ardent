@@ -50,7 +50,18 @@ impl Selection {
         let Some((from, siblings)) = self.movable_siblings()? else {
             return Ok(Vec::new());
         };
+        if siblings.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let Some(independent) = self
+            .plugin
+            .independent_siblings(&self.bytes, &siblings)
+            .map_err(io::Error::other)?
+        else {
+            return Ok(Vec::new());
+        };
         let mut moves = Vec::new();
+        let mut previous = None;
         for (anchor, &index) in siblings.iter().enumerate() {
             if anchor == from || self.outline.nodes[index].range.is_empty() {
                 continue;
@@ -59,9 +70,10 @@ impl Selection {
                 if !active() {
                     return Err(io::Error::other("Action discovery cancelled"));
                 }
-                if self
-                    .placement(&siblings, from, anchor, direction)?
-                    .is_some()
+                if independent
+                    || self
+                        .placement(&siblings, from, anchor, direction, &mut previous)?
+                        .is_some()
                 {
                     moves.push(SiblingPlacement {
                         direction,
@@ -85,7 +97,7 @@ impl Selection {
             .position(|&i| self.outline.nodes[i].path == placement.sibling)
             .filter(|&i| i != from && !self.outline.nodes[siblings[i]].range.is_empty())
             .ok_or_else(unavailable)?;
-        self.placement(&siblings, from, anchor, placement.direction)?
+        self.placement(&siblings, from, anchor, placement.direction, &mut None)?
             .ok_or_else(unavailable)
     }
 
@@ -95,6 +107,7 @@ impl Selection {
         from: usize,
         anchor: usize,
         direction: MoveDirection,
+        previous: &mut Option<(Vec<u8>, Option<Outline>)>,
     ) -> io::Result<Option<PreparedEdit>> {
         let to = match direction {
             MoveDirection::Before => anchor - usize::from(from < anchor),
@@ -118,12 +131,27 @@ impl Selection {
                 "The format supplied an invalid sibling payload.",
             ));
         };
-        let after = match self.plugin.outline(&self.file, &rotation.bytes) {
-            Ok(outline) => outline,
-            Err(RuntimeError::Syntax { .. }) => return Ok(None),
-            Err(error) => return Err(io::Error::other(error)),
+        // Before one sibling and after its neighbor often produce the same candidate bytes.
+        let after = if rotation.bytes == self.bytes {
+            &self.outline
+        } else {
+            if previous
+                .as_ref()
+                .is_none_or(|(bytes, _)| *bytes != rotation.bytes)
+            {
+                let after = match self.plugin.outline(&self.file, &rotation.bytes) {
+                    Ok(outline) => Some(outline),
+                    Err(RuntimeError::Syntax { .. }) => None,
+                    Err(error) => return Err(io::Error::other(error)),
+                };
+                *previous = Some((rotation.bytes.clone(), after));
+            }
+            let Some(after) = previous.as_ref().and_then(|(_, after)| after.as_ref()) else {
+                return Ok(None);
+            };
+            after
         };
-        let Some((path, remapped)) = rotation.correspondence(&self.outline, &after, interval[from])
+        let Some((path, remapped)) = rotation.correspondence(&self.outline, after, interval[from])
         else {
             return Ok(None);
         };
@@ -158,7 +186,13 @@ fn subtree_end(outline: &Outline, root: usize) -> usize {
 }
 
 fn covers_node(bytes: &[u8], range: &Range<usize>, payload: &Range<usize>) -> bool {
-    if payload.start >= payload.end || range.start != payload.start || payload.end > range.end {
+    // A scanner may put a bullet's indentation in the preceding item's range.
+    if payload.end > range.end
+        || range.start >= payload.end
+        || !bytes
+            .get(payload.start..range.start)
+            .is_some_and(|prefix| prefix.iter().all(|b| matches!(b, b' ' | b'\t')))
+    {
         return false;
     }
     let Some(tail) = bytes.get(payload.end..range.end) else {
@@ -191,10 +225,11 @@ impl Rotation {
         source: &[u8],
         outline: &Outline,
         siblings: &[usize],
-        ranges: &[Range<usize>],
+        payloads: &ardent_format::SiblingPayloads,
         from: usize,
         to: usize,
     ) -> Option<Self> {
+        let ranges = &payloads.ranges;
         if ranges.len() != siblings.len()
             || ranges.is_empty()
             || from >= ranges.len()
@@ -209,7 +244,9 @@ impl Rotation {
         for (i, pair) in ranges.windows(2).enumerate() {
             gaps[i + 1] = source.get(pair[0].end..pair[1].start)?.to_vec();
         }
-        gaps::retain_intervening_source(&mut gaps, from, to);
+        if let Some(separator) = &payloads.separator {
+            gaps::retain_intervening_source(&mut gaps, from, to, separator)?;
+        }
         let mut bytes = source.get(..ranges[0].start)?.to_vec();
         let mut slots = Vec::with_capacity(ranges.len());
         let mut order: Vec<_> = (0..siblings[0]).map(|i| (i, None)).collect();
@@ -293,6 +330,9 @@ impl Rotation {
         } else {
             contains_child(&self.bytes, to, &new.range)
         };
+        if index == *root {
+            return covered;
+        }
         if !covered {
             return false;
         }
@@ -308,6 +348,13 @@ impl Rotation {
 mod tests {
     use super::*;
     use ardent_core::outline::ScannedNode;
+
+    fn payloads(ranges: &[Range<usize>]) -> ardent_format::SiblingPayloads {
+        ardent_format::SiblingPayloads {
+            ranges: ranges.to_vec(),
+            separator: None,
+        }
+    }
 
     fn item(range: Range<usize>, children: Vec<ScannedNode>) -> ScannedNode {
         ScannedNode {
@@ -328,7 +375,7 @@ mod tests {
             b"AA,BBBB",
             &[item(0..2, vec![item(1..2, vec![])]), item(3..7, vec![])],
         );
-        let rotation = Rotation::new(b"AA,BBBB", &old, &[1, 3], &[0..2, 3..7], 1, 0)
+        let rotation = Rotation::new(b"AA,BBBB", &old, &[1, 3], &payloads(&[0..2, 3..7]), 1, 0)
             .ok_or_else(|| io::Error::other("expected rotation"))?;
         assert_eq!(rotation.bytes, b"BBBB,AA");
         let new = |nodes: &[ScannedNode]| Outline::build("demo", "doc", &rotation.bytes, nodes);
@@ -363,7 +410,7 @@ mod tests {
                 item(8..17, vec![item(13..17, vec![])]),
             ],
         );
-        assert!(Rotation::new(bytes, &outline, &[1, 3], &[0..3, 8..11], 1, 0).is_none());
+        assert!(Rotation::new(bytes, &outline, &[1, 3], &payloads(&[0..3, 8..11]), 1, 0).is_none());
     }
 
     #[test]

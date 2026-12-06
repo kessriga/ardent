@@ -208,9 +208,7 @@ impl Project {
         path: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
-        let mut selection = self.select(path, revision, None)?;
-        let grants = selection.property_grants()?;
-        Ok(selection.property_actions(grants))
+        self.select(path, revision, None)?.available_properties()
     }
 
     pub(crate) fn available_actions(
@@ -220,19 +218,25 @@ impl Project {
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
         self.select(path, revision, active)?
-            .collect_offers(path, active.unwrap_or(&|| true))
+            .inspect_snapshot(|selection| {
+                selection.collect_offers(path, active.unwrap_or(&|| true))
+            })
     }
 }
 
 impl Selection {
+    pub(crate) fn available_properties(&mut self) -> io::Result<Vec<PropertyAction>> {
+        let grants = self.property_grants()?;
+        Ok(self.property_actions(grants))
+    }
+
     pub(crate) fn collect_offers(
         &mut self,
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<AvailableActions> {
         let revision = self.action_revision.clone();
-        let grants = self.property_grants()?;
-        let set_property = self.property_actions(grants);
+        let set_property = self.available_properties()?;
         Ok(AvailableActions {
             revision,
             set_property,

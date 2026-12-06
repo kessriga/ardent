@@ -13,7 +13,8 @@ impl Project {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select(path, None, Some(active))?.choices(path, active)
+        self.select(path, None, Some(active))?
+            .inspect_snapshot(|selection| selection.choices(path, active))
     }
 }
 
@@ -32,7 +33,7 @@ impl Selection {
     }
 
     pub(super) fn choices(
-        mut self,
+        &mut self,
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {

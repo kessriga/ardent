@@ -1,0 +1,11 @@
+package ardent:format@0.1.0;
+
+/// Optional shortcut for listing placements. Execution always verifies the selected permutation.
+interface placement-discovery {
+    /// True only when every before/after pair in this complete sibling group preserves its structure.
+    independent: func(source: list<u8>, siblings: list<u32>) -> result<bool, string>;
+}
+
+world source-placement-discovery {
+    export placement-discovery;
+}

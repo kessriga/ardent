@@ -14,6 +14,7 @@ mod highlight;
 mod node_edits;
 mod parameters;
 mod placement;
+mod placement_discovery;
 mod properties;
 mod property_actions;
 mod tags;

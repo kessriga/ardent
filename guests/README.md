@@ -157,9 +157,18 @@ unrelated nodes survive. Existing scanner components can omit this export.
 Export the optional `source-placement` world to offer `move-node`. Its `payloads` function receives source bytes, an
 ordered interval of sibling scanner indices, and the original and requested positions within that interval. Return one
 nonempty byte range per sibling, in the original order. Each range contains the source that travels with that node.
-Leave separators and unrelated source between siblings outside the ranges. The host uses existing separator bytes at the
-new boundaries and keeps intervening statements or blocks in order with the siblings that stay in place. It rescans the
-result to verify node order, kinds and parentage. Return `none` for an unsupported placement.
+
+Leave separators and unrelated source between the ranges. If the move crosses only separators, omit `separator` to keep
+each gap in its slot. If the move crosses unrelated source, return the ordered byte ranges of the separator to use at
+the destination. Take these bytes from the gap between the moved node and its next sibling for a forward move, or its
+previous sibling for a backward move. The host keeps the rest of that gap at the removal site and moves other gaps with
+their stationary siblings. It checks each range against the source, then rescans the result to verify node order, kinds
+and parentage. Return `none` for an unsupported placement.
+
+For faster action discovery, a plugin may also export `source-placement-discovery`. Its `independent` function receives
+the complete group of sibling indices. Return `true` only if every sibling can move before or after every other sibling
+without changing the outline's nodes or their parentage. Return `false` to let the host check individual placements. The
+host verifies the selected move before it writes the source.
 
 In Markdown, a heading moves with its whole section. Lists and checkbox items move with their nested blocks. The plugin
 also supports outlined paragraphs, fences, indented code blocks, quotes and pipe tables, including blocks of different

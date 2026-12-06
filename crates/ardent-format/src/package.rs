@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 mod session;
 pub use session::FormatSession;
 
-use crate::{CreationOffers, SourceRows};
+use crate::{CreationOffers, SiblingPayloads, SourceRows};
 use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
@@ -492,6 +492,15 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.node_edits(source))
     }
 
+    /// Discover a whole sibling group in one guest call. None means this scanner cannot move nodes.
+    pub fn independent_siblings(
+        &mut self,
+        source: &[u8],
+        siblings: &[usize],
+    ) -> Result<Option<bool>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.independent_siblings(source, siblings))
+    }
+
     /// Request the written payloads to rotate between sibling slots in the original revision.
     pub fn sibling_payloads(
         &mut self,
@@ -499,7 +508,7 @@ impl FormatPlugin {
         siblings: &[usize],
         from: usize,
         to: usize,
-    ) -> Result<Option<Vec<Range<usize>>>, RuntimeError> {
+    ) -> Result<Option<SiblingPayloads>, RuntimeError> {
         self.with_runtime(|runtime| runtime.sibling_payloads(source, siblings, from, to))
     }
 
