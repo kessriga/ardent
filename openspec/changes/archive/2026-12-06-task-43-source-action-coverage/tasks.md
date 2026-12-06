@@ -75,7 +75,7 @@
 - [x] 6.2 Run `just check-fast` after code or build-input changes during implementation and review. Format changed
       Markdown with `just fmt-md`, excluding Markdown snapshot inputs. Read the edited Backlog task through the CLI and
       run `openspec validate --all --strict`.
-- [ ] 6.3 At finalization, record the maintainer's passing `just check` after the last code fix, or run it if delegated.
+- [x] 6.3 At finalization, record the maintainer's passing `just check` after the last code fix, or run it if delegated.
       Verify the recorded outcome before checking the Backlog verification item.
 
 ## 7. Address manual testing feedback

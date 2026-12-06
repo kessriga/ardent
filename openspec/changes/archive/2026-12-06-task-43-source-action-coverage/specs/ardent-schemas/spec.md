@@ -4,12 +4,16 @@
 
 ### Requirement: Custom tag declarations and stored values
 
-Each project tag SHALL declare its bases, a six-digit `#RRGGBB` color and each member's name and type. A member MAY give
-its type alone or a mapping with `value-type`, an optional `description` and the optional Booleans `inline` (default
-false), `show-when-empty` (default true) and `required` (default false). A member MAY declare `allowed-values` as a list
-of literals of its value type. Entries SHALL store tag IDs in `fields.tags` and member values under
-declaration-qualified keys in `fields`. Ardent SHALL validate references and value types and preserve invalid user data
-for correction.
+Each project tag SHALL have implicit type `tag`, a six-digit `#RRGGBB` color and named, typed members. It MAY list
+contributing prototypes in `tags`. Entries SHALL store tag IDs in `fields.tags` and values under declaration-qualified
+keys in `fields`. Ardent SHALL validate references and value types and preserve invalid data for correction.
+
+#### Scenario: Declare a member
+
+- **WHEN** a project declares a member
+- **THEN** it accepts the type alone or a mapping with `value-type`, optional `description` and optional
+  `allowed-values` containing literals of that type
+- **AND** the optional Boolean fields `inline` and `required` default to false and `show-when-empty` defaults to true
 
 #### Scenario: Store a reference to a tag
 
@@ -33,6 +37,11 @@ for correction.
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
   per-source entry as `root.description`
 
+#### Scenario: An obsolete base key is present
+
+- **WHEN** a project tag definition contains `base`
+- **THEN** the configuration reports an invalid field and leaves the authored YAML intact
+
 #### Scenario: Read a required member with fixed options
 
 - **WHEN** a tag declares `state: {value-type: string, required: true, allowed-values: [todo, done]}`
@@ -42,8 +51,9 @@ for correction.
 ### Requirement: Store tag child declarations and extension permissions
 
 Project tag definitions SHALL accept an ordered list of nonblank child names and an optional Boolean `final`. Project
-tags SHALL default to `final: false`. Extensions SHALL preserve existing declarations. A final definition SHALL reject
-new properties and children and allow values for declared properties, including `tags`.
+tags SHALL default to `final: false`. An extension SHALL preserve the owner’s identity, its contributing tags, its
+permissions and its existing declarations. A final definition SHALL reject new properties and children and allow values
+for declared properties, including `tags`.
 
 #### Scenario: Assign an authored tag with a required child
 
@@ -75,8 +85,9 @@ tag-definitions:
 
 #### Scenario: Diagnose invalid additions
 
-- **WHEN** a project declares a new property or child on a final definition
-- **THEN** sync reports the definition and the rejected declaration and preserves the authored file
+- **WHEN** an extension names an unknown tag, replaces an owned declaration, supplies a non-Boolean permission or adds a
+  new property or child to a final definition
+- **THEN** sync reports the invalid field and tag, preserves the authored YAML and leaves the addition unapplied
 
 ## ADDED Requirements
 

@@ -4,12 +4,16 @@
 
 ### Requirement: Inspect properties by contributor
 
-The viewer SHALL show root values first, then group top-level rows by contributor under labelled, nonselectable dotted
-dividers. Unfolding a property SHALL show its contents without nested dividers. Each action row in the expanded actions
-property and in the action menu SHALL show the action name followed by its description. Readers SHALL be able to unfold
-nonempty child and action lists. The contributor section and expanded type or assigned tag SHALL show the same grants.
-Every choice, including a disabled one, SHALL show its target, arguments and declaring tags. The `arguments` row SHALL
-list names in order and unfold to show their available details.
+The viewer SHALL show root values first and group top-level rows by contributor under labelled, nonselectable dotted
+dividers. Unfolded properties SHALL omit dividers. Readers SHALL be able to unfold nonempty child and action lists.
+Contributor sections and expanded tags SHALL show the same grants.
+
+#### Scenario: Inspect an action choice
+
+- **WHEN** the reader views an action in the expanded actions property or the action menu
+- **THEN** the row shows the action name followed by its description
+- **AND** each choice, including disabled choices, shows its target, arguments and declaring tags
+- **AND** the arguments row lists names in order and unfolds to show their available details
 
 #### Scenario: Inspect a declaration with inherited and own properties
 

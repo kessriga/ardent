@@ -109,30 +109,6 @@ type or visibility on a Rust function. An inapplicable source property SHALL rem
   false
 - **AND** the type's action grants still include `set-property visibility`
 
-### Requirement: Inspect properties by contributor
-
-The viewer SHALL show root values first, then group rows by contributor under labelled, nonselectable dotted dividers.
-Readers SHALL be able to unfold nonempty child and action lists. The contributor section and expanded type or assigned
-tag SHALL show the same grants. Every choice, including a disabled one, SHALL show its target, arguments and declaring
-tags. The `arguments` row SHALL list names in order and unfold to show their available details.
-
-#### Scenario: Inspect a reviewed Rust function
-
-- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
-- **THEN** its root name and type precede the divider for `#rust.fn`, followed by the divider for `#review`
-- **AND** the review group includes both `issue.priority` and `review.priority`
-- **AND** the first and last groups have no outside divider
-
-#### Scenario: Inspect the method’s available actions
-
-- **WHEN** the reader expands the trait method’s actions
-- **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
-- **AND** expanding `type: #rust.fn → actions` on that method also shows both grants, their arguments and each action’s
-  enabled value for the method
-- **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
-  value type and applicable constraint
-- **AND** expanding its children reveals the actual parameter list and body
-
 ### Requirement: Toggle inline properties independently
 
 With the outline focused, Tab SHALL toggle only the selected node’s inline properties. Each open node SHALL show one

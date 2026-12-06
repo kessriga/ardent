@@ -4,11 +4,11 @@
 
 ### Requirement: Discover and submit a specific action choice
 
-Hosted discovery SHALL expose typed references in the selector argument's `allowed-values`. Each offer SHALL identify
-the target node path, granting tags and availability at the reviewed revision. The agent SHALL use action preview with
-the declared arguments to discover outstanding properties, supply them by owner and declaration, and present a complete
-candidate for approval. Selector-first plan shorthand SHALL resolve to the same bindings. Execution SHALL require an
-enabled offer after approval.
+Discovery SHALL expose typed references in the selector's `allowed-values`. Each offer SHALL identify the target node
+path, granting tags and availability at the reviewed revision. The agent SHALL use action preview with the declared
+arguments to discover outstanding properties, supply them by owner and declaration, and present a complete candidate for
+approval. Selector-first plan shorthand SHALL resolve to the same bindings. Execution SHALL require an enabled offer
+after approval.
 
 #### Scenario: Create a function and set its return type
 

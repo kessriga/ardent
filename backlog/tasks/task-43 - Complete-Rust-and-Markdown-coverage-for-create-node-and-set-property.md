@@ -1,18 +1,18 @@
 ---
 id: TASK-43
 title: Complete Rust and Markdown coverage for create-node and set-property
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-06 07:31'
+updated_date: '2026-12-06 08:03'
 labels: []
 dependencies:
   - TASK-42
 references:
   - openspec/specs/source-actions/spec.md
   - openspec/specs/node-tags/spec.md
-  - openspec/changes/task-43-source-action-coverage
+  - openspec/changes/archive/2026-12-06-task-43-source-action-coverage
 type: feature
 ordinal: 43000
 ---
@@ -39,8 +39,8 @@ of a Rust field.
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
-- [ ] #2 OpenSpec change archived in the same PR when the task has one
-- [ ] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
+- [x] #2 OpenSpec change archived in the same PR when the task has one
+- [x] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
 - [x] #4 Format changed Markdown with rumdl.
 <!-- DOD:END -->
 
@@ -136,3 +136,16 @@ edits and sync revalidates older tag views. The borderless dropdown opens at the
 menu in a terminal, all 335 fast-gate tests, 61 Rust guest tests and 16 strict OpenSpec checks. The maintainer owns the
 final just check.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The picker, CLI and hosted agent use the same Rust and Markdown source actions. Creation previews the chosen child type,
+requests missing required properties, and saves source and authored values together. The outliner uses a borderless
+dropdown for constrained fields. Heading levels remain read-only.
+
+The delegated just check passed on the PR sources with the final lint and tag-reference test fixes: formatting, Clippy,
+721 workspace tests, build and 11 recipe tests. All 139 guest tests and both packaging tests passed. The archive
+incorporates 32 requirements into eight canonical specs and preserves overlapping TASK-36 behavior. Strict OpenSpec
+validation passed all 15 remaining items.
+<!-- SECTION:FINAL_SUMMARY:END -->
