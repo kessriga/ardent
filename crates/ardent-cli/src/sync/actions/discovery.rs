@@ -2,7 +2,6 @@
 use std::collections::HashSet;
 use std::io;
 
-use ardent_core::config::ConfigScope;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, InstalledPackages};
@@ -18,7 +17,7 @@ pub(super) fn format(
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
-    let config = settings::load(root, user.as_deref(), ConfigScope::browse_settings)
+    let config = settings::load(root, user.as_deref(), settings::Read::Browse)
         .map_err(|error| io::Error::other(error.to_string()))?;
     let cache = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
     let packages = InstalledPackages::for_sync(&dir, user.as_deref(), cache.as_deref())
@@ -48,10 +47,24 @@ pub(super) fn format(
             })
         },
     );
+    let mut view_declarations = tag_definitions::ViewDeclarations::default();
+    for name in config.views.keys() {
+        if let Some(catalog) = sync::read_package(root, user.as_deref(), name, &mut invalid, || {
+            packages.view_tag_catalog(name)
+        })
+        .map_err(io::Error::other)?
+        {
+            view_declarations
+                .add(name, catalog.definitions, &catalog.applications)
+                .map_err(io::Error::other)?;
+        }
+    }
     let walk = if let Some(active) = hosted {
         let schema = &config.tag_definitions;
-        let scope = (!schema.needs_tag_catalog() && schema.referenced_format_tags().is_empty())
-            .then_some(file);
+        let scope = (view_declarations.is_empty()
+            && !schema.needs_tag_catalog()
+            && schema.referenced_format_tags().is_empty())
+        .then_some(file);
         patterns.readable_walk(root, scope, active)?
     } else {
         tracked::walk(root, &patterns)
@@ -70,7 +83,10 @@ pub(super) fn format(
     tag_definitions::resolve(
         &mut definitions,
         None,
-        &mut formats,
+        tag_definitions::Packages {
+            formats: &mut formats,
+            views: view_declarations,
+        },
         &dir,
         &walk,
         tag_definitions::Sources::Live(root, hosted.unwrap_or(&|| true)),

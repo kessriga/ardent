@@ -80,6 +80,14 @@
       concrete node. Check direct property inspection and a user-defined `properties` field after removing the duplicate
       list.
 
+- [x] 5.8 Qualify plugin tags by namespace and local name. Verify a package with a different namespace, the legacy
+      fallback, and two plugins contributing distinct tags to one namespace. Inspect the required `#markdown.task` on
+      the checkbox type and the inherited deadline on checked and unchecked instances. Set an empty property through the
+      ordinary editor. Verify the initial save creates an anchored entry or reuses the only eligible entry missing the
+      field. Check cancellation, invalid input, stale targets and multiple candidate entries preserve the view file.
+      Confirm unset values stay hidden inline until saved. Edit each of two stored deadlines, reopen the project and
+      check the same entries and CEL view key. Disable the plugin and check the type, instances and view file.
+
 ## Workflow follow-up
 
 - Archive the change and include the updated specs and completed TASK-46 record in the implementation PR.

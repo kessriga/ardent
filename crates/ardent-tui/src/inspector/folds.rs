@@ -48,14 +48,14 @@ pub(crate) enum Contents {
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
     Children(Vec<usize>),
-    Tag(String, Option<usize>),
+    Tag(String),
     Node(usize),
     List(Items, Vec<String>),
 }
 
 #[derive(Clone)]
 pub(crate) enum Items {
-    Tags(Option<usize>),
+    Tags,
     DeclaredTags(BTreeMap<String, bool>),
     Children(String),
 }
@@ -74,11 +74,11 @@ impl Items {
                             Contents::Scalar,
                         )],
                     ),
-                    None => Contents::Tag(id.into(), None),
+                    None => Contents::Tag(id.into()),
                 };
                 (format!("#{id}"), contents)
             }
-            Self::Tags(owner) => (format!("#{id}"), Contents::Tag(id.into(), *owner)),
+            Self::Tags => (format!("#{id}"), Contents::Tag(id.into())),
             Self::Children(owner) => (id.into(), Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property("", label), None, contents)
@@ -94,30 +94,26 @@ impl<'a> Row<'a> {
         field: &'a Property,
         parent_path: &[String],
     ) -> Self {
-        let declaration = doc.declarations.get(&(node, index)).cloned();
+        let identity = doc.declarations.get(&(node, index));
+        let declaration = identity.map(|id| doc.declaration_for_row(id).to_owned());
         let contents = match declaration.as_deref() {
-            Some("root.type") => Contents::Tag(field.value.clone(), Some(node)),
+            Some("root.type") => Contents::Tag(field.value.clone()),
             Some("root.tags") => Contents::List(
-                Items::Tags(Some(node)),
-                doc.tags
-                    .get(&node)
-                    .into_iter()
-                    .flatten()
-                    .map(|(tag, _)| tag.clone())
-                    .collect(),
+                Items::Tags,
+                doc.tags.get(&node).into_iter().flatten().cloned().collect(),
             ),
             Some(key)
                 if doc.tag_definitions.contains_tag(&field.value)
                     && doc.definition(key).and_then(|d| d.kind()) == Some(tags::ValueType::Tag) =>
             {
-                Contents::Tag(field.value.clone(), None)
+                Contents::Tag(field.value.clone())
             }
             _ => Contents::Scalar,
         };
         let mut path = parent_path.to_vec();
         path.push(
-            declaration
-                .clone()
+            identity
+                .cloned()
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
         Self {
@@ -136,7 +132,7 @@ impl<'a> Row<'a> {
 impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
-            Contents::Tag(id, _) | Contents::AllowedType(id, _) => Some(id),
+            Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
             Contents::ChildDefault(_, _, field) if field.kind == tags::ValueType::Tag => {
                 field.value.as_deref()
             }
@@ -791,7 +787,7 @@ pub(super) fn property_fields(
     .filter_map(|(key, value)| {
         let field = property(key, value?);
         let contents = if key == "property.allowed-values" && kind == Some(tags::ValueType::Tag) {
-            Contents::List(Items::Tags(None), allowed.clone().unwrap_or_default())
+            Contents::List(Items::Tags, allowed.clone().unwrap_or_default())
         } else {
             metadata_contents(&field, Some(key), owner)
         };
@@ -803,7 +799,7 @@ pub(super) fn property_fields(
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
-        Some("root.type") => Contents::Tag(field.value.clone(), None),
+        Some("root.type") => Contents::Tag(field.value.clone()),
         Some("root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
         }
@@ -847,12 +843,7 @@ fn instance_fields(
     type_tag: &str,
     bindings: Vec<Field>,
 ) -> Vec<Field> {
-    let tags = definitions
-        .required_tags(type_tag)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect::<Vec<_>>();
+    let tags = definitions.required_tags(type_tag).unwrap_or_default();
     let keys = definitions
         .property_keys(type_tag, &tags)
         .unwrap_or_default();
@@ -900,14 +891,14 @@ fn entity_fields(
         let (value, contents) = match key.as_str() {
             "root.type" => {
                 let Some(id) = type_tag else { continue };
-                (id.to_owned(), Contents::Tag(id.to_owned(), None))
+                (id.to_owned(), Contents::Tag(id.to_owned()))
             }
             "root.tags" => (
                 tags.iter()
                     .map(|id| format!("#{id}"))
                     .collect::<Vec<_>>()
                     .join(" "),
-                Contents::List(Items::Tags(None), tags.to_vec()),
+                Contents::List(Items::Tags, tags.to_vec()),
             ),
             "tag.actions" if let Some(owner) = type_tag => {
                 (String::new(), Contents::InheritedActions(owner.to_owned()))

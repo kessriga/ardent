@@ -6,7 +6,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::tags::{FormatTag, TagDefinitions};
 
-use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, node_edits};
+use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, TagNamespace, node_edits};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-tags" });
 use exports::ardent::format::node_tags::{Declaration, Group, Member, Value, ValueType};
@@ -102,19 +102,26 @@ impl Runtime {
         let named = tags.declared_names(self.tag_layouts()?, &nodes)?;
         let scanned = super::nodes::tree(nodes, path, source.len(), &named)?;
         let mut outline = Outline::build(format, path, source, &scanned);
-        for (index, tag) in tags.types {
-            outline.nodes[index].type_tag = format!("{format}.{tag}");
+        for (index, node) in outline.nodes.iter_mut().enumerate() {
+            if let Some(tag) = tags.types.get(&index) {
+                node.type_tag = format!("{format}.{tag}");
+            } else if !segment(&node.kind) {
+                return Err(RuntimeError::Invalid(
+                    "node kind must be a local tag name when used as a type",
+                ));
+            }
         }
         Ok(outline)
     }
 
     pub(crate) fn source_rows(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         source: &[u8],
         count: usize,
         outline: Option<&Outline>,
     ) -> Result<SourceRows, RuntimeError> {
+        let format = names.name;
         let Some(mut tags) = self.tags(source, count)? else {
             if let Some(outline) = outline {
                 Tags::default().check_revision(format, outline)?;
@@ -159,7 +166,7 @@ impl Runtime {
         };
         let definitions = if outline.is_some() {
             let mut definitions = self
-                .descriptions(format, &registry)?
+                .descriptions(names, &registry)?
                 .properties(format, &tags.declarations)?;
             if let Some(content) = TagDefinitions::default().property_definition("node.content") {
                 definitions.insert("node.content".into(), content);
@@ -196,12 +203,13 @@ impl Runtime {
 
     pub(crate) fn tag_definitions(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
     ) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
+        let format = names.name;
         let declarations = self.tag_declarations()?;
         let registry = Registry::new(&declarations)?;
-        let primary_edits = self.primary_property_edits(format, &registry)?;
-        let descriptions = self.descriptions(format, &registry)?;
+        let primary_edits = self.primary_property_edits(names, &registry)?;
+        let descriptions = self.descriptions(names, &registry)?;
         let layouts = layouts::checked(self.tag_layouts()?, &registry)?;
         let mut types = BTreeMap::from([(
             format!("{format}.file"),
@@ -254,7 +262,7 @@ impl Runtime {
         for (tag, edit) in primary_edits {
             node_edits::install_primary_edit(&mut types, &tag, edit)?;
         }
-        self.add_create_grants(format, &mut types)?;
+        self.add_create_grants(names, &mut types)?;
         self.add_property_grants(format, &mut types)?;
         self.add_boolean_markers(format, &mut types)?;
         Ok(types)
@@ -306,7 +314,7 @@ pub(super) struct Registry<'a> {
     mixins: BTreeSet<&'a str>,
 }
 
-pub(super) fn segment(name: &str) -> bool {
+pub(crate) fn segment(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -962,7 +970,15 @@ mod tests {
             declarations,
             members,
             definitions,
-        } = runtime.source_rows("markdown", source, outline.nodes.len(), Some(&outline))?;
+        } = runtime.source_rows(
+            TagNamespace {
+                package: "markdown",
+                name: "markdown",
+            },
+            source,
+            outline.nodes.len(),
+            Some(&outline),
+        )?;
         let types: Vec<_> = outline.nodes.iter().map(|n| n.type_tag.as_str()).collect();
         assert_eq!(
             types,
@@ -1002,7 +1018,15 @@ mod tests {
         outline.nodes[3].type_tag = "markdown.item".into();
         assert!(
             runtime
-                .source_rows("markdown", source, outline.nodes.len(), Some(&outline))
+                .source_rows(
+                    TagNamespace {
+                        package: "markdown",
+                        name: "markdown"
+                    },
+                    source,
+                    outline.nodes.len(),
+                    Some(&outline)
+                )
                 .is_err()
         );
         Ok(())
@@ -1021,7 +1045,15 @@ mod tests {
                 .iter()
                 .any(|n| n.path == "lib.rs#fn private/return")
         );
-        let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
+        let rows = runtime.source_rows(
+            TagNamespace {
+                package: "rust",
+                name: "rust",
+            },
+            source,
+            outline.nodes.len(),
+            Some(&outline),
+        )?;
         assert_eq!(
             rows.members[&1],
             [
@@ -1032,7 +1064,10 @@ mod tests {
         );
         assert_eq!(rows.declarations, [((1, 0), "root.name".to_owned())].into());
         assert_eq!(rows.properties[&1][0].value, "private");
-        let schema = runtime.tag_definitions("rust")?;
+        let schema = runtime.tag_definitions(TagNamespace {
+            package: "rust",
+            name: "rust",
+        })?;
         assert_eq!(
             schema["rust.fn"].children,
             ["generic-params", "params", "where", "body"]
@@ -1088,14 +1123,25 @@ mod tests {
             "../../../ardent-cli/tests/components/test-scanner.wasm"
         ))?;
         let outline = runtime.outline("demo", "file", b"existing")?;
-        let schema = runtime.tag_definitions("demo")?;
+        let schema = runtime.tag_definitions(TagNamespace {
+            package: "demo",
+            name: "demo",
+        })?;
         assert!(schema["demo.file"].children.is_empty());
         assert!(schema["demo.file"].is_final);
         assert_eq!(outline.nodes[0].type_tag, "demo.file");
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(
             runtime
-                .source_rows("demo", b"existing", 2, Some(&outline))?
+                .source_rows(
+                    TagNamespace {
+                        package: "demo",
+                        name: "demo"
+                    },
+                    b"existing",
+                    2,
+                    Some(&outline)
+                )?
                 .properties
                 .is_empty()
         );

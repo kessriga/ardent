@@ -193,7 +193,9 @@ and source position.
 - **WHEN** the reader opens properties on the checkbox tagged `urgent` and `review`
 - **THEN** the checkbox type supplies the checkbox state, `#urgent` shows `issue.priority` and `#review` shows
   `review.priority`
-- **AND** the stored deadline remains available and an edit to one priority preserves the other
+- **AND** `#markdown.task` supplies the stored `deadline` and inspecting the row opens the declaration
+  `markdown.task.deadline`
+- **AND** editing one priority preserves the other priority and the stored deadline
 
 #### Scenario: Inspect from Source
 

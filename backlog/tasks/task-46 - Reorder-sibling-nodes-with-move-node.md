@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 21:53'
+updated_date: '2026-12-06 22:40'
 labels: []
 milestone: m-4
 dependencies: []
@@ -110,6 +110,10 @@ creation with the bundled packages.
 
 Declare action membership on the tag and node prototypes. Keep permitted child types supplied by format and project
 grants. Make the fixed-children declaration inspectable and document prototype ownership in the project guide.
+
+Resolve plugin tag IDs from a declared namespace while preserving package identity for loading and stored entries.
+Declare markdown.task.deadline in markdown-task, attach the mixin to eligible checkboxes, and verify inspection,
+editing, namespace sharing, collision handling and existing deadline files.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -174,4 +178,9 @@ empty child-type selector. Rust and Markdown retain their plugin-defined child c
 tag.children (List<Node>) on both the Gauge instance and #rust.struct in the running browser. Removed the duplicate
 properties index and retained direct inspection of user-defined properties with that name. The fast gate passed 109
 core, 208 terminal and 56 CLI tests.
+
+The enabled markdown-task package adds its #markdown.task mixin to #markdown.checkbox through a manifest declaration in
+the shared markdown namespace. Every checkbox inherits an editable deadline. The terminal accepted a first date after
+rejecting invalid input without writing. Disabling the package removed the declaration and preserved the stored entry.
+Package regeneration reproduced the shipped manifests and components.
 <!-- SECTION:NOTES:END -->

@@ -76,7 +76,7 @@ impl TagDefinitions {
             .any(|owner| self.instance_tags(owner).next().is_some())
     }
 
-    fn instance_tags<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a str, Rgb)> {
+    fn instance_tags<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = &'a str> {
         let local = self
             .declaration(owner)
             .into_iter()
@@ -90,18 +90,15 @@ impl TagDefinitions {
                     .flat_map(|ext| &ext.tags),
             )
             .filter(|r| r.contributes())
-            .filter_map(|r| self.tag_color(r.id()).map(|color| (r.id(), color)))
+            .map(|r| r.id())
     }
 
-    /// Additional custom tags this type or authored tag applies to its instances, including inherited requirements.
-    pub fn required_tags(&self, owner: &str) -> Result<Vec<(String, Rgb)>, AssignmentError> {
-        let mut tags = IndexMap::new();
+    /// Additional tags this type or authored tag applies to its instances, including inherited requirements.
+    pub fn required_tags(&self, owner: &str) -> Result<Vec<String>, AssignmentError> {
+        let mut tags = IndexSet::new();
         if self.contains_tag(owner) {
             self.visit_prototypes(std::iter::once(owner), |id| {
-                tags.extend(
-                    self.instance_tags(id)
-                        .map(|(id, color)| (id.to_owned(), color)),
-                );
+                tags.extend(self.instance_tags(id).map(str::to_owned));
             })?;
         }
         Ok(tags.into_iter().collect())

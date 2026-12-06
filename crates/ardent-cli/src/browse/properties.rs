@@ -1,12 +1,13 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use crate::sync::views::{Defaults, TagRows};
+use crate::sync::views::{Defaults, TagRows, ViewProperties};
 use ardent_core::outline::Outline;
-use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
+use ardent_core::properties::{EditKind, EditTarget, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition};
 use ardent_tui::Document;
+use std::sync::Arc;
 
 use super::details::Details;
 
@@ -52,10 +53,12 @@ pub(super) fn finish(
     details: &Details,
     tag_rows: &TagRows,
     defaults: &Defaults<'_>,
-    properties: &mut NodeProperties,
-    declarations: &mut BTreeMap<(usize, usize), String>,
-    edits: &mut EditTargets,
+    view: &mut ViewProperties,
 ) -> BTreeMap<String, PropertyDefinition> {
+    let properties = Arc::make_mut(&mut view.rows);
+    let declarations = &mut view.declarations;
+    let edits = &mut view.edits;
+    let declared = |id: &String| view.view_declarations.get(id).unwrap_or(id).clone();
     let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
     let mut type_members = BTreeMap::new();
@@ -77,7 +80,7 @@ pub(super) fn finish(
             .get(&node)
             .into_iter()
             .flatten()
-            .map(|(tag, _)| tag.clone())
+            .cloned()
             .collect();
         let inherited =
             type_members
@@ -137,10 +140,14 @@ pub(super) fn finish(
         }
 
         // Placeholders exist only in the display document. Views and formulas consume the supplied values.
-        let present: BTreeSet<_> = declarations
-            .range((node, 0)..=(node, usize::MAX))
-            .map(|(_, key)| key.clone())
-            .collect();
+        let mut present = BTreeSet::new();
+        let mut repeated = BTreeSet::new();
+        for (_, id) in declarations.range((node, 0)..=(node, usize::MAX)) {
+            let key = declared(id);
+            if !present.insert(key.clone()) {
+                repeated.insert(key);
+            }
+        }
         // The inspector resolves actions and fixed children for each contributing tag.
         for key in order.keys().filter(|key| {
             !matches!(key.as_str(), "tag.actions" | "tag.children") && !present.contains(*key)
@@ -151,6 +158,12 @@ pub(super) fn finish(
             else {
                 continue;
             };
+            if let Some(target) =
+                view.unset
+                    .target(key, node, item, &structure.outline.nodes[0].path)
+            {
+                edits.insert((node, rows.len()), target);
+            }
             declarations.insert((node, rows.len()), key.clone());
             rows.push(Property {
                 name: key.clone(),
@@ -171,9 +184,12 @@ pub(super) fn finish(
         for (index, row) in rows.drain(..).enumerate() {
             let position = (node, index);
             let key = declarations.remove(&position);
-            let rank = key.as_ref().and_then(|key| order.get(key)).copied();
+            let rank = key
+                .as_ref()
+                .and_then(|key| order.get(&declared(key)))
+                .copied();
             if let Some(key) = &key
-                && rank.is_none()
+                && (rank.is_none() || repeated.contains(&declared(key)))
             {
                 local_names.insert(key.clone(), row.name.clone());
             }
@@ -198,14 +214,25 @@ pub(super) fn finish(
         for (_, mut row, key, edit) in entries {
             let position = (node, rows.len());
             if let Some(key) = key {
-                if let Entry::Vacant(slot) = definitions.entry(key.clone())
+                let declaration = declared(&key);
+                if let Entry::Vacant(slot) = definitions.entry(declaration.clone())
                     && let Some(definition) = schema
-                        .property_definition(&key)
+                        .property_definition(&declaration)
                         .or_else(|| details.definitions.get(&key).cloned())
                 {
                     slot.insert(definition);
                 }
-                row.name = labels[key.as_str()].to_owned();
+                let label_key = if repeated.contains(&declaration) {
+                    &key
+                } else {
+                    &declaration
+                };
+                if let Some(label) = labels
+                    .get(label_key.as_str())
+                    .or_else(|| labels.get(key.as_str()))
+                {
+                    row.name = (*label).to_owned();
+                }
                 declarations.insert(position, key);
             }
             if let Some(edit) = edit {
@@ -227,7 +254,7 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<us
             .get(&node)
             .into_iter()
             .flatten()
-            .map(|(id, _)| id.clone())
+            .cloned()
             .collect::<Vec<_>>();
         let members = member_cache
             .entry((&item.type_tag, assigned))
@@ -308,12 +335,12 @@ tag-definitions:
             ("review.done", "false"),
             ("review.count", "0"),
         ];
-        let mut declarations = supplied
+        let declarations = supplied
             .iter()
             .enumerate()
             .map(|(i, (k, _))| ((0, i), (*k).to_owned()))
             .collect();
-        let mut properties = NodeProperties::from([(
+        let properties = NodeProperties::from([(
             0,
             supplied
                 .into_iter()
@@ -324,6 +351,13 @@ tag-definitions:
                 })
                 .collect(),
         )]);
+        let mut view = ViewProperties {
+            unset: Default::default(),
+            rows: Arc::new(properties),
+            edits: Default::default(),
+            declarations,
+            view_declarations: Default::default(),
+        };
         finish(
             &structure,
             &Details::default(),
@@ -336,10 +370,9 @@ tag-definitions:
                 &structure.outline,
                 &BTreeMap::new(),
             ),
-            &mut properties,
-            &mut declarations,
-            &mut EditTargets::new(),
+            &mut view,
         );
+        let properties = view.rows;
         let shown: Vec<_> = properties[&0]
             .iter()
             .map(|row| (row.name.as_str(), row.value.as_str()))

@@ -387,15 +387,25 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         .position(|node| node.path == "notes.md#list.1/item.2")
         .ok_or("missing checkbox")?;
     let source_rows = source.properties[&node].len();
-    let (rows, edits) = views::properties(
+    let views::ViewProperties {
+        rows,
+        edits,
+        declarations,
+        view_declarations,
+        ..
+    } = views::properties(
         &mut report.views,
         &ardent,
         "notes.md",
         &structure,
         &views::SourceInputs::from(source),
         None,
-        &mut Default::default(),
     );
+    let first = &declarations[&(node, source_rows)];
+    let second = &declarations[&(node, source_rows + 1)];
+    assert_ne!(first, second);
+    assert_eq!(view_declarations[first], "markdown.task.deadline");
+    assert_eq!(view_declarations[second], "markdown.task.deadline");
     assert_eq!(edits.len(), 2);
     assert_eq!(rows[&node][0].name, "checked");
     assert!((0..source_rows).all(|row| !edits.contains_key(&(node, row))));
@@ -536,5 +546,153 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         FieldValue::Flag(true)
     );
     assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
+    Ok(())
+}
+
+fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
+    let report = sync::run_at(&sync::Project::new(root), Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        root.join(layout::ARDENT_DIR)
+            .join(layout::structure_path("notes.md")),
+    )?)?;
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "markdown.checkbox")
+        .ok_or("missing checkbox")?;
+    Ok(EditTarget {
+        kind: EditKind::UnsetStored {
+            declaration: "markdown.task.deadline".into(),
+            fingerprint: node.fingerprint.clone(),
+        },
+        file: "notes.md".into(),
+        node: node.path.clone(),
+        plugin: "markdown-task".into(),
+        entry: String::new(),
+        field: "deadline".into(),
+        row_name: "deadline".into(),
+        original: String::new(),
+    })
+}
+
+#[test]
+fn first_stored_edit_validates_then_creates_one_anchored_entry() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let session = sync::Project::new(root);
+    let path = root.join(layout::ARDENT_DIR).join(VIEW_PATH);
+    let target = deadline_target(root)?;
+    assert!(!path.exists());
+    assert!(save_edit(&session, &target, "2027-02-31", &|| true).is_err());
+    let mut stale_target = target.clone();
+    if let EditKind::UnsetStored { fingerprint, .. } = &mut stale_target.kind {
+        *fingerprint = "0000000000000000".into();
+    }
+    assert!(save_edit(&session, &stale_target, "2028-02-29", &|| true).is_err());
+    assert!(!path.exists());
+    save_edit(&session, &target, "2028-02-29", &|| true)?;
+    let saved = fs::read_to_string(&path)?;
+    let view = ViewFile::from_yaml(&saved)?;
+    assert_eq!(view.entries.len(), 1);
+    let entry = &view.entries[0];
+    assert!(entry.id.is_some() && entry.created.is_some());
+    assert_eq!(entry.anchor.link.path, target.node);
+    assert_eq!(
+        entry.fields["deadline"],
+        FieldValue::Text("2028-02-29".into())
+    );
+    assert!(save_edit(&session, &target, "2028-02-29", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+    Ok(())
+}
+
+#[test]
+fn first_stored_edit_reuses_only_the_expected_sole_entry() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join(VIEW_PATH);
+    let session = sync::Project::new(root);
+    let mut target = deadline_target(root)?;
+    let mut view = ViewFile::from_yaml(VIEW)?;
+    let entry = &mut view.entries[0];
+    entry.anchor.link.path = target.node.clone();
+    if let EditKind::UnsetStored { fingerprint, .. } = &target.kind {
+        entry.anchor.link.fingerprint = fingerprint.clone();
+    }
+    entry.fields.shift_remove("deadline");
+    entry
+        .fields
+        .insert("note".into(), FieldValue::Text("Keep this".into()));
+    let initial = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, VIEW_PATH, initial.as_bytes())?;
+    assert!(save_edit(&session, &target, "2028-02-29", &|| true).is_err());
+    target.entry = view.entries[0].id.clone().ok_or("entry ID")?;
+    let mut other = view.entries[0].clone();
+    other.id = Some("bc12345678".into());
+    view.entries.push(other);
+    let ambiguous = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, VIEW_PATH, ambiguous.as_bytes())?;
+    assert!(save_edit(&session, &target, "2028-02-29", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, ambiguous);
+    layout::write_atomic(&dir, VIEW_PATH, initial.as_bytes())?;
+    save_edit(&session, &target, "2028-02-29", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    view.entries.truncate(1);
+    view.entries[0]
+        .fields
+        .insert("deadline".into(), FieldValue::Text("2028-02-29".into()));
+    assert_eq!(saved, view);
+    Ok(())
+}
+
+#[test]
+fn first_stored_edit_rechecks_a_project_tag_that_inherits_the_provider()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join("plugins/markdown-task/plugin.yaml");
+    let manifest = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        manifest
+            .lines()
+            .filter(|line| !line.contains("applies-to"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\ntag-definitions:\n  scheduled: {color: '#123456', tags: [markdown.task]}\n",
+    )?;
+    let target = deadline_target(root)?;
+    let session = sync::Project::new(root);
+    assert!(save_edit(&session, &target, "2028-02-29", &|| true).is_err());
+    assert!(!dir.join(VIEW_PATH).exists());
+
+    let mut assignment = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut assignment.entries[0];
+    entry.anchor.link.path = target.node.clone();
+    if let EditKind::UnsetStored { fingerprint, .. } = &target.kind {
+        entry.anchor.link.fingerprint = fingerprint.clone();
+    }
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["scheduled".into()]));
+    let tags = yaml::to_string(&assignment)?;
+    layout::write_atomic(&dir, TAG_PATH, tags.as_bytes())?;
+    save_edit(&session, &target, "2028-02-29", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(VIEW_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["deadline"],
+        FieldValue::Text("2028-02-29".into())
+    );
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, tags);
     Ok(())
 }

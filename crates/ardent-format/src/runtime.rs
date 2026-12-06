@@ -13,6 +13,8 @@ pub mod computed;
 mod deletion;
 mod diagnostic;
 mod highlight;
+mod namespace;
+pub(crate) use namespace::TagNamespace;
 mod node_edits;
 mod nodes;
 mod placement;
@@ -20,6 +22,7 @@ mod placement_discovery;
 mod properties;
 mod property_edits;
 mod tags;
+pub(crate) use tags::segment as tag_segment;
 pub(crate) mod view;
 mod wasi;
 

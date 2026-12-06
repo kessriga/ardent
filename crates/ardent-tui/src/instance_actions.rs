@@ -297,13 +297,7 @@ fn inherited_grants(
         .tag_definitions
         .edit_action_source(type_tag)
         .map(|(owner, _)| owner);
-    let routes = std::iter::once(type_tag).chain(
-        doc.tags
-            .get(&node)
-            .into_iter()
-            .flatten()
-            .map(|(tag, _)| tag),
-    );
+    let routes = std::iter::once(type_tag).chain(doc.tags.get(&node).into_iter().flatten());
     let mut rows: Vec<(Vec<String>, Option<String>, ActionDeclaration)> = Vec::new();
     let mut indices = HashMap::<_, usize>::new();
     for tag in routes {

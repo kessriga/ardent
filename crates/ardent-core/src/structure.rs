@@ -32,6 +32,21 @@ pub fn action_revision(source_hash: &str, format: &str, component_hash: &str) ->
     format!("{source_hash}:{component_hash}:{format}")
 }
 
+/// Bind actions to the qualified IDs the format presents for this source.
+pub fn namespaced_action_revision(
+    source_hash: &str,
+    format: &str,
+    component_hash: &str,
+    namespace: &str,
+) -> String {
+    let mut revision = action_revision(source_hash, format, component_hash);
+    if format != namespace {
+        revision.push(':');
+        revision.push_str(namespace);
+    }
+    revision
+}
+
 impl Stamp {
     /// Read the stamp independently of the node schema so sync can identify the owner of an outdated cache.
     pub fn from_structure_yaml(text: &str) -> Result<Self, ReadError> {
@@ -62,6 +77,17 @@ impl Structure {
             stamp,
             outline,
         }
+    }
+
+    pub fn action_revision(&self) -> String {
+        namespaced_action_revision(
+            &self.stamp.hash,
+            &self.stamp.format,
+            &self.stamp.format_hash,
+            self.outline
+                .format_namespace()
+                .unwrap_or(&self.stamp.format),
+        )
     }
 
     pub fn to_yaml(&self) -> io::Result<String> {

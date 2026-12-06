@@ -71,7 +71,7 @@ impl PropertyCursor {
     }
 }
 
-/// A stored tag row takes over the same declaration after its first instance value is saved.
+/// Keep the same field selected when its first save supplies a stored entry ID.
 fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
     if old.file != new.file
         || old.node != new.node
@@ -93,6 +93,9 @@ fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
                 declaration: now, ..
             },
         ) => was == now && (old.entry.is_empty() || old.entry == new.entry),
+        (EditKind::UnsetStored { .. }, EditKind::Stored) => {
+            old.entry.is_empty() || old.entry == new.entry
+        }
         _ => {
             old.entry == new.entry
                 && std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
@@ -415,7 +418,10 @@ impl Page {
             | EditKind::UnsetTag { declaration, .. } => {
                 (doc.definition(&target.field), Some(*declaration))
             }
-            EditKind::Source { .. } | EditKind::Stored | EditKind::String => {
+            EditKind::Source { .. }
+            | EditKind::Stored
+            | EditKind::UnsetStored { .. }
+            | EditKind::String => {
                 let selected = self.tree.selected;
                 let node = if doc.outline.nodes[selected].path == target.node {
                     selected

@@ -1,11 +1,24 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::{config::Config, yaml};
+use ardent_core::{
+    config::{Config, ConfigError},
+    yaml,
+};
 use yaml_edit::anchor_resolution::{AnchorRegistry, DocumentResolvedExt};
 use yaml_edit::{AsYaml, Document, Mapping, YamlFile, YamlNode};
 
-pub(super) fn edit(source: &str, before: &Config, after: &Config) -> Result<String, String> {
+#[cfg(test)]
+fn edit(source: &str, before: &Config, after: &Config) -> Result<String, String> {
+    edit_with(source, before, after, Config::from_yaml)
+}
+
+pub(super) fn edit_with(
+    source: &str,
+    before: &Config,
+    after: &Config,
+    parse: impl Fn(&str) -> Result<Config, ConfigError>,
+) -> Result<String, String> {
     let file = source.parse::<YamlFile>().map_err(|err| err.to_string())?;
     let doc = file.document().ok_or("expected a project configuration")?;
     let root = doc
@@ -14,7 +27,7 @@ pub(super) fn edit(source: &str, before: &Config, after: &Config) -> Result<Stri
     edit_section(&doc, &root, "formats", &before.formats, &after.formats)?;
     edit_section(&doc, &root, "views", &before.views, &after.views)?;
     let rendered = file.to_string();
-    let parsed = Config::from_yaml(&rendered).map_err(|err| err.to_string())?;
+    let parsed = parse(&rendered).map_err(|err| err.to_string())?;
     if parsed == *after {
         return Ok(rendered);
     }
@@ -26,7 +39,7 @@ pub(super) fn edit(source: &str, before: &Config, after: &Config) -> Result<Stri
         materialize_selection(&root, "views", yaml::to_string(&after.views))?;
     }
     let rendered = file.to_string();
-    if Config::from_yaml(&rendered).map_err(|err| err.to_string())? != *after {
+    if parse(&rendered).map_err(|err| err.to_string())? != *after {
         return Err(
             "could not preserve the other settings while editing enabled plugins".to_owned(),
         );

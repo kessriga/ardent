@@ -258,6 +258,7 @@ mod tests {
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

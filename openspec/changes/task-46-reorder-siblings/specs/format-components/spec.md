@@ -29,16 +29,24 @@ unrelated bytes and rescans to exactly the requested sibling order with the same
 
 ### Requirement: Type tags for every scanned format
 
-The host SHALL accept format-owned type declarations and typed source values from the matching scan revision. A plugin
-SHALL be able to refine a node's type independently of its structural kind. For an existing scanner without tag support
-the host SHALL interpret its emitted kinds as type declarations named `<format>.<kind>`. The host-created file root
-SHALL use `<format>.file`. Type alone SHALL add no inline row.
+The host SHALL accept type declarations and source values from the same scan revision. A plugin MAY refine a node’s type
+independently of its kind. The host SHALL qualify each plugin tag with its tag namespace. For scanners without
+declarations it SHALL use `<namespace>.<kind>`. The file root SHALL use `<namespace>.file`. Type alone SHALL add no
+inline row.
 
 #### Scenario: Read a mixin alongside a structural type
 
 - **WHEN** a component declares `vis-item` with `[#tag]` and `fn` with `[#node, vis-item]`
 - **THEN** the host resolves their types as `#tag` and `#node` and lists only `vis-item` as an additional tag on `fn`
 - **AND** the host uses `#node` for the file type and for declarations that omit a marker
+
+#### Scenario: A format uses a separate tag namespace
+
+- **WHEN** a format plugin named `company-parser` uses the namespace `demo` and declares a structural type `section` and
+  a mixin `captioned`
+- **THEN** the browser identifies the file as `demo.file`, the section as `demo.section` and the mixin as
+  `demo.captioned`
+- **AND** the project still enables the format plugin by its package name `company-parser`
 
 #### Scenario: An existing scanner supplies only kinds
 

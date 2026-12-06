@@ -1,13 +1,13 @@
 use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 
-use super::{CALL_FUEL, MAX_SOURCE_BYTES, Registry, Runtime, RuntimeError};
+use super::{CALL_FUEL, MAX_SOURCE_BYTES, Registry, Runtime, RuntimeError, TagNamespace};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-primary-property-edits" });
 
 impl Runtime {
     pub(super) fn primary_property_edits(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         registry: &Registry<'_>,
     ) -> Result<Vec<(String, NodeEditDeclaration)>, RuntimeError> {
         let declarations = self.call(|i| {
@@ -32,12 +32,12 @@ impl Runtime {
         let mut result = Vec::new();
         for declaration in declarations {
             let edit = registry.primary_property(
-                format,
+                names.name,
                 &declaration.tag,
-                declaration.property,
+                names.property(&declaration.property)?,
                 &mut budget,
             )?;
-            result.push((format!("{format}.{}", declaration.tag), edit));
+            result.push((format!("{}.{}", names.name, declaration.tag), edit));
         }
         Ok(result)
     }

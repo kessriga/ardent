@@ -79,7 +79,7 @@ pub(super) fn signature(
     hash.update(&(plugins.len() as u64).to_le_bytes());
     for plugin in plugins {
         hash_part(&mut hash, plugin.name.as_bytes());
-        hash_part(&mut hash, plugin.component_hash.as_bytes());
+        hash_part(&mut hash, plugin.revision_hash.as_bytes());
     }
     for (path, file) in files {
         if let Some(digest) = &file.digest {

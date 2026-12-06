@@ -197,13 +197,7 @@ tag-extensions:
     let field = defs.inspect_tag("rust.field").ok_or("missing field")?;
     assert!(field.is_final);
     assert_eq!(field.tags, ["review", "label"]);
-    assert_eq!(
-        defs.required_tags("rust.field")?
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect::<Vec<_>>(),
-        ["review"]
-    );
+    assert_eq!(defs.required_tags("rust.field")?, ["review"]);
     let mut draft = signature("rust.field");
     defs.resolve_creation(&mut draft)?;
     assert_eq!(draft.properties.len(), 1);

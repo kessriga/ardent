@@ -433,8 +433,12 @@ fn outline_line(
                 .then_some(draft)
         });
         let read_only = !open.document.edits.contains_key(&(index, row));
-        let declaration = open.document.declarations.get(&(index, row));
-        let property = &property_style::display_property(property, declaration.map(String::as_str));
+        let declaration = open
+            .document
+            .declarations
+            .get(&(index, row))
+            .map(|id| open.document.declaration_for_row(id));
+        let property = &property_style::display_property(property, declaration);
         let name_tag = declaration.and_then(|key| {
             open.document
                 .tag_definitions
@@ -480,10 +484,13 @@ fn outline_line(
         ),
     ]);
     if let Some(tags) = open.document.tags.get(&index) {
-        line.spans.extend(
-            tags.iter()
-                .map(|(name, color)| Span::styled(format!(" #{}", printable(name)), rgb(color))),
-        );
+        line.spans.extend(tags.iter().map(|name| {
+            let text = format!(" #{}", printable(name));
+            match open.document.tag_definitions.tag_color(name) {
+                Some(color) => Span::styled(text, rgb(&color)),
+                None => Span::raw(text),
+            }
+        }));
     }
     line
 }
@@ -782,6 +789,7 @@ mod tests {
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -869,13 +877,13 @@ mod tests {
 
         let mut document = editing_document("old")?;
         document.names.insert(1, "computed".into());
-        document.tags.insert(
-            1,
-            vec![
-                ("urgent".into(), Rgb(255, 0, 0)),
-                ("review".into(), Rgb(0, 0, 255)),
-            ],
-        );
+        document.tag_definitions = ardent_core::config::Config::from_yaml(
+            "schema: 1\ntag-definitions: {urgent: {color: '#ff0000'}, review: {color: '#0000ff'}}",
+        )?
+        .tag_definitions;
+        document
+            .tags
+            .insert(1, vec!["urgent".into(), "review".into()]);
         let mut page = Page::new(document)?;
         page.tree.navigate(Action::Right);
         let mut theme = Theme::default();
@@ -1131,6 +1139,7 @@ mod tests {
                 tags: Default::default(),
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
+                view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1175,6 +1184,7 @@ mod tests {
                 tags: Default::default(),
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
+                view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1218,6 +1228,7 @@ mod tests {
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

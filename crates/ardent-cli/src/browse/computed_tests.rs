@@ -232,6 +232,27 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
             .load_view("test-view")?
             .ok_or("missing test view")?,
     );
+    let enabled = open(&mut plugins)?;
+    for (index, node) in enabled.outline.nodes.iter().enumerate() {
+        let has_task = enabled
+            .tags
+            .get(&index)
+            .is_some_and(|tags| tags.iter().any(|id| id == "markdown.task"));
+        assert_eq!(has_task, node.type_tag == "markdown.checkbox");
+        assert_eq!(
+            enabled.edits.values().any(|target| target.node == node.path
+                && target.field == "deadline"
+                && target.entry.is_empty()),
+            has_task
+        );
+    }
+    assert!(
+        document
+            .tag_definitions
+            .inspect_tag("markdown.task")
+            .is_none()
+    );
+    assert!(!dir.join("views/notes.md/markdown-task.yaml").exists());
     let entries = format!(
         "  - id: 4k2m9qx7tb\n    anchor: {anchor}\n    fields: {{deadline: '2026-12-01'}}\n"
     );
@@ -255,7 +276,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let (&(item, row), edit) = with_deadline
         .edits
         .iter()
-        .find(|(_, target)| target.field == "deadline")
+        .find(|(_, target)| target.field == "deadline" && target.entry == "4k2m9qx7tb")
         .ok_or("missing deadline editor")?;
     assert_eq!(with_deadline.outline.nodes[item].path, pending.path);
     assert_eq!(

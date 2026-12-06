@@ -4,7 +4,6 @@ use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditKind, Property};
-use ardent_core::theme::Rgb;
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -19,7 +18,7 @@ fn document(visible: bool) -> io::Result<Document> {
     doc.tag_definitions = Config::from_yaml(&format!(
         "schema: 1\ntag-definitions:\n  review: {{color: '#123456', properties: {{priority: {{type: integer, inline: {visible}}}}}}}"
     )).map_err(io::Error::other)?.tag_definitions;
-    doc.tags.insert(1, vec![("review".into(), Rgb(1, 2, 3))]);
+    doc.tags.insert(1, vec!["review".into()]);
     let rows = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
         .expect("properties");

@@ -292,7 +292,9 @@ tag-extensions:
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
 “Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.
-The first checkbox shows only its own state.
+The first checkbox has no stored deadline, so Tab shows only its checkbox state. To give it a deadline, press `p` on
+that checkbox, select the empty `deadline` row, press `e` and enter a date such as `2026-12-04`. Press Enter to save.
+The date then appears inline.
 
 To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
 first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
@@ -302,8 +304,15 @@ also use these steps to correct an older deadline that contains free text. While
 command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
 removes the node or its file while you type, the browser tells you why the draft closed.
 
-Ardent saves the deadline in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. The Markdown source keeps
-the checkbox and its text. The editor works on rows that already exist.
+The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
+optional `deadline` through that type. Inspect `#markdown.checkbox` and unfold `tags` to find the required mixin. In the
+property list, select `deadline` and press `p` to inspect the `markdown.task.deadline` declaration. Editing the date
+saves it in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. Disabling the view plugin removes its tag
+and deadline from the inspector. The Markdown source and stored entry keep their contents.
+
+For any writable stored property, the first save fills the field in the plugin’s existing view entry for that node. If
+the node has no entry from that plugin, Ardent creates one on save. Opening or canceling the editor creates nothing. If
+two existing entries could take the new value, Ardent reports the ambiguity and leaves both intact.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
 label. Both priorities appear inline because each tag declares `value-type: integer` and `inline: true`. The short form
@@ -391,10 +400,13 @@ a property in its member declaration. To describe an individual node, add `root.
 reads the earlier member keys `type` and `visible`. Actions use the same lookup. For example, `@set-property` has type
 `#action` and inherits `final` from `#tag`.
 
-Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
-For example, if a computed property and the Markdown task view both supply a deadline, their labels are
-`@computed.deadline` and `markdown-task.deadline`. If a tag inherits from an uninstalled format, sync preserves its
-assignment until the package is available. You can still browse files from installed formats.
+Plugin tag IDs take the form `namespace.local-name`. Packages can share a namespace. For example, the `markdown` and
+`markdown-task` packages declare different tags in the `markdown` namespace. Set `namespace` in the package’s
+`plugin.yaml` to choose it. A package that omits the setting uses its package name. Use the declaring tag's full ID in
+YAML. The editor uses the shortest name that identifies the property on that node. For example, if a computed property
+and the Markdown task view both supply a deadline, the stored property’s full ID is `markdown.task.deadline`. The editor
+can distinguish it as `task.deadline`. If a tag inherits from an uninstalled format, sync preserves its assignment until
+the package is available. You can still browse files from installed formats.
 
 The entry's anchor follows the node through sync, just like the deadline entry. To try other assignments, edit the
 project YAML by hand.

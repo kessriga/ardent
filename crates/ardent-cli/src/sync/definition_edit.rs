@@ -27,7 +27,9 @@ pub(super) fn commit(
 ) -> io::Result<()> {
     let path = root.join(config::FILE_NAME);
     let original = read_config(&path)?;
-    let edited = edit(&original, target, value, resolved)?;
+    let edited = edit_with(&original, target, value, resolved, |text| {
+        super::settings::project(root, text, super::settings::Read::Browse)
+    })?;
     let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
     layout::write_atomic_checked(
         root,
@@ -66,13 +68,24 @@ fn stale() -> io::Error {
     io::Error::other("The property definition changed. Reopen it to edit its current value.")
 }
 
+#[cfg(test)]
 fn edit(
     original: &str,
     target: &EditTarget,
     value: &str,
     resolved: &TagDefinitions,
 ) -> io::Result<String> {
-    let mut expected = Config::browse_settings(original).map_err(io::Error::other)?;
+    edit_with(original, target, value, resolved, Config::browse_settings)
+}
+
+fn edit_with(
+    original: &str,
+    target: &EditTarget,
+    value: &str,
+    resolved: &TagDefinitions,
+    parse: impl Fn(&str) -> Result<Config, config::ConfigError>,
+) -> io::Result<String> {
+    let mut expected = parse(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
     let declaration = matches!(
@@ -92,7 +105,7 @@ fn edit(
         _ => edit_computed(&mut expected, &doc, target, value)?,
     }
     let rendered = file.to_string();
-    let mut candidate = Config::browse_settings(&rendered).map_err(io::Error::other)?;
+    let mut candidate = parse(&rendered).map_err(io::Error::other)?;
     if declaration {
         candidate.tag_definitions.use_format_metadata(resolved);
     }

@@ -9,7 +9,6 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::theme::Rgb;
 use ardent_core::view::ViewFile;
 use ardent_core::view::{AnchorIndex, Fields, ViewEntry};
 
@@ -79,7 +78,7 @@ pub(super) fn duplicate(node: &str) -> String {
     format!("Multiple @tags.yaml entries assign tags to {node}")
 }
 
-type TagLabels = BTreeMap<usize, Vec<(String, Rgb)>>;
+type TagLabels = BTreeMap<usize, Vec<String>>;
 type MemberKeys = BTreeMap<usize, Vec<String>>;
 
 /// Existing entry IDs, keyed by node. An empty ID permits the first entry on an unassigned node.
@@ -97,9 +96,10 @@ impl TagRows {
         &mut self,
         definitions: &TagDefinitions,
         outline: &Outline,
-        properties: &mut Arc<NodeProperties>,
-        declarations: &mut BTreeMap<(usize, usize), String>,
+        view: &mut super::ViewProperties,
     ) {
+        let properties = &mut view.rows;
+        let declarations = &mut view.declarations;
         if !definitions.has_required_tag_applications() {
             return;
         }
@@ -110,10 +110,8 @@ impl TagRows {
                 .get(&node)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let owners = std::iter::once(target.type_tag.as_str())
-                .chain(authored.iter().map(|(tag, _)| tag.as_str()));
             let mut additions = Vec::new();
-            for owner in owners {
+            for owner in std::iter::once(&target.type_tag).chain(authored) {
                 let required = cache.entry(owner.to_owned()).or_insert_with_key(|owner| {
                     match definitions.required_tags(owner) {
                         Ok(tags) => tags,
@@ -136,7 +134,7 @@ impl TagRows {
             tags.extend(additions);
             let value = tags
                 .iter()
-                .map(|(name, _)| format!("#{name}"))
+                .map(|name| format!("#{name}"))
                 .collect::<Vec<_>>()
                 .join(" ");
             let rows = Arc::make_mut(properties).entry(node).or_default();
@@ -226,7 +224,10 @@ pub(crate) fn tag_properties(
         if let Some(id) = &entry.id {
             result.writable_entries.insert(node, id.clone());
         }
-        result.labels.insert(node, assignment.tags);
+        result.labels.insert(
+            node,
+            assignment.tags.into_iter().map(|(id, _)| id).collect(),
+        );
         result.members.insert(node, assignment.member_keys);
         for property in assignment.properties {
             declarations.insert((node, rows.len()), property.key.clone());

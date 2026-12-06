@@ -245,6 +245,7 @@ impl Selection {
             .map_err(io::Error::other)?;
         let composed = self.tags.compose_local(&outline, &self.definitions)?;
         let scanned = initialization::ScannedCreation::new(
+            &self.plugin,
             &outline,
             composed.as_ref(),
             &rows,
@@ -272,12 +273,8 @@ impl Selection {
                 &self.bytes,
                 &self.definitions,
             )?;
-            let tags = assigned
-                .into_iter()
-                .filter_map(|id| self.definitions.tag_color(&id).map(|color| (id, color)))
-                .collect();
             if let Some(parent_index) = visible.nodes.iter().position(|n| n.path == parent.path) {
-                parent_tags.insert(parent_index, tags);
+                parent_tags.insert(parent_index, assigned);
             }
         }
         Ok(Defaults::resolve(&self.definitions, visible, &parent_tags))

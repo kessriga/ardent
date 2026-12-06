@@ -123,8 +123,19 @@ impl Selection {
     }
 }
 
+/// Recognize source syntax by its canonical namespace or the bundled format that supplies it.
+fn bundled_declaration(plugin: &FormatPlugin, id: &str, package: &str, local: &str) -> bool {
+    (plugin.namespace == package || plugin.name == package)
+        && id.split_once('.') == Some((plugin.namespace.as_str(), local))
+}
+
 fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
-    structure::action_revision(hash, &plugin.name, &plugin.format_hash)
+    structure::namespaced_action_revision(
+        hash,
+        &plugin.name,
+        &plugin.format_hash,
+        &plugin.namespace,
+    )
 }
 
 pub(crate) fn source_file(node_path: &str) -> String {

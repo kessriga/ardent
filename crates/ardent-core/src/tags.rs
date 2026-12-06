@@ -90,6 +90,9 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Enabled stored view that owns instance values of this declaration's local properties.
+    #[serde(skip)]
+    pub view_plugin: Option<String>,
     /// Structural types describe outline nodes. Mixins contribute declarations to other types.
     #[serde(
         rename = "is-node",
@@ -165,6 +168,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            view_plugin: None,
             is_node: true,
             is_final: true,
             set_properties: Vec::new(),
@@ -407,10 +411,8 @@ fn format_ancestors<'a>(
                         tag.tags
                             .iter()
                             .rev()
-                            .filter_map(|reference| match reference {
-                                TagReference::Prototype(id) => Some(id.as_str()),
-                                TagReference::Application(_) => None,
-                            }),
+                            .filter(|reference| reference.contributes())
+                            .map(TagReference::id),
                     );
                 }
                 return Some(id);
@@ -530,6 +532,13 @@ impl TagDefinitions {
             .map(String::as_str)
     }
 
+    fn property_view(&self, key: &str) -> Option<&str> {
+        let (owner, name) = key.rsplit_once('.')?;
+        let tag = self.formats.get(owner)?;
+        tag.properties.get(name)?;
+        tag.view_plugin.as_deref()
+    }
+
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
         if matches!(key, "root.type" | "root.tags" | "root.name") {
             return true;
@@ -542,7 +551,7 @@ impl TagDefinitions {
         };
         self.formats
             .get(owner)
-            .is_some_and(|tag| tag.properties.contains_key(name))
+            .is_some_and(|tag| tag.view_plugin.is_none() && tag.properties.contains_key(name))
             && self.is_format_type(type_tag, owner)
     }
 
@@ -941,7 +950,9 @@ impl TagDefinitions {
         Ok(self
             .node_members(Some(type_tag), tags)?
             .into_iter()
-            .filter(|(key, _)| !self.is_format_member(type_tag, key))
+            .filter(|(key, _)| {
+                self.property_view(key).is_none() && !self.is_format_member(type_tag, key)
+            })
             .map(|(key, decl)| (key, decl.settings().0))
             .collect())
     }
@@ -956,6 +967,14 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
     ) -> Result<TagAssignment, AssignmentError> {
+        if let Some((key, view)) = fields
+            .keys()
+            .find_map(|key| self.property_view(key).map(|view| (key, view)))
+        {
+            return Err(AssignmentError::Invalid(format!(
+                "{key} belongs to view {view:?} and cannot be set in @tags.yaml"
+            )));
+        }
         if let Some(type_tag) = type_tag
             && let Some(key) = fields
                 .keys()

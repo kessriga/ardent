@@ -11,7 +11,7 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
-use ardent_core::theme::{Rgb, Theme};
+use ardent_core::theme::Theme;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
@@ -101,10 +101,12 @@ pub struct Document {
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
     pub names: BTreeMap<usize, String>,
-    /// Additional tags in assignment order, with the color of each tag.
-    pub tags: BTreeMap<usize, Vec<(String, Rgb)>>,
-    /// Full declaration keys for inspectable property rows.
+    /// Additional tags in assignment order.
+    pub tags: BTreeMap<usize, Vec<String>>,
+    /// Row identities. Stored rows carry their entry identity across refreshes.
     pub declarations: BTreeMap<(usize, usize), String>,
+    /// Qualified property declarations bound to stored view rows.
+    pub view_declarations: BTreeMap<String, String>,
     /// Tag declarations resolved for this file and its project.
     pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
@@ -168,6 +170,7 @@ impl Page {
         let Some(key) = self.document.declarations.get(&(node, row)) else {
             return true;
         };
+        let key = self.document.declaration_for_row(key);
         if key == "node.content"
             && let Some(show) = self
                 .document
@@ -750,6 +753,7 @@ mod tests {
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

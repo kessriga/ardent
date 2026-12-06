@@ -49,6 +49,9 @@ impl TagDefinitions {
                 }
                 if let TagReference::Application(edge) = reference
                     && !self.custom.contains_key(&edge.tag)
+                    && !self.formats.get(&edge.tag).is_some_and(|tag| {
+                        !tag.is_node && tag.view_plugin.is_some() && edge.required
+                    })
                 {
                     return Err(format!(
                         "{owner}: applied tag {:?} must be a custom tag",

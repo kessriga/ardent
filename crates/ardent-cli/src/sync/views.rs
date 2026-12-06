@@ -35,6 +35,7 @@ pub(crate) use edit::save_edit_with_result;
 mod files;
 mod source_inputs;
 mod tags;
+mod unset_fields;
 pub(crate) use source_inputs::SourceInputs;
 pub(crate) use tags::{TagRows, tag_properties};
 
@@ -395,6 +396,15 @@ impl StoredInputs {
     }
 }
 
+/// Keep the stored entry's identity separate from the tag declaration shared by its rows.
+pub(crate) struct ViewProperties {
+    pub unset: unset_fields::UnsetFields,
+    pub rows: Arc<NodeProperties>,
+    pub edits: EditTargets,
+    pub declarations: BTreeMap<(usize, usize), String>,
+    pub view_declarations: BTreeMap<String, String>,
+}
+
 pub(crate) fn properties(
     views: &mut [ViewPlugin],
     root: &Path,
@@ -402,8 +412,14 @@ pub(crate) fn properties(
     structure: &Structure,
     source: &SourceInputs,
     mut stored: Option<&mut StoredInputs>,
-    declarations: &mut BTreeMap<(usize, usize), String>,
-) -> (Arc<NodeProperties>, EditTargets) {
+) -> ViewProperties {
+    let mut declarations = BTreeMap::new();
+    let mut view_declarations = BTreeMap::new();
+    let mut unset = unset_fields::UnsetFields::default();
+    let namespace = structure
+        .outline
+        .format_namespace()
+        .unwrap_or(&structure.stamp.format);
     let mut combined = Arc::clone(&source.rows);
     let mut edits = EditTargets::new();
     for plugin in views {
@@ -411,22 +427,24 @@ pub(crate) fn properties(
             .and_then(|bytes| parse(&bytes))
         {
             Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
             Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound
-                    && let Some(inputs) = stored.as_deref_mut()
-                {
+                if let Some(inputs) = stored.as_deref_mut() {
                     inputs.errors.entry(plugin.name.clone()).or_default().file =
                         Some(error.to_string());
                 }
                 continue;
             }
         };
+        unset.provider(plugin);
         for entry in file.entries {
             let Some(index) = entry.anchor.target(&structure.outline) else {
                 continue;
             };
             let props = source.for_view(index, &structure.outline.nodes[index].type_tag);
-            let checked = match plugin.check(&entry.fields) {
+            let result = plugin.check(&entry.fields);
+            unset.entry(&plugin.name, index, &entry, result.is_ok());
+            let checked = match result {
                 Ok(fields) => fields,
                 Err(error) => {
                     if let Some(inputs) = stored.as_deref_mut() {
@@ -441,8 +459,7 @@ pub(crate) fn properties(
                     continue;
                 }
             };
-            let contribution =
-                Contribution::load(plugin, &checked, &structure.stamp.format, &props);
+            let contribution = Contribution::load(plugin, &checked, namespace, &props);
             if let Some(inputs) = stored.as_deref_mut() {
                 inputs
                     .entries
@@ -485,10 +502,19 @@ pub(crate) fn properties(
                     plugin.name,
                     row.name
                 );
+                if let Some(declaration) = plugin.property_declaration(&row.name) {
+                    view_declarations.insert(key.clone(), declaration.to_owned());
+                }
                 declarations.insert((index, values.len()), key);
                 values.push(row);
             }
         }
     }
-    (combined, edits)
+    ViewProperties {
+        unset,
+        rows: combined,
+        edits,
+        declarations,
+        view_declarations,
+    }
 }

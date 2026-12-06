@@ -75,7 +75,12 @@ impl Granted {
             .iter()
             .position(|node| node.path == original.path && node.type_tag == original.type_tag)
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
-        let checkbox = self.edit.key() == "markdown.checkbox.checked";
+        let checkbox = super::bundled_declaration(
+            &before.plugin,
+            &self.edit.key(),
+            "markdown",
+            "checkbox.checked",
+        );
         if checkbox
             || before
                 .definitions
@@ -457,7 +462,9 @@ impl Selection {
             .map_err(io::Error::other)?;
         let current = property_value(&before, grant.target, &key)
             .or_else(|| (key == "root.name").then(|| self.outline.nodes[grant.target].name()));
-        let matches = if key == "markdown.checkbox.checked" {
+        let checkbox =
+            super::bundled_declaration(&self.plugin, &key, "markdown", "checkbox.checked");
+        let matches = if checkbox {
             marker::declared_boolean(&before, &key)
                 && marker::checkbox(
                     &self.bytes,
@@ -467,7 +474,9 @@ impl Selection {
                     &replacement,
                     value,
                 )
-        } else if key == "rust.generic.bound" && current.is_none() {
+        } else if super::bundled_declaration(&self.plugin, &key, "rust", "generic.bound")
+            && current.is_none()
+        {
             range.is_empty()
                 && replacement.strip_prefix(b": ").is_some_and(|text| {
                     text == value.as_bytes() || text.strip_suffix(b" ") == Some(value.as_bytes())
@@ -512,8 +521,7 @@ impl Selection {
         let written = property_value(&rows, index, &key)
             .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
         if written != Some(value)
-            || (key == "markdown.checkbox.checked"
-                || self.definitions.boolean_marker(&key).is_some())
+            || (checkbox || self.definitions.boolean_marker(&key).is_some())
                 && !marker::declared_boolean(&rows, &key)
         {
             return Err(io::Error::other(

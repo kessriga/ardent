@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::SystemTime;
 
-use ardent_core::config::{self, Config, ConfigError, ConfigScope};
+use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::structure::{self, Stamp, Structure};
@@ -26,7 +26,7 @@ mod cache_names;
 mod definition_edit;
 mod project_reads;
 pub(crate) use project_reads::SourceSnapshots;
-mod settings;
+pub(crate) mod settings;
 pub(crate) mod source;
 mod source_insertion;
 mod startup;
@@ -187,8 +187,8 @@ fn run_with_lock(
     let ardent_dir = root.join(ARDENT_DIR);
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
-        Run::Once => ConfigScope::parse,
-        Run::Browse { .. } | Run::Edit { .. } => ConfigScope::browse_settings,
+        Run::Once => settings::Read::Full,
+        Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
     let config = settings::load(root, user_dir.as_deref(), parse)?;
     let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
@@ -343,9 +343,30 @@ fn run_with_lock(
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
     report.tag_definitions = config.tag_definitions;
     // A first visibility override can target a format tag the project has never referenced.
+    let stored_node_type = match mode {
+        Run::Edit { target, .. } if matches!(target.kind, EditKind::UnsetStored { .. }) => walk
+            .files
+            .iter()
+            .find(|file| file.path == target.file)
+            .and_then(|file| {
+                let (text, _) =
+                    read_structure_text(&ardent_dir.join(layout::structure_path(&file.path)))?;
+                let structure = Structure::from_yaml(&text).ok()?;
+                structure
+                    .outline
+                    .nodes
+                    .into_iter()
+                    .find(|node| node.path == target.node)
+                    .map(|node| node.type_tag)
+            }),
+        _ => None,
+    };
     let edited_format_tag = match &mode {
         Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
             Some(type_tag.as_str()).filter(|id| id.contains('.'))
+        }
+        Run::Edit { target, .. } if matches!(target.kind, EditKind::UnsetStored { .. }) => {
+            stored_node_type.as_deref()
         }
         Run::Edit { target, .. } if let EditKind::ChildDefault { owner, .. } = &target.kind => {
             Some(owner.as_str())
@@ -380,7 +401,15 @@ fn run_with_lock(
     tag_definitions::resolve(
         &mut report.tag_definitions,
         edited_format_tag,
-        &mut plugins,
+        tag_definitions::Packages {
+            formats: &mut plugins,
+            views: tag_definitions::ViewDeclarations::from_views(&views).map_err(|reason| {
+                SyncError::Config {
+                    path: ardent_dir.join(config::FILE_NAME),
+                    source: ConfigError::InvalidTags(reason),
+                }
+            })?,
+        },
         &ardent_dir,
         &walk,
         tag_definitions::Sources::Synced(&report.files),
@@ -406,7 +435,10 @@ fn run_with_lock(
             | EditKind::RefreshSource => Err(io::Error::other(
                 "Source properties require a source action",
             )),
-            EditKind::Stored | EditKind::Tag { .. } | EditKind::UnsetTag { .. } => views::commit(
+            EditKind::Stored
+            | EditKind::UnsetStored { .. }
+            | EditKind::Tag { .. }
+            | EditKind::UnsetTag { .. } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
@@ -509,7 +541,9 @@ pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {
 
 pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
     let path = root.join(ARDENT_DIR).join(config::FILE_NAME);
-    let config = settings::read(&path, Config::from_yaml)?;
+    let config = settings::read(&path, |text| {
+        settings::project(&root.join(ARDENT_DIR), text, settings::Read::Full)
+    })?;
     validate_patterns(root, &config)
 }
 
@@ -702,6 +736,7 @@ fn sync_file(
     let previous = cached.and_then(|(text, written)| {
         let old = Structure::from_yaml(&text).ok()?;
         if !built_by(&old.stamp, plugin)
+            || old.outline.format_namespace() != Some(&plugin.namespace)
             || !old.outline.matches_source_path(path)
             || old.outline.needs_name_rescan()
         {

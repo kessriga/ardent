@@ -254,7 +254,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             "target-type".into(),
             property("target-type", grant.target.into()),
             None,
-            Contents::Tag(grant.target.into(), None),
+            Contents::Tag(grant.target.into()),
         ));
         if let Some(editor) = grant
             .instance
@@ -308,7 +308,7 @@ fn grantors(tags: Vec<String>) -> Field {
         "granted-by".into(),
         property("granted-by", tags.join(", ")),
         Some("action.granted-by".into()),
-        Contents::List(Items::Tags(None), tags),
+        Contents::List(Items::Tags, tags),
     )
 }
 
@@ -382,7 +382,7 @@ fn argument(
                 .filter_map(|v| {
                     let value = arg.value_type.display(v)?;
                     let contents = if arg.value_type == tags::ValueType::Tag {
-                        Contents::Tag(value.clone(), None)
+                        Contents::Tag(value.clone())
                     } else {
                         Contents::Scalar
                     };

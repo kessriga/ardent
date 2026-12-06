@@ -7,7 +7,8 @@ use ardent_core::tags::FormatTag;
 mod drafts;
 
 use super::{
-    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
+    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, TagNamespace, diagnostic,
+    source_node_index,
 };
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions" });
@@ -55,7 +56,7 @@ impl Instance {
 impl Runtime {
     pub(super) fn add_create_grants(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         types: &mut BTreeMap<String, FormatTag>,
     ) -> Result<(), RuntimeError> {
         let grants = self.call(|i| match i.source_actions()? {
@@ -66,29 +67,42 @@ impl Runtime {
         })?;
         let mut seen = BTreeSet::new();
         for grant in grants {
-            if !types.get(&grant.child_type).is_some_and(|tag| tag.is_node) {
+            let child = names.tag(&grant.child_type).ok_or(RuntimeError::Invalid(
+                "invalid child type in create declaration",
+            ))?;
+            if !types.get(&child).is_some_and(|tag| tag.is_node) {
                 return Err(RuntimeError::Invalid(
                     "unknown child type in create declaration",
                 ));
             }
-            if !seen.insert((grant.owner.clone(), grant.child_type.clone())) {
+            if !seen.insert((grant.owner.clone(), child.clone())) {
                 return Err(RuntimeError::Invalid("duplicate create declaration"));
             }
             let owner = types
-                .get_mut(&format!("{format}.{}", grant.owner))
+                .get_mut(&format!("{}.{}", names.name, grant.owner))
                 .ok_or(RuntimeError::Invalid("unknown tag in create declaration"))?;
-            owner.actions.push(CreateGrant::new(grant.child_type));
+            owner.actions.push(CreateGrant::new(child));
         }
         Ok(())
     }
 
-    pub(crate) fn bound_offers(
+    pub(crate) fn creation_offers(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
+        source: &[u8],
+        parent: usize,
+    ) -> Result<CreationOffers, RuntimeError> {
+        self.bound_offers(names, source, parent, None)
+            .map(|(offers, _)| offers)
+    }
+
+    fn bound_offers(
+        &mut self,
+        names: TagNamespace<'_>,
         source: &[u8],
         parent: usize,
         selected: Option<&str>,
-    ) -> Result<CreationOffers, RuntimeError> {
+    ) -> Result<(CreationOffers, Option<String>), RuntimeError> {
         let parent = source_node_index(source, parent)?;
         let signatures = self
             .call(|i| match i.source_actions()? {
@@ -101,24 +115,25 @@ impl Runtime {
             })?
             .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
         if signatures.is_empty() {
-            return Ok(CreationOffers::default());
+            return Ok((CreationOffers::default(), None));
         }
         let declarations = self.tag_declarations()?;
         let registry = Registry::new(&declarations)?;
-        collect_offers(format, signatures, selected, |signature| {
-            self.bind_signature(format, source, parent, signature, &registry)
+        collect_offers(names, signatures, selected, |signature, child| {
+            self.bind_signature(names, source, parent, signature, child, &registry)
         })
     }
 
     fn bind_signature(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         source: &[u8],
         parent: Option<u32>,
         signature: &Signature,
+        child: &str,
         registry: &Registry<'_>,
     ) -> Result<CreateSignature, RuntimeError> {
-        let child = signature.child_type.as_str();
+        let wire_child = signature.child_type.as_str();
         let args = &signature.arguments;
         let mut seen = BTreeSet::new();
         if args.iter().any(|a| {
@@ -130,25 +145,31 @@ impl Runtime {
         let descriptor = self.call(|i| match i.creation_drafts()? {
             Some(bindings) => bindings
                 .ardent_format_creation_drafts()
-                .call_describe(&mut i.store, source, parent, child, &inputs)
+                .call_describe(&mut i.store, source, parent, wire_child, &inputs)
                 .map(Some),
             None => Ok(None),
         })?;
         let shape = match descriptor {
             Some(shape) => shape.map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?,
-            None => drafts::legacy(child, &inputs, registry).ok_or(RuntimeError::Invalid(
+            None => drafts::legacy(wire_child, &inputs, registry).ok_or(RuntimeError::Invalid(
                 "creation choice has no supported property bindings",
             ))?,
         };
-        let mut draft = drafts::resolve(format, child, shape, args, registry)?;
+        let mut draft = drafts::resolve(
+            names.name,
+            child,
+            drafts::qualify(names, shape)?,
+            args,
+            registry,
+        )?;
         for (arg, property) in args.iter().zip(&mut draft.properties) {
-            property.constraint = self.creation_constraint(child, &arg.name)?;
+            property.constraint = self.creation_constraint(wire_child, &arg.name)?;
             let metadata = self.call(|i| match i.argument_metadata()? {
                 Some(bindings) => bindings.ardent_format_creation_arguments().call_describe(
                     &mut i.store,
                     source,
                     parent,
-                    child,
+                    wire_child,
                     &arg.name,
                 ),
                 None => Ok(None),
@@ -162,13 +183,14 @@ impl Runtime {
 
     pub(crate) fn prepare_create(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         source: &[u8],
         parent: usize,
         child_type: &str,
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
-        let mut offers = self.bound_offers(format, source, parent, Some(child_type))?;
+        let (mut offers, wire_child) =
+            self.bound_offers(names, source, parent, Some(child_type))?;
         if let Some(reason) = offers.rejected.remove(child_type) {
             return Err(RuntimeError::Action(reason));
         }
@@ -178,6 +200,8 @@ impl Runtime {
         offer
             .validate_arguments(arguments)
             .map_err(RuntimeError::Action)?;
+        let wire_child =
+            wire_child.ok_or(RuntimeError::Invalid("missing selected creation signature"))?;
         let parent = source_node_index(source, parent)?;
         let result = self
             .call(|i| match i.source_actions()? {
@@ -185,7 +209,7 @@ impl Runtime {
                     &mut i.store,
                     source,
                     parent,
-                    child_type,
+                    &wire_child,
                     arguments,
                 ),
                 None => Ok(Err("format does not support source creation".into())),
@@ -196,22 +220,23 @@ impl Runtime {
 }
 
 fn collect_offers(
-    format: &str,
+    names: TagNamespace<'_>,
     signatures: Vec<Signature>,
     selected: Option<&str>,
-    mut bind: impl FnMut(&Signature) -> Result<CreateSignature, RuntimeError>,
-) -> Result<CreationOffers, RuntimeError> {
+    mut bind: impl FnMut(&Signature, &str) -> Result<CreateSignature, RuntimeError>,
+) -> Result<(CreationOffers, Option<String>), RuntimeError> {
+    let mut wire_child = None;
     let mut seen = BTreeSet::new();
     let mut result = CreationOffers::default();
     for signature in signatures {
-        let child = &signature.child_type;
-        if !child
-            .strip_prefix(format)
-            .and_then(|s| s.strip_prefix('.'))
-            .is_some_and(super::tags::segment)
-            || selected.is_some_and(|target| target != child)
-        {
+        let Some(child) = names.tag(&signature.child_type) else {
             continue;
+        };
+        if let Some(selected) = selected {
+            if selected != child {
+                continue;
+            }
+            wire_child = Some(signature.child_type.clone());
         }
         if !seen.insert(child.clone()) {
             result
@@ -219,7 +244,7 @@ fn collect_offers(
                 .insert(child.clone(), "duplicate creation signature".into());
             continue;
         }
-        match bind(&signature) {
+        match bind(&signature, &child) {
             Ok(draft) => result.signatures.push(draft),
             Err(error @ (RuntimeError::Invalid(_) | RuntimeError::Action(_))) => {
                 result.rejected.insert(child.clone(), error.to_string());
@@ -230,7 +255,7 @@ fn collect_offers(
     result
         .signatures
         .retain(|s| !result.rejected.contains_key(&s.child_type));
-    Ok(result)
+    Ok((result, wire_child))
 }
 
 fn checked_insertion(
@@ -259,7 +284,7 @@ mod tests {
             "demo.valid",
             "demo.missing",
             "demo.duplicate",
-            "demo.duplicate",
+            "legacy.duplicate",
             "other.invalid",
         ]
         .into_iter()
@@ -268,16 +293,24 @@ mod tests {
             arguments: Vec::new(),
         })
         .collect();
-        let offers = collect_offers("demo", signatures, None, |s| {
-            if s.child_type == "demo.missing" {
-                return Err(RuntimeError::Invalid("unknown draft binding"));
-            }
-            Ok(CreateSignature {
-                child_type: s.child_type.clone(),
-                nodes: Vec::new(),
-                properties: Vec::new(),
-            })
-        })?;
+        let (offers, _) = collect_offers(
+            TagNamespace {
+                package: "legacy",
+                name: "demo",
+            },
+            signatures,
+            None,
+            |s, child| {
+                if s.child_type == "demo.missing" {
+                    return Err(RuntimeError::Invalid("unknown draft binding"));
+                }
+                Ok(CreateSignature {
+                    child_type: child.to_owned(),
+                    nodes: Vec::new(),
+                    properties: Vec::new(),
+                })
+            },
+        )?;
         assert_eq!(offers.signatures.len(), 1);
         assert_eq!(offers.signatures[0].child_type, "demo.valid");
         assert_eq!(offers.rejected.len(), 2);
@@ -300,7 +333,14 @@ mod tests {
         ))?;
         assert!(
             scanner
-                .bound_offers("demo", b"sample", 0, None)?
+                .creation_offers(
+                    TagNamespace {
+                        package: "demo",
+                        name: "demo"
+                    },
+                    b"sample",
+                    0
+                )?
                 .signatures
                 .is_empty()
         );
@@ -310,7 +350,18 @@ mod tests {
                 .sibling_payloads(b"sample", &[1, 2], 0, 1)?
                 .is_none()
         );
-        assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
+        assert!(
+            scanner
+                .property_edits(
+                    TagNamespace {
+                        package: "demo",
+                        name: "demo"
+                    },
+                    b"sample",
+                    1
+                )?
+                .is_empty()
+        );
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
         assert!(scanner.node_edits(b"sample")?.is_empty());
         assert!(
@@ -320,7 +371,16 @@ mod tests {
         );
         assert!(
             scanner
-                .prepare_create("demo", b"sample", 0, "demo.text", &[])
+                .prepare_create(
+                    TagNamespace {
+                        package: "demo",
+                        name: "demo"
+                    },
+                    b"sample",
+                    0,
+                    "demo.text",
+                    &[]
+                )
                 .is_err()
         );
         scanner.scan("input.txt", b"sample")?;

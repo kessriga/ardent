@@ -8,7 +8,10 @@ use std::str;
 use std::sync::{Arc, Mutex};
 
 mod session;
+mod view_tags;
 pub use session::FormatSession;
+use view_tags::ViewTag;
+pub use view_tags::ViewTags;
 
 use crate::{CreationOffers, SiblingPayloads, SourceRows};
 use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
@@ -27,7 +30,7 @@ use wasmtime::CacheConfig;
 
 use crate::patterns;
 use crate::runtime::view::{self, ViewHost, ViewRuntime};
-use crate::runtime::{INTERFACE, Runtime, RuntimeError};
+use crate::runtime::{INTERFACE, Runtime, RuntimeError, TagNamespace};
 
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 const MAX_COMPONENT_BYTES: u64 = 64 << 20;
@@ -56,6 +59,9 @@ enum Manifest {
         #[serde(rename = "schema")]
         _schema: u32,
         name: String,
+        namespace: Option<String>,
+        #[serde(default)]
+        tags: BTreeMap<String, ViewTag>,
         version: String,
         component: String,
         #[serde(default)]
@@ -75,6 +81,7 @@ struct FormatManifest {
     #[serde(rename = "schema")]
     _schema: u32,
     name: String,
+    namespace: Option<String>,
     version: String,
     component: String,
     #[serde(default)]
@@ -84,6 +91,15 @@ struct FormatManifest {
 }
 
 impl Manifest {
+    fn namespace(&self) -> &str {
+        match self {
+            Self::Format(format) => format.namespace.as_deref().unwrap_or(&format.name),
+            Self::View {
+                namespace, name, ..
+            } => namespace.as_deref().unwrap_or(name),
+        }
+    }
+
     fn read(path: &Path, directory_name: &str) -> Result<(Self, Vec<u8>), PluginError> {
         let bytes = read_file(path, MAX_MANIFEST_BYTES)?;
         let text = str::from_utf8(&bytes).map_err(|err| invalid(path, err.to_string()))?;
@@ -98,6 +114,11 @@ impl Manifest {
             } => (name, component),
         };
         check_manifest_name(path, name, directory_name)?;
+        config::check_plugin_name(manifest.namespace())
+            .map_err(|error| invalid(path, format!("invalid plugin namespace: {error}")))?;
+        if let Self::View { tags, .. } = &manifest {
+            view_tags::validate(tags).map_err(|message| invalid(path, message))?;
+        }
         // Path::components removes trailing separators and "/.", which require a directory.
         let last_part = component.rsplit(std::path::is_separator).next();
         if matches!(last_part, Some("" | "."))
@@ -291,7 +312,9 @@ impl<'a> InstalledPackages<'a> {
         };
         let path = package_file(&dir, Path::new("plugin.yaml"))?;
         let (manifest, manifest_bytes) = Manifest::read(&path, name)?;
+        let namespace = manifest.namespace().to_owned();
         let Manifest::View {
+            tags,
             version,
             component,
             writable_fields,
@@ -326,11 +349,52 @@ impl<'a> InstalledPackages<'a> {
         )?;
         Ok(Some(ViewPlugin {
             name: name.to_owned(),
+            declarations: ViewTags::new(&namespace, tags),
+            namespace,
             writable_fields,
+            revision_hash: structure::content_hash(verified.record.as_bytes()),
             component_hash: verified.component_hash,
             host: Arc::default(),
             runtime: verified.loaded,
         }))
+    }
+
+    /// Read the namespace of the package selected by project and user installation precedence.
+    pub fn namespace(&self, name: &str) -> Result<Option<String>, PluginError> {
+        Ok(self
+            .selected_manifest(name)?
+            .map(|(manifest, _)| manifest.namespace().to_owned()))
+    }
+
+    /// Read the namespace reserved by a format or a view that declares at least one mixin.
+    pub fn declaration_namespace(&self, name: &str) -> Result<Option<String>, PluginError> {
+        Ok(self.selected_manifest(name)?.and_then(|(manifest, _)| {
+            if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
+                return None;
+            }
+            Some(manifest.namespace().to_owned())
+        }))
+    }
+
+    /// Read stored-view mixins and their applications without compiling the component.
+    pub fn view_tag_catalog(&self, name: &str) -> Result<Option<ViewTags>, PluginError> {
+        let Some((manifest, path)) = self.selected_manifest(name)? else {
+            return Ok(None);
+        };
+        let namespace = manifest.namespace().to_owned();
+        let Manifest::View { tags, .. } = manifest else {
+            return Err(invalid(&path, "expected kind view, found format"));
+        };
+        Ok(Some(ViewTags::new(&namespace, tags)))
+    }
+
+    fn selected_manifest(&self, name: &str) -> Result<Option<(Manifest, PathBuf)>, PluginError> {
+        self.selected_directory(name)?
+            .map(|dir| {
+                let path = package_file(&dir, Path::new("plugin.yaml"))?;
+                Manifest::read(&path, name).map(|(manifest, _)| (manifest, path))
+            })
+            .transpose()
     }
 
     /// Reports whether the installed manifest identifies a format with this exact name.
@@ -381,6 +445,8 @@ type SharedScanner = Arc<Mutex<Loaded<Runtime>>>;
 #[derive(Clone)]
 pub struct FormatPlugin {
     pub name: String,
+    pub namespace: String,
+    pub revision_hash: String,
     pub version: String,
     pub format_hash: String,
     pub default_files: Vec<String>,
@@ -390,6 +456,13 @@ pub struct FormatPlugin {
 }
 
 impl FormatPlugin {
+    fn tag_namespace(&self) -> TagNamespace<'_> {
+        TagNamespace {
+            package: &self.name,
+            name: &self.namespace,
+        }
+    }
+
     /// Loads an enabled format under the project's sync lock. A missing package directory gives `Ok(None)`.
     pub fn load(ardent_dir: &Path, name: &str) -> Result<Option<Self>, PluginError> {
         InstalledPackages::discover(ardent_dir)?.load_format(name)
@@ -421,7 +494,9 @@ impl FormatPlugin {
             },
         )?;
         Ok(Self {
+            namespace: manifest.namespace.unwrap_or_else(|| manifest.name.clone()),
             name: manifest.name,
+            revision_hash: structure::content_hash(verified.record.as_bytes()),
             version: manifest.version,
             default_files: manifest.files,
             default_prefixes: manifest.prefixes,
@@ -450,7 +525,7 @@ impl FormatPlugin {
 
     /// Build the outline with the format's immutable type for every node, including the file root.
     pub fn outline(&mut self, path: &str, source: &[u8]) -> Result<Outline, RuntimeError> {
-        self.with_runtime(|runtime| runtime.outline(&self.name, path, source))
+        self.with_runtime(|runtime| runtime.outline(&self.namespace, path, source))
     }
 
     /// Ask the verified format which child types it can insert into this source parent.
@@ -468,7 +543,7 @@ impl FormatPlugin {
         source: &[u8],
         parent: usize,
     ) -> Result<CreationOffers, RuntimeError> {
-        self.with_runtime(|runtime| runtime.bound_offers(&self.name, source, parent, None))
+        self.with_runtime(|runtime| runtime.creation_offers(self.tag_namespace(), source, parent))
     }
 
     /// Prepare a single insertion for the same source revision and source-only outline index.
@@ -480,7 +555,7 @@ impl FormatPlugin {
         arguments: &[String],
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
         self.with_runtime(|runtime| {
-            runtime.prepare_create(&self.name, source, parent, child_type, arguments)
+            runtime.prepare_create(self.tag_namespace(), source, parent, child_type, arguments)
         })
     }
 
@@ -539,7 +614,9 @@ impl FormatPlugin {
         source: &[u8],
         owner_index: usize,
     ) -> Result<Vec<PropertyEdit>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.property_edits(&self.name, source, owner_index))
+        self.with_runtime(|runtime| {
+            runtime.property_edits(self.tag_namespace(), source, owner_index)
+        })
     }
 
     /// Read all contextually editable declarations in one pass when the component supports it.
@@ -548,7 +625,9 @@ impl FormatPlugin {
         source: &[u8],
         outline: &Outline,
     ) -> Result<Option<BTreeMap<usize, Vec<String>>>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.editable_properties(source, outline))
+        self.with_runtime(|runtime| {
+            runtime.editable_properties(self.tag_namespace(), source, outline)
+        })
     }
 
     /// Prepare a replacement on the same declaration and source revision used for discovery.
@@ -564,7 +643,7 @@ impl FormatPlugin {
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.
     pub fn tag_definitions(&mut self) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.tag_definitions(&self.name))
+        self.with_runtime(|runtime| runtime.tag_definitions(self.tag_namespace()))
     }
 
     /// Return display values and full declaration keys for a matching outline revision.
@@ -574,7 +653,12 @@ impl FormatPlugin {
         outline: &Outline,
     ) -> Result<SourceRows, RuntimeError> {
         self.with_runtime(|runtime| {
-            runtime.source_rows(&self.name, source, outline.nodes.len(), Some(outline))
+            runtime.source_rows(
+                self.tag_namespace(),
+                source,
+                outline.nodes.len(),
+                Some(outline),
+            )
         })
     }
 
@@ -590,7 +674,9 @@ impl FormatPlugin {
         source: &[u8],
         outline_len: usize,
     ) -> Result<SourceRows, RuntimeError> {
-        self.with_runtime(|runtime| runtime.source_rows(&self.name, source, outline_len, None))
+        self.with_runtime(|runtime| {
+            runtime.source_rows(self.tag_namespace(), source, outline_len, None)
+        })
     }
 
     /// Gets properties for the matching outline, whose length includes the file node.
@@ -617,6 +703,9 @@ impl FormatPlugin {
 /// An enabled stored view package. Its field validation and display calls use the verified component bytes.
 pub struct ViewPlugin {
     pub name: String,
+    pub namespace: String,
+    pub revision_hash: String,
+    declarations: ViewTags,
     pub component_hash: String,
     writable_fields: BTreeMap<String, EditType>,
     host: Arc<ViewHost>,
@@ -624,6 +713,28 @@ pub struct ViewPlugin {
 }
 
 impl ViewPlugin {
+    /// Mixins this package contributes to the project catalog, keyed by their qualified tag ID.
+    pub fn tag_definitions(&self) -> &BTreeMap<String, FormatTag> {
+        &self.declarations.definitions
+    }
+
+    /// Structural types that inherit this view's mixins, including nodes with no stored entry.
+    pub fn tag_applications(&self) -> &BTreeMap<String, Vec<String>> {
+        &self.declarations.applications
+    }
+
+    /// Identify the property declaration behind a named row emitted by this component.
+    pub fn property_declaration(&self, row_name: &str) -> Option<&str> {
+        self.declarations.rows.get(row_name).map(String::as_str)
+    }
+
+    /// The stored text field a declared property can initialize before the guest returns a row.
+    pub fn writable_property(&self, declaration: &str) -> Option<&str> {
+        let (_, row) = declaration.rsplit_once('.')?;
+        let (field, _) = self.writable_fields.get_key_value(row)?;
+        (self.property_declaration(row) == Some(declaration)).then_some(field.as_str())
+    }
+
     /// Supplies the project snapshot for subsequent stored-view calls.
     pub fn set_host(&mut self, host: Arc<ViewHost>) {
         self.host = host;
@@ -947,6 +1058,153 @@ mod tests {
             Manifest::read(&path, "demo"),
             Err(PluginError::Manifest { .. })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_resolves_local_view_members_and_rejects_ambiguous_names() -> TestResult {
+        let project = tempfile::tempdir()?;
+        let user = tempfile::tempdir()?;
+        let dir = user.path().join("plugins/company-tasks");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("plugin.yaml");
+        let base =
+            "schema: 1\nkind: view\nname: company-tasks\nversion: '1'\ncomponent: view.wasm\n";
+        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {value-type: string, inline: true}}}}\n";
+        let packages = InstalledPackages::for_sync(project.path(), Some(user.path()), None)?;
+        fs::write(&path, format!("{base}{tags}"))?;
+        assert_eq!(
+            packages.namespace("company-tasks")?.as_deref(),
+            Some("company-tasks")
+        );
+
+        fs::write(&path, format!("{base}namespace: demo\n{tags}"))?;
+        let definitions = packages
+            .view_tag_catalog("company-tasks")?
+            .expect("manifest");
+        let declared = &definitions.definitions["demo.task"];
+        assert_eq!(definitions.applications["demo.checkbox"], ["demo.task"]);
+        assert!(!declared.is_node);
+        assert!(declared.properties["deadline"].property_definition().inline);
+        assert!(declared.set_properties.is_empty());
+        assert_eq!(
+            packages.namespace("company-tasks")?.as_deref(),
+            Some("demo")
+        );
+        let Manifest::View { tags, .. } = Manifest::read(&path, "company-tasks")?.0 else {
+            return Err("view manifest expected".into());
+        };
+        assert_eq!(
+            ViewTags::new("demo", tags).rows["deadline"],
+            "demo.task.deadline"
+        );
+
+        for declarations in [
+            "namespace: demo.task",
+            "tags: {demo.task: {}}",
+            "tags: {task: {applies-to: [checkbox]}}",
+            "tags: {task: {applies-to: [demo.checkbox.flag]}}",
+            "tags: {task: {applies-to: [demo.checkbox, demo.checkbox]}}",
+            "tags: {task: {properties: {task.deadline: string}}}",
+            "tags: {task: {}, task: {}}",
+            "tags: {task: {properties: {deadline: string, deadline: integer}}}",
+            "tags: {task: {properties: {due: string}}, milestone: {properties: {due: string}}}",
+        ] {
+            fs::write(&path, format!("{base}{declarations}\n"))?;
+            assert!(
+                packages.view_tag_catalog("company-tasks").is_err(),
+                "{declarations}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scanner_namespace_qualifies_fallback_types_and_changes_the_revision() -> TestResult {
+        let project = tempfile::tempdir()?;
+        let dir = project.path().join("plugins/probe");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("plugin.yaml");
+        let base = "schema: 1\nkind: format\nname: probe\nversion: 0.1.0\ncomponent: format.wasm\nfiles: ['*.probe']\n";
+        fs::write(&path, base)?;
+        fs::write(
+            dir.join("format.wasm"),
+            include_bytes!("../../ardent-cli/tests/components/test-scanner.wasm"),
+        )?;
+        let packages = InstalledPackages::discover(project.path())?;
+        let mut previous = packages.load_format("probe")?.expect("format");
+        assert_eq!(
+            previous.outline("a.probe", b"text")?.nodes[1].type_tag,
+            "probe.text"
+        );
+
+        fs::write(&path, format!("{base}namespace: demo\n"))?;
+        let mut current = packages.load_format("probe")?.expect("format");
+        assert_eq!(current.name, "probe");
+        assert_eq!(current.namespace, "demo");
+        assert_eq!(previous.format_hash, current.format_hash);
+        assert_ne!(previous.revision_hash, current.revision_hash);
+        assert!(current.tag_definitions()?.contains_key("demo.file"));
+        let outline = current.outline("a.probe", b"text")?;
+        assert_eq!(outline.nodes[0].type_tag, "demo.file");
+        assert_eq!(outline.nodes[1].type_tag, "demo.text");
+        assert!(current.source_properties(b"text", &outline).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn published_namespace_preserves_existing_guest_edit_and_creation_bindings() -> TestResult {
+        let project = tempfile::tempdir()?;
+        let installed = project.path().join("plugins/markdown");
+        fs::create_dir_all(&installed)?;
+        let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown");
+        fs::copy(bundle.join("format.wasm"), installed.join("format.wasm"))?;
+        let manifest = fs::read_to_string(bundle.join("plugin.yaml"))?
+            .replace("namespace: \"markdown\"", "namespace: notes");
+        fs::write(installed.join("plugin.yaml"), manifest)?;
+        let mut format =
+            FormatPlugin::load(project.path(), "markdown")?.ok_or("missing Markdown plugin")?;
+        let definitions = format.tag_definitions()?;
+        assert!(
+            definitions["notes.list"]
+                .actions
+                .iter()
+                .any(|grant| grant.child_type() == "notes.checkbox")
+        );
+        let source = b"- [ ] Example\n";
+        let outline = format.outline("a.md", source)?;
+        let index = outline
+            .nodes
+            .iter()
+            .position(|node| node.type_tag == "notes.checkbox")
+            .ok_or("missing checkbox")?;
+        let list = outline
+            .nodes
+            .iter()
+            .position(|node| node.type_tag == "notes.list")
+            .ok_or("missing list")?;
+        assert_eq!(
+            format.property_edits(source, index)?[0].key(),
+            "notes.checkbox.checked"
+        );
+        let editable = format
+            .editable_properties(source, &outline)?
+            .ok_or("missing edit bindings")?;
+        assert_eq!(editable[&index], ["notes.checkbox.checked"]);
+        let draft = format
+            .create_signatures(source, list)?
+            .into_iter()
+            .find(|draft| draft.child_type == "notes.checkbox")
+            .ok_or("missing checkbox signature")?;
+        assert_eq!(draft.nodes[0].node_type, "notes.checkbox");
+        assert!(
+            draft.nodes[0]
+                .supplied
+                .iter()
+                .any(|key| key == "notes.checkbox.checked")
+        );
+        let (_, text) = format.prepare_create(source, list, "notes.checkbox", &["Later".into()])?;
+        assert!(str::from_utf8(&text)?.contains("[ ] Later"));
         Ok(())
     }
 

@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::{
-    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, diagnostic, source_node_index,
-    tags,
+    CALL_FUEL, Instance, MAX_SOURCE_BYTES, Runtime, RuntimeError, TagNamespace, diagnostic,
+    source_node_index, tags,
 };
 use ardent_core::actions::PropertyEdit;
 use ardent_core::outline::Outline;
@@ -38,6 +38,7 @@ impl Instance {
 impl Runtime {
     pub(crate) fn editable_properties(
         &mut self,
+        names: TagNamespace<'_>,
         source: &[u8],
         outline: &Outline,
     ) -> Result<Option<BTreeMap<usize, Vec<String>>>, RuntimeError> {
@@ -73,11 +74,13 @@ impl Runtime {
                     .filter(|&n| n < outline.nodes.len())
                     .ok_or(RuntimeError::Invalid("invalid editable property node"))?;
                 let mut keys = BTreeSet::new();
-                if !entry.properties.iter().all(|key| {
-                    (matches!(key.as_str(), "root.name" | "node.content")
-                        || (key.split('.').count() == 3 && key.split('.').all(tags::segment)))
-                        && keys.insert(key)
-                }) || rows.insert(index, entry.properties).is_some()
+                let properties = entry
+                    .properties
+                    .iter()
+                    .map(|key| names.property(key))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !properties.iter().all(|key| keys.insert(key))
+                    || rows.insert(index, properties).is_some()
                 {
                     return Err(RuntimeError::Invalid(
                         "duplicate or invalid editable property declaration",
@@ -142,7 +145,7 @@ impl Runtime {
 
     pub(crate) fn property_edits(
         &mut self,
-        format: &str,
+        namespace: TagNamespace<'_>,
         source: &[u8],
         owner_index: usize,
     ) -> Result<Vec<PropertyEdit>, RuntimeError> {
@@ -163,13 +166,13 @@ impl Runtime {
         let mut result = Vec::new();
         for edit in edits {
             let range = checked_range(source, edit.start, edit.end)?;
-            if !edit
-                .target_type
-                .strip_prefix(format)
-                .and_then(|suffix| suffix.strip_prefix('.'))
-                .is_some_and(tags::segment)
-                || !(matches!(edit.property.as_str(), "root.name" | "node.content")
-                    || tags::segment(&edit.property))
+            let target_type = namespace
+                .tag(&edit.target_type)
+                .ok_or(RuntimeError::Invalid(
+                    "invalid source property edit target type",
+                ))?;
+            if !(matches!(edit.property.as_str(), "root.name" | "node.content")
+                || tags::segment(&edit.property))
                 || !names.insert(edit.property.clone())
                 || edit.constraint.is_empty()
             {
@@ -178,7 +181,7 @@ impl Runtime {
                 ));
             }
             result.push(PropertyEdit {
-                target_type: edit.target_type,
+                target_type,
                 property: edit.property,
                 range,
                 constraint: diagnostic::summary(edit.constraint),

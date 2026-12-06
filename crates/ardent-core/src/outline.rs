@@ -72,6 +72,12 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// Namespace that owns the structural file type of this outline.
+    pub fn format_namespace(&self) -> Option<&str> {
+        let (namespace, kind) = self.nodes.first()?.type_tag.split_once('.')?;
+        (kind == FILE_KIND).then_some(namespace)
+    }
+
     /// Whether the root node records the given source path, including its current spelling.
     pub fn matches_source_path(&self, source_path: &str) -> bool {
         self.nodes

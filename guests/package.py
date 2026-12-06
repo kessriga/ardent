@@ -32,7 +32,18 @@ def describe(engine, linker, component_bytes, kind):
     return metadata
 
 
-def manifest(metadata, kind):
+def append_mapping(lines, mapping, indent=0):
+    for name, value in mapping.items():
+        key = json.dumps(name) if indent else name
+        prefix = f"{' ' * indent}{key}:"
+        if isinstance(value, dict) and value:
+            lines.append(prefix)
+            append_mapping(lines, value, indent + 2)
+        else:
+            lines.append(f"{prefix} {json.dumps(value)}")
+
+
+def manifest(metadata, kind, declarations):
     lines = [
         "schema: 1",
         f"name: {json.dumps(metadata.name)}",
@@ -40,11 +51,10 @@ def manifest(metadata, kind):
         f"kind: {kind}",
         f"component: {kind}.wasm",
     ]
+    append_mapping(lines, declarations)
     if kind == "format" and metadata.files:
         lines.append("files:")
         lines.extend(f"  - {json.dumps(pattern)}" for pattern in metadata.files)
-    if kind == "view" and metadata.name == "markdown-task":
-        lines.extend(["writable_fields:", "  deadline: date"])
     if kind == "format" and metadata.prefixes:
         lines.append("prefixes:")
         for prefix in metadata.prefixes:
@@ -54,11 +64,31 @@ def manifest(metadata, kind):
     return "\n".join(lines) + "\n"
 
 
+def package_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate package field {key!r}")
+        fields[key] = value
+    return fields
+
+
 def stage_packages(build_directory, staging):
     engine = Engine()
     linker = Linker(engine)
     linker.add_wasip2()
-    for name, kind in (("markdown", "format"), ("rust", "format"), ("markdown-task", "view")):
+    packages = []
+    for path in Path(__file__).resolve().parent.glob("*/package.json"):
+        declarations = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=package_fields)
+        kind = declarations.pop("kind")
+        if kind not in {"format", "view"}:
+            raise ValueError(f"{path}: unknown package kind {kind!r}")
+        allowed = {"namespace", "tags", "writable_fields"} if kind == "view" else {"namespace"}
+        if extra := declarations.keys() - allowed:
+            raise ValueError(f"{path}: unknown package fields: {', '.join(sorted(extra))}")
+        packages.append((kind, path, declarations))
+    for kind, path, declarations in sorted(packages):
+        name = path.parent.name
         artifact = f"ardent_{name.replace('-', '_')}_component.wasm"
         component_bytes = (build_directory / artifact).read_bytes()
         metadata = describe(engine, linker, component_bytes, kind)
@@ -66,11 +96,11 @@ def stage_packages(build_directory, staging):
             raise ValueError(f"{name} component declared its name as {metadata.name!r}")
         directory = staging / name
         directory.mkdir(parents=True, exist_ok=True)
-        if name == "rust":
-            readme = Path(__file__).resolve().parent / "rust" / "README.md"
+        readme = path.with_name("README.md")
+        if readme.exists():
             shutil.copyfile(readme, directory / "README.md")
         (directory / f"{kind}.wasm").write_bytes(component_bytes)
-        (directory / "plugin.yaml").write_text(manifest(metadata, kind), encoding="utf-8")
+        (directory / "plugin.yaml").write_text(manifest(metadata, kind, declarations), encoding="utf-8")
 
 
 def install(staging, destination, backups):

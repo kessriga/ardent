@@ -125,7 +125,12 @@ impl Inspection {
 }
 
 impl Document {
+    pub(super) fn declaration_for_row<'a>(&'a self, key: &'a str) -> &'a str {
+        self.view_declarations.get(key).map_or(key, String::as_str)
+    }
+
     pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
+        let key = self.declaration_for_row(key);
         self.property_definitions
             .get(key)
             .cloned()
@@ -138,7 +143,7 @@ impl Document {
         node: usize,
         row: usize,
     ) -> Option<(&str, PropertyDefinition)> {
-        let key = self.declarations.get(&(node, row))?;
+        let key = self.declaration_for_row(self.declarations.get(&(node, row))?);
         let property = self.properties.get(&node)?.get(row)?;
         let definition = self.definition(key).unwrap_or_else(|| {
             let kind = match self.edits.get(&(node, row)).map(|edit| &edit.kind) {
@@ -207,7 +212,7 @@ impl Page {
                 (InspectionSubject::Tag(tag.into()), Vec::new())
             }
         };
-        let origin = match (row.node_property, &row.declaration) {
+        let origin = match (row.node_property, row.path.last()) {
             (Some((node, _)), Some(key)) => InspectionOrigin::NodeProperty {
                 node: self.document.outline.nodes.get(node)?.path.clone(),
                 key: key.clone(),
@@ -373,7 +378,6 @@ mod tests {
     fn folds_follow_tag_values_and_lists_while_p_inspects_the_selected_declaration() {
         use ardent_core::config::Config;
         use ardent_core::tags::FormatTag;
-        use ardent_core::theme::Rgb;
         use crossterm::event::KeyCode::{Left, Right};
         use std::sync::Arc;
 
@@ -415,13 +419,7 @@ mod tests {
             doc.declarations.insert((1, 0), "root.type".into());
             doc.declarations.insert((1, 1), "root.tags".into());
             if !removed.get() {
-                doc.tags.insert(
-                    1,
-                    vec![
-                        ("urgent".into(), Rgb(0xff, 0, 0)),
-                        ("review".into(), Rgb(0x12, 0x34, 0x56)),
-                    ],
-                );
+                doc.tags.insert(1, vec!["urgent".into(), "review".into()]);
             } else {
                 rows[1].value.clear();
             }

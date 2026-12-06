@@ -2,6 +2,20 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Identity of an inherited property
+
+A property SHALL retain the identity of its declaration through all direct and indirect bases. A node SHALL hold at most
+one instance value per declaration. Values supplied by separate stored view entries SHALL retain their entry identities,
+even when they share a declaration. Separate declarations SHALL remain independently addressable even when their names
+and value types match. Adding another route to a declaration SHALL preserve the existing value.
+
+#### Scenario: Inherit and separately declare a priority
+
+- **WHEN** `urgent` and `review` inherit `issue.priority`, and `review` also declares `review.priority`
+- **THEN** applying both tags to a node with issue priority 3 gives one issue priority valued at 3 and a distinct review
+  priority
+- **AND** editing the review priority on that node preserves its issue priority and every other node's values
+
 ### Requirement: Resolve source action permissions
 
 Format plugins and project tags SHALL grant specific qualified child types for creation and qualified properties for
@@ -214,3 +228,21 @@ and every listed tag, transitively. An absent value SHALL stay unset unless a de
 - **WHEN** a plugin declares a property and neither the node, its type nor its tags supply a value
 - **THEN** the inspector shows the declared property with an empty value
 - **AND** if the project later supplies a value through an inherited tag, the same row shows that value
+
+### Requirement: Identify plugin tags by namespace
+
+Every tag declared by a plugin SHALL have the ID `<namespace>.<local-name>`. The namespace MAY differ from the package
+name. Plugins MAY share a namespace when they declare different tag IDs. Ardent SHALL detect a duplicate qualified ID
+and identify the conflicting declarations. A plugin that omits its namespace SHALL use its package name. A property's
+identity SHALL include its declaring tag's full ID.
+
+#### Scenario: Two packages supply tags for the same language
+
+- **WHEN** the `markdown` format plugin supplies `markdown.checkbox` and the `markdown-task` view plugin supplies
+  `markdown.task`
+- **THEN** a reader can inspect both declarations and identify `markdown.task.deadline` as a member of the mixin
+
+#### Scenario: Two plugins declare the same tag
+
+- **WHEN** two enabled plugins declare the local tag `task` in the namespace `markdown`
+- **THEN** Ardent reports the conflicting `markdown.task` declaration and identifies both plugins

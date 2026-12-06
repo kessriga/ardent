@@ -173,8 +173,19 @@ impl Config {
 
 impl ConfigScope {
     pub fn parse(self, text: &str) -> Result<Config, ConfigError> {
-        match Config::read(text, self) {
-            Err(ConfigError::Read(ReadError::Invalid(_))) if self.browse_settings(text).is_ok() => {
+        self.parse_with_namespaces(text, &|_| None)
+    }
+
+    /// Validate declarations in the namespaces of the enabled packages.
+    pub fn parse_with_namespaces(
+        self,
+        text: &str,
+        namespace: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Config, ConfigError> {
+        match Config::read(text, self, namespace) {
+            Err(ConfigError::Read(ReadError::Invalid(_)))
+                if self.browse_with_namespaces(text, namespace).is_ok() =>
+            {
                 Err(ConfigError::InvalidThemeSelector)
             }
             result => result,
@@ -183,6 +194,15 @@ impl ConfigScope {
 
     /// Read scan settings while the browser validates the theme selector independently.
     pub fn browse_settings(self, text: &str) -> Result<Config, ConfigError> {
+        self.browse_with_namespaces(text, &|_| None)
+    }
+
+    /// Read scan settings against installed package namespaces while ignoring the theme selector.
+    pub fn browse_with_namespaces(
+        self,
+        text: &str,
+        namespace: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Config, ConfigError> {
         let Config {
             schema,
             formats,
@@ -192,7 +212,7 @@ impl ConfigScope {
             exclude,
             compilation_cache,
             ..
-        } = Config::<IgnoredAny>::read(text, self)?;
+        } = Config::<IgnoredAny>::read(text, self, namespace)?;
         Ok(Config {
             schema,
             formats,
@@ -209,8 +229,15 @@ impl ConfigScope {
 }
 
 impl<Selector: DeserializeOwned> Config<Selector> {
-    fn read(text: &str, scope: ConfigScope) -> Result<Self, ConfigError> {
+    fn read(
+        text: &str,
+        scope: ConfigScope,
+        namespace: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
         let mut config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
+        for name in config.formats.keys().chain(config.views.keys()) {
+            check_plugin_name(name)?;
+        }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
         if !config.tag_definitions.is_empty() {
             if scope == ConfigScope::User {
@@ -218,9 +245,15 @@ impl<Selector: DeserializeOwned> Config<Selector> {
                     "tags belong in project configuration".into(),
                 ));
             }
+            let namespaces: Vec<_> = config
+                .formats
+                .keys()
+                .map(|name| namespace(name).unwrap_or_else(|| name.clone()))
+                .chain(config.views.keys().filter_map(|name| namespace(name)))
+                .collect();
             config
                 .tag_definitions
-                .validate(config.formats.keys())
+                .validate(namespaces.iter())
                 .map_err(ConfigError::InvalidTags)?;
         }
         if scope == ConfigScope::Project && config.has_browser_preferences {
@@ -233,9 +266,6 @@ impl<Selector: DeserializeOwned> Config<Selector> {
                 ));
             }
             computed::validate(rules)?;
-        }
-        for name in config.formats.keys().chain(config.views.keys()) {
-            check_plugin_name(name)?;
         }
         Ok(config)
     }

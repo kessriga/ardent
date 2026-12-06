@@ -4,13 +4,14 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::sync::tag_definitions::ViewDeclarations;
 use ardent_core::actions::{NodeEditRange, PropertyEdit};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
-use ardent_format::{FormatPlugin, RuntimeError, ViewPlugin};
+use ardent_format::{FormatPlugin, ViewPlugin};
 use ardent_tui::Document;
 
 #[derive(Default)]
@@ -36,7 +37,7 @@ struct Cached {
     node_edits: Option<BTreeMap<usize, NodeEditRange>>,
     editable: Option<EditableProperties>,
     source_hash: String,
-    format_hash: String,
+    format_revision: String,
     outline_len: usize,
     highlights: Option<Arc<[Highlight]>>,
     properties: Option<Arc<NodeProperties>>,
@@ -97,23 +98,35 @@ impl DocumentPlugins {
         &mut self,
         stamp: &Stamp,
         outline: &Outline,
-    ) -> Result<TagDefinitions, RuntimeError> {
+    ) -> io::Result<TagDefinitions> {
         let mut definitions = self.tag_definitions.clone();
-        let Some(plugin) = self
-            .formats
-            .iter_mut()
-            .find(|p| p.name == stamp.format && p.format_hash == stamp.format_hash)
-        else {
+        let views = ViewDeclarations::from_views(&self.views).map_err(io::Error::other)?;
+        let Some(plugin) = self.formats.iter_mut().find(|p| {
+            p.name == stamp.format
+                && p.format_hash == stamp.format_hash
+                && outline.format_namespace() == Some(p.namespace.as_str())
+        }) else {
+            let mut formats = BTreeMap::new();
+            views
+                .include_in_document(&stamp.format, &mut formats, outline)
+                .map_err(io::Error::other)?;
+            definitions.extend_format_metadata(formats);
             return Ok(definitions);
         };
         let formats = match self
             .format_metadata
-            .entry((stamp.format.clone(), stamp.format_hash.clone()))
+            .entry((stamp.format.clone(), plugin.revision_hash.clone()))
         {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(plugin.tag_definitions()?),
+            Entry::Vacant(entry) => {
+                entry.insert(plugin.tag_definitions().map_err(io::Error::other)?)
+            }
         };
-        crate::sync::tag_definitions::extend_document(&mut definitions, formats.clone(), outline);
+        let mut formats = formats.clone();
+        views
+            .include_in_document(&stamp.format, &mut formats, outline)
+            .map_err(io::Error::other)?;
+        definitions.extend_format_metadata(formats);
         Ok(definitions)
     }
 
@@ -131,16 +144,16 @@ impl DocumentPlugins {
         stamp: &Stamp,
         disabled: &BTreeMap<String, BTreeSet<String>>,
     ) -> io::Result<()> {
-        let Some(cached) = self.cached.as_mut().filter(|cached| {
-            cached.source_hash == stamp.hash && cached.format_hash == stamp.format_hash
-        }) else {
-            return Ok(());
-        };
         let Some(plugin) = self
             .formats
             .iter_mut()
             .find(|p| p.name == stamp.format && p.format_hash == stamp.format_hash)
         else {
+            return Ok(());
+        };
+        let Some(cached) = self.cached.as_mut().filter(|cached| {
+            cached.source_hash == stamp.hash && cached.format_revision == plugin.revision_hash
+        }) else {
             return Ok(());
         };
         let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
@@ -191,24 +204,24 @@ impl DocumentPlugins {
 
     pub(super) fn details(&mut self, stamp: &Stamp, bytes: &[u8], outline: &Outline) -> Details {
         let outline_len = outline.nodes.len();
-        let Some(plugin) = self
-            .formats
-            .iter_mut()
-            .find(|plugin| plugin.name == stamp.format && plugin.format_hash == stamp.format_hash)
-        else {
+        let Some(plugin) = self.formats.iter_mut().find(|plugin| {
+            plugin.name == stamp.format
+                && plugin.format_hash == stamp.format_hash
+                && outline.format_namespace() == Some(plugin.namespace.as_str())
+        }) else {
             return Details {
                 property_error: Some("format properties unavailable".into()),
                 ..Details::default()
             };
         };
         self.cached.take_if(|cached| {
-            cached.source_hash != stamp.hash || cached.format_hash != stamp.format_hash
+            cached.source_hash != stamp.hash || cached.format_revision != plugin.revision_hash
         });
         let cached = self.cached.get_or_insert_with(|| Cached {
             editable: None,
             node_edits: None,
             source_hash: stamp.hash.clone(),
-            format_hash: stamp.format_hash.clone(),
+            format_revision: plugin.revision_hash.clone(),
             outline_len,
             highlights: None,
             properties: None,

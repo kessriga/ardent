@@ -5,7 +5,6 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use ardent_core::config::ConfigScope;
 use ardent_format::{MAX_SOURCE_BYTES, patterns};
 
 use super::{Project, settings, source, source_insertion};
@@ -24,7 +23,7 @@ impl Project {
         let config = settings::load(
             &self.root,
             xdg::config_dir().as_deref(),
-            ConfigScope::browse_settings,
+            settings::Read::Browse,
         )
         .map_err(|error| io::Error::other(error.to_string()))?;
         let exclude = patterns::compile(&self.root, config.exclude.as_deref().unwrap_or_default())

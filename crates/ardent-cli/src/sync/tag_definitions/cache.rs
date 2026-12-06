@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::sync::source;
 
-const SCHEMA: u32 = 8;
+const SCHEMA: u32 = 9;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     schema: u32,
-    component_hash: String,
+    revision_hash: String,
     declarations: BTreeMap<String, FormatTag>,
 }
 
@@ -27,13 +27,13 @@ pub(super) fn declarations(
     if let Ok(bytes) = source::read_relative(dir, Path::new(&path))
         && let Ok(text) = std::str::from_utf8(&bytes)
         && let Ok(record) = yaml::read::<Record>(text, SCHEMA)
-        && record.component_hash == plugin.format_hash
+        && record.revision_hash == plugin.revision_hash
     {
         return Ok(record.declarations);
     }
     let record = Record {
         schema: SCHEMA,
-        component_hash: plugin.format_hash.clone(),
+        revision_hash: plugin.revision_hash.clone(),
         declarations: plugin.tag_definitions()?,
     };
     if let Err(error) =

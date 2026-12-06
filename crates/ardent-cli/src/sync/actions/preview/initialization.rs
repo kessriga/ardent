@@ -8,11 +8,12 @@ use ardent_core::actions::{
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::tags::{self, TagDefinitions};
 use ardent_core::{structure, view::FieldValue};
-use ardent_format::SourceRows;
+use ardent_format::{FormatPlugin, SourceRows};
 
 use super::super::properties;
 
 pub(super) struct ScannedCreation<'a> {
+    format: &'a FormatPlugin,
     outline: &'a Outline,
     rows: &'a SourceRows,
     definitions: &'a TagDefinitions,
@@ -21,12 +22,14 @@ pub(super) struct ScannedCreation<'a> {
 
 impl<'a> ScannedCreation<'a> {
     pub(super) fn new(
+        format: &'a FormatPlugin,
         source: &'a Outline,
         composed: Option<&'a Outline>,
         rows: &'a SourceRows,
         definitions: &'a TagDefinitions,
     ) -> Self {
         Self {
+            format,
             outline: composed.unwrap_or(source),
             rows,
             definitions,
@@ -159,12 +162,13 @@ impl<'a> ScannedCreation<'a> {
         expected: &str,
     ) -> io::Result<()> {
         let written = self.read(actual, &field.declaration);
-        let normalizes_newlines = field.declaration == "markdown.code.code"
-            || (actual.type_tag == "markdown.front_matter"
-                && matches!(
-                    field.declaration.as_str(),
-                    "node.content" | "markdown.front_matter.text"
-                ));
+        let markdown = |id: &str, local: &str| {
+            super::super::bundled_declaration(self.format, id, "markdown", local)
+        };
+        let normalizes_newlines = markdown(&field.declaration, "code.code")
+            || (markdown(&actual.type_tag, "front_matter")
+                && (field.declaration == "node.content"
+                    || markdown(&field.declaration, "front_matter.text")));
         if written == Some(expected)
             || normalizes_newlines
                 && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))

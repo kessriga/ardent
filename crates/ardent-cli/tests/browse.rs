@@ -1962,6 +1962,67 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
 }
 
 #[test]
+fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    let config = root.join(".ardent/config.yaml");
+    fs::write(
+        &config,
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let source = "- [ ] First\n- [x] Second\n";
+    fs::write(root.join("notes.md"), source)?;
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(40)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.open_selected_file()?;
+        session.keys(b"lll")?;
+        session.wait_for("item.1")?;
+        session.keys(b"p")?;
+        session.wait_for("type: #markdown.checkbox")?;
+        Ok(session)
+    };
+    let mut session = open()?;
+    session.wait_screen(&["#markdown.task", "deadline:"], &["View markdown-task"])?;
+    session.keys(b"t")?;
+    session.wait_for("tags: #markdown.task")?;
+    session.keys(b"\x1b")?;
+    session.select_lower_property_row("▸ type:", "⚬ deadline:")?;
+    session.keys(b"p")?;
+    session.wait_for("markdown.task.deadline properties")?;
+    session.keys(b"\x1b")?;
+    let stored = root.join(".ardent/views/notes.md/markdown-task.yaml");
+    assert!(!stored.exists());
+    session.keys(b"einvalid\r")?;
+    session.wait_status_text("YYYY-MM-DD")?;
+    session.keys(b"\x1b")?;
+    assert!(!stored.exists());
+    session.keys(b"e2028-02-29\r")?;
+    session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
+    let original = fs::read(&stored)?;
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, source);
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+
+    fs::write(&config, "schema: 1\nformats: {markdown: {}}\nviews: {}\n")?;
+    let mut disabled = open()?;
+    disabled.wait_screen(
+        &["type: #markdown.checkbox"],
+        &["#markdown.task", "deadline:"],
+    )?;
+    disabled.keys(b"t")?;
+    disabled.wait_screen(
+        &["#markdown.checkbox properties"],
+        &["#markdown.task", "deadline:"],
+    )?;
+    assert_eq!(fs::read(&stored)?, original);
+    Ok(())
+}
+
+#[test]
 fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2084,7 +2145,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_screen(
             &[
                 "checked: false",
-                "markdown-task.deadline: 2026-12-01",
+                "task.deadline: 2026-12-01",
                 "@computed.deadline: Friday",
                 "issue.priority: 3",
                 "review.priority:",

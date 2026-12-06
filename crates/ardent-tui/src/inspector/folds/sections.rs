@@ -24,7 +24,11 @@ impl DirectGroups {
             }
             direct.push(tag.to_owned());
             for key in schema.property_keys(tag, &[]).unwrap_or_default() {
-                properties.entry(key).or_insert_with(|| tag.to_owned());
+                if key.rsplit_once('.').is_some_and(|(owner, _)| owner == tag) {
+                    properties.insert(key, tag.to_owned());
+                } else {
+                    properties.entry(key).or_insert_with(|| tag.to_owned());
+                }
             }
         }
         Self {
@@ -130,14 +134,8 @@ impl<'a> Projection<'a, '_> {
         let item = &doc.outline.nodes[node];
         let schema = &doc.tag_definitions;
         let properties = self.page.properties(node);
-        let assigned: Vec<_> = doc
-            .tags
-            .get(&node)
-            .into_iter()
-            .flatten()
-            .map(|(id, _)| id.clone())
-            .collect();
-        let direct = DirectGroups::new(schema, Some(&item.type_tag), &assigned);
+        let assigned = doc.tags.get(&node).map(Vec::as_slice).unwrap_or_default();
+        let direct = DirectGroups::new(schema, Some(&item.type_tag), assigned);
         let start = self.rows.len();
         for (i, field) in properties.iter().enumerate() {
             let row = Row::from_node(doc, outer_root.unwrap_or(i), node, i, field, path);

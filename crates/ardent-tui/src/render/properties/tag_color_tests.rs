@@ -32,14 +32,8 @@ fn document(review: Rgb) -> Document {
             }
         })
         .expect("direct child");
-    doc.tags.insert(
-        0,
-        vec![
-            ("urgent".into(), Rgb(255, 0, 0)),
-            ("review".into(), review),
-            ("issue".into(), Rgb(0, 255, 0)),
-        ],
-    );
+    doc.tags
+        .insert(0, vec!["urgent".into(), "review".into(), "issue".into()]);
     for (node, key, value) in [
         (0, "root.type", "root"),
         (0, "root.tags", "#urgent #review #issue"),

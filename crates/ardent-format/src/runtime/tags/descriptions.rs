@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ardent_core::tags::{MemberDefinition, PropertyDefinition, ValueType as CoreType};
 
 use super::{
-    CALL_FUEL, Declaration, MAX_SOURCE_BYTES, Member, Registry, Runtime, RuntimeError, ValueType,
-    spend,
+    CALL_FUEL, Declaration, MAX_SOURCE_BYTES, Member, Registry, Runtime, RuntimeError,
+    TagNamespace, ValueType, spend,
 };
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-tag-descriptions" });
@@ -116,7 +116,7 @@ impl Descriptions {
 impl Runtime {
     pub(super) fn descriptions(
         &mut self,
-        format: &str,
+        names: TagNamespace<'_>,
         registry: &Registry<'_>,
     ) -> Result<Descriptions, RuntimeError> {
         let entries = self.call(|i| {
@@ -140,8 +140,9 @@ impl Runtime {
             None => Ok(Vec::new()),
         })?;
         for key in required {
+            let key = names.property(&key)?;
             let Some((tag, member)) = key
-                .strip_prefix(format)
+                .strip_prefix(names.name)
                 .and_then(|s| s.strip_prefix('.'))
                 .and_then(|s| s.split_once('.'))
             else {

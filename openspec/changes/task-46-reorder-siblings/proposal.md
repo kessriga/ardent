@@ -20,6 +20,9 @@ should take its children and deadline with it, even when another item takes its 
   project tags grant specific child types. Mixins retain type `#tag`.
 - Expose fixed children through the inspectable `tag.children` property. Show each property directly and remove the
   inspector's duplicate `properties` list.
+- Give each plugin tag a qualified ID, `<namespace>.<local-name>`. A format plugin and a view plugin may publish
+  distinct tags in the same namespace. The `markdown-task` view plugin adds the required mixin `#markdown.task` to the
+  tags of `#markdown.checkbox`, giving every checkbox an optional `deadline`.
 - Keep view entries, tags, action restrictions and references on the same nodes through a reorder, including descendants
   whose positional paths change.
 
@@ -33,7 +36,12 @@ after reordering Rust parameters remain outside the action.
 - `node-tags` removes the list of concrete choices from action properties. The action picker lists those choices. The
   inspector looks up properties through each entity’s type and tags.
 - `source-actions` defines discovery, grants, destination arguments and the verified result.
-- `format-components` defines how a format plugin describes legal placements and source boundaries.
+- `format-components` defines how a format plugin describes legal placements and source boundaries and identifies its
+  type tags.
+- `stored-view-properties` binds a mixin property to a stored view field and lets the reader set an empty writable
+  property through the ordinary editor.
+- `markdown-task` defines the deadline property on `#markdown.task` and saves its value in the node's anchored
+  `markdown-task` view entry.
 - `markdown-format` covers mixed blocks, sections, lists and their nested contents.
 - `rust-format` covers items, fields, variants, signature lists and annotations.
 - `outline-browser` adds direct sibling movement and follows the selected node. The property viewer groups inherited
@@ -42,6 +50,7 @@ after reordering Rust parameters remain outside the action.
   `children` row lists only fixed children supplied by the type or tags.
 - `hosted-agent` binds a reviewed placement to its source, sibling and revision.
 - `sync` preserves saved data through a known change in node paths.
+- `ardent-layout` defines the package manifest's optional tag namespace and stored view mixin declarations.
 - `ardent-schemas` describes the private recovery record for an interrupted view update.
 
 ## Impact

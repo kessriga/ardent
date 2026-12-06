@@ -168,3 +168,26 @@ Render the resolved `tag.children` declaration on tags and structural nodes. Its
 children. Its value on a node identifies the matching concrete children, including children supplied by a project tag.
 Pressing `p` inspects the same declaration in either case. Display each property at its own row and use that row for
 declaration inspection. A plugin or project can still declare a property named `properties`.
+
+## Plugin tag names and stored deadlines
+
+Use the pair of namespace and local name as the tag ID. A namespace can contain declarations from multiple packages. For
+example, the Markdown format plugin owns `markdown.checkbox` and the `markdown-task` view plugin owns `markdown.task`.
+Resolve a package's local references in its namespace. Use the package name as the default namespace for existing
+plugins. Keep package names for plugin selection, view files and the CEL `views` map.
+
+The `markdown-task` view plugin declares the mixin `#markdown.task` with `applies-to: [markdown.checkbox]`. Enabling the
+plugin adds a required reference to the mixin in the `tags` of `#markdown.checkbox`. Every checkbox inherits the
+optional String property `markdown.task.deadline` through its type, including checkboxes without a stored view entry.
+The full property viewer lets the reader set an unset deadline with the usual edit key. The date appears inline after a
+successful save.
+
+Use the same rule for every writable view property. Opening the editor creates no stored field, view entry or file. On
+save, validate through the plugin and recheck the target under the project lock. If one resolved entry from that plugin
+on that node can take the missing field, fill it there. If none exists, create an anchored entry. Multiple candidates or
+a stale target produce a diagnostic and leave the data intact. Canceling or rejecting a draft also preserves the
+original state.
+
+A populated row keeps its existing field and entry as its edit target. Two entries can supply different values under the
+same declaration. Editing either changes only its own entry. Disabling the plugin removes its contribution from the
+checkbox type and its instances and preserves the stored entries.

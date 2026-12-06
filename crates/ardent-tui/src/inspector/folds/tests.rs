@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use ardent_core::outline::ScannedNode;
 use ardent_core::tags::FormatTag;
-use ardent_core::theme::Rgb;
 
 use super::*;
 use crate::tests::scanned_document;
@@ -487,9 +486,9 @@ fn function_document(show_where: bool) -> Document {
             ));
         }
     }
-    doc.tags.insert(1, vec![("layout".into(), Rgb(0, 0, 0))]);
-    doc.tags.insert(5, vec![("review".into(), Rgb(0, 0, 0))]);
-    doc.tags.insert(2, vec![("review".into(), Rgb(0, 0, 0))]);
+    doc.tags.insert(1, vec!["layout".into()]);
+    doc.tags.insert(5, vec!["review".into()]);
+    doc.tags.insert(2, vec!["review".into()]);
     doc
 }
 
@@ -624,7 +623,7 @@ fn navigation_selects_empty_and_adjacent_direct_tag_headings_in_both_directions(
     doc.tags
         .get_mut(&1)
         .expect("assigned tags")
-        .insert(0, ("empty".into(), Rgb(1, 2, 3)));
+        .insert(0, "empty".into());
     Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
         .expect("node properties")[1]
@@ -1166,8 +1165,7 @@ fn shared_values_follow_the_first_direct_route_and_keep_their_edit_target_across
         doc.tag_definitions = Config::from_yaml("schema: 1\ntag-definitions:\n  issue: {color: '#dddddd', properties: {priority: integer}}\n  urgent: {tags: [issue], color: '#ff0000'}\n  review: {tags: [issue], color: '#00ff00', properties: {priority: integer, reviewer: string}}").expect("tag definitions").tag_definitions;
         doc.tag_definitions
             .extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
-        doc.tags
-            .insert(1, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
+        doc.tags.insert(1, order.map(String::from).into());
         let properties = Arc::make_mut(&mut doc.properties)
             .get_mut(&1)
             .expect("function");
@@ -1297,8 +1295,7 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
             .insert((2, properties.len()), "shared.priority".into());
         properties.push(property("priority", "2".into()));
         properties[1].value = order.map(|id| format!("#{id}")).join(" ");
-        doc.tags
-            .insert(2, order.map(|id| (id.into(), Rgb(1, 2, 3))).into());
+        doc.tags.insert(2, order.map(String::from).into());
         doc
     };
     let mut page = Page::new(document(["urgent", "later"]))?;
