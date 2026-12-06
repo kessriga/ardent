@@ -186,7 +186,7 @@ and source position.
 
 ### Requirement: Unfold values in the property viewer
 
-Right or `l` SHALL unfold a tag reference using the same definition, property groups, values and edit targets as the `t`
+Right or `l` SHALL unfold a tag reference using the same definition, property order, values and edit targets as the `t`
 key. The referenced definition SHALL be independent of the entity that contains the reference. Left or `h` SHALL fold
 the row or select its parent. Foldable values SHALL show one state arrow and leaves one circle. Type values and
 individual tag entries SHALL display `#` before the tag name. Each entry SHALL show only the tag reference.
@@ -236,11 +236,10 @@ and source preview SHALL stay on the original node.
 
 ### Requirement: Inspect properties by contributor
 
-Root values SHALL stay unfolded in the first group without a heading. Other inherited properties SHALL appear once under
-the first direct contributor that supplies them, starting with the subject’s type and continuing through its listed tags
-in order. Local, view and computed rows SHALL retain their groups. Navigation SHALL skip group headings. Tab SHALL
-toggle the group containing the selected property. Shift+Tab SHALL toggle all groups with headings. Both bindings SHALL
-be configurable.
+Root values SHALL stay unfolded without a separator. Other inherited properties SHALL appear once under the first direct
+contributor that supplies them, starting with the subject’s type and continuing through its listed tags in order. Local,
+view and computed rows SHALL retain their groups. Only top-level groups SHALL have selectable separators. The viewer
+SHALL provide configurable bindings to toggle one group (Tab) or all groups with separators (Shift+Tab).
 
 #### Scenario: Inspect an action choice
 
@@ -252,36 +251,36 @@ be configurable.
 #### Scenario: Fold the selected property's group
 
 - **WHEN** a reader selects `final` in the `#tag` group of the `#action` definition and presses Tab
-- **THEN** all properties in that group disappear and its heading reads `#tag...`
-- **AND** `>` selects the next visible property, or the nearest preceding visible property if none follows
-- **AND** other groups retain their fold state
+- **THEN** the group’s properties disappear and `>` selects its separator, which reads `#tag...`
+- **AND** pressing Tab on the folded separator reopens the group and keeps `>` on that separator
+- **AND** pressing Tab on the open separator folds the group again and keeps the separator selected
 
 #### Scenario: Navigate between groups
 
-- **WHEN** the reader presses the next-property key at the last property before a group heading
-- **THEN** navigation skips that heading and selects the next visible property, if one exists
+- **WHEN** the reader presses `j` or Down at the last property before a top-level separator
+- **THEN** the cursor selects that separator and pressing `k` or Up returns to the preceding property
 
 #### Scenario: Fold and unfold all groups
 
 - **WHEN** the reader presses Shift+Tab with some groups unfolded and others folded
-- **THEN** only the root values and folded headings remain at that level
-- **AND** if the selected property disappears, `>` moves to the next visible property, or to the previous one if none
-  follows
-- **AND** pressing Shift+Tab again unfolds every group with a heading
+- **THEN** only the root values and folded separators remain at that level
+- **AND** if folding hides the selection, `>` moves to the separator of the group that contained it
+- **AND** pressing Shift+Tab again unfolds every group with a separator
 - **AND** the root values stay visible through both keypresses
 
 #### Scenario: Inspect a reviewed Rust function
 
 - **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
-- **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` heading
-- **AND** unfolding the reference to `#review` shows its own direct groups, including `#issue`
+- **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` separator
+- **AND** pressing `t` on the `#review` reference opens its definition with a separator for `#issue`
+- **AND** unfolding that reference in place shows the same property values and order without separators
 
 #### Scenario: Unfold an action in place
 
 - **WHEN** a reader unfolds `actions` and then `@set-property`
 - **THEN** the action row reads `@set-property: Sets a source property on a node.`
-- **AND** its expanded rows show the same contributor groups as opening that action with `p`, including `tag.final`
-  under its direct type `#action`
+- **AND** the expanded rows include `tag.final` in the same order as opening the action with `p`
+- **AND** the expansion and any further inline expansions show no separators
 
 #### Scenario: Read a long description
 

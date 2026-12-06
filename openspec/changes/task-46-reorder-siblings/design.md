@@ -126,19 +126,22 @@ every listed tag in order. It collects each qualified declaration once. For exam
 
 Keep root properties in the first group. For other inherited properties, visit the direct type first and then each
 direct tag in order. The first of these that supplies a declaration gets its row. The qualified declaration retains its
-original owner and edit target. Local, view and computed properties keep their own groups. A nested definition groups
-its properties by its own direct type and tags. Navigate between property rows, skipping group headings. Tab toggles the
-group containing the selected property. A folded heading retains its tag name and ends in `...`. The initial group has
-no heading and stays visible. Shift+Tab folds all groups with headings if any are open, or unfolds them if all are
-folded. When either command hides the selected property, move the cursor to the next visible property. If none follows,
-select the nearest preceding visible property.
+original owner and edit target. Local, view and computed properties keep their own groups. Each dedicated inspector
+groups its subject's properties by that subject's direct type and tags. Its first group stays visible without a
+separator.
 
-When a reader unfolds a reference, use the same subject and property groups as its dedicated inspector. For example,
-unfolding `#rust.fn` on two functions shows the same tag definition. Each function’s written visibility and applicable
-actions belong to its own inspector. On a tag application or a child-type choice, `p` inspects the reference itself.
-This preserves access to the application's `required` flag or the choice's `enabled` setting and grants. For a concrete
-node’s `children` row, resolve only the fixed children declared by its type or tags. A source child that satisfies a
-declaration remains inspectable there.
+Make each top-level separator selectable with ordinary row navigation. Tab on an open separator or a property in its
+group folds the group and selects the separator. A folded separator retains its tag name and ends in `...`. Tab on it
+reopens the group and keeps the separator selected. Shift+Tab folds all groups with separators if any are open, or
+unfolds them if all are folded. If a bulk fold hides the selection, move the cursor to the separator of the top-level
+group that contained it.
+
+Render every inline expansion without separators, including nested expansions. Use the same subject, property order,
+values and edit targets as its dedicated inspector. For example, unfolding `#rust.fn` on two functions shows the same
+tag definition. Each function’s written visibility and applicable actions belong to its own inspector. On a tag
+application or a child-type choice, `p` inspects the reference itself. This preserves access to the application's
+`required` flag or the choice's `enabled` setting and grants. For a concrete node’s `children` row, resolve only the
+fixed children declared by its type or tags. A source child that satisfies a declaration remains inspectable there.
 
 ## Compatibility
 

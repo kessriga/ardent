@@ -138,7 +138,6 @@ pub(super) fn draw(
         }
     }
     let height = usize::from(list.height);
-    // A divider occupies screen space without becoming a selectable property row.
     let start = (selected + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
@@ -151,14 +150,13 @@ pub(super) fn draw(
             .map(|(index, row)| {
                 if let Some(label) = &row.section {
                     let rule = "┄".repeat(usize::from(list.width));
-                    let indent = "  ".repeat(row.path.len().saturating_sub(1));
                     let suffix = if folds.group_folded(&row.path) {
                         "..."
                     } else {
                         ""
                     };
                     return Text::from(Line::styled(
-                        format!("{indent}┄ {}{suffix} {rule}", printable(label)),
+                        format!("┄ {}{suffix} {rule}", printable(label)),
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
@@ -236,11 +234,7 @@ pub(super) fn draw(
                     Text::from(property_line(&prefix, property, &style, draft, width))
                 }
             });
-        if rows[selected].section.is_some() {
-            frame.render_widget(ratatui::widgets::List::new(items), list);
-        } else {
-            selected_list(frame, list, items, selected.saturating_sub(start));
-        }
+        selected_list(frame, list, items, selected.saturating_sub(start));
         if !list.is_empty()
             && let Some(choices) = cursor
                 .draft

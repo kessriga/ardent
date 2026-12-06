@@ -423,16 +423,11 @@ fn rows(page: &Page) -> Vec<Row<'_>> {
 fn focus(page: &mut Page, path: &[&str]) {
     let visible = rows(page);
     let cursor = page.cursor.as_ref().expect("open viewer");
-    let selected = &visible[cursor.folds.position(&visible, cursor.row)];
-    let properties: Vec<_> = visible.iter().filter(|row| row.section.is_none()).collect();
-    let current = properties
-        .iter()
-        .position(|row| row.path == selected.path)
-        .expect("selection is a property");
-    let target = properties
+    let current = cursor.folds.position(&visible, cursor.row);
+    let target = visible
         .iter()
         .position(|row| row.path == path)
-        .expect("visible property");
+        .expect("visible row");
     let direction = if current < target {
         Action::Next
     } else {
@@ -523,13 +518,20 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
                     .any(|(_, _, section)| section.as_deref() == Some("#rust.intermediate"))
             );
         }
-        assert_eq!(nested, direct);
+        assert_eq!(
+            nested,
+            direct
+                .into_iter()
+                .filter(|(_, _, heading)| heading.is_none())
+                .collect::<Vec<_>>()
+        );
     }
     Ok(())
 }
 
 #[test]
-fn navigation_skips_an_empty_direct_tag_heading_in_both_directions() -> io::Result<()> {
+fn navigation_selects_empty_and_adjacent_direct_tag_headings_in_both_directions() -> io::Result<()>
+{
     let mut doc = function_document(false);
     doc.tag_definitions
         .extend_format_metadata([("empty".into(), FormatTag::default())].into());
@@ -550,28 +552,16 @@ fn navigation_skips_an_empty_direct_tag_heading_in_both_directions() -> io::Resu
         .position(|row| row.section.as_deref() == Some("#empty"))
         .expect("direct tag heading");
     assert_eq!(visible[at + 1].section.as_deref(), Some("#layout"));
-    let previous = visible[..at]
-        .iter()
-        .rfind(|row| row.section.is_none())
-        .expect("preceding property")
-        .path
-        .clone();
-    let next = visible[at + 1..]
-        .iter()
-        .find(|row| row.section.is_none())
-        .expect("following property")
-        .path
-        .clone();
-    focus(
-        &mut page,
-        &previous.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+    focus(&mut page, &["@group/#empty"]);
     page.navigate_property(Action::Next);
-    assert_eq!(page.cursor.as_ref().expect("viewer").folds.selected, next);
+    assert_eq!(
+        page.cursor.as_ref().expect("viewer").folds.selected,
+        ["@group/#layout"]
+    );
     page.navigate_property(Action::Previous);
     assert_eq!(
         page.cursor.as_ref().expect("viewer").folds.selected,
-        previous
+        ["@group/#empty"]
     );
     Ok(())
 }
@@ -668,6 +658,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(page(&mut browser), &child_path);
     child_path.push("enabled");
     focus(page(&mut browser), &child_path);
+    assert!(
+        rows(page(&mut browser))
+            .iter()
+            .all(|row| row.path.len() == 1 || row.section.is_none())
+    );
     browser.refresh(files(None), &load);
     assert!(browser.poll_instance_actions());
     assert!(browser.poll_instance_actions());
@@ -746,10 +741,38 @@ fn a_fixed_child_has_the_same_rows_inline_and_standalone() -> io::Result<()> {
         .filter(|row| row.path.len() == 3 && row.path[..2] == prefix)
         .map(row_signature)
         .collect();
+    focus(
+        &mut page,
+        &["@children/rust.fn", child.as_str(), "legacy.owner"],
+    );
+    page.navigate_property(Action::ToggleGroup);
+    assert_eq!(
+        page.cursor.as_ref().expect("viewer").folds.selected,
+        ["@group/#rust.fn"]
+    );
+    assert!(
+        !rows(&page)
+            .iter()
+            .any(|r| r.path.starts_with(&prefix.map(String::from)))
+    );
+    page.navigate_property(Action::ToggleGroup);
+    assert_eq!(
+        page.cursor.as_ref().expect("viewer").folds.selected,
+        ["@group/#rust.fn"]
+    );
+    assert!(
+        rows(&page)
+            .iter()
+            .any(|r| r.path == ["@children/rust.fn", child.as_str(), "legacy.owner"])
+    );
     page.tree.navigate(Action::Unfold);
     page.tree.navigate(Action::Next);
     assert_eq!(page.tree.selected, 2);
-    let direct: Vec<_> = rows(&page).iter().map(row_signature).collect();
+    let direct: Vec<_> = rows(&page)
+        .iter()
+        .filter(|row| row.section.is_none())
+        .map(row_signature)
+        .collect();
     assert_eq!(nested, direct);
     assert!(nested.iter().any(|(path, _, _)| path == "legacy.owner"));
     Ok(())
@@ -875,15 +898,10 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         let cursor = page.cursor.as_ref().expect("viewer");
         let visible = rows(page);
         let selected = &visible[cursor.folds.position(&visible, cursor.row)];
-        assert_eq!(selected.path, ["@computed.deadline"]);
-        assert!(selected.section.is_none());
-        let header = visible
-            .iter()
-            .find(|row| row.path == ["@group/entity"])
-            .expect("local group");
-        assert!(cursor.folds.group_folded(&header.path));
+        assert_eq!(selected.path, ["@group/entity"]);
+        assert!(cursor.folds.group_folded(&selected.path));
         assert!(
-            header
+            selected
                 .section
                 .as_deref()
                 .is_some_and(|text| text.starts_with(label))
@@ -920,52 +938,43 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
 }
 
 #[test]
-fn tab_folds_the_nearest_nested_group_and_selects_the_next_property() -> io::Result<()> {
-    let mut page = function_view(false)?;
+fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group() -> io::Result<()> {
+    let mut doc = function_document(false);
+    doc.outline.nodes[1].type_tag = "rust.mod".into();
+    Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("module fields")[0]
+        .value = "rust.mod".into();
+    doc.tag_definitions
+        .extend_format_metadata([("rust.mod".into(), FormatTag::default())].into());
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
     unfold(&mut page, &["root.type"]);
-    let visibility = ["root.type", "tag.final"];
-    focus(&mut page, &visibility);
+    unfold(&mut page, &["root.type", "root.type"]);
+    focus(&mut page, &["root.type", "tag.final"]);
     let visible = rows(&page);
-    let group = visible
-        .iter()
-        .position(|row| row.path == ["root.type", "@group/#tag"])
-        .expect("nested type group");
-    let next_group = visible[group + 1..]
-        .iter()
-        .position(|row| row.section.is_some())
-        .expect("following group")
-        + group
-        + 1;
-    let next_property = visible[next_group..]
-        .iter()
-        .find(|row| row.section.is_none())
-        .expect("following property")
-        .path
-        .clone();
-    page.navigate_property(Action::ToggleGroup);
-    let visible = rows(&page);
-    let cursor = page.cursor.as_ref().expect("viewer");
-    assert_eq!(
-        visible[cursor.folds.position(&visible, cursor.row)].path,
-        next_property
-    );
+    assert!(visible.iter().any(|r| r.path == ["root.type", "root.type", "root.name"] && r.property.value == "tag"));
     assert!(
-        !visible
+        visible
             .iter()
-            .any(|row| row.path == visibility || row.path == ["root.type", "tag.color"])
+            .any(|r| r.section.as_deref() == Some("#rust.mod"))
     );
     assert!(
         visible
             .iter()
-            .any(|row| row.path == ["root.type", "root.name"])
+            .all(|r| r.path.len() == 1 || r.section.is_none())
     );
-    assert!(visible.iter().any(|row| row.path == ["@children/rust.fn"]));
-
-    focus(&mut page, &["root.tags"]);
-    let before: Vec<_> = rows(&page).iter().map(row_signature).collect();
+    let before: Vec<_> = visible.iter().map(row_signature).collect();
     page.navigate_property(Action::ToggleGroup);
-    let after: Vec<_> = rows(&page).iter().map(row_signature).collect();
-    assert_eq!(before, after);
+    assert_eq!(
+        page.cursor.as_ref().expect("viewer").folds.selected,
+        ["root.type", "tag.final"]
+    );
+    assert_eq!(
+        rows(&page).iter().map(row_signature).collect::<Vec<_>>(),
+        before
+    );
     Ok(())
 }
 
@@ -1436,7 +1445,13 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
         .filter(|row| row.path.len() == 3 && row.path[..2] == ["root.tags", "review"])
         .map(row_signature)
         .collect();
-    assert_eq!(nested, target);
+    assert_eq!(
+        nested,
+        target
+            .into_iter()
+            .filter(|(_, _, heading)| heading.is_none())
+            .collect::<Vec<_>>()
+    );
     let setting = inspect(super::super::InspectionKind::Property);
     let metadata = page.fold_rows(
         PropertyList::Modal,

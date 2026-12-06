@@ -205,9 +205,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     press(&mut browser, &[KeyCode::Tab]);
     let folded = screen(&browser);
     assert!(
-        folded.contains("┄ #action... ")
-            && !folded.contains("final: true")
-            && !folded.contains("│> ┄"),
+        folded.contains("│> ┄ #action... ") && !folded.contains("final: true"),
         "{folded}"
     );
     press(&mut browser, &[KeyCode::BackTab]);
@@ -218,9 +216,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     press(&mut browser, &[KeyCode::Tab]);
     let prototype = screen(&browser);
     assert!(
-        prototype.contains("┄ #tag... ")
-            && !prototype.contains("final: true")
-            && !prototype.contains("│> ┄"),
+        prototype.contains("│> ┄ #tag... ") && !prototype.contains("final: true"),
         "{prototype}"
     );
     browser.select_inspector_path(&["actions"], &document);

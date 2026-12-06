@@ -177,7 +177,6 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
             frame.contains("type: #root") && frame.contains("description: #review"),
             "{frame}"
         );
-        assert!(!frame.contains("│> ┄"), "{frame}");
         frame
     };
     press(&mut browser, Char('p'));
@@ -193,11 +192,20 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     press(&mut browser, Tab);
     let mixed = screen(&browser);
     assert!(
-        mixed.contains("┄ #review... ┄")
+        mixed.contains("│> ┄ #review... ┄")
             && !mixed.contains("children: review")
-            && mixed.contains("│> ⚬ priority: 7"),
+            && mixed.contains("priority: 7"),
         "{mixed}"
     );
+    press(&mut browser, Tab);
+    let reopened = screen(&browser);
+    assert!(
+        reopened.contains("│> ┄ #review ┄") && reopened.contains("children: review"),
+        "{reopened}"
+    );
+    press(&mut browser, Tab);
+    assert_eq!(screen(&browser), mixed);
+    browser.select_inspector_path(&["issue.priority"], &load);
     press(&mut browser, BackTab);
     let folded = screen(&browser);
     for label in ["#urgent", "#review", "#issue"] {
@@ -206,7 +214,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     assert!(
         !folded.contains("priority: 7")
             && !folded.contains("children: review")
-            && folded.contains("│> ⚬ description: #review"),
+            && folded.contains("│> ┄ #issue... ┄"),
         "{folded}"
     );
     press(&mut browser, BackTab);
@@ -215,7 +223,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
         restored.contains("children: review") && restored.contains("priority: 7"),
         "{restored}"
     );
-    assert!(restored.contains("│> ⚬ description: #review"), "{restored}");
+    assert!(restored.contains("│> ┄ #issue ┄"), "{restored}");
 }
 
 #[test]

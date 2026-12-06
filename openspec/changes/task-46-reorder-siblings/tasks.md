@@ -65,12 +65,11 @@
 - [x] 5.4 Resolve inspector rows from declarations on the full type and tag chain. Test optional edges, shared
       declarations and the inherited `tag.final` row on actions.
 
-- [x] 5.5 Verify that an unfolded reference and its dedicated inspector show the same direct type and tag groups. Test
-      that an inherited declaration shared by two direct contributors appears under the first one. Test that navigation
-      skips headings, Tab toggles the selected property’s group, and Shift+Tab toggles all groups with headings. Check
-      the folded label and keep the first group visible. When folding hides the selected property, test selection of the
-      next visible property and the fallback to the previous one. Verify that only fixed children appear under
-      `children`.
+- [x] 5.5 Verify direct type and tag groups and the first contributor of a shared declaration. Compare inline expansions
+      at two depths with the same subjects' dedicated inspectors. Check matching values and order and separators at the
+      top level only. Test separator navigation, Tab on properties and separators, selection on the separator after
+      folding or reopening, and Shift+Tab from mixed and fully folded states. Verify the first group stays visible and
+      only fixed children appear under `children`.
 
 ## Workflow follow-up
 

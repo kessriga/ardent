@@ -425,7 +425,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
-| Property viewer | Tab / Shift+Tab | Toggle the group containing the selected property / toggle all groups with headings. |
+| Property viewer | Tab / Shift+Tab | Toggle the selected group or the group containing the selected property / toggle all groups with separators. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
@@ -572,17 +572,17 @@ deletion includes all its descendants. Approving the plan authorizes that deleti
 act on the surviving parent. For example, after deleting a method, the agent can create a new method in the same impl.
 
 Press `p` on a node to see its properties. The first group, which includes the root properties, stays visible and has no
-heading. For inherited properties, the viewer checks the node’s type first, then its directly listed tags in order. Each
-property appears under the first one that supplies it. On `fn observe #review` in `examples/rust/gauge.rs`,
-`issue.priority` and `review.priority` both appear under `#review`. Unfold the `#review` reference to see that tag’s own
-groups, including its directly listed `#issue` tag. The function’s `children` row lists fixed children such as `params`
-and `body`.
+separator. For inherited properties, the viewer checks the node’s type first, then its directly listed tags in order.
+Each property appears under the first one that supplies it. On `fn observe #review` in `examples/rust/gauge.rs`,
+`issue.priority` and `review.priority` both appear under `#review`. Press `t` on the `#review` reference to open its
+definition with its own groups, including `#issue`. Unfolding the same reference in place shows the same properties in
+the same order, without separators. The function’s `children` row lists fixed children such as `params` and `body`.
 
-Use `j` and `k` to select a property. Navigation skips the group headings. Press Tab to toggle the group containing the
-selected property. Folding hides all its properties and leaves the heading, such as `#review...`. If folding hides the
-selected property, `>` moves to the next visible property, or to the previous one if none follows. Shift+Tab folds all
-groups with headings if any are open. Press it again to unfold them. References you unfold in place show the same groups
-as their dedicated property viewer.
+Use `j` / `k` or Down / Up to select a property or a group separator. Press Tab on a property or its open separator to
+fold that group. The cursor moves to its separator, which shows the group name followed by `...`, such as `#review...`.
+Press Tab again to reopen the group. The cursor stays on the separator. Shift+Tab folds all groups with separators if
+any are open and moves the cursor to its group’s separator if folding hides the selection. Press Shift+Tab again to
+unfold them. Only the top level of the current property viewer has separators.
 
 Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
 descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property

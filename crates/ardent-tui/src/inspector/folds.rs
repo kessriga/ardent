@@ -26,7 +26,6 @@ pub(crate) struct Folds {
 pub(crate) struct Row<'a> {
     pub property: Cow<'a, Property>,
     pub section: Option<String>,
-    group: Option<Vec<String>>,
     pub root: usize,
     pub path: Vec<String>,
     pub declaration: Option<String>,
@@ -132,7 +131,6 @@ impl<'a> Row<'a> {
         );
         Self {
             section: None,
-            group: None,
             property: Cow::Borrowed(field),
             root,
             path,
@@ -347,7 +345,7 @@ impl Folds {
     pub fn position(&self, rows: &[Row<'_>], root: usize) -> usize {
         rows.iter()
             .enumerate()
-            .filter(|(_, r)| r.section.is_none() && self.selected.starts_with(&r.path))
+            .filter(|(_, r)| self.selected.starts_with(&r.path))
             .max_by_key(|(_, r)| r.path.len())
             .map(|(i, _)| i)
             .or_else(|| {
@@ -375,28 +373,19 @@ impl Folds {
         }
     }
 
-    fn enclosing_groups<'a>(
-        rows: &'a [Row<'_>],
-        index: usize,
-    ) -> impl Iterator<Item = &'a [String]> {
-        let path = &rows[index].path;
-        let mut depths = BTreeSet::new();
-        rows[..=index].iter().rev().filter_map(move |row| {
-            let depth = row.path.len() - 1;
-            (row.section.is_some() && path.starts_with(&row.path[..depth]) && depths.insert(depth))
-                .then_some(row.path.as_slice())
-        })
+    fn group_heading<'a>(rows: &'a [Row<'_>], index: usize) -> Option<&'a Row<'a>> {
+        rows.get(..=index)?
+            .iter()
+            .rfind(|row| row.section.is_some())
     }
 
-    fn toggle_groups(&mut self, rows: &[Row<'_>], selected: usize, action: Action) -> bool {
+    fn toggle_groups(&mut self, root: &mut usize, rows: &[Row<'_>], action: Action) -> bool {
+        let heading = Self::group_heading(rows, self.position(rows, *root));
         if action == Action::ToggleGroup {
-            let Some(group) = rows.get(selected).and_then(|row| row.group.as_ref()) else {
+            let Some(heading) = heading else {
                 return false;
             };
-            if !group.last().is_some_and(|id| id.starts_with("@group/")) {
-                return false;
-            }
-            self.set_group_folded(group, !self.group_folded(group));
+            self.set_group_folded(&heading.path, !self.group_folded(&heading.path));
         } else {
             let mut headers = rows.iter().filter(|row| row.section.is_some()).peekable();
             if headers.peek().is_none() {
@@ -404,6 +393,9 @@ impl Folds {
             }
             self.groups_folded = headers.any(|row| !self.group_folded(&row.path));
             self.group_exceptions.clear();
+        }
+        if let Some(heading) = heading.filter(|row| self.group_folded(&row.path)) {
+            self.move_to(root, heading);
         }
         true
     }
@@ -420,16 +412,12 @@ impl Folds {
                 .rposition(|r| r.path == row.path[..row.path.len() - 1]),
             Action::Unfold if !row.expandable() => None,
             Action::Unfold if self.opened.insert(row.path.clone()) => return true,
-            Action::Unfold => rows[index + 1..]
-                .iter()
-                .take_while(|r| r.path.starts_with(&row.path))
-                .position(|r| r.section.is_none())
-                .map(|i| index + 1 + i),
-            Action::Next => rows[index + 1..]
-                .iter()
-                .position(|r| r.section.is_none())
-                .map(|i| index + 1 + i),
-            Action::Previous => rows[..index].iter().rposition(|r| r.section.is_none()),
+            Action::Unfold => rows
+                .get(index + 1)
+                .filter(|child| child.path.starts_with(&row.path))
+                .map(|_| index + 1),
+            Action::Next => Some(index + 1),
+            Action::Previous => index.checked_sub(1),
             _ => None,
         };
         if let Some(row) = next.and_then(|index| rows.get(index)) {
@@ -525,10 +513,10 @@ impl Page {
                     ..Default::default()
                 };
                 let rows = self.fold_rows(cursor.list, None, &expanded);
-                if let Some(index) = rows.iter().position(|r| r.path == row.path) {
-                    for group in Folds::enclosing_groups(&rows, index) {
-                        cursor.folds.set_group_folded(group, false);
-                    }
+                if let Some(index) = rows.iter().position(|r| r.path == row.path)
+                    && let Some(heading) = Folds::group_heading(&rows, index)
+                {
+                    cursor.folds.set_group_folded(&heading.path, false);
                 }
             }
             cursor.folds.move_to(&mut cursor.row, &row);
@@ -591,25 +579,11 @@ impl Page {
             None => (&mut cursor.row, &mut cursor.folds, &mut cursor.value, None),
         };
         let rows = self.fold_rows(cursor.list, metadata, folds);
-        if matches!(action, Action::ToggleGroup | Action::ToggleGroups) {
-            let index = folds.position(&rows, *root);
-            if folds.toggle_groups(&rows, index, action) {
-                let visible = self.fold_rows(cursor.list, metadata, folds);
-                let by_path: BTreeMap<_, _> = visible
-                    .iter()
-                    .filter(|row| row.section.is_none())
-                    .map(|row| (row.path.as_slice(), row))
-                    .collect();
-                if let Some(row) = rows[index..]
-                    .iter()
-                    .chain(rows[..index].iter().rev())
-                    .find_map(|row| by_path.get(row.path.as_slice()))
-                {
-                    folds.move_to(root, row);
-                }
-                *value = Default::default();
-            }
-        } else if folds.navigate(root, &rows, action) {
+        let changed = match action {
+            Action::ToggleGroup | Action::ToggleGroups => folds.toggle_groups(root, &rows, action),
+            _ => folds.navigate(root, &rows, action),
+        };
+        if changed {
             *value = Default::default();
         }
         self.cursor = Some(cursor);
@@ -671,7 +645,7 @@ impl<'a> Projection<'a, '_> {
         } else {
             ""
         };
-        self.group_rows(start, path, root, entity, own, &direct);
+        self.group_rows(start, path, entity, own, &direct);
     }
 
     fn field(&mut self, root: usize, parent: &[String], field: Field, ancestors: &mut Vec<String>) {
@@ -683,7 +657,6 @@ impl<'a> Projection<'a, '_> {
                 root,
                 path,
                 section: None,
-                group: None,
                 property: Cow::Owned(field),
                 declaration,
                 contents,

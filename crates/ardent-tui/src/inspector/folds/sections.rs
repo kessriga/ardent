@@ -58,7 +58,6 @@ impl<'a> Projection<'a, '_> {
         &mut self,
         start: usize,
         path: &[String],
-        root: Option<usize>,
         entity: &str,
         own: &str,
         direct: &DirectGroups,
@@ -98,17 +97,13 @@ impl<'a> Projection<'a, '_> {
             order.retain(|label| label != "#root");
         }
         for (i, label) in order.into_iter().enumerate() {
-            let group = if i != 0 {
-                let mut header = path.to_vec();
-                header.push(format!(
-                    "@group/{}",
-                    if label.is_empty() { "entity" } else { &label }
-                ));
+            if i != 0 && path.is_empty() {
+                let key = if label.is_empty() { "entity" } else { &label };
+                let header = vec![format!("@group/{key}")];
                 let folded = self.folds.group_folded(&header);
                 self.rows.push(Row {
-                    root: root.unwrap_or(usize::MAX),
-                    path: header.clone(),
-                    group: None,
+                    root: usize::MAX,
+                    path: header,
                     section: Some(if label.is_empty() {
                         entity.to_owned()
                     } else {
@@ -123,16 +118,8 @@ impl<'a> Projection<'a, '_> {
                 if folded {
                     continue;
                 }
-                header
-            } else {
-                path.to_vec()
-            };
-            if let Some(mut rows) = groups.remove(&label) {
-                for row in &mut rows {
-                    if row.section.is_none() && row.group.is_none() {
-                        row.group = Some(group.clone());
-                    }
-                }
+            }
+            if let Some(rows) = groups.remove(&label) {
                 self.rows.extend(rows);
             }
         }
@@ -194,7 +181,7 @@ impl<'a> Projection<'a, '_> {
                 index += 1;
             }
         }
-        self.group_rows(start, path, outer_root, &item.label, "", &direct);
+        self.group_rows(start, path, &item.label, "", &direct);
     }
 }
 

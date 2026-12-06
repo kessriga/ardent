@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 20:34'
+updated_date: '2026-12-06 20:49'
 labels: []
 milestone: m-4
 dependencies: []
@@ -100,6 +100,9 @@ Use the same tag definition for inline unfolding and t. Group inherited declarat
 tags. Skip headings during navigation. Tab folds the current property’s group and Shift+Tab toggles all headed groups.
 Move selection to the next visible property or the previous one when needed. Restrict children to fixed tag-provided
 children. Verify group navigation, edits and refresh.
+
+Make top-level group separators selectable and return focus there on collapse. Keep inline property expansions free of
+separators. Verify keyboard navigation, rendering and selection across refresh.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -147,4 +150,9 @@ Unfolding a tag now shows the same definition as t. Inherited properties appear 
 children lists contain only fixed children. Tab folds the selected property’s group. Shift+Tab toggles all headed
 groups. Keyboard regression tests cover mixed fold states, both cursor fallbacks, and nested inspectors. An individual
 tag reference’s p view retains the incoming reference settings.
+
+Top-level group separators now accept the cursor. Tab folds the containing group and selects its separator. Tab reopens
+the group in place. Inline expansions retain the standalone property order and omit separators at every depth.
+Regression tests cover the expanded Rust module type, nested fixed children, empty groups, and cursor placement after
+Tab and Shift+Tab.
 <!-- SECTION:NOTES:END -->
