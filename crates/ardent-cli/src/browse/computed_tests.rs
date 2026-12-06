@@ -238,12 +238,12 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
             .tags
             .get(&index)
             .is_some_and(|tags| tags.iter().any(|id| id == "markdown.task"));
-        assert_eq!(has_task, node.type_tag == "markdown.checkbox");
+        assert!(!has_task);
         assert_eq!(
             enabled.edits.values().any(|target| target.node == node.path
                 && target.field == "deadline"
                 && target.entry.is_empty()),
-            has_task
+            node.type_tag == "markdown.checkbox"
         );
     }
     assert!(

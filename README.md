@@ -305,10 +305,11 @@ command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps you
 removes the node or its file while you type, the browser tells you why the draft closed.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
-optional `deadline` through that type. Inspect `#markdown.checkbox` and unfold `tags` to find the required mixin. In the
-property list, select `deadline` and press `p` to inspect the `markdown.task.deadline` declaration. Editing the date
-saves it in `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. Disabling the view plugin removes its tag
-and deadline from the inspector. The Markdown source and stored entry keep their contents.
+optional `deadline` through that type. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
+`#urgent` and `#review`. Inspect `#markdown.checkbox` and unfold `tags` to find the mixin. In the property list, select
+`deadline` and press `p` to inspect the `markdown.task.deadline` declaration. Editing the date saves it in
+`fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. Disabling the view plugin removes its tag and deadline
+from the inspector. The Markdown source and stored entry keep their contents.
 
 For any writable stored property, the first save fills the field in the plugin’s existing view entry for that node. If
 the node has no entry from that plugin, Ardent creates one on save. Opening or canceling the editor creates nothing. If

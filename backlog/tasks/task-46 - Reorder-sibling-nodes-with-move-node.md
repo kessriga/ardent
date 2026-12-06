@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 22:40'
+updated_date: '2026-12-06 22:52'
 labels: []
 milestone: m-4
 dependencies: []
@@ -114,6 +114,9 @@ grants. Make the fixed-children declaration inspectable and document prototype o
 Resolve plugin tag IDs from a declared namespace while preserving package identity for loading and stored entries.
 Declare markdown.task.deadline in markdown-task, attach the mixin to eligible checkboxes, and verify inspection,
 editing, namespace sharing, collision handling and existing deadline files.
+
+Compose view mixins as prototypes of the target type. Verify the checkbox type, the tags on each instance, and editing
+an inherited deadline.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -183,4 +186,8 @@ The enabled markdown-task package adds its #markdown.task mixin to #markdown.che
 the shared markdown namespace. Every checkbox inherits an editable deadline. The terminal accepted a first date after
 rejecting invalid input without writing. Disabling the package removed the declaration and preserved the stored entry.
 Package regeneration reproduced the shipped manifests and components.
+
+Corrected view mixin composition to use a prototype on the target type. In the running browser, Inventory supplies has
+no assigned tags and Send the report has only #urgent and #review. Both inherit deadline through #markdown.checkbox.
+Saving the first deadline preserved notes.md and its tag assignments.
 <!-- SECTION:NOTES:END -->

@@ -1985,7 +1985,10 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         Ok(session)
     };
     let mut session = open()?;
-    session.wait_screen(&["#markdown.task", "deadline:"], &["View markdown-task"])?;
+    session.wait_screen(
+        &["#markdown.checkbox", "deadline:"],
+        &["#markdown.task", "View markdown-task"],
+    )?;
     session.keys(b"t")?;
     session.wait_for("tags: #markdown.task")?;
     session.keys(b"\x1b")?;

@@ -21,8 +21,8 @@ should take its children and deadline with it, even when another item takes its 
 - Expose fixed children through the inspectable `tag.children` property. Show each property directly and remove the
   inspector's duplicate `properties` list.
 - Give each plugin tag a qualified ID, `<namespace>.<local-name>`. A format plugin and a view plugin may publish
-  distinct tags in the same namespace. The `markdown-task` view plugin adds the required mixin `#markdown.task` to the
-  tags of `#markdown.checkbox`, giving every checkbox an optional `deadline`.
+  distinct tags in the same namespace. The `markdown-task` view plugin adds the mixin `#markdown.task` to the tags of
+  `#markdown.checkbox`, giving every checkbox an optional `deadline`.
 - Keep view entries, tags, action restrictions and references on the same nodes through a reorder, including descendants
   whose positional paths change.
 

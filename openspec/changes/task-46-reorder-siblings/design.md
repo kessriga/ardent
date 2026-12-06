@@ -177,7 +177,7 @@ Resolve a package's local references in its namespace. Use the package name as t
 plugins. Keep package names for plugin selection, view files and the CEL `views` map.
 
 The `markdown-task` view plugin declares the mixin `#markdown.task` with `applies-to: [markdown.checkbox]`. Enabling the
-plugin adds a required reference to the mixin in the `tags` of `#markdown.checkbox`. Every checkbox inherits the
+plugin adds a prototype reference to the mixin in the `tags` of `#markdown.checkbox`. Every checkbox inherits the
 optional String property `markdown.task.deadline` through its type, including checkboxes without a stored view entry.
 The full property viewer lets the reader set an unset deadline with the usual edit key. The date appears inline after a
 successful save.

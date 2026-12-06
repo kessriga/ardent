@@ -6,7 +6,7 @@ use ardent_core::{
     layout,
     outline::Outline,
     structure::Structure,
-    tags::{FormatTag, TagApplication, TagDefinitions, TagReference},
+    tags::{FormatTag, TagDefinitions, TagReference},
 };
 use ardent_format::{FormatPlugin, ViewPlugin};
 
@@ -90,14 +90,8 @@ impl ViewDeclarations {
                 ));
             }
             for id in mixins {
-                let required = TagReference::Application(TagApplication {
-                    tag: id.clone(),
-                    required: true,
-                });
-                if let Some(existing) = tag.tags.iter_mut().find(|r| r.id() == id) {
-                    *existing = required;
-                } else {
-                    tag.tags.push(required);
+                if !tag.tags.iter().any(|reference| reference.id() == id) {
+                    tag.tags.push(TagReference::Prototype(id.clone()));
                 }
             }
         }
@@ -263,7 +257,7 @@ pub(crate) fn extend_document(
     for node in &outline.nodes {
         formats.entry(node.type_tag.clone()).or_default();
     }
-    // Resolved types already include required mixins from enabled views.
+    // Resolved types already include mixins from enabled views.
     formats.retain(|id, _| !definitions.contains_tag(id));
     definitions.extend_format_metadata(formats);
 }
@@ -276,7 +270,7 @@ mod tests {
     use ardent_core::view::{FieldValue, Fields};
 
     #[test]
-    fn required_view_mixin_survives_document_extension_and_owns_its_property()
+    fn view_mixin_survives_document_extension_and_owns_its_property()
     -> Result<(), Box<dyn std::error::Error>> {
         let target = "markdown.checkbox";
         let mixin = "markdown.task";
@@ -302,16 +296,14 @@ mod tests {
         views.apply(&mut formats)?;
         views.apply(&mut formats)?;
         let tag = &formats[target];
-        assert!(
-            matches!(tag.tags.as_slice(), [TagReference::Application(application)] if application.tag == mixin && application.required)
-        );
+        assert_eq!(tag.tags, [TagReference::Prototype(mixin.into())]);
         formats.extend(views.tags);
         let mut resolved = Config::from_yaml("schema: 1\nformats: {markdown: {}}\ntag-definitions: {review: {tags: [markdown.task], color: '#123456'}}\ntag-extensions: {markdown.task: {properties: {note: string}}}\n")?.tag_definitions;
         resolved.resolve_formats(formats, BTreeSet::new())?;
         extend_document(&mut resolved, source_types, &Outline { nodes: vec![] });
         let checkbox = resolved.inspect_tag(target).ok_or("missing checkbox")?;
         assert_eq!(checkbox.tags, [mixin]);
-        assert_eq!(resolved.required_tags(target)?, [mixin]);
+        assert!(resolved.required_tags(target)?.is_empty());
         assert!(checkbox.properties.iter().any(|id| id == deadline));
         assert!(
             !resolved

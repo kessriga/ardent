@@ -4,16 +4,16 @@
 
 ### Requirement: Show an optional deadline on the anchored checkbox
 
-The enabled `markdown-task` view plugin SHALL add `markdown.task` as a required tag on the `markdown.checkbox` type.
+The enabled `markdown-task` view plugin SHALL add `markdown.task` as a prototype in the `tags` of `markdown.checkbox`.
 Every checkbox SHALL inherit the mixin's optional String property `markdown.task.deadline`. The full property list SHALL
 show its declaration and its value, including an unset value. The inline list SHALL show a populated deadline.
 
 #### Scenario: Inspect the checkbox type
 
 - **WHEN** a reader opens `#markdown.checkbox` and unfolds `tags`
-- **THEN** it lists the required `#markdown.task` mixin, and following that tag shows its `deadline` declaration and its
-  type `#tag`
-- **AND** every checkbox retains its structural type `#markdown.checkbox`
+- **THEN** it lists the `#markdown.task` mixin, and following that tag shows its `deadline` declaration and its type
+  `#tag`
+- **AND** each checkbox inherits `deadline` through its type and keeps its own `tags` list
 
 #### Scenario: Two unchecked siblings
 
@@ -49,8 +49,8 @@ same deadline on the same checkbox and preserve the source and valid view file b
 
 - **WHEN** the Markdown format plugin is available and the reader reopens the same project with `markdown-task` disabled
   or its package missing
-- **THEN** the checkbox still shows `checked`, `#markdown.checkbox` loses the plugin’s required mixin, and its instances
-  omit the deadline
+- **THEN** the checkbox still shows `checked`, `#markdown.checkbox` loses the plugin’s mixin, and its instances omit the
+  deadline
 - **AND** the stored view entry stays on disk
 
 ### Requirement: Set a checkbox deadline to a calendar date

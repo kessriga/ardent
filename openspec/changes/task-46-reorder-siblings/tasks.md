@@ -81,7 +81,7 @@
       list.
 
 - [x] 5.8 Qualify plugin tags by namespace and local name. Verify a package with a different namespace, the legacy
-      fallback, and two plugins contributing distinct tags to one namespace. Inspect the required `#markdown.task` on
+      fallback, and two plugins contributing distinct tags to one namespace. Inspect the `#markdown.task` prototype on
       the checkbox type and the inherited deadline on checked and unchecked instances. Set an empty property through the
       ordinary editor. Verify the initial save creates an anchored entry or reuses the only eligible entry missing the
       field. Check cancellation, invalid input, stale targets and multiple candidate entries preserve the view file.
