@@ -5,7 +5,9 @@ use std::ops::Range;
 use ardent_core::outline::ScannedNode;
 
 mod engine;
-pub use engine::{LeadingSyntax, PluginError, QueryEngine, ScanError as QueryScanError};
+pub use engine::{
+    LeadingSyntax, PluginError, QueryEngine, ScanError as QueryScanError, WrittenSibling,
+};
 
 wit_bindgen::generate!({ path: "../../wit", world: "format-plugin", pub_export_macro: true });
 
@@ -53,6 +55,11 @@ pub mod node_edits {
     pub use exports::ardent::format::node_edits::{
         Action, Declaration, Edit, Editor, Guest, PrimaryAction, Replacement,
     };
+}
+
+pub mod placement {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-placement", pub_export_macro: true });
+    pub use exports::ardent::format::sibling_placement::{Extent, Guest};
 }
 
 pub mod deletion {

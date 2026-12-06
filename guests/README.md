@@ -152,6 +152,20 @@ retain their original markers and indentation. When a final list item includes b
 those lines in place. The host checks these boundaries and rescans the candidate to verify that the parent and all
 unrelated nodes survive. Existing scanner components can omit this export.
 
+### Sibling placement
+
+Export the optional `source-placement` world to offer `move-node`. Its `payloads` function receives source bytes, an
+ordered interval of sibling scanner indices, and the original and requested positions within that interval. Return one
+nonempty byte range per sibling, in the original order. Each range contains the source that travels with that node.
+Leave separators and unrelated source between siblings outside the ranges. The host uses existing separator bytes at the
+new boundaries and keeps intervening statements or blocks in order with the siblings that stay in place. It rescans the
+result to verify node order, kinds and parentage. Return `none` for an unsupported placement.
+
+In Markdown, a heading moves with its whole section. Lists and checkbox items move with their nested blocks. The plugin
+also supports outlined paragraphs, fences, indented code blocks, quotes and pipe tables, including blocks of different
+kinds under the same parent. A move keeps front matter at the start of the file and preserves the parentage of every
+block.
+
 ### Tag declarations and values
 
 Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format

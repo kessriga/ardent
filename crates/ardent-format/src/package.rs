@@ -492,6 +492,17 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.node_edits(source))
     }
 
+    /// Request the written payloads to rotate between sibling slots in the original revision.
+    pub fn sibling_payloads(
+        &mut self,
+        source: &[u8],
+        siblings: &[usize],
+        from: usize,
+        to: usize,
+    ) -> Result<Option<Vec<Range<usize>>>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.sibling_payloads(source, siblings, from, to))
+    }
+
     /// Ask for the complete removal extent of a written node in this source-only outline.
     pub fn deletion_extent(
         &mut self,

@@ -305,6 +305,11 @@ mod tests {
                 .is_empty()
         );
         assert!(scanner.deletion_extent(b"sample", 1, 0..6)?.is_none());
+        assert!(
+            scanner
+                .sibling_payloads(b"sample", &[1, 2], 0, 1)?
+                .is_none()
+        );
         assert!(scanner.property_edits("demo", b"sample", 1)?.is_empty());
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
         assert!(scanner.node_edits(b"sample")?.is_empty());

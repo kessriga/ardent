@@ -66,6 +66,14 @@ Set `return-type` on the function to insert or replace its written return type. 
 `set-property return-type u32` on `fn reset() {}` produces `fn reset() -> u32 {}`. The action preserves the function
 body. Both actions are available by default.
 
+## Reorder declarations
+
+Move a declaration before or after a sibling using `move-node`. At file scope, in a module, or in a function body, the
+sibling can have a different item kind. The same action reorders trait, impl and extern members, struct and union
+fields, enum variants and their fields, parameters, generics, where predicates and attached annotations. A declaration
+carries its outer doc comments, attributes and descendants. Existing call sites keep their spelling. A Rust method's
+receiver must stay first and lifetime parameters must precede type and const parameters.
+
 ## Edit a parameter
 
 Select `self` and press `e` to edit the receiver as written, for example `&mut self`, `&'a self` or `self: Box<Self>`.

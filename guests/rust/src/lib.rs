@@ -13,6 +13,7 @@ mod functions;
 mod highlight;
 mod node_edits;
 mod parameters;
+mod placement;
 mod properties;
 mod property_actions;
 mod tags;

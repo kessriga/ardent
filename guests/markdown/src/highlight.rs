@@ -1,11 +1,11 @@
 use ardent_format_guest::highlighting::{self, Category, Span};
 use tree_sitter::Node;
-use tree_sitter_md::{MarkdownParser, MarkdownTree};
+use tree_sitter_md::MarkdownTree;
 
 mod indented;
 
 pub(super) fn spans(source: &[u8]) -> Vec<Span> {
-    let Some(tree) = MarkdownParser::default().parse(source, None) else {
+    let Some(tree) = super::parse::inlines(source) else {
         return Vec::new();
     };
     let mut cursor = tree.walk();

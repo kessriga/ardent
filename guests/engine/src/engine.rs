@@ -25,6 +25,7 @@ const LEVEL_PROPERTY: &str = "level";
 /// A grammar and its compiled outline query.
 pub struct QueryEngine {
     language: Language,
+    parse_tree: fn(&mut Parser, &[u8]) -> Option<Tree>,
     query: CompiledQuery,
     declared_children: Option<DeclaredChildren>,
 }
@@ -119,6 +120,13 @@ impl fmt::Display for ScanError {
 
 impl Error for ScanError {}
 
+/// A written node with the syntax and complete source span used by the outline.
+pub struct WrittenSibling<'tree> {
+    pub kind: String,
+    pub syntax: Node<'tree>,
+    pub span: Range<usize>,
+}
+
 /// A node that a match found, before nesting.
 struct Candidate<'tree> {
     syntax: Option<Node<'tree>>,
@@ -164,8 +172,15 @@ impl QueryEngine {
         Ok(Self {
             query: CompiledQuery::new(&language, query_source)?,
             language,
+            parse_tree: |parser, source| parser.parse(source, None),
             declared_children: None,
         })
+    }
+
+    /// Supply a format's parser when its grammar needs input normalization. Return a tree in original byte coordinates.
+    pub fn with_parser(mut self, parse: fn(&mut Parser, &[u8]) -> Option<Tree>) -> Self {
+        self.parse_tree = parse;
+        self
     }
 
     /// Let the format attach leading syntax to a declaration before the outline is nested.
@@ -250,12 +265,45 @@ impl QueryEngine {
             .map(|target| read(&target.kind, target.syntax, target.range)))
     }
 
+    /// Locate an ordered selection in a single parse. Synthetic nodes have no movable payload.
+    pub fn with_siblings<T>(
+        &self,
+        source: &[u8],
+        indices: &[u32],
+        read: impl FnOnce(Vec<WrittenSibling<'_>>) -> Option<T>,
+    ) -> Result<Option<T>, ScanError> {
+        let tree = self.parse(source)?;
+        let mut wanted = indices.iter().copied().peekable();
+        let mut siblings = Vec::new();
+        for (index, node) in preorder(self.outline(tree.root_node(), source)).enumerate() {
+            if wanted.peek().is_none() {
+                break;
+            }
+            if wanted.peek() == Some(&(index as u32)) {
+                wanted.next();
+                let Some(syntax) = node.syntax.filter(|_| !node.range.is_empty()) else {
+                    return Ok(None);
+                };
+                siblings.push(WrittenSibling {
+                    kind: node.kind,
+                    syntax,
+                    span: node.range,
+                });
+            }
+        }
+        Ok(if wanted.peek().is_none() && !siblings.is_empty() {
+            read(siblings)
+        } else {
+            None
+        })
+    }
+
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
         let mut parser = Parser::new();
         parser
             .set_language(&self.language)
             .map_err(ScanError::Language)?;
-        let tree = parser.parse(source, None).ok_or(ScanError::Parse)?;
+        let tree = (self.parse_tree)(&mut parser, source).ok_or(ScanError::Parse)?;
         if tree.root_node().has_error() {
             return Err(syntax_error(tree.root_node(), source));
         }

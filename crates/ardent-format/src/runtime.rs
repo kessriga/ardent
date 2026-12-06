@@ -15,6 +15,7 @@ mod diagnostic;
 mod highlight;
 mod node_edits;
 mod nodes;
+mod placement;
 mod properties;
 mod property_edits;
 mod tags;
