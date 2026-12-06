@@ -11,7 +11,7 @@ use ardent_core::yaml;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{parse, read_regular};
-use crate::sync::CacheNames;
+use crate::sync::{CacheNames, source_insertion::Target};
 
 #[derive(Default)]
 pub(super) struct Stored {
@@ -222,6 +222,16 @@ impl Stored {
                 layout::sync_dir(&root.join("views"))?;
             }
             self.digest = None;
+        } else if let Some(expected) = &self.digest {
+            let bytes = read_regular(root, path)?;
+            if structure::content_hash(&bytes) != *expected {
+                return Err(io::Error::other(format!(
+                    "{} changed during sync",
+                    root.join(path).display()
+                )));
+            }
+            Target::open(root, path, &bytes)?.replace(&bytes, text.as_bytes())?;
+            self.digest = Some(structure::content_hash(text.as_bytes()));
         } else {
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
             layout::write_atomic_checked(

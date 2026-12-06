@@ -74,10 +74,12 @@ no authored data changes, the existing single-source commit and sync suffice.
 
 If several files participate, stage exact intended view updates and persist recovery information outside the rebuildable
 cache before publishing. The private `.ardent/.pending-reorder.yaml` record stores the verified path map and the
-original and intended revisions of the source and each affected view. Bind recovery to the reviewed file identities and
-before/after revisions. Recover committed work before ordinary sync or another source action. Skip an output that
-already matches its intended revision. If a third revision appears, preserve it, report its path and retain the record.
-A precommit rejection must leave the original data intact.
+original and intended revisions of the source and each affected view. Stage the source replacement first so the schema-2
+record can name both the original file and its replacement by volume and file ID. Compare that identity and the content
+hash during recovery. Earlier schema-1 records carry only the hashes. Preserve file metadata when publishing a changed
+view and during the subsequent sync. Recover committed work before ordinary sync or another source action. Skip an
+output that already matches its intended revision. If a third revision appears, preserve it, report its path and retain
+the record. A precommit rejection must leave the original data intact.
 
 For a byte-identical swap, source hashes alone cannot establish commitment. Use an explicit durable commit decision for
 this branch before publishing any changed views. An interrupted, committed action can then finish matching staged view

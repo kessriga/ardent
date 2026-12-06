@@ -12,15 +12,16 @@ use tempfile::NamedTempFile;
 
 use super::{files, parse, read_regular};
 use crate::staging::Stage;
+use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, source, source_insertion};
 
 const RECORD: &str = ".pending-reorder.yaml";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Revisions {
-    before: String,
-    after: String,
+struct Revisions<T> {
+    before: T,
+    after: T,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -28,9 +29,11 @@ struct Revisions {
 pub(in crate::sync) struct Receipt {
     schema: u32,
     file: String,
-    source: Revisions,
+    source: Revisions<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identities: Option<Revisions<FileIdentity>>,
     paths: BTreeMap<String, String>,
-    views: BTreeMap<PathBuf, Revisions>,
+    views: BTreeMap<PathBuf, Revisions<String>>,
 }
 
 pub(in crate::sync) fn require_settled(root: &Path) -> io::Result<()> {
@@ -50,7 +53,7 @@ pub(in crate::sync) fn stage(
     candidate: &[u8],
     paths: &BTreeMap<String, String>,
     approved: &actions::TagRevisions,
-    verify_source: impl FnOnce() -> io::Result<()>,
+    (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
     if paths.is_empty() {
         return Ok(None);
@@ -80,8 +83,8 @@ pub(in crate::sync) fn stage(
         {
             return Err(conflict(&path));
         }
-        source_insertion::Target::open(&dir, &path, &original_view)?;
-        stored.preflight_save(&dir, &path)?;
+        let view_target = Target::open(&dir, &path, &original_view)?;
+        view_target.stage(encoded.as_bytes())?;
         let after = structure::content_hash(encoded.as_bytes());
         views.insert(path, Revisions { before, after });
     }
@@ -96,8 +99,13 @@ pub(in crate::sync) fn stage(
             "Run ardent sync to finish the pending view move before reordering.",
         ));
     }
+    let before = target.identity()?;
     let receipt = Receipt {
-        schema: 1,
+        schema: 2,
+        identities: Some(Revisions {
+            before,
+            after: replacement.map_or(before, |staged| staged.identity),
+        }),
         file: file.into(),
         source: Revisions {
             before: structure::content_hash(original),
@@ -119,7 +127,7 @@ pub(in crate::sync) fn stage(
     record.as_file().sync_all()?;
     require_settled(root)?;
     receipt.check_original_views(&dir)?;
-    verify_source()?;
+    target.verify(original)?;
     record
         .persist_noclobber(dir.join(RECORD))
         .map_err(|e| e.error)?;
@@ -145,7 +153,8 @@ impl Receipt {
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
         };
         let destinations: BTreeSet<_> = self.paths.values().collect();
-        if self.file.is_empty()
+        if (self.schema == 2) != self.identities.is_some()
+            || self.file.is_empty()
             || !normal(Path::new(&self.file))
             || self.paths.is_empty()
             || self.views.is_empty()
@@ -179,10 +188,18 @@ impl Receipt {
         Ok(())
     }
 
-    fn current_source(&self, root: &Path) -> io::Result<String> {
+    fn current_source(&self, root: &Path) -> io::Result<(FileIdentity, String)> {
         let file = source_insertion::open_project_file(root, Path::new(&self.file))?;
         let bytes = source::read(&file, file.metadata()?.len(), MAX_SOURCE_BYTES)?;
-        Ok(structure::content_hash(&bytes))
+        Ok((FileIdentity::read(&file)?, structure::content_hash(&bytes)))
+    }
+
+    fn is_published_source(&self, identity: FileIdentity, digest: &str) -> bool {
+        self.source.after == digest
+            && self
+                .identities
+                .as_ref()
+                .is_none_or(|ids| ids.after == identity)
     }
 
     pub(in crate::sync) fn finish(&self, root: &Path) -> io::Result<()> {
@@ -198,7 +215,8 @@ impl Receipt {
         if self.source.before == self.source.after {
             sync_record_directory(&dir)?;
         }
-        if self.current_source(root)? != self.source.after {
+        let (identity, digest) = self.current_source(root)?;
+        if !self.is_published_source(identity, &digest) {
             return Err(conflict(Path::new(&self.file)));
         }
         if let Some(parent) = root.join(&self.file).parent() {
@@ -223,12 +241,7 @@ impl Receipt {
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));
             }
-            source_insertion::Target::open(&dir, path, &bytes)?;
-            files::Stored {
-                digest: Some(digest),
-                ..Default::default()
-            }
-            .save(&dir, path, view)?;
+            Target::open(&dir, path, &bytes)?.replace(&bytes, encoded.as_bytes())?;
         }
         self.discard(root)
     }
@@ -254,15 +267,24 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
     };
-    let receipt: Receipt = yaml::read(std::str::from_utf8(&bytes).map_err(io::Error::other)?, 1)
-        .map_err(io::Error::other)?;
+    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    let receipt: Receipt = match yaml::read(text, 2) {
+        Err(yaml::ReadError::UnknownSchema(Some(1))) => yaml::read(text, 1),
+        result => result,
+    }
+    .map_err(io::Error::other)?;
     receipt.validate()?;
-    let current = receipt.current_source(root)?;
+    let (identity, current) = receipt.current_source(root)?;
     // For byte-identical siblings the durable record itself commits the reviewed permutation.
-    if current == receipt.source.after {
+    if receipt.is_published_source(identity, &current) {
         return receipt.finish(root);
     }
-    if current != receipt.source.before {
+    if current != receipt.source.before
+        || receipt
+            .identities
+            .as_ref()
+            .is_some_and(|ids| ids.before != identity)
+    {
         return Err(conflict(Path::new(&receipt.file)));
     }
     receipt.check_original_views(&dir)?;

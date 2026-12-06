@@ -57,7 +57,22 @@ fn swap_checkboxes(second: &str) -> TestResult {
     project.write(incoming, &format!(
         "schema: 1\nentries:\n  - anchor: {{path: 'README.md#Readme', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{note: 'Buy paint: @[{one}]'}}\n"
     ))?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let check_metadata = {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+        let path = project.path(view);
+        let name = "user.ardent-test";
+        setxattr(&path, name, b"saved", XattrFlags::empty())?;
+        move || -> TestResult {
+            let mut buffer = [0; 32];
+            let length = getxattr(&path, name, &mut buffer[..])?;
+            assert_eq!(&buffer[..length], b"saved");
+            Ok(())
+        }
+    };
     project.sync()?.assert_success();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    check_metadata()?;
     let assert_backlink = |target: &str| -> TestResult {
         let observed = ViewFile::from_yaml(&fs::read_to_string(project.path(observer))?)?;
         let targets = observed
@@ -83,9 +98,11 @@ fn swap_checkboxes(second: &str) -> TestResult {
         String::from_utf8_lossy(&moved.stderr)
     );
     assert_result(&project, moved.stdout, one)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    check_metadata()?;
     // Reproduce an interruption after publishing the source and deadline view, but before incoming links.
     let hash = ardent_core::structure::content_hash;
-    let record = serde_json::json!({
+    let mut record = serde_json::json!({
         "schema": 1,
         "file": file,
         "source": {"before": hash(&original_source), "after": hash(&fs::read(project.path(file))?)},
@@ -95,9 +112,39 @@ fn swap_checkboxes(second: &str) -> TestResult {
             "views/README.md/cross-references.yaml": {"before": hash(&original_links), "after": hash(&fs::read(project.path(incoming))?)}
         }
     });
-    fs::write(project.path(incoming), original_links)?;
+    let source_path = project.path(file);
+    let unchanged_bytes = original_source == fs::read(&source_path)?;
+    if unchanged_bytes {
+        let handle = fs::File::open(&source_path)?;
+        #[cfg(unix)]
+        let (volume, index) = {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = handle.metadata()?;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(windows)]
+        let (volume, index) = {
+            let info = winapi_util::file::information(&handle)?;
+            (info.volume_serial_number(), info.file_index())
+        };
+        let id = serde_json::json!({"volume": volume, "index": index});
+        record["schema"] = 2.into();
+        record["identities"] = serde_json::json!({"before": id, "after": id});
+    }
+    fs::write(project.path(incoming), &original_links)?;
     project.write(".ardent/.pending-reorder.yaml", &record.to_string())?;
     fs::remove_dir_all(project.path(".ardent/cache"))?;
+    if unchanged_bytes {
+        let backup = project.path("published-source");
+        fs::rename(&source_path, &backup)?;
+        fs::write(&source_path, &original_source)?;
+        let failed = project.sync()?;
+        assert!(!failed.0.status.success());
+        assert!(failed.stderr().contains(file), "{}", failed.stderr());
+        assert_eq!(fs::read(project.path(incoming))?, original_links);
+        assert!(project.path(".ardent/.pending-reorder.yaml").exists());
+        fs::rename(backup, &source_path)?;
+    }
     project.sync()?.assert_success();
     assert!(!project.path(".ardent/.pending-reorder.yaml").exists());
     let saved = ViewFile::from_yaml(&fs::read_to_string(project.path(view))?)?;

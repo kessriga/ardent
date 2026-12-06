@@ -6,7 +6,7 @@ use std::path::Path;
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::view::FieldValue;
 
-use super::{RECORD, parse, recover, require_settled, stage};
+use super::{RECORD, Target, parse, recover, require_settled, stage};
 
 const SOURCE: &str = "notes.md";
 const VIEW: &str = "views/notes.md/deadlines.yaml";
@@ -16,7 +16,12 @@ const TWO: &str = "notes.md#list.1/item.2";
 const OLD: &[u8] = b"- [ ] First\n- [ ] Second\n";
 const NEW: &[u8] = b"- [ ] Second\n- [ ] First\n";
 
-fn staged(after: &[u8]) -> io::Result<tempfile::TempDir> {
+enum Interruption {
+    BeforePublication,
+    AfterPublication,
+}
+
+fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
@@ -36,6 +41,8 @@ fn staged(after: &[u8]) -> io::Result<tempfile::TempDir> {
         ),
     )?;
     let paths = BTreeMap::from([(ONE.into(), TWO.into()), (TWO.into(), ONE.into())]);
+    let target = Target::open(root, Path::new(SOURCE), OLD)?;
+    let replacement = (after != OLD).then(|| target.stage(after)).transpose()?;
     assert!(
         stage(
             root,
@@ -44,10 +51,13 @@ fn staged(after: &[u8]) -> io::Result<tempfile::TempDir> {
             after,
             &paths,
             &BTreeMap::new(),
-            || Ok(())
+            (&target, replacement.as_ref())
         )?
         .is_some()
     );
+    if let (Interruption::AfterPublication, Some(candidate)) = (at, replacement) {
+        candidate.publish(&target, OLD)?;
+    }
     Ok(dir)
 }
 
@@ -74,12 +84,11 @@ fn assert_swapped(root: &Path) -> io::Result<()> {
 
 #[test]
 fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()> {
-    let dir = staged(NEW)?;
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
     let record = fs::read(metadata.join(RECORD))?;
     let before_incoming = fs::read(metadata.join(INCOMING))?;
-    fs::write(root.join(SOURCE), NEW)?;
     recover(root)?;
     assert_swapped(root)?;
     // Interrupt publication after the first view was replaced.
@@ -92,7 +101,7 @@ fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()>
 
 #[test]
 fn byte_identical_reorder_commits_when_the_record_is_persisted() -> io::Result<()> {
-    let dir = staged(OLD)?;
+    let dir = interrupted(OLD, Interruption::AfterPublication)?;
     recover(dir.path())?;
     assert_eq!(fs::read(dir.path().join(SOURCE))?, OLD);
     assert_swapped(dir.path())
@@ -100,12 +109,12 @@ fn byte_identical_reorder_commits_when_the_record_is_persisted() -> io::Result<(
 
 #[test]
 fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> io::Result<()> {
-    let dir = staged(OLD)?;
+    let dir = interrupted(OLD, Interruption::AfterPublication)?;
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
     let original = fs::read(metadata.join(VIEW))?;
     let receipt: super::Receipt =
-        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 1)
+        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 2)
             .map_err(io::Error::other)?;
     let error = receipt
         .finish_with(root, |path| {
@@ -122,7 +131,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
 
 #[test]
 fn recovery_before_source_publication_preserves_views() -> io::Result<()> {
-    let dir = staged(NEW)?;
+    let dir = interrupted(NEW, Interruption::BeforePublication)?;
     let root = dir.path();
     let before = fs::read(root.join(ARDENT_DIR).join(VIEW))?;
     recover(root)?;
@@ -132,14 +141,43 @@ fn recovery_before_source_publication_preserves_views() -> io::Result<()> {
 
 #[test]
 fn a_conflicting_external_edit_survives_recovery() -> io::Result<()> {
-    let dir = staged(NEW)?;
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
     let root = dir.path();
     let view = root.join(ARDENT_DIR).join(VIEW);
-    fs::write(root.join(SOURCE), NEW)?;
     fs::write(&view, "external edit")?;
     let error = recover(root).expect_err("view revision conflict");
     assert!(error.to_string().contains("deadlines.yaml"), "{error}");
     assert_eq!(fs::read_to_string(view)?, "external edit");
+    assert!(require_settled(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn matching_source_bytes_from_an_external_replacement_leave_views_pending() -> io::Result<()> {
+    for candidate in [NEW, OLD] {
+        let dir = interrupted(candidate, Interruption::AfterPublication)?;
+        let root = dir.path();
+        let before = fs::read(root.join(ARDENT_DIR).join(VIEW))?;
+        let source = root.join(SOURCE);
+        fs::write(root.join("external"), candidate)?;
+        fs::rename(root.join("external"), &source)?;
+        let error = recover(root).expect_err("different source identity");
+        assert!(error.to_string().contains(SOURCE), "{error}");
+        assert_eq!(fs::read(source)?, candidate);
+        assert_eq!(fs::read(root.join(ARDENT_DIR).join(VIEW))?, before);
+        assert!(require_settled(root).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> {
+    let dir = interrupted(NEW, Interruption::BeforePublication)?;
+    let root = dir.path();
+    let before = fs::read(root.join(ARDENT_DIR).join(VIEW))?;
+    fs::write(root.join(SOURCE), NEW)?;
+    assert!(recover(root).is_err());
+    assert_eq!(fs::read(root.join(ARDENT_DIR).join(VIEW))?, before);
     assert!(require_settled(root).is_err());
     Ok(())
 }

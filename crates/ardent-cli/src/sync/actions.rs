@@ -514,6 +514,9 @@ impl Selection {
         let file = Path::new(&self.file).to_owned();
         let target = source_insertion::Target::open(&project.root, &file, &self.bytes)?;
         let edit = prepare(&mut self)?;
+        let replacement = (edit.stored.is_some() || self.bytes != edit.bytes)
+            .then(|| target.stage(&edit.bytes))
+            .transpose()?;
         let pending = if let Some(stored) = &edit.stored {
             Some(stored.stage(&project.root, &self.file, &self.bytes, &edit.bytes)?)
         } else {
@@ -526,17 +529,13 @@ impl Selection {
             &edit.bytes,
             &edit.remapped,
             approved,
-            || target.verify(&self.bytes),
+            (&target, replacement.as_ref()),
         )?;
-        let publish = if edit.stored.is_none() && self.bytes == edit.bytes {
-            // Staging a receipt commits a byte-identical reorder with authored updates.
-            if reordered.is_none() {
-                target.verify(&self.bytes)
-            } else {
-                Ok(())
-            }
-        } else {
-            target.replace(&self.bytes, &edit.bytes)
+        let publish = match replacement {
+            Some(staged) => staged.publish(&target, &self.bytes),
+            None if reordered.is_none() => target.verify(&self.bytes),
+            // The record commits a byte-identical reorder with authored updates.
+            None => Ok(()),
         };
         if let Err(error) = publish {
             if let Some(receipt) = &pending {
