@@ -37,6 +37,7 @@ impl SourceActions for Fixture {
             .push(args.to_vec());
         let name = args.first().map_or("new", String::as_str);
         Ok(Created {
+            remapped: Default::default(),
             node_path: format!(
                 "notes.md#{} {name}",
                 kind.strip_prefix("rust.").expect("Rust type")
@@ -46,6 +47,13 @@ impl SourceActions for Fixture {
     }
 
     fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
+        if request.verb == ActionVerb::MoveNode {
+            let placement = SiblingPlacement::parse(&request.arguments)?;
+            return Ok(ActionPreview::Complete {
+                node_path: placement.sibling,
+                digest: "candidate".into(),
+            });
+        }
         let offer = self
             .types
             .iter()
@@ -81,6 +89,22 @@ impl SourceActions for Fixture {
         digest: &str,
     ) -> io::Result<Created> {
         assert_eq!(digest, "candidate");
+        if request.verb == ActionVerb::MoveNode {
+            let placement = SiblingPlacement::parse(&request.arguments)?;
+            self.submissions.lock().expect("moves").push(vec![
+                node.into(),
+                placement.direction.as_str().into(),
+                placement.sibling.clone(),
+            ]);
+            return Ok(Created {
+                remapped: std::collections::BTreeMap::from([
+                    (node.to_owned(), placement.sibling.clone()),
+                    (placement.sibling.clone(), node.to_owned()),
+                ]),
+                node_path: placement.sibling,
+                refresh_error: None,
+            });
+        }
         let values = request
             .initialization
             .iter()
@@ -857,4 +881,103 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
         unreachable!()
     };
     assert_eq!(request.initialization[0].value, "true");
+}
+
+#[test]
+fn repeated_shortcuts_move_the_same_expanded_subtree_and_stop_at_the_boundary() {
+    let calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: Vec::new(),
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| {
+        let calls = calls.lock().expect("moves");
+        let position = calls.last().map_or("notes.md#item.1", |call| &call[2]);
+        let node = |i, kind: &str| ScannedNode {
+            kind: kind.into(),
+            label: kind.into(),
+            declared_name: false,
+            label_ranges: vec![],
+            range: i..i + 1,
+            children: vec![],
+        };
+        let siblings: Vec<_> = (0..3)
+            .map(|i| {
+                let mut item = node(i, "item");
+                let mut child = node(i, "child");
+                if format!("notes.md#item.{}", i + 1) == position {
+                    child.children.push(node(i, "grandchild"));
+                }
+                item.children.push(child);
+                item
+            })
+            .collect();
+        Ok(scanned_document(
+            "markdown",
+            "notes.md",
+            "abc".into(),
+            &siblings,
+        ))
+    };
+    browser.enter(&load);
+    browser.key(Down, 12, false, &load);
+    browser.key(Char('l'), 12, false, &load);
+    browser.key(Down, 12, false, &load);
+    browser.key(Char('l'), 12, false, &load);
+    browser.key(Char('k'), 12, false, &load);
+    let assert_expanded = |browser: &Browser, expected: &str| {
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            unreachable!()
+        };
+        let nodes = &page.document.outline.nodes;
+        assert_eq!(nodes[page.tree.selected].path, expected);
+        let nested = page
+            .tree
+            .visible()
+            .map(|index| &nodes[index].path)
+            .filter(|path| path.contains('/'))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            nested.len(),
+            2,
+            "nested rows should only be visible under the moved subtree: {nested:?}"
+        );
+        assert!(
+            nested
+                .iter()
+                .all(|path| path.starts_with(&format!("{expected}/")))
+        );
+    };
+    assert_expanded(&browser, "notes.md#item.1");
+    let down = KeyEvent::new(Char('j'), KeyModifiers::ALT);
+    let up = KeyEvent::new(Char('k'), KeyModifiers::ALT);
+    let key = |browser: &mut Browser, key| {
+        browser.handle_key(
+            key,
+            &render::Paging::default(),
+            &load,
+            |_, _, _| unreachable!(),
+        );
+        assert!(browser.dialog.is_none());
+    };
+    key(&mut browser, up);
+    assert!(browser.pending_action.is_none());
+    key(&mut browser, down);
+    key(&mut browser, down);
+    let queued = browser.finish_action(&load);
+    assert_eq!(queued, [down]);
+    assert_expanded(&browser, "notes.md#item.2");
+    key(&mut browser, queued[0]);
+    browser.finish_action(&load);
+    assert_expanded(&browser, "notes.md#item.3");
+    key(&mut browser, down);
+    assert!(browser.pending_action.is_none());
+    key(&mut browser, up);
+    browser.finish_action(&load);
+    let calls = calls.lock().expect("moves");
+    assert_eq!(calls[0], ["notes.md#item.1", "after", "notes.md#item.2"]);
+    assert_eq!(calls[1], ["notes.md#item.2", "after", "notes.md#item.3"]);
+    assert_eq!(calls[2], ["notes.md#item.3", "before", "notes.md#item.2"]);
+    assert_expanded(&browser, "notes.md#item.2");
 }

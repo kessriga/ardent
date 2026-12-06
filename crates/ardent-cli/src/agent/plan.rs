@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use ardent_core::actions::{
-    ArgumentEditor, AvailableActions, NodeAction, PreviewRequest, PropertyBinding,
+    ArgumentEditor, AvailableActions, NodeAction, PreviewRequest, PropertyBinding, SiblingPlacement,
 };
 use ardent_core::outline;
 use ardent_core::tags::ActionVerb;
@@ -52,6 +52,7 @@ pub(super) enum Verb {
     SetContents,
     #[serde(alias = "delete")]
     DeleteNode,
+    MoveNode,
 }
 
 impl From<Verb> for ActionVerb {
@@ -61,6 +62,7 @@ impl From<Verb> for ActionVerb {
             Verb::SetProperty => Self::SetProperty,
             Verb::SetContents => Self::SetContents,
             Verb::DeleteNode => Self::DeleteNode,
+            Verb::MoveNode => Self::MoveNode,
         }
     }
 }
@@ -124,6 +126,14 @@ impl Step {
             Target::Result { step } => *step,
         };
         let path = self.target.resolve(results)?;
+        if matches!(self.verb, Verb::MoveNode) {
+            let placement = SiblingPlacement::parse(&self.arguments)?;
+            if changed.includes(0, &placement.sibling) {
+                return Err(io::Error::other(
+                    "A prior action changes this move destination. Review the new outline first.",
+                ));
+            }
+        }
         if changed.includes(since, &path) {
             return Err(io::Error::other(
                 "A prior action changes this target. Review the new outline first.",
@@ -137,20 +147,26 @@ impl Step {
         selected: &mut actions::Selection,
         path: &str,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<actions::PreparedEdit> {
+    ) -> io::Result<(actions::PreparedEdit, String)> {
         let request = PreviewRequest {
             verb: self.verb.into(),
             arguments: self.arguments.clone(),
             initialization: self.initialization.clone(),
             scope: self.scope.clone(),
         };
-        selected
+        let edit = selected
             .preview_action(path, &request, active)?
-            .require_complete()
+            .require_complete()?;
+        let hash = match self.verb {
+            Verb::MoveNode => selected.reviewed_digest(path, &request, &edit)?,
+            _ => edit.candidate_digest(),
+        };
+        Ok((edit, hash))
     }
 
     fn bind_offer(&mut self, available: &AvailableActions, path: &str) -> io::Result<()> {
         let permitted = match (self.verb, self.arguments.as_mut_slice()) {
+            (Verb::MoveNode, args) => available.moves.contains(&SiblingPlacement::parse(args)?),
             (Verb::DeleteNode, []) => available.delete.as_deref() == Some(path),
             (Verb::CreateNode, [child, ..]) => {
                 if let Some(reason) = available.rejected_creations.get(child) {
@@ -189,7 +205,7 @@ impl Step {
         if !permitted {
             return Err(io::Error::other(format!(
                 "Action is unavailable: {}",
-                self.describe()
+                self.describe(Some(path))
             )));
         }
         Ok(())
@@ -201,14 +217,21 @@ impl Step {
             Verb::SetProperty => "set-property",
             Verb::SetContents => NodeAction::SetContents.as_str(),
             Verb::DeleteNode => "delete-node",
+            Verb::MoveNode => "move-node",
         }
     }
 
-    fn describe(&self) -> String {
-        let target = match &self.target {
-            Target::Node { node_path } => format!("{node_path:?}"),
-            Target::Result { step } => format!("the result of step {step}"),
+    fn describe(&self, resolved: Option<&str>) -> String {
+        let target = match (&self.target, self.verb, resolved) {
+            (Target::Node { node_path }, _, _) => format!("{node_path:?}"),
+            (Target::Result { step }, Verb::MoveNode, Some(path)) => {
+                format!("{path:?} (the result of step {step})")
+            }
+            (Target::Result { step }, _, _) => format!("the result of step {step}"),
         };
+        if let (Verb::MoveNode, [direction, sibling]) = (self.verb, self.arguments.as_slice()) {
+            return format!("move-node {target} and all its descendants {direction} {sibling:?}");
+        }
         if matches!(self.verb, Verb::DeleteNode) {
             return format!("delete-node {target} and all its descendants");
         }
@@ -250,7 +273,7 @@ impl Plan {
             let (mut selected, disk_revision) =
                 project.select_preview(&path, active, staged.remove(&file))?;
             super::observe(revisions, &file, &disk_revision)?;
-            let available = selected.collect_offers(&path)?;
+            let available = selected.collect_offers(&path, active)?;
             action.bind_offer(&available, &path)?;
             if let (Verb::CreateNode, [child, values @ ..]) =
                 (action.verb, action.arguments.as_slice())
@@ -266,11 +289,11 @@ impl Plan {
                 action.initialization = request.initialization;
                 action.scope = request.scope;
             }
-            let edit = action.prepare(&mut selected, &path, active)?;
+            let (edit, hash) = action.prepare(&mut selected, &path, active)?;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
-            if edit.stored.is_some() {
+            if edit.stored.is_some() || !edit.remapped.is_empty() {
                 let (path, revision) = selected.tag_revision();
                 let first = tag_revisions
                     .entry(path.to_owned())
@@ -279,8 +302,7 @@ impl Plan {
                     return Err(io::Error::other("The tag view changed during review."));
                 }
             }
-            let hash = edit.candidate_digest();
-            let stage = selected.stage(edit.bytes, edit.stored);
+            let stage = selected.stage(edit.bytes, edit.stored, &edit.remapped);
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
@@ -301,7 +323,13 @@ impl ReviewedPlan {
     pub(super) fn descriptions(&self) -> Vec<String> {
         self.steps
             .iter()
-            .map(|step| step.action.describe())
+            .map(|reviewed| {
+                let previous = match reviewed.action.target {
+                    Target::Result { step } => step.checked_sub(1).and_then(|i| self.steps.get(i)),
+                    Target::Node { .. } => None,
+                };
+                reviewed.action.describe(previous.map(|s| s.path.as_str()))
+            })
             .collect()
     }
 
@@ -331,8 +359,8 @@ impl ReviewedPlan {
             let mut result = || {
                 let selected = project.select(&target, Some(revision), Some(active))?;
                 selected.commit_reviewed(project, &mut tag_revisions, |selected| {
-                    let edit = action.prepare(selected, &target, active)?;
-                    if edit.path != reviewed.path || edit.candidate_digest() != reviewed.hash {
+                    let (edit, hash) = action.prepare(selected, &target, active)?;
+                    if edit.path != reviewed.path || hash != reviewed.hash {
                         return Err(io::Error::other(
                             "The proposed edit changed. Review the plan again.",
                         ));
@@ -351,9 +379,14 @@ impl ReviewedPlan {
                     error,
                 }));
             }
+            let mut message = format!("Step {number} completed: {}", changed.node_path);
+            if matches!(action.verb, Verb::MoveNode) {
+                message.push_str(&format!(" (revision {new_revision})"));
+            }
             report(
-                format!("Step {number} completed: {}", changed.node_path),
-                matches!(action.verb, Verb::DeleteNode).then_some(changed.node_path.as_str()),
+                message,
+                matches!(action.verb, Verb::DeleteNode | Verb::MoveNode)
+                    .then_some(changed.node_path.as_str()),
             );
             revisions.insert(actions::source_file(&target), new_revision);
             rewritten.record(index, action.verb, &target, displaced);

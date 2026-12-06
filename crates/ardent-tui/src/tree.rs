@@ -1,9 +1,10 @@
 //! Keyboard navigation over the nodes of one outline in document order.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 
 use crate::keymap::Action;
+use ardent_core::actions::MoveDirection;
 use ardent_core::outline::{self, Outline};
 
 struct Row {
@@ -14,6 +15,26 @@ struct Row {
     shown: bool,
     expanded: bool,
     properties_open: bool,
+}
+
+pub(crate) struct OpenRows(HashMap<String, (bool, bool)>);
+
+impl OpenRows {
+    pub(crate) fn remap(self, paths: &BTreeMap<String, String>) -> Self {
+        Self(
+            self.0
+                .into_iter()
+                .map(|(path, state)| (outline::remap_path(paths, &path).unwrap_or(path), state))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn apply(&self, tree: &mut Tree, outline: &Outline) {
+        for (row, node) in tree.rows.iter_mut().zip(&outline.nodes) {
+            (row.expanded, row.properties_open) =
+                self.0.get(&node.path).copied().unwrap_or_default();
+        }
+    }
 }
 
 pub(crate) struct Tree {
@@ -96,6 +117,18 @@ impl Tree {
             let next = self.rows[child].end;
             (next < end).then_some(next)
         })
+    }
+
+    pub(crate) fn adjacent_sibling(&self, direction: MoveDirection) -> Option<usize> {
+        let row = &self.rows[self.selected];
+        let parent = row.parent?;
+        match direction {
+            MoveDirection::Before => self
+                .direct_children(parent)
+                .take_while(|i| *i < self.selected)
+                .last(),
+            MoveDirection::After => (row.end < self.rows[parent].end).then_some(row.end),
+        }
     }
 
     fn first_child(&self, index: usize) -> Option<usize> {
@@ -211,23 +244,23 @@ impl Tree {
         self.selected = index;
     }
 
+    pub(crate) fn open_rows(&self, outline: &Outline) -> OpenRows {
+        OpenRows(
+            self.rows
+                .iter()
+                .zip(&outline.nodes)
+                .filter(|(row, _)| row.expanded || row.properties_open)
+                .map(|(row, node)| (node.path.clone(), (row.expanded, row.properties_open)))
+                .collect(),
+        )
+    }
+
     /// Carry expansion and selection across a sync by node path. Row indices belong to one outline.
     pub(crate) fn restore(&mut self, outline: &Outline, old: &Tree, previous: &Outline) {
-        let open: HashMap<_, _> = old
-            .rows
-            .iter()
-            .zip(&previous.nodes)
-            .filter(|(row, _)| row.expanded || row.properties_open)
-            .map(|(row, node)| (&node.path, row))
-            .collect();
+        old.open_rows(previous).apply(self, outline);
         let selected = &previous.nodes[old.selected].path;
-        for (index, (row, node)) in self.rows.iter_mut().zip(&outline.nodes).enumerate() {
-            let previous = open.get(&node.path);
-            row.expanded = previous.is_some_and(|row| row.expanded);
-            row.properties_open = previous.is_some_and(|row| row.properties_open);
-            if &node.path == selected {
-                self.selected = index;
-            }
+        if let Some(index) = outline.nodes.iter().position(|node| &node.path == selected) {
+            self.selected = index;
         }
         if old.revealed_parent == Some(old.selected) {
             self.show_hidden_target(outline, selected);

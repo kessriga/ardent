@@ -17,6 +17,8 @@ use crate::tracked::TrackedFile;
 
 mod action_overrides;
 pub(crate) mod creation_store;
+pub(crate) mod identity;
+pub(super) mod reorder;
 pub(crate) use action_overrides::disabled_actions;
 pub(super) use action_overrides::save_action_enabled;
 mod action_tags;
@@ -165,6 +167,9 @@ pub(super) fn sync(
                 .collect();
         }
         if verified {
+            if matches!(mode, super::Run::Browse { .. }) {
+                report.positions = identity::positions(&files);
+            }
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
         reconcile(
@@ -177,6 +182,9 @@ pub(super) fn sync(
         )?;
         let next = context::signature(report, plugins, complete, &files);
         if next == signature {
+            if matches!(mode, super::Run::Browse { .. }) {
+                report.positions = identity::positions(&files);
+            }
             if report.errors.is_empty() {
                 context::save(root, &next)?;
                 for (path, after) in &mut report.reviewed_tags {

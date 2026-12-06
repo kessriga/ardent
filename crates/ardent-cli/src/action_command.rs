@@ -57,6 +57,8 @@ pub(crate) enum Action {
     /// Remove the selected node and all its descendants.
     #[command(alias = "delete")]
     DeleteNode,
+    /// Place the selected subtree immediately before or after a sibling node path.
+    MoveNode { direction: String, sibling: String },
     /// Replace the selected node's editable contents.
     #[command(alias = "edit-contents")]
     SetContents {
@@ -101,6 +103,9 @@ impl Action {
                     return selection.positional_create(target, &child_type, &arguments);
                 }
                 (ActionVerb::CreateNode, vec![child_type])
+            }
+            Self::MoveNode { direction, sibling } => {
+                (ActionVerb::MoveNode, vec![direction, sibling])
             }
             Self::DeleteNode => (ActionVerb::DeleteNode, vec![]),
             Self::SetContents { value } => (ActionVerb::SetContents, vec![value]),
@@ -155,6 +160,15 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     output,
                     "set-property {} <value> on {} ({})",
                     key, action.node_path, action.constraint
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            for placement in actions.moves {
+                writeln!(
+                    output,
+                    "move-node {} {:?} on {node_path} (this node and all its descendants)",
+                    placement.direction.as_str(),
+                    placement.sibling
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -218,11 +232,12 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
             let operation = match request.verb {
+                ActionVerb::MoveNode => "Moved subtree:",
                 ActionVerb::DeleteNode => "Deleted subtree. Surviving parent:",
                 ActionVerb::CreateNode => "Created",
                 _ => "Updated",
             };
-            let (changed, _, _) = selection
+            let (changed, revision, _) = selection
                 .commit(&project, |selected| {
                     if let Some(digest) = &digest {
                         return selected.confirmed_action(&node_path, &request, digest, &|| true);
@@ -233,12 +248,20 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 })
                 .map_err(|e| e.to_string())?;
             if let Some(error) = changed.refresh_error {
+                let retry = if request.verb == ActionVerb::MoveNode {
+                    ". Run ardent sync to finish this move."
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "{operation} {}. Sync failed: {error}",
+                    "{operation} {}. Sync failed: {error}{retry}",
                     changed.node_path
                 ));
             }
             writeln!(output, "{}", changed.node_path).map_err(|e| e.to_string())?;
+            if request.verb == ActionVerb::MoveNode {
+                writeln!(output, "revision {revision}").map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(())

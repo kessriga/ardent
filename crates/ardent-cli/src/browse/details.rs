@@ -20,6 +20,7 @@ pub(super) struct DocumentPlugins {
     pub(super) compilation_dir: Option<PathBuf>,
     pub(super) computed: super::computed::Rules,
     pub(super) tag_definitions: TagDefinitions,
+    pub(super) positions: crate::sync::views::identity::Snapshot,
     pub(super) authored_view_nodes: BTreeSet<String>,
     pub(super) conflicting_tag_nodes: BTreeSet<String>,
     format_metadata: BTreeMap<(String, String), BTreeMap<String, FormatTag>>,
@@ -85,6 +86,13 @@ impl Details {
 }
 
 impl DocumentPlugins {
+    pub(super) fn with_positions(positions: crate::sync::views::identity::Snapshot) -> Self {
+        Self {
+            positions,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn document_tags(
         &mut self,
         stamp: &Stamp,

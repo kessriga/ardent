@@ -934,3 +934,216 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
     );
     Ok(())
 }
+
+#[test]
+fn a_reviewed_sibling_move_binds_the_neighbor_and_returns_the_moved_field() -> io::Result<()> {
+    let source = b"struct Pair { left: u8, right: u16 }\n";
+    let (dir, project) = rust_project(source)?;
+    let path = dir.path().join("a.rs");
+    let left = "a.rs#struct Pair/left";
+    let right = "a.rs#struct Pair/right";
+    let request = json!({"steps":[
+        {"verb":"move-node","target":{"node_path":right},"arguments":["before",left]},
+        {"verb":"set-property","target":{"step":1},"arguments":["name","front"]}
+    ]});
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let review = |revisions: &mut BTreeMap<String, String>| {
+        serde_json::from_value::<Plan>(request.clone())?.review(&project, revisions, &|| true)
+    };
+    let dismissed = review(&mut revisions)?;
+    assert_eq!(
+        dismissed.descriptions()[0],
+        format!("move-node {right:?} and all its descendants before {left:?}")
+    );
+    drop(dismissed);
+    assert_eq!(fs::read(&path)?, source);
+    let mut edited = review(&mut revisions)?;
+    edited.steps[0].action.arguments[0] = "after".into();
+    assert!(
+        edited
+            .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(&path)?, source);
+    let stale = review(&mut revisions)?;
+    fs::write(&path, "struct Changed;\n")?;
+    assert!(
+        stale
+            .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path)?, "struct Changed;\n");
+    fs::write(&path, source)?;
+    review(&mut revisions)?.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let written = fs::read_to_string(&path)?;
+    assert!(
+        written
+            .find("front: u16")
+            .zip(written.find("left: u8"))
+            .is_some_and(|(first, last)| first < last),
+        "{written}"
+    );
+    Ok(())
+}
+
+#[test]
+fn later_agent_steps_cannot_use_an_old_positional_move_destination() -> io::Result<()> {
+    let source = b"struct Triple(u8, u16, u32);\n";
+    let (dir, project) = rust_project(source)?;
+    let source_path = "a.rs#struct Triple/field.1";
+    let sibling = "a.rs#struct Triple/field.2";
+    let untouched = "a.rs#struct Triple/field.3";
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"move-node","target":{"node_path":source_path},"arguments":["after",sibling]},
+        {"verb":"move-node","target":{"node_path":untouched},"arguments":["before",source_path]}
+    ]}))?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let error = plan
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("old destination path");
+    assert!(
+        error
+            .to_string()
+            .contains("prior action changes this move destination"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn hosted_discovery_and_approval_preserve_the_restricted_tuple_field() -> io::Result<()> {
+    let source = b"struct Triple(u8, u16, u32);\n";
+    let (dir, project) = rust_project(source)?;
+    let first = "a.rs#struct Triple/field.1";
+    let second = "a.rs#struct Triple/field.2";
+    let third = "a.rs#struct Triple/field.3";
+    let (outline, original_revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let field = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == first)
+        .expect("first field");
+    let sidecar = dir.path().join(".ardent/views/a.rs/@tags.yaml");
+    fs::create_dir_all(sidecar.parent().expect("view directory"))?;
+    fs::write(
+        &sidecar,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{first}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: [move-node]}}\n",
+            field.fingerprint
+        ),
+    )?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    assert_ne!(revision, original_revision);
+    let offer = |target| -> io::Result<Option<Value>> {
+        let (available, choices) = project.agent_action_choices(target, &|| true)?;
+        Ok(super::super::action_signatures(target, available, choices)
+            .into_iter()
+            .find(|s| s["verb"] == "move-node"))
+    };
+    assert!(offer(first)?.is_none());
+    let permitted = offer(second)?.expect("middle tuple field offers movement");
+    assert_eq!(
+        permitted["parameters"][0]["allowed-values"],
+        json!(["after", "before"])
+    );
+    assert_eq!(
+        permitted["parameters"][1]["allowed-values"],
+        json!([first, third])
+    );
+    let placements = permitted["placements"]
+        .as_array()
+        .expect("concrete placements");
+    for neighbor in [first, third] {
+        for direction in ["before", "after"] {
+            assert!(placements.contains(&json!({"direction":direction, "sibling":neighbor})));
+        }
+    }
+
+    let review = |direction: &str, sibling| {
+        let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
+        let plan: Plan = serde_json::from_value(json!({"steps":[
+            {"verb":"move-node","target":{"node_path":second},"arguments":[direction,sibling]}
+        ]}))?;
+        let approved = plan.review(&project, &mut revisions, &|| true)?;
+        Ok::<_, io::Error>((approved, revisions))
+    };
+    // These placements produce identical source and positions. Their approvals still differ.
+    let (mut original, revisions) = review("before", third)?;
+    original.steps[0].action.arguments = vec!["after".into(), first.into()];
+    assert!(
+        original
+            .execute(&project, revisions, &|| true, &|_, _| {})
+            .is_err()
+    );
+    let (approved, revisions) = review("before", first)?;
+    let request = PreviewRequest {
+        verb: ActionVerb::MoveNode,
+        arguments: vec!["before".into(), first.into()],
+        initialization: vec![],
+        scope: None,
+    };
+    let preview = project.preview_action_at(second, Some(&revision), &request, Some(&|| true))?;
+    let public = serde_json::to_value(preview)?;
+    assert_eq!(public["status"], "complete");
+    assert_eq!(public["node_path"], first);
+    assert_eq!(public["digest"].as_str().map(str::len), Some(64));
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+
+    let result = std::cell::RefCell::new(None);
+    approved.execute(&project, revisions, &|| true, &|message, selection| {
+        result.replace(Some((message, selection.map(str::to_owned))));
+    })?;
+    let bytes = fs::read(dir.path().join("a.rs"))?;
+    assert_eq!(bytes, b"struct Triple(u16, u8, u32);\n");
+    let (_, new_revision) = project.agent_outline("a.rs", &bytes, &|| true)?;
+    let (message, selection) = result.into_inner().expect("reported move result");
+    assert_eq!(selection.as_deref(), Some(first));
+    assert!(message.contains(&new_revision), "{message}");
+    assert!(offer(second)?.is_none());
+    assert!(offer(first)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn an_agent_can_chain_its_own_identical_moves_but_cannot_replay_an_older_approval() -> io::Result<()>
+{
+    let source = b"- [ ] Same\n- [ ] Same\n- [ ] Same\n";
+    let (dir, project) = format_project("markdown", "twins.md", source)?;
+    let first = "twins.md#list.1/item.1";
+    let second = "twins.md#list.1/item.2";
+    let third = "twins.md#list.1/item.3";
+    let folder = dir.path().join(".ardent/views/twins.md");
+    fs::create_dir_all(&folder)?;
+    let view = folder.join("deadlines.yaml");
+    fs::write(
+        &view,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{first}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{deadline: early}}\n"
+        ),
+    )?;
+    let (_, revision) = project.agent_outline("twins.md", source, &|| true)?;
+    let revisions = BTreeMap::from([("twins.md".into(), revision)]);
+    let moving =
+        json!({"verb":"move-node", "target":{"node_path":first}, "arguments":["after",second]});
+    let review = |steps| -> io::Result<_> {
+        let plan: Plan = serde_json::from_value(json!({"steps":steps}))?;
+        plan.review(&project, &mut revisions.clone(), &|| true)
+    };
+    let stale = review(json!([moving]))?;
+    let current = review(json!([moving,
+        {"verb":"move-node", "target":{"step":1}, "arguments":["after",third]}
+    ]))?;
+    current.execute(&project, revisions.clone(), &|| true, &|_, _| {})?;
+    let after = fs::read_to_string(&view)?;
+    assert!(after.contains(third), "{after}");
+    assert_eq!(fs::read(dir.path().join("twins.md"))?, source);
+    let error = stale
+        .execute(&project, revisions, &|| true, &|_, _| {})
+        .expect_err("old approval");
+    assert!(error.to_string().contains("Source changed"), "{error}");
+    assert_eq!(fs::read_to_string(view)?, after);
+    Ok(())
+}

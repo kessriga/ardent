@@ -3,6 +3,7 @@
 use std::io;
 use std::sync::{Weak, mpsc::Receiver};
 
+use ardent_core::actions::MoveDirection;
 use ardent_core::properties::EditTarget;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -169,6 +170,8 @@ impl Browser {
                 }
             }
             Some(Action::CreateChild) => self.start_create(),
+            Some(Action::MoveSiblingDown) => self.move_adjacent(MoveDirection::After),
+            Some(Action::MoveSiblingUp) => self.move_adjacent(MoveDirection::Before),
             Some(action @ (Action::AskAgent | Action::ShowActions | Action::Delete)) => {
                 self.open_dialog(action)
             }

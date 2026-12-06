@@ -160,7 +160,7 @@ fn event_loop(
         if let Some(keys) = browser.poll_actions(&load) {
             frame = paint(&browser)?;
             for key in keys {
-                // These events belonged to the outline before the create menu finished loading.
+                // Replay outline input against the selection returned by the completed action.
                 if browser
                     .dialog
                     .as_ref()

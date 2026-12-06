@@ -323,6 +323,7 @@ impl SourceActions for Deletion {
         }
         self.deleted.push(node.into());
         Ok(Created {
+            remapped: Default::default(),
             node_path: "notes.md".into(),
             refresh_error: None,
         })
@@ -877,6 +878,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::from_offers(
         target,
         AvailableActions {
+            moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
@@ -954,6 +956,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::from_offers(
             path,
             AvailableActions {
+                moves: Vec::new(),
                 rejected_creations: Default::default(),
                 delete: None,
                 node_edits: Vec::new(),

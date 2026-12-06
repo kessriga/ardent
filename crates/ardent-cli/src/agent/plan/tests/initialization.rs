@@ -24,7 +24,7 @@ fn sample(field: &DraftProperty) -> &'static str {
 
 fn check_offers(project: &Project, path: &str, errors: &mut Vec<String>) -> io::Result<usize> {
     let mut selected = project.select(path, None, None)?;
-    let offers = selected.collect_offers(path)?.create;
+    let offers = selected.collect_offers(path, &|| true)?.create;
     let count = offers.len();
     for offer in offers {
         let values = offer

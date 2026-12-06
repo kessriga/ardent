@@ -39,7 +39,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
     let mut failed = false;
-    let plugins = RefCell::new(DocumentPlugins::default());
+    let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
     let observed = Cell::new(None);
     let save_project = project.clone();
     let browse_conflicts = project.browse_conflicts.clone();
@@ -265,10 +265,13 @@ fn load(
     );
     let mut document = Document {
         node_edits: BTreeMap::new(),
-        action_revision: structure::action_revision(
-            &structure.stamp.hash,
-            &structure.stamp.format,
-            &structure.stamp.format_hash,
+        action_revision: plugins.positions.revision(
+            path,
+            structure::action_revision(
+                &structure.stamp.hash,
+                &structure.stamp.format,
+                &structure.stamp.format_hash,
+            ),
         ),
         hidden_empty_nodes,
         tag_definitions,

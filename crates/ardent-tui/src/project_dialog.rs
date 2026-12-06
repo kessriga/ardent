@@ -259,7 +259,7 @@ impl Dialog {
         let initial_selections = selections.len();
         for update in worker.status.try_iter() {
             self.log.push(update.message);
-            selections.extend(update.surviving_parent);
+            selections.extend(update.selection);
         }
         if !finished {
             return (
@@ -480,6 +480,13 @@ impl Browser {
                 let (node, choice) = match invocation {
                     Invocation::Close => {
                         self.dialog = self.background_dialog.take();
+                        return true;
+                    }
+                    Invocation::Move(placement) => {
+                        let node = dialog.request.node_path.clone();
+                        let revision = dialog.request.revision.clone();
+                        self.dialog = self.background_dialog.take();
+                        self.start_move(node, revision, placement);
                         return true;
                     }
                     Invocation::Delete => {

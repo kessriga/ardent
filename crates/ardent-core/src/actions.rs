@@ -13,8 +13,10 @@ pub const DELETE_NODE_DESCRIPTION: &str =
     "Deletes the node and its descendants from the source file.";
 
 mod choices;
+mod placement;
 mod preview;
 pub use choices::ActionChoice;
+pub use placement::{MoveDirection, SiblingPlacement};
 pub use preview::{
     ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,
@@ -164,6 +166,8 @@ pub struct AvailableActions {
     pub rejected_creations: BTreeMap<String, String>,
     /// Target whose entire source subtree can be removed.
     pub delete: Option<String>,
+    /// Valid direction and sibling pairs for this target and revision.
+    pub moves: Vec<SiblingPlacement>,
     pub set_property: Vec<PropertyAction>,
     pub node_edits: Vec<NodeActionOffer>,
 }
@@ -177,6 +181,7 @@ pub struct InspectedActions {
 /// A write has committed even if the following sync failed.
 #[derive(Debug)]
 pub struct Created {
+    pub remapped: BTreeMap<String, String>,
     pub node_path: String,
     pub refresh_error: Option<String>,
 }
@@ -192,6 +197,7 @@ pub trait SourceActions {
         Ok(AvailableActions {
             revision: revision.to_owned(),
             delete: None,
+            moves: Vec::new(),
             create: self.list(node, revision)?,
             rejected_creations: BTreeMap::new(),
             set_property: self.properties(node, revision)?,

@@ -1,0 +1,31 @@
+# Sibling placement
+
+## ADDED Requirements
+
+### Requirement: Discover and execute a sibling placement
+
+Ardent SHALL offer `move-node` on a granted, enabled source node wherever the active format supports a change of sibling
+order. Discovery SHALL identify the selected subtree, its revision, and eligible pairs of direction and sibling node
+path. Execution SHALL accept the ordered arguments `before|after` and a distinct sibling node path, and recheck both
+targets and the source grant before writing.
+
+#### Scenario: Move a section directly to the first or last position
+
+- **WHEN** a caller runs
+  `ardent action run --revision TOKEN 'guide.md#Guide/Usage' move-node before 'guide.md#Guide/Install'` and Install is
+  the first child of Guide
+- **THEN** Usage and its descendants precede Install and the caller receives the moved node's resulting path and
+  revision
+- **AND** placing Usage after the last sibling takes it to the end in one request. The other siblings keep their
+  relative order. The current parent needs no receipt or create grant.
+
+#### Scenario: Reject an invalid direct request
+
+- **WHEN** a caller bypasses discovery and submits a stale revision, a revoked or disabled move grant, an unknown
+  direction, a self-target, a file root, or a destination under another parent or in another file
+- **THEN** Ardent reports the rejected request and preserves the source and saved view data
+
+#### Scenario: Retry sync after a committed action
+
+- **WHEN** the move reaches disk and sync fails
+- **THEN** the caller learns that the move committed and can retry sync without moving the node again

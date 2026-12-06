@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 
 use ardent_core::actions::{
-    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SourceActions,
+    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SiblingPlacement,
+    SourceActions,
 };
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
@@ -69,6 +70,17 @@ impl InspectorAction {
                 Signature {
                     arguments: vec![ActionParameter::required("value", None)],
                     editor: Some(action.editor),
+                },
+            ));
+        }
+        if !actions.moves.is_empty() {
+            entries.push(Self::offer(
+                target,
+                target,
+                "move-node".into(),
+                Signature {
+                    arguments: SiblingPlacement::parameters(&actions.moves).into(),
+                    editor: None,
                 },
             ));
         }
@@ -321,6 +333,7 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
+                    ActionVerb::MoveNode => Some("move-node".into()),
                     ActionVerb::DeleteNode => Some("delete-node".into()),
                     ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
                     ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),

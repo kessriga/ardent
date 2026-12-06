@@ -1,5 +1,8 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "reorder.rs"]
+mod reorder;
+
 #[path = "deletion.rs"]
 mod deletion;
 
@@ -8,6 +11,9 @@ mod action_writes;
 
 #[path = "action_properties.rs"]
 mod action_properties;
+
+#[path = "reorder_views.rs"]
+mod reorder_views;
 
 #[path = "stored_creation.rs"]
 mod stored_creation;

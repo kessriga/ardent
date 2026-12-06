@@ -1,0 +1,116 @@
+# Design for sibling reordering
+
+## Context
+
+Decision 12 grants the host authority to publish a structural source edit. Decisions 1, 2 and 10 describe anchors, sync
+and positional node paths. The old address `item.1` can still resolve after a swap, and two items can have the same
+fingerprint. For a move Ardent executes, the requested permutation supplies information an ordinary scan lacks.
+
+The deletion host in `ardent-cli/src/sync/actions/deletion.rs` already validates a candidate outline and tracks
+displaced paths. Its set of paths can prevent a later agent step from targeting the wrong node. A reorder also needs the
+destination of each affected node. Existing creation recovery in `sync/views/creation_store/receipt.rs` deals with a
+single tag view. A reorder can affect several views, including incoming references from elsewhere in the project.
+
+## Goals and boundaries
+
+Use the same grant, format checks and publication path for keyboard, CLI and agent requests. A reorder changes the order
+of children under one parent in one source file. Authored view files can span the project. Preserve ordinary sync
+behavior for changes made in external editors and the existing rules for literal configuration keys. TASK-38 owns
+reparenting, cross-file source publication and its recovery.
+
+## Decisions
+
+### Bind both ends of a move
+
+Model the two directions and sibling node path in `ardent-core` alongside the existing action arguments. Public
+discovery lists valid directions for each sibling at the reviewed revision. A sibling path supports first, last and
+arbitrary placements in one request. A numeric index requires counting and a convention for whether to count the source.
+A direction alone would need repeated approvals for a distant move. Use direction-only shortcuts where the adjacent
+sibling is implicit.
+
+Resolve both paths against the same action revision in `ardent-cli`. Include authored identities at numbered paths so a
+swap of two byte-identical items with different saved data invalidates an earlier review. Require the source move grant
+and plugin support. The parent stays the same and needs no receipt grant. An explicit placement already satisfied by the
+current order can return the existing path and revision without touching disk. A request using the source itself as the
+sibling is invalid.
+
+### Let the format describe the boundaries
+
+Add an optional sibling placement interface in `wit/format.wit` following the optional deletion export and Decision 8.
+Pass the affected scanner indices in document order, the source bytes and the original and intended positions. The
+format returns one payload range per sibling. Keep list delimiters and line endings at valid boundaries. When a move
+crosses unoutlined source, leave that source with its surviving neighbors. For example, moving C before A in
+`A, import, B, C` leaves the import between A and B. This preserves a trailing comma or final newline even when the new
+last item originally occupied the first position. Scanner-only components continue to work.
+
+Implement Markdown and Rust syntax rules in their guest packages. Account for Markdown section extents, quote prefixes,
+list indentation, blank lines and end-of-file line endings. In Rust, include attached annotations in the payload and
+preserve comma-separated list syntax. Check ordering rules such as the receiver's position even if a parser would accept
+a malformed signature. Format support covers legal placements in existing nodes independently of which children a parent
+can create.
+
+### Verify the permutation before publishing
+
+`ardent-format` decodes bounded guest results. The CLI host constructs the candidate from original slices and validates
+all ranges, payload and boundary bytes. Rescan the candidate and walk the two outlines in the expected order: remove the
+selected child from the old sibling list and insert it immediately before or after the named sibling. For each
+corresponding node verify kind, type, content and parent correspondence, accounting for syntax at the approved
+boundaries and aggregate ranges of ancestors. Require every old node to match exactly once. Preserve all unrelated
+bytes, even those with no outline node.
+
+Build an old-to-new node path map from these pairs, including displaced siblings and descendants. Position in the
+verified permutation distinguishes repeated labels or identical subtrees. In `ardent-core::view`, remap original anchors
+and references simultaneously, once per original link, so that exchanging A and B cannot map both entries to A. Preserve
+entry IDs, authored values, existing uncertainty and restriction ownership. Use the existing reference parser, update
+inline paths and stored reference metadata together, and regenerate backlinks. In `ardent-cli`, enumerate affected
+authored views, including disabled plugins' data, before ordinary exact-path resolution.
+
+### Publish source and saved data as one recoverable action
+
+Use the project lock and revision-checked replacement in `ardent-cli`. Under the lock, recheck source bytes, active
+plugin, both identities and permissions. Prepare all affected view updates against their original bytes and check
+writability and revisions before any source replacement. Preserve concurrent changes outside the approved inputs. When
+no authored data changes, the existing single-source commit and sync suffice.
+
+If several files participate, stage exact intended view updates and persist recovery information outside the rebuildable
+cache before publishing. The private `.ardent/.pending-reorder.yaml` record stores the verified path map and the
+original and intended revisions of the source and each affected view. Bind recovery to the reviewed file identities and
+before/after revisions. Recover committed work before ordinary sync or another source action. Skip an output that
+already matches its intended revision. If a third revision appears, preserve it, report its path and retain the record.
+A precommit rejection must leave the original data intact.
+
+For a byte-identical swap, source hashes alone cannot establish commitment. Use an explicit durable commit decision for
+this branch before publishing any changed views. An interrupted, committed action can then finish matching staged view
+updates exactly once. An all-identical swap without authored updates still has a positional result for selection and
+subsequent approved steps. Never replay a move to recover view data. Report whether source publication or the equivalent
+commit decision succeeded if a later step fails.
+
+### Use the verified result in both interfaces
+
+`ardent-tui` resolves the adjacent underlying sibling, skipping the selected node's descendants. Run the same host
+action as the action picker; the direct keypress supplies the user's intent for that one move. Follow its resulting path
+on sync and use the same path correspondence for expanded rows. Repeated keys operate on the newly selected node. An
+unavailable adjacent placement does not jump over the neighbor. The explicit action picker can offer more distant
+eligible placements.
+
+`ardent-cli` binds both operands during hosted plan review. Keep its explicit approval gate and reuse its handling of
+earlier step results and displaced paths. A later step must resolve to the node the reader reviewed or stop. Recheck at
+execution, including when a previously approved step changed the revision.
+
+## Risks and verification
+
+- Positional labels and duplicate fingerprints can hide a wrong match. Test two distinct deadlines, identical sibling
+  text, descendant tags and an incoming reference from another view.
+- A source edit can parse successfully while changing ownership. Include Markdown heading adoption, block merging, Rust
+  attachment and delimiter tests. Compare source bytes as well as trees.
+- The check and the filesystem replacement are separate operations for external editors. Use existing revision checks
+  and conflict reporting. Exercise interruption between each publication stage, repeated recovery and a conflicting view
+  edit.
+- A bulk discovery implementation that rescans every pair would slow single-key movement. For a shortcut, prepare only
+  the adjacent placement. Reuse the loaded format and selection for explicit discovery.
+
+## Compatibility
+
+Ship updated Markdown and Rust guest packages with the host. A missing optional export disables the action for that
+format. Existing source and view files need no migration. Finish or reconcile pending publication with the supporting
+host before switching to an older binary.

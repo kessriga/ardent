@@ -156,9 +156,14 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
         .open_path()
         .and_then(|path| browser.refresh_failures.get(path))
     {
-        let keys = browser.keymap.keys(Context::Outline, Action::CreateChild);
+        let (message, action) = if failure.verb == ardent_core::tags::ActionVerb::MoveNode {
+            ("Subtree moved.", Action::MoveSiblingDown)
+        } else {
+            ("Child created.", Action::CreateChild)
+        };
+        let keys = browser.keymap.keys(Context::Outline, action);
         let text = format!(
-            "Child created. Press {keys} in Outline to retry refresh.\n{}",
+            "{message} Press {keys} in Outline to retry refresh.\n{}",
             failure.error
         );
         return Some((

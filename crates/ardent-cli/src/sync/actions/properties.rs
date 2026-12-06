@@ -10,7 +10,7 @@ use ardent_format::SourceRows;
 use ardent_core::actions::{
     AvailableActions, Created, PreviewRequest, PropertyAction, PropertyEdit,
 };
-use ardent_core::{outline, structure};
+use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{PreparedEdit, Project, Selection, node_edits};
@@ -219,19 +219,25 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
-        self.select(path, revision, active)?.collect_offers(path)
+        self.select(path, revision, active)?
+            .collect_offers(path, active.unwrap_or(&|| true))
     }
 }
 
 impl Selection {
-    pub(crate) fn collect_offers(&mut self, path: &str) -> io::Result<AvailableActions> {
-        let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
+    pub(crate) fn collect_offers(
+        &mut self,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<AvailableActions> {
+        let revision = self.action_revision.clone();
         let grants = self.property_grants()?;
         let set_property = self.property_actions(grants);
         Ok(AvailableActions {
             revision,
             set_property,
             node_edits: self.node_action_offers()?,
+            moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: self.create_offers().cloned().collect(),
             rejected_creations: self.creations.rejected.clone(),
@@ -241,6 +247,9 @@ impl Selection {
 
 impl Selection {
     pub(super) fn offered_action(&mut self, key: &str) -> io::Result<bool> {
+        if key == "move-node" {
+            return Ok(!self.sibling_placements(&|| true)?.is_empty());
+        }
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());
         }
@@ -497,6 +506,7 @@ impl Selection {
         }
         Ok(PreparedEdit {
             stored: None,
+            remapped: Default::default(),
             bytes: candidate,
             path: outline.nodes[index].path.clone(),
             displaced,

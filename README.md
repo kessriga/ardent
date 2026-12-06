@@ -388,12 +388,12 @@ first save wins and the second session keeps its draft and reports the conflict.
 ordinary text editor, Ardent can detect changes made before its final check. If the text editor saves between that check
 and Ardent’s atomic replacement, Ardent can overwrite the text editor’s change.
 
-Sync keeps the deadline at its node path while that path exists. If a heading or file rename removes the path, sync
-looks for the checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry
-moves to that file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it
-reads an otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to
-finish it, even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the
-move.
+When you reorder checkboxes in Ardent, their deadlines move with them. For source edits outside Ardent, sync keeps the
+deadline at its node path while that path exists. If a heading or file rename removes the path, sync looks for the
+checkbox’s fingerprint and saves the recovered path. When the checkbox moves to another file, its entry moves to that
+file’s view, even while the plugin is disabled. Sync fills in a missing entry ID or creation time when it reads an
+otherwise valid entry. If a move is interrupted, the next sync uses a receipt in `.ardent/.view-moves/` to finish it,
+even after you clear `.ardent/cache/`. Property saves to either view file resume after sync recovers the move.
 
 The outline colors labels by node kind and marks the selected row with `>`. The packaged Rust plugin highlights
 keywords, strings and comments. The Markdown plugin highlights headings, inline code and code blocks. Files opened with
@@ -413,6 +413,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | Right / Left | Expand or enter a branch / collapse or go to its parent. |
 | Explorer | Enter | Toggle a directory or open the selected file. |
 | Outline node | `]` / `[` | Select the next / previous sibling, skipping descendants. |
+| Outline node | Alt+j / Alt+k | Move the selected subtree down / up one sibling immediately. The moved node stays selected. |
 | Outline node or Source | Tab | Open the selected node’s inline properties and select the first row, or close the list. If an inline draft is open, Tab from Source returns to it. |
 | Outline node | `e` | Open the editor for the node’s primary source action, when available. |
 | Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
@@ -477,6 +478,19 @@ prints `revision TOKEN`. Pass that token to `ardent action run --revision TOKEN 
 a `create-node` action. To remove an eligible node and all its descendants, run
 `ardent action run --revision TOKEN NODE delete-node`. The command takes no action arguments and prints the surviving
 parent's node path. Ardent rejects the edit if the source, owning format, or installed component changed.
+
+To reorder a permitted subtree, choose a sibling from `ardent action list --with-revision NODE`. For example, in the
+examples project, use the revision printed for the second item in `notes.md`:
+
+```sh
+ardent action run --revision TOKEN 'notes.md#list.1/item.2' move-node before 'notes.md#list.1/item.1'
+```
+
+The move prints the resulting node path and revision. Use `after` to place the subtree immediately after its sibling. In
+Outline, use Alt+j or Alt+k for an adjacent sibling, or expand `@move-node` in the action list and press Enter on a
+placement. Deadlines, tags, restrictions and references stay with their nodes when positions change. An earlier revision
+or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
+the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
 The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
 
@@ -544,6 +558,9 @@ and syncs each approved step and rechecks that its target is eligible under the 
 during execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
 `fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
 step fails, the modal identifies the completed edits.
+
+For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
+executes that exact placement. A later step can use the move result to edit the same node at its new path.
 
 An agent can also propose deleting a Rust item or a Markdown section. The plan shows the node path and says that the
 deletion includes all its descendants. Approving the plan authorizes that deletion. A later step can use its result to
@@ -718,7 +735,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
+| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `move_sibling_up`, `move_sibling_down`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 

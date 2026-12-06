@@ -2,7 +2,7 @@
 
 use crate::instance_actions::InspectorAction;
 use crate::keymap::Action;
-use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions};
+use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions, SiblingPlacement};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -22,6 +22,7 @@ pub(super) enum Invocation {
     Create { parent: String, child_type: String },
     SetProperty { node: String, property: String },
     Delete,
+    Move(SiblingPlacement),
     Close,
 }
 
@@ -153,6 +154,21 @@ impl ActionList {
                 {
                     entries.push(Entry::detail(2, reason.clone()));
                 }
+            }
+        }
+        if !actions.moves.is_empty() {
+            entries.push(Entry::action(
+                "@move-node".into(),
+                ActionVerb::MoveNode,
+                None,
+            ));
+            for placement in std::mem::take(&mut actions.moves) {
+                let mut row = Entry::detail(
+                    1,
+                    format!("{} {}", placement.direction.as_str(), placement.sibling),
+                );
+                row.invocation = Some(Invocation::Move(placement));
+                entries.push(row);
             }
         }
         actions.create.clear();
@@ -386,6 +402,27 @@ mod tests {
     }
 
     #[test]
+    fn move_choices_keep_the_direction_and_exact_sibling() {
+        let placement = SiblingPlacement {
+            direction: ardent_core::actions::MoveDirection::Before,
+            sibling: "notes.md#Install".into(),
+        };
+        let mut list = ActionList::from_offers(
+            "notes.md#Usage",
+            AvailableActions {
+                moves: vec![placement.clone()],
+                ..Default::default()
+            },
+        );
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Next);
+        assert!(
+            matches!(list.selected_invocation(), Some(Invocation::Move(actual)) if *actual == placement)
+        );
+        assert!(view(&list, 80, 8, 0).0.contains("before notes.md#Install"));
+    }
+
+    #[test]
     fn deletion_shows_its_description_once_and_still_opens_confirmation() {
         let target = "engine.rs#fn reset";
         let mut list = ActionList::from_offers(
@@ -476,6 +513,7 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
@@ -556,6 +594,7 @@ mod tests {
     fn explains_the_live_node_edit_and_its_argument_editor() {
         let target = "example#block";
         let actions = AvailableActions {
+            moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
             revision: String::new(),
@@ -584,6 +623,7 @@ mod tests {
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),

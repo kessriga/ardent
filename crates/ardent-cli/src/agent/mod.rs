@@ -7,7 +7,7 @@ use std::io;
 
 use ardent_core::actions::{
     ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION, PreviewRequest,
-    PropertyBinding,
+    PropertyBinding, SiblingPlacement,
 };
 use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
@@ -143,6 +143,12 @@ fn action_signatures(
     choices: Vec<ActionChoice>,
 ) -> Vec<Value> {
     let mut actions = Vec::new();
+    if !available.moves.is_empty() {
+        actions.push(json!({"verb":"move-node","node_path":node,
+            "description":ActionVerb::MoveNode.description(),
+            "parameters":SiblingPlacement::parameters(&available.moves).each_ref().map(parameter),
+            "placements":available.moves}));
+    }
     if let Some(target) = available.delete {
         actions.push(
             json!({"verb":"delete-node","node_path":target,"parameters":[],"description":DELETE_NODE_DESCRIPTION}),

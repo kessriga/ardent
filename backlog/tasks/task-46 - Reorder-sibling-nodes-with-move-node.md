@@ -1,16 +1,19 @@
 ---
 id: TASK-46
 title: Reorder sibling nodes with move-node
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 08:15'
+updated_date: '2026-12-06 11:08'
 labels: []
 milestone: m-4
 dependencies: []
 references:
   - TASK-38
   - openspec/specs/source-actions/spec.md
+  - decision-12
+  - openspec/changes/task-46-reorder-siblings
 type: feature
 ordinal: 46000
 ---
@@ -18,23 +21,67 @@ ordinal: 46000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Readers and hosted agents need to change the order of nodes that already share a parent. For example, a reader may want
-to move a Markdown section earlier in the same chapter. Deliver sibling reordering first. TASK-38 covers moves anywhere
-they are permitted in the project, including this same-parent case.
+Readers and hosted agents can reorder nodes that share a parent. TASK-38 covers moving a node to another parent or
+tracked file.
+
+Markdown support covers every source-backed sibling sequence whose new order preserves each node's kind, parent and
+contents. This includes mixed blocks at the file root, under headings, and inside quotes and list items: heading
+sections, paragraphs where outlined, lists, fenced and indented code blocks, block quotes and pipe tables. Items in
+ordered and unordered lists move with their checkbox markers and nested blocks. YAML and TOML front matter must stay at
+the start of the file.
+
+Rust support covers every source-backed sibling sequence in the Rust outline for which the requested order is valid.
+This includes items of different kinds at the file root, in inline modules and in function bodies, and members of
+traits, inherent impls, trait impls and extern blocks. It also includes named and tuple fields of structs and enum
+variants, union fields, enum variants, function parameters, generic parameters, where predicates and attached
+annotations. Each move preserves the selected subtree and the syntax required at both boundaries.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Compare destination arguments for `move-node` and document the chosen form with an example.
+- [x] #1 Compare destination arguments for `move-node` and document the chosen form with an example.
 - [ ] #2 The outline and hosted agent can move a permitted node earlier or later among its siblings.
-- [ ] #3 After sync, the node keeps its parent, content and descendants. Other siblings keep their relative order.
-- [ ] #4 Tests cover first and last positions. Invalid or out-of-parent moves leave the source intact.
+- [x] #3 After sync, the node keeps its parent, content and descendants. Other siblings keep their relative order.
+- [x] #4 Tests cover first and last positions. Invalid or out-of-parent moves leave the source intact.
+- [x] #5 In the outline, configurable Alt+j and Alt+k move the selected subtree down or up by one sibling.
+- [x] #6 Both shortcuts move immediately, without an action window or approval. Sync keeps the moved node selected.
+- [x] #7 Moving past the first or last sibling leaves the source and selection unchanged.
+- [x] #8 Only the source needs a move grant for a reorder. Changing parents requires a receipt grant.
+- [ ] #9 Both callers accept move-node before or after a sibling node path. Hosted-agent moves require plan approval.
+- [x] #10 Markdown sections move with their content. A move that would change heading parentage leaves the file intact.
+- [ ] #11 Both callers can reorder every Rust sibling sequence listed above in any order Rust syntax permits.
+- [x] #12 Tests cover each Rust sequence, including mixed module items, named and tuple fields, and enum variants.
+- [x] #13 Rust moves preserve attached docs and attributes, descendants, and unrelated bytes, with valid separators.
+- [x] #14 Moving a receiver away from first position is rejected and leaves the source intact.
+- [ ] #15 Both callers can reorder all Markdown sibling sequences that preserve node kinds, contents and parentage.
+- [x] #16 Tests cover mixed Markdown blocks and nested lists, including ordered, unordered and checkbox items.
+- [x] #17 Markdown moves preserve container markers, indentation, line endings and unrelated source bytes.
+- [x] #18 Moving front matter from the file start or merging distinct sibling blocks leaves the file intact.
+- [x] #19 After a reorder, view entries, tags, action restrictions and references stay attached to their original nodes.
+- [x] #20 This covers moved and displaced siblings and their descendants, even when another node takes an old path.
+- [x] #21 Swap checkboxes with distinct deadlines. After sync each keeps its deadline and the moved one stays selected.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 README and specs match the new behavior
+- [x] #1 README and specs match the new behavior
 - [ ] #2 OpenSpec change archived in the same PR when the task has one
 - [ ] #3 Record the maintainer’s passing final just check for code changes or the docs checks for planning alone.
-- [ ] #4 Format changed Markdown with rumdl.
+- [x] #4 Format changed Markdown with rumdl.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow openspec/changes/task-46-reorder-siblings/tasks.md. Verify the sibling permutation and format boundaries,
+preserve saved data through publication, then connect the outline and hosted agent to the shared action.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented same-parent move-node for the outline, CLI and approved agent plans. Verified 17 additional Rust and
+Markdown source permutations through the packaged CLI. A terminal session moved a checkbox with Alt+j and Alt+k,
+including rapid presses and the last-sibling boundary, and checked its saved deadline after reopening. The fast gate
+passed all 348 tests. The hosted-plan unit tests and final just check remain for maintainer verification before archive.
+<!-- SECTION:NOTES:END -->

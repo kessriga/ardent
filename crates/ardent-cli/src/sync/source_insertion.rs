@@ -36,6 +36,7 @@ pub(super) fn prepare(
     Ok((
         PreparedEdit {
             stored: None,
+            remapped: Default::default(),
             bytes,
             path: child.path.clone(),
             displaced,
@@ -228,6 +229,16 @@ impl<'a> Target<'a> {
         })
     }
 
+    pub(super) fn verify(&self, original: &[u8]) -> io::Result<()> {
+        let directory = Directory::open(self.root, self.relative_dir)?;
+        if self.directory.identity()? != directory.identity()?
+            || self.revision != directory.revision(self.name, original)?
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     pub(super) fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
         let path = self.directory.pinned_path()?;
         let current_dir = Directory::open(self.root, self.relative_dir)?;
@@ -250,12 +261,7 @@ impl<'a> Target<'a> {
         staged.sync_all()?;
         drop(staged);
 
-        let current_dir = Directory::open(self.root, self.relative_dir)?;
-        if self.directory.identity()? != current_dir.identity()?
-            || self.revision != current_dir.revision(self.name, original)?
-        {
-            return Err(stale());
-        }
+        self.verify(original)?;
         #[cfg(windows)]
         drop(pin);
         self.directory.publish(&staging_dir, self.name)

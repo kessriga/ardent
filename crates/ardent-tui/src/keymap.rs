@@ -55,6 +55,8 @@ pub(crate) enum Action {
     CollapseAll,
     PreviousSibling,
     NextSibling,
+    MoveSiblingUp,
+    MoveSiblingDown,
     Parent,
     FirstChild,
     ToggleProperties,
@@ -321,6 +323,8 @@ const COMMANDS: &[Command] = bindings! {
         "right" => Right [key(ArrowRight)],
         "previous_sibling" => PreviousSibling [key(Char('['))],
         "next_sibling" => NextSibling [key(Char(']'))],
+        "move_sibling_up" => MoveSiblingUp [Chord(Char('k'), KeyModifiers::ALT)],
+        "move_sibling_down" => MoveSiblingDown [Chord(Char('j'), KeyModifiers::ALT)],
         "parent" => Parent [],
         "first_child" => FirstChild [],
         "fold" => Fold [key(Char('h'))],
@@ -657,6 +661,33 @@ mod tests {
         ] {
             assert_eq!(map.resolve(Context::Source, event), Some(Next));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sibling_movement_bindings_are_independent_of_navigation() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "move_sibling_down", "F2");
+        let keys = Keymap::new(&prefs)?;
+        assert_eq!(
+            keys.resolve(Context::Outline, KeyEvent::from(KeyCode::F(2))),
+            Some(MoveSiblingDown)
+        );
+        assert_eq!(
+            keys.resolve(Context::Outline, KeyEvent::from(Char(']'))),
+            Some(NextSibling)
+        );
+        assert_eq!(
+            keys.resolve(
+                Context::Outline,
+                KeyEvent::new(Char('j'), KeyModifiers::ALT)
+            ),
+            None
+        );
+        assert_eq!(
+            keys.resolve(Context::Source, KeyEvent::from(KeyCode::F(2))),
+            None
+        );
         Ok(())
     }
 

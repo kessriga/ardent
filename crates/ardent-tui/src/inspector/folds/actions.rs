@@ -34,6 +34,7 @@ impl<'a> Grant<'a> {
         let verb = match name {
             "set-property" => ActionVerb::SetProperty,
             "create-node" => ActionVerb::CreateNode,
+            "move-node" => ActionVerb::MoveNode,
             "delete-node" => ActionVerb::DeleteNode,
             "set-contents" => ActionVerb::SetContents,
             _ => return None,
@@ -136,7 +137,7 @@ fn rows(
     let mut grouped = HashSet::new();
     for grant in &grants {
         match grant.verb {
-            ActionVerb::SetContents | ActionVerb::DeleteNode => {
+            ActionVerb::SetContents | ActionVerb::DeleteNode | ActionVerb::MoveNode => {
                 rows.push(standalone(&owner, grant, definitions))
             }
             verb if grouped.insert(verb) => rows.push(group(&owner, verb, &grants, definitions)),
@@ -234,14 +235,32 @@ fn group(
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     let name = match grant.verb {
         ActionVerb::SetContents => "set-contents",
+        ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
     let mut fields = root_fields(name, grant.verb.description(), definitions);
     fields.extend(grant.details());
-    let inputs = if grant.verb == ActionVerb::SetContents {
-        vec![argument(&ActionParameter::required("value", None), None)]
-    } else {
-        Vec::new()
+    let inputs = match (grant.verb, grant.instance) {
+        (ActionVerb::MoveNode, Some(action)) if action.supported => action
+            .signature
+            .arguments
+            .iter()
+            .map(|parameter| argument(parameter, None))
+            .collect(),
+        (ActionVerb::MoveNode, _) => vec![
+            argument(
+                &ActionParameter::required("direction", Some("before or after".into())),
+                None,
+            ),
+            argument(
+                &ActionParameter::required("sibling", Some("Eligible sibling node path".into())),
+                None,
+            ),
+        ],
+        (ActionVerb::SetContents, _) => {
+            vec![argument(&ActionParameter::required("value", None), None)]
+        }
+        _ => Vec::new(),
     };
     fields.push(arguments(inputs));
     if grant.verb == ActionVerb::SetContents && !grant.target.is_empty() {

@@ -237,6 +237,56 @@ impl Drop for Session {
 }
 
 #[test]
+fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io::Result<()> {
+    let dir = common::temp_dir()?;
+    common::create_project(dir.path(), &["rust"])?;
+    let path = dir.path().join("items.rs");
+    let module = "mod topic { fn nested() {} }";
+    let source = format!("{module}\nstruct Middle;\nstruct Last;\n");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(32)?;
+    let mut session = Session::open(dir.path(), &slave, master)?;
+    session.resize(&slave, 32, 110)?;
+    session.wait_for("items.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jl")?;
+    session.wait_for("fn nested")?;
+
+    for (keys, expected, last_label) in [
+        (
+            b"\x1bj\x1bj".as_slice(),
+            format!("struct Middle;\nstruct Last;\n{module}\n"),
+            "mod topic",
+        ),
+        (
+            b"\x1bj\x1bk".as_slice(),
+            format!("struct Middle;\n{module}\nstruct Last;\n"),
+            "struct Last",
+        ),
+    ] {
+        session.keys(keys)?;
+        session.wait_until("show the moved module selected", |screen| {
+            let view = screen.contents();
+            let mut rows = view
+                .lines()
+                .filter_map(|row| row.split_once("││").map(|(_, outline)| outline));
+            let selected = rows
+                .clone()
+                .any(|row| row.trim_start().starts_with("> ") && row.contains("mod topic"));
+            let last = rows.rfind(|row| row.contains("mod topic") || row.contains("struct Last"));
+            selected
+                && last.is_some_and(|row| row.contains(last_label))
+                && !view.contains("Actions:")
+        })?;
+        assert_eq!(fs::read_to_string(&path)?, expected);
+    }
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();

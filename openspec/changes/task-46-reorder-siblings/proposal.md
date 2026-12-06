@@ -1,0 +1,42 @@
+# Reorder sibling nodes
+
+## Why
+
+TASK-46 lets a reader or hosted agent change the order of existing nodes under one parent. Moving a checklist item
+should take its children and deadline with it, even when another item takes its old node path.
+
+## What Changes
+
+- Offer `move-node before <sibling node path>` and `move-node after <sibling node path>` on a permitted source node. For
+  example, on `guide.md#Guide/Usage`, `move-node before "guide.md#Guide/Install"` places the Usage section immediately
+  ahead of Install.
+- Give the outline two configurable shortcuts. `Alt+j` moves the selection down one sibling and `Alt+k` moves it up.
+  Each key executes immediately and keeps the moved node selected. Hosted-agent plans show the destination and require
+  approval.
+- Cover every source-backed sibling sequence in the packaged Rust and Markdown outlines wherever the format permits the
+  order and the rescan preserves each subtree.
+- Keep view entries, tags, action restrictions and references on the same nodes through a reorder, including descendants
+  whose positional paths change.
+
+Reparenting and moves between tracked source files belong to TASK-38. Language-aware repairs such as changing callers
+after reordering Rust parameters remain outside the action.
+
+## Capabilities
+
+### Modified Capabilities
+
+- `source-actions` defines discovery, grants, destination arguments and the verified result.
+- `format-components` defines how a format plugin describes legal placements and source boundaries.
+- `markdown-format` covers mixed blocks, sections, lists and their nested contents.
+- `rust-format` covers items, fields, variants, signature lists and annotations.
+- `outline-browser` adds direct sibling movement and follows the selected node.
+- `hosted-agent` binds a reviewed placement to its source, sibling and revision.
+- `sync` preserves saved data through a known change in node paths.
+- `ardent-schemas` describes the private recovery record for an interrupted view update.
+
+## Impact
+
+The action changes the order in one tracked source file. Ardent may also update view files that contain an affected
+anchor or reference, including views for other source files. Implementation spans the format interface and guest
+packages, core action and view types, the CLI host and the terminal keymap. Existing format plugins can continue to scan
+files without offering moves.

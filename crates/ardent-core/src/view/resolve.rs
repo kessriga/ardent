@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 
-use super::{FieldValue, Reference, Status, ViewEntry};
+use super::{FieldValue, Reference, Status, ViewEntry, ViewFile};
 use crate::outline::{self, Node, Outline};
 
 #[derive(Clone, Copy)]
@@ -230,17 +230,7 @@ impl<'a> AnchorIndex<'a> {
         previous: &HashMap<String, Reference>,
         refs: &mut IndexMap<String, Reference>,
     ) {
-        let mut rewritten = String::new();
-        let mut copied = 0;
-        let mut scan = 0;
-        while let Some(start) = text[scan..].find("@[") {
-            let start = scan + start + 2;
-            let Some(end) = reference_end(&text[start..]) else {
-                break;
-            };
-            let end = start + end;
-            let path = &text[start..end];
-            scan = end + 1;
+        rewrite_paths(text, |path| {
             let link = if let Some(link) = previous.get(path) {
                 link.clone()
             } else if let Some((target, status)) = self.exact_target(path, None) {
@@ -251,20 +241,114 @@ impl<'a> AnchorIndex<'a> {
                     was: (status == Status::Unconfirmed).then(|| path.to_owned()),
                 }
             } else {
-                continue;
+                return None;
             };
-            if link.path != path {
-                rewritten.push_str(&text[copied..start]);
-                rewritten.push_str(&link.path);
-                copied = end;
-            }
+            let replacement = (link.path != path).then(|| link.path.clone());
             refs.entry(link.path.clone()).or_insert(link);
+            replacement
+        });
+    }
+}
+
+impl ViewFile {
+    /// Apply a verified sibling permutation once to links in this file, including project-defined children.
+    pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            changed |= entry.remap_node_paths(paths);
         }
-        if copied != 0 {
-            rewritten.push_str(&text[copied..]);
-            *text = rewritten;
+        changed
+    }
+}
+
+impl ViewEntry {
+    /// Visit each node path whose position an authored entry can distinguish, in stored order.
+    pub fn visit_node_paths(&self, mut visit: impl FnMut(&str)) {
+        visit(&self.anchor.link.path);
+        for path in &self.disabled_action_candidates {
+            visit(path);
+        }
+        for reference in &self.refs {
+            visit(&reference.path);
+        }
+        let mut visit_text = |text: &str| {
+            for range in reference_ranges(text) {
+                visit(&text[range]);
+            }
+        };
+        for field in self.fields.values() {
+            match field {
+                FieldValue::Text(text) => visit_text(text),
+                FieldValue::Texts(texts) => texts.iter().for_each(|s| visit_text(s)),
+                _ => {}
+            }
         }
     }
+
+    pub(super) fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        let remap = |path: &str| outline::remap_path(paths, path);
+        let mut changed = false;
+        for link in std::iter::once(&mut self.anchor.link).chain(&mut self.refs) {
+            if let Some(new) = remap(&link.path) {
+                link.path = new;
+                changed = true;
+            }
+        }
+        self.disabled_action_candidates = std::mem::take(&mut self.disabled_action_candidates)
+            .into_iter()
+            .map(|path| match remap(&path) {
+                Some(new) => {
+                    changed = true;
+                    new
+                }
+                None => path,
+            })
+            .collect();
+        for field in self.fields.values_mut() {
+            match field {
+                FieldValue::Text(text) => changed |= rewrite_paths(text, remap),
+                FieldValue::Texts(texts) => {
+                    for text in texts {
+                        changed |= rewrite_paths(text, remap);
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+}
+
+fn rewrite_paths(text: &mut String, mut target: impl FnMut(&str) -> Option<String>) -> bool {
+    let mut rewritten = String::new();
+    let mut copied = 0;
+    for range in reference_ranges(text) {
+        let (start, end) = (range.start, range.end);
+        if let Some(new) = target(&text[range]) {
+            rewritten.push_str(&text[copied..start]);
+            rewritten.push_str(&new);
+            copied = end;
+        }
+    }
+    if copied == 0 {
+        return false;
+    }
+    rewritten.push_str(&text[copied..]);
+    *text = rewritten;
+    true
+}
+
+fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut scan = 0;
+    std::iter::from_fn(move || {
+        let start = scan + text[scan..].find("@[")? + 2;
+        let end = start + reference_end(&text[start..])?;
+        scan = end + 1;
+        Some(start..end)
+    })
 }
 
 fn reference_end(text: &str) -> Option<usize> {

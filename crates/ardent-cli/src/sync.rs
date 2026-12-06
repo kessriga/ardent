@@ -93,6 +93,7 @@ pub struct Report {
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
     // A hosted plan supplies approved tag revisions and receives the revisions written by sync.
     reviewed_tags: actions::TagRevisions,
+    positions: BTreeMap<String, String>,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     pub scanned: usize,
@@ -118,6 +119,7 @@ pub(crate) struct Project {
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
     pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
+    pub(crate) positions: views::identity::Snapshot,
 }
 
 impl Project {
@@ -126,6 +128,7 @@ impl Project {
             root: root.into(),
             formats: Arc::default(),
             browse_conflicts: Arc::default(),
+            positions: Default::default(),
         }
     }
 }
@@ -198,10 +201,12 @@ fn run_with_lock(
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
-    creation_store::recover(root).map_err(|source| SyncError::Io {
-        path: ardent_dir.clone(),
-        source,
-    })?;
+    creation_store::recover(root)
+        .and_then(|()| views::reorder::recover(root))
+        .map_err(|source| SyncError::Io {
+            path: ardent_dir.clone(),
+            source,
+        })?;
     let mut report = Report {
         reviewed_tags: track_tags.clone(),
         ..Report::default()
@@ -448,6 +453,7 @@ fn run_with_lock(
         report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {
+        project.positions.replace(report.positions.clone());
         report.tracked_files = walk.files;
         report.browse_formats = plugins;
         report.views = views;

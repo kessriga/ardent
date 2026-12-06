@@ -30,6 +30,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[AskAgent], "agent"),
             (&[CreateChild], "child"),
             (&[Delete], "delete"),
+            (&[MoveSiblingDown, MoveSiblingUp], "reorder"),
         ],
         (Context::Source, _) => &[
             (&[Left, Next, Previous, Right], "move"),
@@ -55,7 +56,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.node_edits.contains_key(&open.tree.selected)) => None,
-        [ShowActions | CreateChild | Delete] if browser.actions.is_none() => None,
+        [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
         [AskAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });

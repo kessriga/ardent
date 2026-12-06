@@ -43,7 +43,7 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         && keys.iter().all(|key| {
             matches!(
                 key.as_str(),
-                "set-contents" | "edit-contents" | "delete-node" | "delete"
+                "set-contents" | "edit-contents" | "delete-node" | "delete" | "move-node"
             ) || key.split_once(' ').is_some_and(|(verb, name)| {
                 matches!(verb, "set-property" | "set" | "create-node" | "create")
                     && name.contains('.')
@@ -152,6 +152,8 @@ pub enum ActionVerb {
     SetContents,
     #[serde(skip)]
     DeleteNode,
+    #[serde(skip)]
+    MoveNode,
 }
 
 impl ActionVerb {
@@ -160,6 +162,7 @@ impl ActionVerb {
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
             Self::SetContents => "Replaces the editable contents of the selected node.",
+            Self::MoveNode => "Moves the node and its descendants before or after a sibling.",
             Self::DeleteNode => crate::actions::DELETE_NODE_DESCRIPTION,
         }
     }
@@ -692,6 +695,7 @@ impl TagDefinitions {
         if owner == ROOT {
             visit(ActionVerb::SetProperty, "root.name");
             visit(ActionVerb::DeleteNode, "subtree");
+            visit(ActionVerb::MoveNode, "subtree");
         } else if let Some(tag) = self.custom.get(owner) {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
@@ -752,6 +756,10 @@ impl TagDefinitions {
     /// The root grant covers the selected source node and its descendants.
     pub fn grants_delete(&self, type_tag: &str) -> Result<bool, AssignmentError> {
         self.grants_action(type_tag, &[], |verb, _| verb == ActionVerb::DeleteNode)
+    }
+
+    pub fn grants_move(&self, type_tag: &str) -> Result<bool, AssignmentError> {
+        self.grants_action(type_tag, &[], |verb, _| verb == ActionVerb::MoveNode)
     }
 
     fn grants_action(
