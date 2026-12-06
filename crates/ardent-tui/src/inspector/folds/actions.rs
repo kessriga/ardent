@@ -57,7 +57,12 @@ impl<'a> Grant<'a> {
             grantors(self.granted_by.to_vec()),
         ];
         if let Some(action) = self.instance {
-            fields.push(scalar("node-path", &action.node_path, None));
+            fields.push((
+                "node-path".into(),
+                property("node-path", action.node_path.clone()),
+                None,
+                Contents::NodePath,
+            ));
             if let Some(reason) = &action.rejection {
                 fields.push(scalar("availability", reason, None));
             } else if !action.supported && action.can_change_enabled {

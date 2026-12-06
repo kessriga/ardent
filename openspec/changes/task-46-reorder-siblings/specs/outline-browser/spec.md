@@ -36,6 +36,17 @@ moved node at its resulting node path.
 - **WHEN** a refresh removes the file or changes the displayed action revision before the reader submits a placement
 - **THEN** the picker asks the reader to reopen the action list and leaves the source intact
 
+### Requirement: Preview a node path in one row
+
+The property viewer and action picker SHALL display a collapsed node path on one row. If the path exceeds the available
+width, the preview SHALL retain the visible prefix and end with `…`. Unfolding the row SHALL reveal the complete path.
+
+#### Scenario: Select a move with a long path
+
+- **WHEN** the reader selects a long node path in the property viewer or a placement in the move action picker
+- **THEN** selection keeps the path on one row, unfolding reveals the rest, and folding restores the one-row preview
+- **AND** choosing a placement uses its full node path
+
 ## MODIFIED Requirements
 
 ### Requirement: Choose a tracked file

@@ -579,7 +579,8 @@ properties it declares under the `#action` divider. Unfolding a row shows its co
 
 Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
 descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
-declarations and arguments in the inspector follow the same rule.
+declarations and arguments in the inspector follow the same rule. Long node paths also end with `…` in the property
+viewer and move picker. Press `l` to read the full path and `h` to fold it again.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and

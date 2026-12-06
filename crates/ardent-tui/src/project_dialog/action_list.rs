@@ -163,12 +163,11 @@ impl ActionList {
                 None,
             ));
             for placement in std::mem::take(&mut actions.moves) {
-                let mut row = Entry::detail(
+                entries.push(Entry::branch(
                     1,
                     format!("{} {}", placement.direction.as_str(), placement.sibling),
-                );
-                row.invocation = Some(Invocation::Move(placement));
-                entries.push(row);
+                    Some(Invocation::Move(placement)),
+                ));
             }
         }
         actions.create.clear();
@@ -360,6 +359,9 @@ impl ActionList {
                     Some(description) => {
                         return Text::from(render::description_preview(&label, description, width));
                     }
+                    None if row.expanded == Some(false) => {
+                        return Text::from(render::ellipsize(&label, width));
+                    }
                     None => display::wrapped_page(&label, width, height, offset),
                 };
                 if index == selected {
@@ -405,7 +407,7 @@ mod tests {
     fn move_choices_keep_the_direction_and_exact_sibling() {
         let placement = SiblingPlacement {
             direction: ardent_core::actions::MoveDirection::Before,
-            sibling: "notes.md#Install".into(),
+            sibling: "notes.md#章/long-section-name/Install".into(),
         };
         let mut list = ActionList::from_offers(
             "notes.md#Usage",
@@ -419,7 +421,26 @@ mod tests {
         assert!(
             matches!(list.selected_invocation(), Some(Invocation::Move(actual)) if *actual == placement)
         );
-        assert!(view(&list, 80, 8, 0).0.contains("before notes.md#Install"));
+        assert!(
+            view(&list, 80, 8, 0)
+                .0
+                .contains("/long-section-name/Install")
+        );
+        let compact = view(&list, 27, 8, 0).0;
+        let row = compact
+            .lines()
+            .find(|line| line.contains("before notes.md#"))
+            .expect("placement row");
+        assert!(row.trim_end().ends_with('…'), "{compact}");
+        assert!(!compact.contains("Install"));
+        list.navigate(Action::Unfold);
+        let full = view(&list, 27, 8, 0).0;
+        assert!(full.contains("Install"), "{full}");
+        assert!(
+            matches!(list.selected_invocation(), Some(Invocation::Move(actual)) if *actual == placement)
+        );
+        list.navigate(Action::Fold);
+        assert_eq!(view(&list, 27, 8, 0).0, compact);
     }
 
     #[test]

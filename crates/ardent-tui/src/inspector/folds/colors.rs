@@ -80,6 +80,7 @@ impl Row<'_> {
             | Contents::Argument(..)
             | Contents::Fields(_)
             | Contents::ActionEnabled { .. }
+            | Contents::NodePath
             | Contents::Scalar => None,
         };
         single

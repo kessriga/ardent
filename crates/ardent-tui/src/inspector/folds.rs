@@ -39,6 +39,7 @@ pub(crate) enum Contents {
     Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
+    NodePath,
     ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
     Definition(String, DeclarationField),
@@ -278,6 +279,10 @@ impl Row<'_> {
             self.contents,
             Contents::List(..) | Contents::Children(_) | Contents::Fields(_)
         )
+    }
+
+    pub(crate) fn path_expanded(&self, folds: &Folds) -> Option<bool> {
+        matches!(self.contents, Contents::NodePath).then(|| folds.opened.contains(&self.path))
     }
 
     pub fn nested(&self) -> bool {

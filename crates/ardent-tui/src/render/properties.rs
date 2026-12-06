@@ -222,6 +222,17 @@ pub(super) fn draw(
                 }
                 return Text::from(style.description_preview(&label, &property.value, cells));
             }
+            if let Some(expanded) = row.path_expanded(folds) {
+                if !expanded {
+                    let label = property_text(&prefix, &property.name, &property.value);
+                    return Text::from(style.line(super::ellipsize(&label, cells), 0));
+                }
+                if index != selected {
+                    return PropertyValue::default()
+                        .page(&prefix, property, &style, cells, height)
+                        .0;
+                }
+            }
             if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
                 let (text, page) =
                     value.page(&prefix, property, &style, width.saturating_sub(2), height);

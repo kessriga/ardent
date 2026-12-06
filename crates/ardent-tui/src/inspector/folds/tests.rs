@@ -65,6 +65,78 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
 }
 
 #[test]
+fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
+    use crate::inspector::{Inspection, InspectionOrigin, InspectionSubject};
+    use crate::instance_actions::InspectorAction;
+    use crate::render::snapshot;
+    use crate::tests::files;
+    use crate::{Browser, Screen};
+    use ardent_core::actions::AvailableActions;
+    use crossterm::event::KeyCode::Char;
+
+    let path = "markdown/shift-log.md#North Pier shift log/Evening shift/East ladder/list.1/item.3";
+    let offers = InspectorAction::explain(
+        path,
+        AvailableActions {
+            delete: Some(path.into()),
+            ..Default::default()
+        },
+    );
+    let owner = ActionOwner::Instance {
+        node: path.into(),
+        tag: "root".into(),
+    };
+    let actions = actions::instances(owner.clone(), offers.iter(), &TagDefinitions::default());
+    let Contents::Action(_, fields) = &actions[0].3 else {
+        unreachable!()
+    };
+    let load = |_: &str| Ok(function_document(false));
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let Screen::Outline(page) = &mut browser.opened.as_mut().expect("opened file").screen else {
+        unreachable!()
+    };
+    page.show_properties();
+    page.cursor
+        .as_mut()
+        .expect("property viewer")
+        .inspections
+        .push(Inspection {
+            subject: InspectionSubject::Action {
+                label: "@delete-node".into(),
+                key: "delete-node".into(),
+                owner,
+            },
+            origin: InspectionOrigin::Fold(Vec::new()),
+            row: fields
+                .iter()
+                .position(|f| f.0 == "node-path")
+                .expect("node-path"),
+            action_fields: fields.clone(),
+            rows: vec![],
+            folds: Folds::default(),
+            value: Default::default(),
+        });
+    let screen = |browser: &Browser| snapshot(browser, 66, 28).0.join("\n");
+    let compact = screen(&browser);
+    let row = compact
+        .lines()
+        .find(|line| line.contains("node-path:"))
+        .expect("path row");
+    assert!(
+        row.contains("markdown/shift-log.md#") && row.contains('…'),
+        "{row}"
+    );
+    assert!(!compact.contains("item.3"));
+    browser.key(Char('l'), 12, false, &load);
+    let expanded = screen(&browser);
+    assert!(expanded.contains("item.3"), "{expanded}");
+    browser.key(Char('h'), 12, false, &load);
+    assert_eq!(screen(&browser), compact);
+    Ok(())
+}
+
+#[test]
 fn delete_properties_explain_the_subtree_once() {
     use crate::instance_actions::InspectorAction;
     use ardent_core::actions::AvailableActions;

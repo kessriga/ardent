@@ -532,6 +532,16 @@ fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
     }
 }
 
+pub(crate) fn ellipsize(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if prefix(text, width) == text {
+        return text.to_owned();
+    }
+    format!("{}…", prefix(text, width - 1))
+}
+
 // Ratatui clips single-line rows. Only format the part that can reach the window.
 fn prefix(text: &str, width: usize) -> &str {
     if text.len() <= width {
