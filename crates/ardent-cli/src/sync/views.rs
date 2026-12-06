@@ -34,7 +34,7 @@ pub(crate) use edit::save_edit;
 pub(crate) use edit::save_edit_with_result;
 mod files;
 mod tags;
-pub(crate) use tags::tag_properties;
+pub(crate) use tags::{TagRows, tag_properties};
 
 use context::Context;
 use files::Files;

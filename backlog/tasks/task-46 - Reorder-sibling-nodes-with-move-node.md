@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 19:13'
+updated_date: '2026-12-06 19:59'
 labels: []
 milestone: m-4
 dependencies: []
@@ -91,6 +91,10 @@ once, offer legal pairs to the picker and agent, and verify asymmetric placement
 
 Remove the offered property from all action declarations and inspector projections. Display long node paths with the
 same one-line ellipsis and full-text access as descriptions. Verify both interfaces and update the specs.
+
+Use the displayed type and every tags reference for transitive property lookup. Drive inspector rows from qualified
+declarations, retain concrete values and edit targets, and verify tag.final, optional references, diamonds and cycle
+checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -125,4 +129,12 @@ Removed the offered property from the action declaration and all action inspecto
 list executable choices. Long node paths now fit on one row with an ellipsis. Terminal regression tests cover the
 screenshot path, folding and unfolding it, and choosing a move by its full path. The fast gate passed 357 tests, and all
 16 items passed strict OpenSpec validation.
+
+Property inspection now follows type and every listed tag at each level, including optional references. Actions,
+arguments, property declarations and source nodes share the same declaration lookup. Qualified identities keep rows
+distinct and preserve selection when labels collide. Required tag application and write permissions keep their existing
+rules.
+
+The property lookup regressions and surrounding fast gate passed (105 core, 198 terminal and 56 CLI tests). Strict
+OpenSpec validation passed all 16 items.
 <!-- SECTION:NOTES:END -->

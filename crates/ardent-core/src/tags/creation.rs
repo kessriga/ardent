@@ -101,9 +101,6 @@ impl TagDefinitions {
         let mut index = 0;
         while index < draft.nodes.len() {
             let node = &draft.nodes[index];
-            let meta = self
-                .inspect_tag(&node.node_type)
-                .ok_or_else(|| format!("unresolved draft node type {}", node.node_type))?;
             let defaults = if node.owner == "." {
                 Fields::new()
             } else {
@@ -117,14 +114,19 @@ impl TagDefinitions {
             };
             self.resolve_properties(
                 node,
-                &meta.properties,
+                &self
+                    .properties_through(&node.node_type, &[], super::PrototypeEdges::Required)
+                    .map_err(|e| e.to_string())?,
                 &defaults,
                 inputs.get(&node.owner),
                 &mut draft.properties,
             )?;
-            for child in meta.children {
+            for child in self
+                .required_children(&node.node_type, &[])
+                .map_err(|error| error.to_string())?
+            {
                 let node = &draft.nodes[index];
-                let component = draft_owner_component(&child);
+                let component = draft_owner_component(child);
                 let owner = if node.owner == "." {
                     component
                 } else {
@@ -134,7 +136,7 @@ impl TagDefinitions {
                     return Err(format!("invalid required child {child:?}"));
                 }
                 let ty = self
-                    .declared_child_type(&node.node_type, &child)
+                    .declared_child_type(&node.node_type, child)
                     .unwrap_or(ROOT)
                     .to_owned();
                 if let Some(existing) = owners.get(&owner) {
@@ -241,11 +243,11 @@ impl TagDefinitions {
         source_value: impl Fn(&str) -> Option<&'a str>,
         child_default: impl Fn(&str) -> Option<&'a str>,
     ) -> Result<Vec<DraftProperty>, String> {
-        let meta = self
-            .inspect_tag(node_type)
-            .ok_or_else(|| format!("unresolved draft node type {node_type}"))?;
+        let keys = self
+            .properties_through(node_type, &[], super::PrototypeEdges::Required)
+            .map_err(|e| e.to_string())?;
         let mut fields = Vec::new();
-        for key in meta.properties {
+        for key in keys {
             let Some(definition) = self.property_definition(&key).filter(|d| d.required) else {
                 continue;
             };

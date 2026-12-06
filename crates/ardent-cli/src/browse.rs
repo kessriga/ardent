@@ -253,11 +253,11 @@ fn load(
         &mut properties,
         &mut declarations,
     );
-    presentation.diagnostics.extend(tag_rows.diagnostics);
+    presentation.diagnostics.append(&mut tag_rows.diagnostics);
     let property_definitions = properties::finish(
         &structure,
         &details,
-        &tag_rows.members,
+        &tag_rows,
         &defaults,
         Arc::make_mut(&mut properties),
         &mut declarations,
@@ -378,8 +378,21 @@ mod tests {
             assert_eq!(properties[3].value, "true");
             assert_eq!(properties[4].name, "name");
             assert_eq!(properties[4].value, document.outline.nodes[index].name());
-            assert_eq!(properties[5].name, "checked");
-            properties[5].value.clone()
+            let declared_value = |key| {
+                let (row, _) = properties
+                    .iter()
+                    .enumerate()
+                    .find(|(row, _)| {
+                        document
+                            .declarations
+                            .get(&(index, *row))
+                            .is_some_and(|id| id == key)
+                    })
+                    .expect("inherited checkbox declaration");
+                properties[row].value.clone()
+            };
+            assert_eq!(declared_value("tag.final"), "true");
+            declared_value("markdown.checkbox.checked")
         };
         assert_eq!(checkbox(&first), "false");
         let checkbox_tag = first

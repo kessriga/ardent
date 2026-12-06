@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use ardent_core::properties::{EditKind, Property};
+use ardent_core::properties::EditKind;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Rgb;
 
@@ -25,7 +25,7 @@ pub(crate) enum InspectionKind {
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
     Action(&'a str, &'a [folds::Field]),
-    Property(&'a str, &'a [Property]),
+    Property(&'a str, &'a [folds::Field]),
     Tag(&'a str),
     Child(&'a str, &'a str),
 }
@@ -53,16 +53,12 @@ pub(crate) enum InspectionSubject {
 }
 
 impl InspectionSubject {
-    fn source<'a>(
-        &'a self,
-        rows: &'a [Property],
-        fields: &'a [folds::Field],
-    ) -> InspectionRows<'a> {
+    fn source<'a>(&'a self, fields: &'a [folds::Field]) -> InspectionRows<'a> {
         match self {
             Self::Action { label, .. } | Self::Argument(label) => {
                 InspectionRows::Action(label, fields)
             }
-            Self::Property(key) => InspectionRows::Property(key, rows),
+            Self::Property(key) => InspectionRows::Property(key, fields),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
         }
@@ -98,15 +94,14 @@ pub(super) struct Inspection {
     pub subject: InspectionSubject,
     origin: InspectionOrigin,
     pub folds: Folds,
-    pub rows: Vec<Property>,
-    action_fields: Vec<folds::Field>,
+    fields: Vec<folds::Field>,
     pub row: usize,
     pub value: PropertyValue,
 }
 
 impl Inspection {
     pub(crate) fn source(&self) -> InspectionRows<'_> {
-        self.subject.source(&self.rows, &self.action_fields)
+        self.subject.source(&self.fields)
     }
 
     pub(crate) fn title_tag_color(
@@ -120,70 +115,6 @@ impl Inspection {
                 Some((0..id.len(), definitions.tag_color(id)?))
             }
         }
-    }
-}
-
-fn metadata(
-    definition: PropertyDefinition,
-    owner: &str,
-    definitions: &TagDefinitions,
-) -> Vec<Property> {
-    let allowed = definition.allowed_values.as_ref().map(|values| {
-        let kind = definition.kind();
-        values
-            .iter()
-            .filter_map(|value| kind?.display(value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    });
-    let description = definition.description.or_else(|| {
-        definitions
-            .project_property_source(owner)
-            .map(|_| String::new())
-    });
-    [
-        ("type", Some("property".to_owned())),
-        ("description", description),
-        ("value-type", Some(definition.value_type)),
-        ("inline", Some(definition.inline.to_string())),
-        ("required", Some(definition.required.to_string())),
-        ("allowed-values", allowed),
-        (
-            "show-when-empty",
-            Some(
-                definition
-                    .show_when_empty
-                    .unwrap_or_else(|| definitions.show_when_empty("property"))
-                    .to_string(),
-            ),
-        ),
-        (
-            "name",
-            Some(owner.rsplit('.').next().unwrap_or(owner).to_owned()),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| {
-        Some(Property {
-            name: name.into(),
-            value: value?,
-            inline: false,
-        })
-    })
-    .collect()
-}
-
-fn metadata_key(name: &str) -> Option<&'static str> {
-    match name {
-        "type" => Some("root.type"),
-        "name" => Some("root.name"),
-        "value-type" => Some("property.value-type"),
-        "inline" => Some("property.inline"),
-        "required" => Some("property.required"),
-        "allowed-values" => Some("property.allowed-values"),
-        "show-when-empty" => Some("root.show-when-empty"),
-        "description" => Some("root.description"),
-        _ => None,
     }
 }
 
@@ -225,25 +156,23 @@ impl Page {
     ) -> Option<Inspection> {
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
-        let mut action_fields = Vec::new();
         let (subject, fields) = match (kind, row.declared_child()) {
             (InspectionKind::Property, _)
                 if let Some((owner, properties)) = row.action_fields() =>
             {
-                action_fields = properties.to_vec();
                 (
                     InspectionSubject::Action {
                         label: row.property.value.clone(),
                         owner: owner.clone(),
                         key: row.path.last()?.clone(),
                     },
-                    Vec::new(),
+                    properties.to_vec(),
                 )
             }
-            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => {
-                action_fields = properties.to_vec();
-                (InspectionSubject::Argument(name.to_owned()), Vec::new())
-            }
+            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => (
+                InspectionSubject::Argument(name.to_owned()),
+                properties.to_vec(),
+            ),
             (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
                 self.document.tag_definitions.inspect_tag(id)?;
                 (InspectionSubject::Tag(id.into()), Vec::new())
@@ -264,7 +193,7 @@ impl Page {
                 };
                 (
                     InspectionSubject::Property(key.into()),
-                    metadata(definition, key, &self.document.tag_definitions),
+                    folds::property_fields(definition, key, &self.document.tag_definitions),
                 )
             }
             (InspectionKind::Tag, _) => {
@@ -284,8 +213,7 @@ impl Page {
             subject,
             origin,
             folds: Folds::default(),
-            rows: fields,
-            action_fields,
+            fields,
             row: 0,
             value: PropertyValue::default(),
         })
@@ -355,20 +283,8 @@ impl Page {
             if current.subject != inspection.subject || current.origin != inspection.origin {
                 break;
             }
-            if current.rows != inspection.rows {
-                let old = inspection.rows.get(inspection.row);
-                inspection.row = old
-                    .and_then(|old| current.rows.iter().position(|row| row.name == old.name))
-                    .unwrap_or_else(|| inspection.row.min(current.rows.len().saturating_sub(1)));
-                if current.rows.get(inspection.row) != old {
-                    inspection.value = PropertyValue::default();
-                }
-                inspection.rows = current.rows;
-            }
-            inspection.action_fields = current.action_fields;
-            let metadata = inspection
-                .subject
-                .source(&inspection.rows, &inspection.action_fields);
+            inspection.fields = current.fields;
+            let metadata = inspection.subject.source(&inspection.fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
             let selected = rows
                 .iter()
@@ -404,6 +320,7 @@ mod tests {
     use std::io;
 
     use ardent_core::config::BrowserPreferences;
+    use ardent_core::properties::Property;
     use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
 
     use super::*;
@@ -763,6 +680,22 @@ mod tests {
             for _ in 0..row {
                 press(&mut browser, Down);
             }
+            let select_value_type = |browser: &mut Browser| {
+                let inspection = browser
+                    .property_cursor()
+                    .expect("viewer")
+                    .inspections
+                    .last()
+                    .expect("property");
+                let offset = inspection
+                    .fields
+                    .iter()
+                    .position(|f| f.2.as_deref() == Some("property.value-type"))
+                    .expect("value-type");
+                for _ in 0..offset {
+                    press(browser, Down);
+                }
+            };
             let before = snapshot(&browser, 70, 18).0;
             if start == Char('v') {
                 assert!(
@@ -772,7 +705,7 @@ mod tests {
                 );
             }
             press(&mut browser, Char('v'));
-            let inspected = snapshot(&browser, 70, 18).0.join("\n");
+            let inspected = snapshot(&browser, 80, 36).0.join("\n");
             assert!(inspected.contains("┌─⁘task.deadline properties─"));
             assert!(!inspected.contains('›'));
             let mut below = inspected.as_str();
@@ -780,6 +713,7 @@ mod tests {
                 "task.deadline",
                 "type: #property",
                 "When the task is due.",
+                "final: true",
                 "value-type: String",
                 "inline: true",
             ] {
@@ -788,16 +722,12 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            for _ in 0..4 {
-                press(&mut browser, Down);
-            }
+            select_value_type(&mut browser);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
-            for _ in 0..4 {
-                press(&mut browser, Down);
-            }
+            select_value_type(&mut browser);
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);
@@ -834,7 +764,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Tab, Char('p'), Down] {
+        for key in [Down, Tab, Char('p'), Down, Down] {
             browser.key(key, 0, false, &load);
         }
         let screen = |browser: &Browser| snapshot(browser, 40, 8);
@@ -885,7 +815,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Tab, Char('p'), Down, Char('p')] {
+        for key in [Down, Tab, Char('p'), Down, Down, Char('p')] {
             browser.key(key, 5, false, &load);
         }
         assert!(
@@ -896,10 +826,18 @@ mod tests {
         );
         state.set(1);
         browser.refresh(files(None), &load);
+        assert!(
+            snapshot(&browser, 70, 18)
+                .0
+                .join("\n")
+                .contains("root.description")
+        );
+        browser.key(Esc, 5, false, &load);
         let screen = snapshot(&browser, 70, 18).0.join("\n");
         assert!(
             screen.contains("markdown.checkbox.checked")
-                && screen.contains("> ⚬ value-type: Boolean"),
+                && screen.contains("> ⚬ description:")
+                && !screen.contains("Checked?"),
             "{screen}"
         );
         state.set(0);
@@ -908,7 +846,7 @@ mod tests {
             snapshot(&browser, 70, 18)
                 .0
                 .join("\n")
-                .contains("> ⚬ value-type: Boolean")
+                .contains("> ⚬ description: Checked?")
         );
         state.set(2);
         browser.refresh(files(None), &load);

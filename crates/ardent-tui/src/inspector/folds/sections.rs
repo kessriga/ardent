@@ -247,7 +247,7 @@ mod tests {
         };
         &fields
             .iter()
-            .find(|f| f.0 == "description")
+            .find(|f| f.2.as_deref() == Some("root.description"))
             .expect("description")
             .1
             .value
@@ -353,7 +353,7 @@ formats: {rust: {}}",
             };
             let arguments = fields
                 .iter()
-                .find(|f| f.0 == "arguments")
+                .find(|f| f.2.as_deref() == Some("action.arguments"))
                 .expect("arguments");
             let Contents::Fields(inputs) = &arguments.3 else {
                 return Err("expected inputs".into());
@@ -363,7 +363,7 @@ formats: {rust: {}}",
             };
             let choices = selector
                 .iter()
-                .find(|f| f.0 == "allowed-values")
+                .find(|f| f.2.as_deref() == Some("argument.allowed-values"))
                 .expect("choices");
             let Contents::Fields(entries) = &choices.3 else {
                 return Err("expected allowed list".into());
@@ -391,7 +391,9 @@ formats: {rust: {}}",
                 );
             }
             assert!(fields.iter().all(|f| f.0 != "offered"));
-            let arguments = details.iter().find(|f| f.0 == "arguments");
+            let arguments = details
+                .iter()
+                .find(|f| f.2.as_deref() == Some("action.arguments"));
             if grant.verb == ActionVerb::SetProperty {
                 let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
                     return Err("expected concrete arguments".into());

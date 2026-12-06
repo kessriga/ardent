@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ardent_core::actions::PrimaryAction;
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{self, ChildDefaultField, TagDefinitions, TagMetadata};
+use ardent_core::tags::{self, ChildDefaultField, PropertyDefinition, TagDefinitions, TagMetadata};
 
 mod actions;
 mod colors;
@@ -398,24 +398,9 @@ impl Page {
             rows: Vec::new(),
         };
         match inspection {
-            Some(InspectionRows::Action(_, fields)) => {
+            Some(InspectionRows::Action(_, fields) | InspectionRows::Property(_, fields)) => {
                 for (root, field) in fields.iter().enumerate() {
                     projection.field(root, &[], field.clone(), None, &mut Vec::new());
-                }
-            }
-            Some(InspectionRows::Property(owner, metadata)) => {
-                for (root, field) in metadata.iter().enumerate() {
-                    let key = super::metadata_key(&field.name);
-                    let row = Row {
-                        section: None,
-                        property: Cow::Borrowed(field),
-                        root,
-                        path: vec![key.unwrap_or(&field.name).into()],
-                        declaration: key.map(str::to_owned),
-                        node_property: None,
-                        contents: metadata_contents(field, key, owner),
-                    };
-                    projection.append(row, None, &mut Vec::new());
                 }
             }
             Some(InspectionRows::Child(owner, child)) => {
@@ -563,7 +548,7 @@ impl Page {
                 &mut entry.row,
                 &mut entry.folds,
                 &mut entry.value,
-                Some(entry.subject.source(&entry.rows, &entry.action_fields)),
+                Some(entry.subject.source(&entry.fields)),
             ),
             None => (&mut cursor.row, &mut cursor.folds, &mut cursor.value, None),
         };
@@ -750,16 +735,7 @@ impl<'a> Projection<'a, '_> {
             Contents::Declaration(key) => {
                 if let Some(definition) = doc.definition(key) {
                     if open {
-                        super::metadata(definition, key, &doc.tag_definitions)
-                            .into_iter()
-                            .map(|field| {
-                                let declaration =
-                                    super::metadata_key(&field.name).map(str::to_owned);
-                                let contents =
-                                    metadata_contents(&field, declaration.as_deref(), key);
-                                (field.name.clone(), field, declaration, contents)
-                            })
-                            .collect()
+                        property_fields(definition, key, &doc.tag_definitions)
                     } else {
                         vec![]
                     }
@@ -788,6 +764,54 @@ fn property(name: &str, value: String) -> Property {
         value,
         inline: false,
     }
+}
+
+pub(super) fn property_fields(
+    definition: PropertyDefinition,
+    owner: &str,
+    definitions: &TagDefinitions,
+) -> Vec<Field> {
+    let allowed = definition.allowed_values.as_ref().map(|values| {
+        let kind = definition.kind();
+        values
+            .iter()
+            .filter_map(|value| kind?.display(value))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    let description = definition.description.or_else(|| {
+        definitions
+            .project_property_source(owner)
+            .map(|_| String::new())
+    });
+    let bindings = [
+        ("root.description", description),
+        ("property.value-type", Some(definition.value_type)),
+        ("property.inline", Some(definition.inline.to_string())),
+        ("property.required", Some(definition.required.to_string())),
+        ("property.allowed-values", allowed),
+        (
+            "root.show-when-empty",
+            Some(
+                definition
+                    .show_when_empty
+                    .unwrap_or_else(|| definitions.show_when_empty("property"))
+                    .to_string(),
+            ),
+        ),
+        (
+            "root.name",
+            Some(owner.rsplit('.').next().unwrap_or(owner).to_owned()),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| {
+        let field = property(key, value?);
+        let contents = metadata_contents(&field, Some(key), owner);
+        Some((key.into(), field, Some(key.into()), contents))
+    })
+    .collect();
+    instance_fields(definitions, "property", bindings)
 }
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
@@ -830,6 +854,92 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
         .collect()
 }
 
+/// Bind contextual values and interactions to the declarations inherited through type and tags.
+fn instance_fields(
+    definitions: &TagDefinitions,
+    type_tag: &str,
+    bindings: Vec<Field>,
+) -> Vec<Field> {
+    let tags = definitions
+        .required_tags(type_tag)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    let keys = definitions
+        .property_keys(type_tag, &tags)
+        .unwrap_or_default();
+    entity_fields(definitions, Some(type_tag), &tags, &keys, bindings)
+}
+
+fn entity_fields(
+    definitions: &TagDefinitions,
+    type_tag: Option<&str>,
+    tags: &[String],
+    keys: &[String],
+    bindings: Vec<Field>,
+) -> Vec<Field> {
+    let mut fields = Vec::new();
+    let mut values = BTreeMap::new();
+    let mut supplemental = Vec::new();
+    for field in bindings {
+        if let Some(key) = &field.2 {
+            values.insert(key.clone(), field);
+        } else {
+            supplemental.push(field);
+        }
+    }
+    let labels = tags::label_suffixes(
+        keys.iter()
+            .map(|key| (key.as_str(), key.rsplit('.').next().unwrap_or(key)))
+            .chain(
+                supplemental
+                    .iter()
+                    .map(|field| (field.0.as_str(), field.0.as_str())),
+            ),
+    );
+    for key in keys {
+        let label = labels[key.as_str()];
+        if let Some(mut field) = values.remove(key) {
+            field.0.clone_from(key);
+            field.1.name = label.into();
+            fields.push(field);
+            continue;
+        }
+        // An absent allowed-values constraint permits any value of the argument's type.
+        if key == "argument.allowed-values" || key == "property.allowed-values" {
+            continue;
+        }
+        let (value, contents) = match key.as_str() {
+            "root.type" => {
+                let Some(id) = type_tag else { continue };
+                (id.to_owned(), Contents::Tag(id.to_owned(), None))
+            }
+            "root.tags" => (
+                tags.iter()
+                    .map(|id| format!("#{id}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                Contents::List(Items::Tags(None), tags.to_vec()),
+            ),
+            _ => (
+                type_tag
+                    .and_then(|id| definitions.prototype_value(id, key))
+                    .unwrap_or_default(),
+                Contents::Scalar,
+            ),
+        };
+        fields.push((
+            key.clone(),
+            property(label, value),
+            Some(key.clone()),
+            contents,
+        ));
+    }
+    fields.extend(supplemental);
+    fields
+}
+
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
     let edit_label = match meta.edit_action.as_ref().map(|edit| &edit.action) {
         Some(PrimaryAction::SetProperty(key)) => {
@@ -851,14 +961,8 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             contents,
         ));
     };
-    if let Some(type_tag) = meta.type_tag {
-        add(
-            "type",
-            type_tag.clone(),
-            Some("root.type"),
-            Contents::Tag(type_tag, None),
-        );
-    }
+    let type_tag = meta.type_tag;
+    let tag_ids = meta.tags.clone();
     if let Some(description) = meta.description.or_else(|| {
         definitions
             .declaration_edit(owner, DeclarationField::TagDescription)
@@ -916,11 +1020,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Children(owner.into()), meta.children),
     );
+    let keys = meta.properties;
     add(
         "properties",
-        meta.properties.join(", "),
+        keys.join(", "),
         None,
-        Contents::List(Items::Properties, meta.properties),
+        Contents::List(Items::Properties, keys.clone()),
     );
     let actions = actions::declarations(ActionOwner::Tag(owner.into()), &meta.actions, definitions);
     let summary = actions
@@ -946,7 +1051,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("root.name"),
         Contents::Scalar,
     );
-    fields
+    entity_fields(definitions, type_tag.as_deref(), &tag_ids, &keys, fields)
 }
 
 #[cfg(test)]

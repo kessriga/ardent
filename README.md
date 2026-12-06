@@ -313,7 +313,8 @@ review priority preserves the issue priority. The other checkbox has its own pro
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
 `issue.priority`. The `review` tag declares a second integer called `priority`. In the property viewer, follow a tag’s
-`type` to `#tag`, then to `#root`, where the chain ends. Expand `tags` to inspect additional prototypes.
+`type` to `#tag`, then to `#root`, where the chain ends. Ardent follows both `type` and every entry in `tags` at each
+step. A property reached by two paths appears once.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -371,9 +372,10 @@ review.priority: 1
 
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
-`fields`. Each description belongs to that entity. Every property declaration has type `#property`, which extends
-`#root` and declares `value-type` and `inline`. Its inherited `show-when-empty` setting defaults to true. Ardent also
-reads the earlier member keys `type` and `visible`.
+`fields`. Each description belongs to that entity. Every property declaration has type `#property`, which inherits from
+`#tag` and declares `value-type` and `inline`. Its inherited `show-when-empty` setting defaults to true. Ardent also
+reads the earlier member keys `type` and `visible`. Actions use the same lookup. For example, `@set-property` has type
+`#action` and inherits `final` from `#tag`.
 
 Use the declaring tag's full ID in YAML. The editor uses the shortest name that identifies the property on that node.
 For example, if a computed property and the Markdown task view both supply a deadline, their labels are

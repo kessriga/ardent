@@ -97,7 +97,7 @@ impl TagDefinitions {
                 };
                 let tag = tag.as_str();
                 if !self.custom.contains_key(tag)
-                    && builtins::tag(tag).is_none()
+                    && builtins::description(tag).is_none()
                     && !is_format_reference(tag, formats)
                 {
                     return Err(format!("{id}: unknown tag {tag:?}"));
@@ -117,7 +117,7 @@ impl TagDefinitions {
             }
             if let Some(tag) = self.custom.get(id) {
                 extension.validate(id, &tag.children, &tag.properties, tag.is_final)?;
-            } else if builtins::tag(id).is_some() {
+            } else if builtins::description(id).is_some() {
                 extension.validate(id, &[], &Members::default(), true)?;
             } else if !is_format_reference(id, formats) {
                 return Err(format!("tag-extensions: unknown tag {id:?}"));

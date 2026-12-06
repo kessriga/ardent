@@ -73,7 +73,10 @@ impl TagDefinitions {
 
     fn visibility_destination(&self, key: &str) -> Option<(&'static str, Option<bool>)> {
         let custom = self.custom.get(key);
-        if custom.is_none() && !self.formats.contains_key(key) && builtins::tag(key).is_none() {
+        if custom.is_none()
+            && !self.formats.contains_key(key)
+            && builtins::description(key).is_none()
+        {
             return None;
         }
         if let Some(value) = self.extensions.get(key).and_then(|tag| tag.show_when_empty) {

@@ -367,6 +367,13 @@ fn format_ancestors<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+enum PrototypeEdges {
+    BeforeFormatResolution,
+    All,
+    Required,
+}
+
 impl TagDefinitions {
     pub fn is_empty(&self) -> bool {
         self.custom.is_empty() && self.extensions.is_empty()
@@ -387,11 +394,10 @@ impl TagDefinitions {
             .values()
             .flat_map(|tag| &tag.tags)
             .chain(self.extensions.values().flat_map(|e| &e.tags))
-            .filter(|r| r.contributes())
             .map(TagReference::id)
             .chain(self.extensions.keys().map(String::as_str))
             .chain(self.configured_tag_values())
-            .filter(|&id| builtins::tag(id).is_none() && !self.custom.contains_key(id))
+            .filter(|&id| builtins::description(id).is_none() && !self.custom.contains_key(id))
             .collect()
     }
 
@@ -435,19 +441,7 @@ impl TagDefinitions {
         let previous_deferred = std::mem::replace(&mut self.deferred_tags, deferred_tags);
         let validate = || {
             self.validate_creation_declarations()?;
-            for id in self
-                .custom
-                .keys()
-                .chain(self.formats.keys())
-                .chain(self.extensions.keys())
-            {
-                if self.declared_tag_refs(id).any(TagReference::contributes)
-                    && let Err(AssignmentError::Invalid(reason)) =
-                        self.visit_prototypes(std::iter::once(id.as_str()), |_| {})
-                {
-                    return Err(reason);
-                }
-            }
+            self.validate_hierarchy(PrototypeEdges::All)?;
             self.validate_child_defaults()
         };
         if let Err(error) = validate() {
@@ -509,31 +503,37 @@ impl TagDefinitions {
     }
 
     pub fn contains_tag(&self, id: &str) -> bool {
-        builtins::tag(id).is_some() || self.custom.contains_key(id) || self.formats.contains_key(id)
+        builtins::description(id).is_some()
+            || self.custom.contains_key(id)
+            || self.formats.contains_key(id)
     }
 
-    /// The implicit ancestor for instance values comes before any contributing tags.
-    fn prototypes(&self, id: &str) -> Option<Vec<&str>> {
-        let mut parents = if let Some((parents, _)) = builtins::tag(id) {
-            parents.to_vec()
-        } else {
-            self.declaration(id)?;
-            vec![if self.custom.contains_key(id) {
-                TAG
-            } else {
-                ROOT
-            }]
-        };
-        parents.extend(
-            self.declared_tag_refs(id)
-                .filter(|r| r.contributes())
-                .map(TagReference::id),
-        );
-        Some(parents)
+    fn prototype_type(&self, id: &str) -> Option<&'static str> {
+        match id {
+            ROOT => None,
+            TAG => Some(ROOT),
+            _ if self.contains_tag(id) => Some(TAG),
+            _ => None,
+        }
+    }
+
+    fn prototype_edges<'a>(&'a self, id: &str, edges: PrototypeEdges) -> Option<Vec<&'a str>> {
+        self.contains_tag(id).then(|| {
+            self.prototype_type(id)
+                .into_iter()
+                .chain(
+                    self.declared_tag_refs(id)
+                        .filter(|reference| {
+                            !matches!(edges, PrototypeEdges::Required) || reference.contributes()
+                        })
+                        .map(TagReference::id),
+                )
+                .collect()
+        })
     }
 
     pub fn tag_description(&self, id: &str) -> Option<&str> {
-        if let Some((_, description)) = builtins::tag(id) {
+        if let Some(description) = builtins::description(id) {
             return Some(description);
         }
         self.custom
@@ -590,11 +590,8 @@ impl TagDefinitions {
         {
             return Err(format!("unknown tag reference {tag:?}"));
         }
-        let mut children = BTreeMap::<&str, Vec<&str>>::new();
-        let mut remaining = BTreeMap::new();
-        let mut ready = BTreeSet::new();
         for (id, tag) in &self.custom {
-            if builtins::tag(id).is_some()
+            if builtins::description(id).is_some()
                 || !id.split('.').all(valid_property_name)
                 || id
                     .split_once('.')
@@ -626,48 +623,44 @@ impl TagDefinitions {
                     _ => {}
                 }
             }
-            let mut custom_dependencies = 0;
-            for prototype in self
-                .declared_tag_refs(id)
-                .filter(|r| r.contributes())
-                .map(TagReference::id)
-            {
-                if self.custom.contains_key(prototype) {
-                    children.entry(prototype).or_default().push(id);
-                    custom_dependencies += 1;
-                } else if builtins::tag(prototype).is_none()
+            for prototype in self.declared_tag_refs(id).map(TagReference::id) {
+                if !self.custom.contains_key(prototype)
+                    && builtins::description(prototype).is_none()
                     && !is_format_reference(prototype, &formats)
                 {
                     return Err(format!("{id}: unknown tag {prototype:?}"));
                 }
             }
-            if custom_dependencies == 0 {
-                ready.insert(id.as_str());
-            }
-            remaining.insert(id.as_str(), custom_dependencies);
         }
-        // Visit custom declarations after their contributing tags without recursing on user input.
-        while let Some(tag) = ready.pop_first() {
-            for id in children.get(tag).into_iter().flatten().copied() {
-                if let Some(count) = remaining.get_mut(id) {
-                    *count -= 1;
-                    if *count == 0 {
-                        ready.insert(id);
-                    }
-                }
-            }
-        }
-        if let Some((id, _)) = remaining.into_iter().find(|(_, count)| *count != 0) {
-            return Err(format!("cyclic tag hierarchy involving {id}"));
-        }
+        self.validate_hierarchy(PrototypeEdges::BeforeFormatResolution)?;
         self.validate_creation_declarations()?;
         self.validate_child_defaults()
+    }
+
+    fn validate_hierarchy(&self, edges: PrototypeEdges) -> Result<(), String> {
+        let ids = self
+            .custom
+            .keys()
+            .chain(self.formats.keys())
+            .chain(self.extensions.keys())
+            .map(String::as_str);
+        self.visit_graph(ids, edges, |_| {})
+            .map_err(|error| error.to_string())
     }
 
     /// Visit each declaration after its contributing prototypes, once across all roots, preserving assignment order.
     fn visit_prototypes<'a>(
         &'a self,
         ids: impl DoubleEndedIterator<Item = &'a str>,
+        visit: impl FnMut(&'a str),
+    ) -> Result<(), AssignmentError> {
+        self.visit_graph(ids, PrototypeEdges::Required, visit)
+    }
+
+    fn visit_graph<'a>(
+        &'a self,
+        ids: impl DoubleEndedIterator<Item = &'a str>,
+        edges: PrototypeEdges,
         mut visit: impl FnMut(&'a str),
     ) -> Result<(), AssignmentError> {
         let mut pending: Vec<_> = ids.rev().map(|id| (id, false)).collect();
@@ -682,13 +675,19 @@ impl TagDefinitions {
                     "cyclic tag hierarchy involving {id}"
                 )));
             } else if seen.insert(id) {
-                active.insert(id);
-
+                if matches!(edges, PrototypeEdges::BeforeFormatResolution) && !self.contains_tag(id)
+                {
+                    continue;
+                }
                 if self.deferred_tags.contains(id) {
+                    if matches!(edges, PrototypeEdges::All) {
+                        continue;
+                    }
                     return Err(AssignmentError::UnavailableTag(id.into()));
                 }
+                active.insert(id);
                 let parents = self
-                    .prototypes(id)
+                    .prototype_edges(id, edges)
                     .ok_or_else(|| AssignmentError::Invalid(format!("unresolved tag {id:?}")))?;
                 pending.push((id, true));
                 pending.extend(parents.into_iter().rev().map(|parent| (parent, false)));

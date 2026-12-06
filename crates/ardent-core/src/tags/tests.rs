@@ -7,6 +7,60 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn property_lookup_follows_every_type_and_tag_once() -> Result<(), Box<dyn Error>> {
+    let yaml = "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  shared: {color: '#123456', properties: {note: string}, actions: [[create-node, demo.item]]}
+  left: {color: '#123456', tags: [demo.missing, shared], properties: {note: integer}}
+  right: {color: '#123456', tags: [shared]}
+tag-extensions:
+  action: {tags: [{tag: left, required: false}]}
+";
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    defs.resolve_formats(BTreeMap::new(), BTreeSet::from(["demo.missing".to_owned()]))?;
+    let keys = defs.property_keys("action", &["right".into()])?;
+    for key in [
+        "root.name",
+        "tag.final",
+        "action.enabled",
+        "shared.note",
+        "left.note",
+    ] {
+        assert_eq!(
+            keys.iter().filter(|k| k.as_str() == key).count(),
+            1,
+            "{key}"
+        );
+    }
+    assert!(defs.required_tags("action")?.is_empty());
+    assert!(
+        defs.action_declarations("action", &[])?
+            .iter()
+            .all(|a| a.target != "demo.item")
+    );
+    let cycle = yaml.replace(
+        "right: {color: '#123456', tags: [shared]}",
+        "right: {color: '#123456', tags: [{tag: right, required: false}]}",
+    );
+    assert!(
+        Config::from_yaml(&cycle)
+            .expect_err("optional cycle")
+            .to_string()
+            .contains("cyclic")
+    );
+    let cycle =
+        "schema: 1\nformats: {demo: {}}\ntag-extensions: {tag: {tags: [demo.missing, action]}}";
+    assert!(
+        Config::from_yaml(cycle)
+            .expect_err("cycle through a built-in type")
+            .to_string()
+            .contains("cyclic")
+    );
+    Ok(())
+}
+
+#[test]
 fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml("schema: 1\ntag-definitions: {set-property: {color: '#ffffff'}}")?
         .tag_definitions;
@@ -27,7 +81,10 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     }
     assert!(defs.property_definition("action.offered").is_none());
     let argument = defs.inspect_tag("argument").ok_or("missing argument tag")?;
-    assert_eq!(defs.prototypes("argument"), Some(vec!["root"]));
+    assert_eq!(
+        defs.prototype_edges("argument", PrototypeEdges::All),
+        Some(vec!["tag"])
+    );
     for key in [
         "root.name",
         "root.description",
@@ -446,9 +503,18 @@ fn repeated_tags_preserve_assignment_order_and_a_single_label() -> Result<(), Bo
 fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
 -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml(CONFIG)?.tag_definitions;
-    assert_eq!(defs.prototypes("root"), Some(vec![]));
-    assert_eq!(defs.prototypes("tag"), Some(vec!["root"]));
-    assert_eq!(defs.prototypes("property"), Some(vec!["root"]));
+    assert_eq!(
+        defs.prototype_edges("root", PrototypeEdges::All),
+        Some(vec![])
+    );
+    assert_eq!(
+        defs.prototype_edges("tag", PrototypeEdges::All),
+        Some(vec!["root"])
+    );
+    assert_eq!(
+        defs.prototype_edges("property", PrototypeEdges::All),
+        Some(vec!["tag"])
+    );
     assert_eq!(
         defs.tag_description("issue"),
         Some("Work that needs a decision or a fix.")

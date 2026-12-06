@@ -9,6 +9,82 @@ use super::*;
 use crate::tests::scanned_document;
 
 #[test]
+fn set_property_and_its_arguments_show_transitively_inherited_declarations() {
+    let schema = ardent_core::config::Config::from_yaml(
+        "schema: 1
+tag-definitions:
+  audit: {color: '#abcdef', properties: {note: string, actions: string}}
+  reviewed: {color: '#123456', tags: [audit]}
+tag-extensions:
+  action: {tags: [{tag: reviewed, required: false}]}
+  argument: {tags: [reviewed]}
+  property: {tags: [reviewed]}",
+    )
+    .expect("valid declarations")
+    .tag_definitions;
+    let tag = tag_fields(
+        "reviewed",
+        schema.inspect_tag("reviewed").expect("reviewed"),
+        &schema,
+    );
+    assert!(
+        tag.iter()
+            .any(|f| f.0 == "audit.actions" && f.1.name == "audit.actions")
+    );
+    assert!(tag.iter().any(|f| f.0 == "actions" && f.2.is_none()));
+    let tag_type = tag_fields("tag", schema.inspect_tag("tag").expect("tag"), &schema);
+    assert!(tag_type.iter().any(|f| f.2.as_deref() == Some("tag.final")));
+    let actions = actions::declarations(
+        ActionOwner::Tag("root".into()),
+        &schema
+            .action_declarations("root", &[])
+            .expect("root grants"),
+        &schema,
+    );
+    let set = actions
+        .iter()
+        .find(|f| f.0 == "set-property")
+        .expect("set property");
+    let Contents::Action(_, fields) = &set.3 else {
+        unreachable!()
+    };
+    let assert_fields = |fields: &[Field]| {
+        for (key, value) in [("tag.final", "true"), ("audit.note", "")] {
+            assert!(
+                fields
+                    .iter()
+                    .any(|f| f.2.as_deref() == Some(key) && f.1.value == value)
+            );
+        }
+    };
+    assert_fields(fields);
+    let Contents::Fields(arguments) = &fields
+        .iter()
+        .find(|f| f.2.as_deref() == Some("action.arguments"))
+        .expect("arguments")
+        .3
+    else {
+        unreachable!()
+    };
+    let Contents::Argument(_, fields) = &arguments[0].3 else {
+        unreachable!()
+    };
+    assert_fields(fields);
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.2.as_deref() == Some("root.tags") && f.1.value == "#reviewed")
+    );
+    assert_fields(&property_fields(
+        schema
+            .property_definition("action.enabled")
+            .expect("enabled"),
+        "action.enabled",
+        &schema,
+    ));
+}
+
+#[test]
 fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     use crate::instance_actions::InspectorAction;
     use ardent_core::actions::{AvailableActions, MoveDirection, SiblingPlacement};
@@ -37,7 +113,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     };
     let field = |key| fields.iter().find(|f| f.0 == key).expect("action field");
     assert!(fields.iter().all(|f| f.0 != "offered"));
-    let Contents::Fields(inputs) = &field("arguments").3 else {
+    let Contents::Fields(inputs) = &field("action.arguments").3 else {
         unreachable!()
     };
     let Contents::Argument(_, direction) = &inputs[0].3 else {
@@ -46,7 +122,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     assert!(
         direction
             .iter()
-            .any(|f| f.0 == "allowed-values" && f.1.value == "before, after")
+            .any(|f| f.0 == "argument.allowed-values" && f.1.value == "before, after")
     );
     let Contents::Argument(_, sibling) = &inputs[1].3 else {
         unreachable!()
@@ -54,14 +130,14 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     assert!(
         sibling
             .iter()
-            .any(|f| f.0 == "value-type" && f.1.value == "NodePath")
+            .any(|f| f.0 == "argument.value-type" && f.1.value == "NodePath")
     );
     assert!(
         sibling
             .iter()
-            .any(|f| f.0 == "required" && f.1.value == "true")
+            .any(|f| f.0 == "argument.required" && f.1.value == "true")
     );
-    assert!(!sibling.iter().any(|f| f.0 == "allowed-values"));
+    assert!(!sibling.iter().any(|f| f.0 == "argument.allowed-values"));
 }
 
 #[test]
@@ -112,8 +188,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
                 .iter()
                 .position(|f| f.0 == "node-path")
                 .expect("node-path"),
-            action_fields: fields.clone(),
-            rows: vec![],
+            fields: fields.clone(),
             folds: Folds::default(),
             value: Default::default(),
         });
@@ -167,10 +242,10 @@ fn delete_properties_explain_the_subtree_once() {
             .map(|f| f.1.value.as_str())
     };
     assert_eq!(
-        value("description"),
+        value("root.description"),
         Some("Deletes the node and its descendants from the source file.")
     );
-    assert_eq!(value("arguments"), Some(""));
+    assert_eq!(value("action.arguments"), Some(""));
     assert_eq!(value("signature"), None);
     assert_eq!(value("scope"), None);
 }
@@ -198,7 +273,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
     let fields = tag_fields("sample.param", metadata, &definitions);
     let (_, edit, _, _) = fields
         .iter()
-        .find(|(id, ..)| id == "edit-action")
+        .find(|(id, ..)| id == "tag.edit-action")
         .expect("primary edit");
     assert_eq!(edit.value, "@set-property param.name");
 }
@@ -223,7 +298,7 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
         };
         let inputs = properties
             .iter()
-            .find(|f| f.0 == "arguments")
+            .find(|f| f.0 == "action.arguments")
             .expect("arguments");
         let Contents::Fields(entries) = &inputs.3 else {
             unreachable!()
@@ -233,7 +308,7 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
         };
         let allowed = selector
             .iter()
-            .find(|f| f.0 == "allowed-values")
+            .find(|f| f.0 == "argument.allowed-values")
             .expect("allowed types");
         assert_eq!(allowed.2.as_deref(), Some("argument.allowed-values"));
         assert!(allowed.1.value.is_empty());
@@ -435,7 +510,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
             unfold(subject, &path);
             path.push(action);
             unfold(subject, &path);
-            path.push("granted-by");
+            path.push("action.granted-by");
             let visible = rows(subject);
             let row = visible
                 .iter()
@@ -462,11 +537,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(page(&mut browser), &child_path);
     child_path.push("set-property");
     unfold(page(&mut browser), &child_path);
-    for name in ["arguments", "property"] {
+    for name in ["action.arguments", "property"] {
         child_path.push(name);
         unfold(page(&mut browser), &child_path);
     }
-    child_path.push("allowed-values");
+    child_path.push("argument.allowed-values");
     unfold(page(&mut browser), &child_path);
     let child_name = format!("root.name on {child}");
     child_path.push(&child_name);
@@ -1066,7 +1141,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     assert!(
         metadata
             .iter()
-            .any(|r| r.section.as_deref() == Some("#property")
+            .any(|r| r.declaration.as_deref() == Some("property.value-type")
                 && r.property.name == "value-type"
                 && r.property.value == "Boolean")
     );
@@ -1081,8 +1156,10 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
     ).map_err(io::Error::other)?.tag_definitions;
     let page = Page::new(doc)?;
     let mut folds = Folds::default();
-    folds.opened.insert(vec!["tags".into()]);
-    folds.opened.insert(vec!["tags".into(), "review".into()]);
+    folds.opened.insert(vec!["root.tags".into()]);
+    folds
+        .opened
+        .insert(vec!["root.tags".into(), "review".into()]);
     let rows = page.fold_rows(
         PropertyList::Modal,
         Some(InspectionRows::Tag("owner")),
@@ -1090,13 +1167,13 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
     );
     let tags = rows
         .iter()
-        .find(|row| row.path == ["tags"])
+        .find(|row| row.path == ["root.tags"])
         .expect("tags row");
     assert_eq!(tags.declaration.as_deref(), Some("root.tags"));
     assert_eq!(tags.property.value, "#base #review");
     let required = rows
         .iter()
-        .find(|row| row.path == ["tags", "review", "required"])
+        .find(|row| row.path == ["root.tags", "review", "required"])
         .expect("reference setting");
     assert_eq!(required.property.value, "false");
     assert!(

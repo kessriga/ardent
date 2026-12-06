@@ -5,9 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{
-    ACTION, ARGUMENT, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions,
-};
+use super::{ActionVerb, AssignmentError, FormatTag, ROOT, TagDefinitions};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -53,6 +51,19 @@ pub struct TagMetadata {
 }
 
 impl TagDefinitions {
+    /// Intrinsic values supplied by the prototype when an entity has no more specific binding.
+    pub fn prototype_value(&self, type_tag: &str, key: &str) -> Option<String> {
+        match key {
+            "tag.final" => Some(self.is_final(type_tag).to_string()),
+            "tag.edit-action" => self.edit_action(type_tag).map(|edit| match edit.action {
+                PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
+                PrimaryAction::SetContents => "@set-contents".into(),
+            }),
+            "root.show-when-empty" => Some(self.show_when_empty(type_tag).to_string()),
+            _ => None,
+        }
+    }
+
     pub fn tag_color(&self, id: &str) -> Option<Rgb> {
         self.custom.get(id).map(|tag| tag.color)
     }
@@ -244,63 +255,65 @@ impl TagDefinitions {
             .collect())
     }
 
+    fn is_final(&self, id: &str) -> bool {
+        self.custom
+            .get(id)
+            .map(|tag| tag.is_final)
+            .or_else(|| self.formats.get(id).map(|tag| tag.is_final))
+            .unwrap_or(true)
+    }
+
+    /// Qualified property declarations reached through the type and every listed tag.
+    pub fn property_keys(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<Vec<String>, AssignmentError> {
+        self.properties_through(type_tag, tags, super::PrototypeEdges::All)
+    }
+
+    pub(super) fn properties_through(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        edges: super::PrototypeEdges,
+    ) -> Result<Vec<String>, AssignmentError> {
+        let mut keys = IndexSet::new();
+        self.visit_graph(
+            std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
+            edges,
+            |owner| {
+                keys.extend(
+                    super::builtins::properties(owner)
+                        .iter()
+                        .map(|(key, _, _)| (*key).to_owned()),
+                );
+                for members in self
+                    .declaration(owner)
+                    .map(|(_, p)| p)
+                    .into_iter()
+                    .chain(self.extensions.get(owner).map(|ext| &ext.properties))
+                {
+                    keys.extend(members.keys().map(|name| format!("{owner}.{name}")));
+                }
+            },
+        )?;
+        Ok(keys.into_iter().collect())
+    }
+
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {
-        let type_tag = match id {
-            ROOT => None,
-            TAG => Some(ROOT.into()),
-            _ => Some(TAG.into()),
-        };
+        let type_tag = self.prototype_type(id).map(str::to_owned);
         let tags = self
             .declared_tag_refs(id)
             .map(|r| r.id().to_owned())
             .collect();
-        let mut properties = IndexSet::new();
+        let properties = self.property_keys(id, &[]).ok()?;
         let mut children = IndexSet::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
-            let builtins: &[&str] = match owner {
-                ROOT => &[
-                    "root.type",
-                    "root.tags",
-                    "root.description",
-                    "root.show-when-empty",
-                    "root.name",
-                ],
-                TAG => &["tag.color", "tag.edit-action", "tag.final"],
-                ACTION => &["action.enabled", "action.granted-by", "action.arguments"],
-                PROPERTY => &[
-                    "property.required",
-                    "property.value-type",
-                    "property.inline",
-                    "property.allowed-values",
-                ],
-                ARGUMENT => &[
-                    "argument.required",
-                    "argument.value-type",
-                    "argument.allowed-values",
-                ],
-                _ => &[],
-            };
-            properties.extend(builtins.iter().copied().map(String::from));
             children.extend(self.declared_children(owner).cloned());
-            if let Some((_, members)) = self.declaration(owner) {
-                properties.extend(members.keys().map(|name| format!("{owner}.{name}")));
-            }
-            if let Some(extension) = self.extensions.get(owner) {
-                properties.extend(
-                    extension
-                        .properties
-                        .keys()
-                        .map(|name| format!("{owner}.{name}")),
-                );
-            }
         })
         .ok()?;
-        let is_final = self
-            .custom
-            .get(id)
-            .map(|t| t.is_final)
-            .or_else(|| self.formats.get(id).map(|t| t.is_final))
-            .unwrap_or(true);
+        let is_final = self.is_final(id);
         Some(TagMetadata {
             type_tag,
             tags,
@@ -311,7 +324,7 @@ impl TagDefinitions {
             edit_action: self.edit_action(id),
             children: children.into_iter().collect(),
             actions: self.action_declarations(id, &[]).ok()?,
-            properties: properties.into_iter().collect(),
+            properties,
         })
     }
 }

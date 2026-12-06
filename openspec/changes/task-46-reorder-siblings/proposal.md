@@ -25,7 +25,8 @@ after reordering Rust parameters remain outside the action.
 
 ### Modified Capabilities
 
-- `node-tags` removes the list of concrete choices from action properties. The action picker lists those choices.
+- `node-tags` removes the list of concrete choices from action properties. The action picker lists those choices. The
+  inspector looks up properties through each entity’s type and tags.
 - `source-actions` defines discovery, grants, destination arguments and the verified result.
 - `format-components` defines how a format plugin describes legal placements and source boundaries.
 - `markdown-format` covers mixed blocks, sections, lists and their nested contents.

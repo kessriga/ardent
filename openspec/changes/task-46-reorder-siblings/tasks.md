@@ -62,6 +62,9 @@
 - [ ] 5.3 At finalization record the maintainer's passing `just check` (or its explicitly delegated run) after the last
       code or input change.
 
+- [x] 5.4 Resolve inspector rows from declarations on the full type and tag chain. Test optional edges, shared
+      declarations and the inherited `tag.final` row on actions.
+
 ## Workflow follow-up
 
 - Archive the change and include the updated specs and completed TASK-46 record in the implementation PR.

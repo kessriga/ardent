@@ -117,6 +117,13 @@ execution, including when a previously approved step changed the revision.
   groups, reuse the original parse and reuse a candidate scan when two consecutive placements produce identical bytes.
   Hosted review prepares only the action proposed in the plan.
 
+## Property lookup
+
+The inspector starts at the entity's type and each assigned tag. At every prototype it follows the type first and then
+every listed tag in order. It collects each qualified declaration once. For example, `@set-property` inherits
+`tag.final` through `#action` and `#tag`. An optional tag reference contributes declarations to this lookup. The
+`required` setting governs automatic tag application during creation.
+
 ## Compatibility
 
 Ship updated Markdown and Rust guest packages with the host. A missing optional export disables the action for that

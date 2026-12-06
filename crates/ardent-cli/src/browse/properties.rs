@@ -1,7 +1,7 @@
 //! Join declaration metadata and order the displayed rows after views and formulas have consumed source properties.
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
-use crate::sync::views::Defaults;
+use crate::sync::views::{Defaults, TagRows};
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
@@ -50,7 +50,7 @@ pub(super) fn hidden_empty_nodes(
 pub(super) fn finish(
     structure: &Structure,
     details: &Details,
-    custom_members: &BTreeMap<usize, Vec<String>>,
+    tag_rows: &TagRows,
     defaults: &Defaults<'_>,
     properties: &mut NodeProperties,
     declarations: &mut BTreeMap<(usize, usize), String>,
@@ -67,13 +67,28 @@ pub(super) fn finish(
             let position = order.len();
             order.entry(key.to_owned()).or_insert(position);
         };
-        for key in [
-            "root.type",
-            "root.tags",
-            "root.description",
-            "root.show-when-empty",
-            "root.name",
-        ] {
+        let type_tag = if schema.contains_tag(&item.type_tag) {
+            &item.type_tag
+        } else {
+            "root"
+        };
+        let assigned: Vec<_> = tag_rows
+            .labels
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(tag, _)| tag.clone())
+            .collect();
+        let inherited =
+            type_members
+                .entry((type_tag, assigned))
+                .or_insert_with_key(|(kind, assigned)| {
+                    schema
+                        .property_keys(kind, assigned)
+                        .or_else(|_| schema.property_keys(kind, &[]))
+                        .unwrap_or_default()
+                });
+        for key in inherited.iter() {
             include(key);
         }
         for key in details.members.get(&node).into_iter().flatten() {
@@ -99,16 +114,7 @@ pub(super) fn finish(
             include(&key);
             declarations.insert((node, row), key);
         }
-        let type_members = type_members.entry(&item.type_tag).or_insert_with(|| {
-            schema
-                .inspect_tag(&item.type_tag)
-                .map(|tag| tag.properties)
-                .unwrap_or_default()
-        });
-        for key in type_members.iter() {
-            include(key);
-        }
-        for key in custom_members.get(&node).into_iter().flatten() {
+        for key in tag_rows.members.get(&node).into_iter().flatten() {
             include(key);
         }
         declarations.insert((node, rows.len()), "root.type".into());
@@ -148,7 +154,11 @@ pub(super) fn finish(
                 value: if key == "root.name" {
                     item.name().to_owned()
                 } else {
-                    defaults.value(node, key).unwrap_or_default().to_owned()
+                    defaults
+                        .value(node, key)
+                        .map(str::to_owned)
+                        .or_else(|| schema.prototype_value(type_tag, key))
+                        .unwrap_or_default()
                 },
                 inline: definition.inline,
             });
@@ -314,7 +324,10 @@ tag-definitions:
         finish(
             &structure,
             &Details::default(),
-            &[(0, members.map(str::to_owned).into())].into(),
+            &TagRows {
+                members: [(0, members.map(str::to_owned).into())].into(),
+                ..TagRows::default()
+            },
             &Defaults::resolve(
                 &config.tag_definitions,
                 &structure.outline,
