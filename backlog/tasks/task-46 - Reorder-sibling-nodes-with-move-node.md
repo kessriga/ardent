@@ -19,8 +19,8 @@ ordinal: 46000
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Readers and hosted agents need to change the order of nodes that already share a parent. For example, a reader may want
-to move a Markdown section earlier in the same chapter. TASK-38 covers relocation to a different parent or file. This
-smaller action can ship first.
+to move a Markdown section earlier in the same chapter. Deliver sibling reordering first. TASK-38 covers moves anywhere
+they are permitted in the project, including this same-parent case.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
