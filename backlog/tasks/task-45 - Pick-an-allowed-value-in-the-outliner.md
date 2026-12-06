@@ -1,16 +1,17 @@
 ---
 id: TASK-45
 title: Pick an allowed value in the outliner
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:15'
-updated_date: '2026-12-05 23:20'
+updated_date: '2026-12-06 08:19'
 labels: []
 dependencies:
   - TASK-43
 references:
   - TASK-43
+  - openspec/changes/archive/2026-12-06-task-43-source-action-coverage
 type: feature
 ordinal: 45000
 ---
@@ -33,8 +34,8 @@ and choose one from the keyboard.
 <!-- DOD:BEGIN -->
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
-- [ ] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 Record the maintainer’s passing just check after the last code fix.
+- [x] #3 OpenSpec change archived in the same PR when the task has one
+- [x] #4 Record the maintainer’s passing just check after the last code fix.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -54,3 +55,11 @@ permitting value-type: tag in project properties. The final gate remains with th
 Terminal tests verified cancellation, saving a tag reference across a reopen, and disabling an action. The editor tests
 verify that empty allowed values cannot submit. All 43 packaged terminal tests passed.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Readers can choose a Boolean, a tag reference, or an explicitly allowed value from the keyboard when editing a property
+or creating a node. PR #57 shipped the picker and archived its OpenSpec requirements with TASK-43. TASK-43 records that
+the delegated `just check` passed after the final fixes, including 721 workspace tests and 11 recipe tests.
+<!-- SECTION:FINAL_SUMMARY:END -->
