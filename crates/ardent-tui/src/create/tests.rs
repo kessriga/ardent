@@ -291,7 +291,7 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         !snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("Child type")
+            .contains("child-type:")
     );
     browser.actions = Some(Arc::new(Mutex::new(Fixture {
         types: vec![
@@ -303,20 +303,29 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
     assert!(
-        picker.contains("┌─Child type") && picker.contains("│> rust.fn"),
+        picker.contains("child-type: rust.fn") && !picker.contains("┌─Child type"),
         "{picker}"
     );
     assert!(
-        picker.contains("│  rust.empty │") && !picker.contains("+ rust."),
+        picker.contains(" rust.empty ") && !picker.contains("> rust."),
         "{picker}"
     );
+    let lines: Vec<_> = picker.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| line.contains("child-type: rust.fn"))
+        .expect("type input");
+    let column = |line: &str, value: &str| line.split_once(value).expect("type").0.chars().count();
+    let value_column = column(lines[row], "rust.fn");
+    assert_eq!(column(lines[row + 1], "rust.fn"), value_column);
+    assert_eq!(column(lines[row + 2], "rust.empty"), value_column);
     for key in [Char('h'), KeyCode::Left, Esc] {
         press(&mut browser, key, &load);
         assert!(
             !snapshot(&browser, 110, 30)
                 .0
                 .join("\n")
-                .contains("┌─Child type")
+                .contains("child-type:")
         );
         press(&mut browser, Char('o'), &load);
     }
@@ -327,13 +336,10 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("│> rust.empty │")
+            .contains("child-type: rust.empty")
     );
     let narrow = snapshot(&browser, 16, 34).0.join("\n");
-    assert!(
-        narrow.contains("┌─Child type") && narrow.contains("│> rust.empt │"),
-        "{narrow}"
-    );
+    assert!(narrow.contains("rust.empty"), "{narrow}");
     press(&mut browser, KeyCode::Right, &load);
     assert!(submissions.lock().expect("submissions").is_empty());
     assert!(
@@ -367,7 +373,7 @@ fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
     }
     let menu = snapshot(&browser, 70, 18).0.join("\n");
     assert!(
-        menu.contains("> rust.kind16") && !menu.contains("rust.kind5"),
+        menu.contains("child-type: rust.kind16") && !menu.contains("rust.kind5"),
         "{menu}"
     );
     press(&mut browser, Char('l'), &load);

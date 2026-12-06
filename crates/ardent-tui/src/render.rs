@@ -1,6 +1,7 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
 mod description;
+pub(super) mod dropdown;
 pub(crate) use description::{description_page, description_preview};
 mod formula;
 mod pane_hints;
@@ -19,7 +20,7 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyList};
@@ -344,10 +345,7 @@ fn outline_rows(
     let selected = open.tree.selected;
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
-    let choices = open.create.as_ref().and_then(|draft| draft.type_choices());
-    if let Some(draft) = &open.create
-        && choices.is_none()
-    {
+    if let Some(draft) = &open.create {
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
@@ -355,6 +353,11 @@ fn outline_rows(
         let line = |(index, property)| outline_line(open, index, property, nodes.width, theme);
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
+        // Finite-choice rows keep the field label in their first span.
+        let column = draft_lines
+            .get(draft.focused_row())
+            .and_then(|line| line.spans.first())
+            .map_or(2, |label| 2 + label.width());
         let after = rows().skip(insertion).map(line);
         let visible = before
             .chain(
@@ -365,8 +368,17 @@ fn outline_rows(
             .chain(after)
             .take(height);
         selected_list(frame, nodes, visible, position - start);
-        if let Some(choices) = draft.value_choices() {
-            value_menu(frame, nodes, position - start, indent + 2, choices);
+        if let Some((types, chosen)) = draft.type_choices() {
+            dropdown::draw(
+                frame,
+                nodes,
+                position - start,
+                column,
+                types.iter().map(|kind| printable(&kind.child_type)),
+                Some(chosen),
+            );
+        } else if let Some(choices) = draft.value_choices() {
+            dropdown::values(frame, nodes, position - start, column, choices);
         }
         return;
     }
@@ -374,9 +386,7 @@ fn outline_rows(
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
-        Some(cursor)
-            if choices.is_none() && cursor.list == PropertyList::Inline && properties > 0 =>
-        {
+        Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
             let position = node_position + 1 + cursor.row;
             let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
             (
@@ -396,105 +406,36 @@ fn outline_rows(
         .take(height)
         .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
     selected_list(frame, nodes, visible, position - start);
-    let indent = 2 * (open.tree.row_prefix(selected).0 + 1);
-    if let Some((types, chosen)) = choices {
-        choice_menu(
-            frame,
-            nodes,
-            position - start,
-            indent,
-            "Child type",
-            types.iter().map(|kind| printable(&kind.child_type)),
-            Some(chosen),
-        );
-    } else if let Some(values) = property_choices {
-        value_menu(frame, nodes, position - start, indent, values);
+    if let Some(values) = property_choices {
+        let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
+        let column = open
+            .cursor
+            .as_ref()
+            .filter(|cursor| cursor.list == PropertyList::Inline)
+            .and_then(|cursor| {
+                open.property_rows(selected, PropertyList::Inline)
+                    .nth(cursor.row)
+            })
+            .map_or(indent + 4, |(_, property)| {
+                let prefix = inline_property_prefix(indent, nodes.width.into());
+                2 + Line::from(property_text(&prefix, &property.name, "")).width()
+            });
+        dropdown::values(frame, nodes, position - start, column, values);
     }
 }
 
-fn value_menu(
-    frame: &mut Frame<'_>,
-    pane: Rect,
-    row: usize,
-    indent: usize,
-    (values, chosen): (&[String], usize),
-) {
-    let labels = values
-        .iter()
-        .map(|value| match value.as_str() {
-            "" => "(empty)".to_owned(),
-            text if text == "(empty)"
-                || text.trim() != text
-                || !text.escape_debug().eq(text.chars()) =>
-            {
-                format!("{text:?}")
-            }
-            text => text.to_owned(),
-        })
-        .chain(values.is_empty().then(|| "No allowed values".to_owned()));
-    choice_menu(
-        frame,
-        pane,
-        row,
-        indent,
-        "Allowed values",
-        labels,
-        (!values.is_empty()).then_some(chosen),
-    );
+fn outline_indent(depth: usize, width: usize) -> usize {
+    depth
+        .saturating_mul(2)
+        .min(width / 2)
+        .min(width.saturating_sub(4))
 }
 
-fn choice_menu(
-    frame: &mut Frame<'_>,
-    pane: Rect,
-    row: usize,
-    indent: usize,
-    title: &str,
-    labels: impl Iterator<Item = String>,
-    chosen: Option<usize>,
-) {
-    if pane.is_empty() {
-        return;
-    }
-    let labels: Vec<_> = labels.map(Line::from).collect();
-    let width = labels
-        .iter()
-        .map(Line::width)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(5)
-        .max(title.len() + 3)
-        .min(usize::from(pane.width)) as u16;
-    let x = pane.x
-        + indent
-            .saturating_add(2)
-            .min(usize::from(pane.width - width)) as u16;
-    let anchor = row.min(usize::from(pane.height - 1)) as u16;
-    let below = pane.height - anchor - 1;
-    let wanted = labels.len().min(8) as u16 + 2;
-    let open_below = below >= wanted || below >= anchor;
-    let space = if open_below { below } else { anchor };
-    let height = wanted.min(space.max(1));
-    let y = if open_below {
-        pane.y + (anchor + 1).min(pane.height - 1)
-    } else {
-        pane.y + anchor - height
-    };
-    let area = Rect::new(x, y, width, height);
-    frame.render_widget(Clear, area);
-    let mut content = if height > 2 && usize::from(width) >= title.len() + 2 {
-        pane_with_border(frame, area, title.into(), Style::default())
-    } else {
-        area
-    };
-    content.width -= u16::from(content.width > 3);
-    let list = List::new(labels)
-        .highlight_symbol(if content.width > 2 { "> " } else { "" })
-        .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-    frame.render_stateful_widget(
-        list,
-        content,
-        &mut ListState::default().with_selected(chosen),
-    );
+fn inline_property_prefix(indent: usize, width: usize) -> String {
+    format!(
+        "{}{PROPERTY_MARKER} ",
+        " ".repeat((indent + 2).min(width.saturating_sub(3)))
+    )
 }
 
 fn outline_line(
@@ -506,17 +447,9 @@ fn outline_line(
 ) -> Line<'static> {
     let (depth, marker) = open.tree.row_prefix(index);
     let width = usize::from(width);
-    // The list reserves two cells for selection. Keep room for the property bullet.
-    let max_indent = width.saturating_sub(3);
-    let node_indent = depth
-        .saturating_mul(2)
-        .min(width / 2)
-        .min(max_indent.saturating_sub(1));
+    let node_indent = outline_indent(depth, width);
     if let Some((row, property)) = property {
-        let prefix = format!(
-            "{}{PROPERTY_MARKER} ",
-            " ".repeat((node_indent + 2).min(max_indent))
-        );
+        let prefix = inline_property_prefix(node_indent, width);
         let cursor = open
             .cursor
             .as_ref()
@@ -600,8 +533,11 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
-        if draft.value_choices().is_some() {
-            return style.line(label + &printable(&draft.text), 0);
+        if let Some((values, chosen)) = draft.value_choices() {
+            let value = values
+                .get(chosen)
+                .map_or_else(String::new, |v| dropdown::label(v));
+            return style.line(label + &value, 0);
         }
         return editable_line(
             label,

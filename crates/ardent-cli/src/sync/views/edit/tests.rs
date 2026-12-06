@@ -112,6 +112,50 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 }
 
 #[test]
+fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = CONFIG.replace(
+        "reviewer: {value-type: string, inline: true}",
+        "reviewer: {value-type: string, required: true, allowed-values: ['', Ada]}",
+    );
+    fs::write(dir.join("config.yaml"), config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    let original = FieldValue::Text("Ada".into());
+    entry
+        .fields
+        .insert("review.reviewer".into(), original.clone());
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::String,
+            original,
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "review.reviewer".into(),
+        row_name: "review.reviewer".into(),
+        original: "Ada".into(),
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    let session = sync::Project::new(root);
+    let report = sync::run_at(&session, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let bytes = fs::read(dir.join(TAG_PATH))?;
+    let error = save_edit(&session, &target, "", &|| true).expect_err("required reviewer");
+    assert!(
+        error.to_string().contains("review.reviewer is required"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.join(TAG_PATH))?, bytes);
+    Ok(())
+}
+
+#[test]
 fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();

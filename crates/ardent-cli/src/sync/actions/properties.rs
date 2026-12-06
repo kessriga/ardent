@@ -401,16 +401,15 @@ impl Selection {
             )));
         }
         let key = grant.edit.key();
-        if self
-            .definitions
-            .property_definition(&key)
-            .is_some_and(|definition| {
-                definition.allowed_values.is_some() && definition.parse(value).is_none()
-            })
-        {
-            return Err(io::Error::other(format!(
-                "{value:?} is not an allowed value of {key}"
-            )));
+        if let Some(definition) = self.definitions.property_definition(&key) {
+            if definition.required && value.is_empty() {
+                return Err(io::Error::other(format!("{key} is required")));
+            }
+            if definition.allowed_values.is_some() && definition.parse(value).is_none() {
+                return Err(io::Error::other(format!(
+                    "{value:?} is not an allowed value of {key}"
+                )));
+            }
         }
         let (range, replacement) = self
             .plugin

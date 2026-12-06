@@ -20,6 +20,9 @@ pub struct PropertyDefinition {
 impl PropertyDefinition {
     /// Read an editor value using the same type and membership checks as an action argument.
     pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
+        if self.required && draft.is_empty() {
+            return None;
+        }
         self.kind()?
             .parse_allowed(draft, self.allowed_values.as_deref())
     }

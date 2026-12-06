@@ -94,6 +94,10 @@
       dropdowns for constrained property edits and creation fields. Verify both caller descriptions, selection,
       cancellation, and saved references.
 
+- [x] 7.7 Align the borderless dropdown with the active value, including the `child-type:` field. Reject empty required
+      values, match written children to named requirements, and check Rust creation against generic defaults, imports
+      and destructured parameter bindings. Verify the review reproductions.
+
 ## Workflow follow-up
 
 - Reconcile overlapping TASK-36 requirements against the latest canonical specs. Archive TASK-43's change with the

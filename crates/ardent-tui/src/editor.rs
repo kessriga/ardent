@@ -437,7 +437,14 @@ impl Page {
         let allowed = definition
             .as_ref()
             .and_then(|d| d.allowed_values.as_deref());
-        let mut choices = ValueChoices::new(kind, allowed, &doc.tag_definitions, &target.original)?;
+        let required = definition.as_ref().is_some_and(|d| d.required);
+        let mut choices = ValueChoices::new(
+            kind,
+            allowed,
+            required,
+            &doc.tag_definitions,
+            &target.original,
+        )?;
         if matches!(target.kind, EditKind::ChildDefault { .. }) {
             choices.allow_clear(&target.original);
         }

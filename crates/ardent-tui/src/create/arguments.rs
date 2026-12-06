@@ -24,6 +24,7 @@ impl Arguments {
                 ValueChoices::new(
                     property.value_type,
                     property.allowed_values.as_deref(),
+                    property.required,
                     tags,
                     value,
                 )
@@ -124,13 +125,22 @@ impl Arguments {
     }
 
     pub(super) fn focused_row(&self) -> usize {
-        self.values[..self.focus]
+        let extra_lines = self
+            .values
             .iter()
-            .map(|value| value.split('\n').count())
-            .sum::<usize>()
-            + self.values.get(self.focus).map_or(0, |value| {
-                value[..self.caret].bytes().filter(|b| *b == b'\n').count()
+            .take(self.focus + 1)
+            .enumerate()
+            .filter(|(i, _)| self.choices.get(*i).is_none_or(Option::is_none))
+            .map(|(i, value)| {
+                let text = if i == self.focus {
+                    &value[..self.caret]
+                } else {
+                    value
+                };
+                text.bytes().filter(|b| *b == b'\n').count()
             })
+            .sum::<usize>();
+        self.focus + extra_lines
     }
 
     pub(super) fn insert_newline(&mut self) {

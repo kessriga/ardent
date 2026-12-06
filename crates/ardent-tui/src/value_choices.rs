@@ -13,6 +13,7 @@ impl ValueChoices {
     pub fn new(
         kind: ValueType,
         allowed: Option<&[FieldValue]>,
+        required: bool,
         definitions: &TagDefinitions,
         current: &str,
     ) -> Option<Self> {
@@ -20,6 +21,7 @@ impl ValueChoices {
             (Some(values), _) => values
                 .iter()
                 .filter_map(|value| kind.display(value))
+                .filter(|value| !required || !value.is_empty())
                 .collect(),
             (None, ValueType::Boolean) => vec!["false".into(), "true".into()],
             (None, ValueType::TypeReference) => ValueType::TYPE_NAMES
@@ -72,7 +74,8 @@ mod tests {
     fn explicit_choices_override_type_defaults_even_when_empty() {
         let tags = TagDefinitions::default();
         let create = |allowed| {
-            ValueChoices::new(ValueType::Boolean, allowed, &tags, "true").expect("Boolean options")
+            ValueChoices::new(ValueType::Boolean, allowed, false, &tags, "true")
+                .expect("Boolean options")
         };
         let choices = create(None);
         assert_eq!(
@@ -87,6 +90,6 @@ mod tests {
         empty.allow_clear("");
         empty.navigate(KeyCode::Down);
         assert_eq!(empty.value(), None);
-        assert!(ValueChoices::new(ValueType::String, None, &tags, "").is_none());
+        assert!(ValueChoices::new(ValueType::String, None, false, &tags, "").is_none());
     }
 }

@@ -243,8 +243,10 @@ pub(super) fn draw(
                 .rows()
                 .position(|row| frame.buffer_mut()[(row.x, row.y)].symbol() == ">")
                 .unwrap_or(0);
-            let indent = rows[selected].path.len().saturating_sub(1) * 2;
-            super::value_menu(frame, list, anchor, indent, choices);
+            let row = &rows[selected];
+            let column =
+                2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
+            super::dropdown::values(frame, list, anchor, column, choices);
         }
     }
     paging
@@ -364,7 +366,8 @@ mod tests {
     fn empty_lists_and_special_values_have_distinct_dropdown_labels()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
-        terminal.draw(|frame| super::super::value_menu(frame, frame.area(), 0, 0, (&[], 0)))?;
+        terminal
+            .draw(|frame| super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0)))?;
         let cells = terminal.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("No allowed values"));
@@ -374,8 +377,9 @@ mod tests {
                 .any(|cell| cell.modifier.contains(Modifier::REVERSED))
         );
         let choices = ["", "(empty)", "two\nlines"].map(String::from);
-        terminal
-            .draw(|frame| super::super::value_menu(frame, frame.area(), 0, 0, (&choices, 1)))?;
+        terminal.draw(|frame| {
+            super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, 1))
+        })?;
         let text: String = terminal
             .backend()
             .buffer()
@@ -383,8 +387,18 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(text.contains(r#"> "(empty)""#));
+        assert!(text.contains(r#""(empty)""#));
         assert!(text.contains(r#""two\nlines""#));
+        let cells = terminal.backend().buffer();
+        let normal = cells[(0, 1)].bg;
+        let selected = cells[(0, 2)].bg;
+        assert_ne!(normal, Color::Reset);
+        assert_ne!(selected, normal);
+        assert_eq!(cells[(0, 2)].symbol(), " ");
+        assert_eq!(cells[(1, 2)].symbol(), "\"");
+        assert_eq!(cells[(13, 2)].bg, selected);
+        assert_eq!(cells[(13, 2)].symbol(), " ");
+        assert_eq!(cells[(14, 2)].bg, Color::Reset);
         Ok(())
     }
 
@@ -451,12 +465,12 @@ mod tests {
                 }
             }
             let screen = snapshot(&browser, 76, 30).0.join("\n");
-            for label in ["┌─Allowed values", "> Friday", "(empty)", "Monday"] {
+            for label in ["Friday", "(empty)", "Monday"] {
                 assert!(screen.contains(label), "{keys:?}: {screen}");
             }
             browser.key(Down, 6, false, &load);
             let narrow = snapshot(&browser, 14, 14).0.join("\n");
-            assert!(narrow.contains("> Monday"), "{keys:?}: {narrow}");
+            assert!(narrow.contains("Monday"), "{keys:?}: {narrow}");
             browser.key(Esc, 6, false, &load);
             assert!(!browser.typing());
             let Screen::Outline(page) = browser.screen().expect("outline") else {

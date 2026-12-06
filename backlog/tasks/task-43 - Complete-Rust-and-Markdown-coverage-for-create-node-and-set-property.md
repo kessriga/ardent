@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 01:02'
-updated_date: '2026-12-05 23:20'
+updated_date: '2026-12-06 07:31'
 labels: []
 dependencies:
   - TASK-42
@@ -70,6 +70,9 @@ word wrapping, verify narrow panes and navigation, then review the task branch.
 Resolve the set-property value description from the chosen property. Use a keyboard dropdown for Boolean values, tag
 references and explicit allowed values in property edits and creation fields. Verify both inspector and action entry
 points.
+
+Address the review regressions in required values, named children and Rust declarations. Render a borderless completion
+menu at the active property value, cover each regression and run the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -126,4 +129,10 @@ The set-property value argument now uses the selected declaration’s descriptio
 properties offer a dropdown in edits and creation. Project properties accept value-type: tag. The fast gate passed all
 334 tests, the packaged terminal suite passed all 43 tests, the hosted action-description regression passed, and strict
 OpenSpec validation passed all 16 items.
+
+Fixed the previously reported destructured parameter collision, import conflicts and function generic defaults. Named
+child requirements now accept a matching written field and retain its stored properties. Required strings reject empty
+edits and sync revalidates older tag views. The borderless dropdown opens at the edited value. Verified the child-type
+menu in a terminal, all 335 fast-gate tests, 61 Rust guest tests and 16 strict OpenSpec checks. The maintainer owns the
+final just check.
 <!-- SECTION:NOTES:END -->

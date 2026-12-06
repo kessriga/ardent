@@ -204,11 +204,18 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
     use ardent_core::tags::PropertyDefinition;
     use ardent_core::view::FieldValue;
 
-    for values in [vec!["later", "soon"], vec![]] {
+    for (values, required, offered) in [
+        (vec!["later", "soon"], false, vec!["later", "soon"]),
+        (vec!["", "soon"], false, vec!["", "soon"]),
+        (vec!["", "later", "soon"], true, vec!["later", "soon"]),
+        (vec![""], true, vec![]),
+        (vec![], false, vec![]),
+    ] {
         let load = |_: &str| {
             let mut doc = editing_document("soon")?;
             doc.declarations.insert((1, 2), "demo.deadline".into());
             let mut def = PropertyDefinition::new("String", true);
+            def.required = required;
             def.allowed_values = Some(
                 values
                     .iter()
@@ -241,18 +248,18 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             .expect("draft")
             .value_choices()
             .expect("dropdown");
-        assert_eq!(choices.0, values);
-        assert_eq!(choices.1, usize::from(!values.is_empty()));
+        assert_eq!(choices.0, offered);
+        assert_eq!(choices.1, usize::from(!offered.is_empty()));
         for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
             press(&mut browser, key);
         }
         assert!(saved.borrow().is_empty());
         press(&mut browser, Char('k'));
         press(&mut browser, Enter);
-        if values.is_empty() {
+        if offered.is_empty() {
             assert!(browser.typing() && saved.borrow().is_empty());
         } else {
-            assert_eq!(saved.borrow().as_slice(), ["later"]);
+            assert_eq!(saved.borrow().as_slice(), [offered[0]]);
         }
     }
 }

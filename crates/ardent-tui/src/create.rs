@@ -9,7 +9,7 @@ use ardent_core::actions::{
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 pub(super) mod arguments;
 mod worker;
 use arguments::Arguments;
@@ -163,7 +163,7 @@ impl Draft {
 
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
-            Step::Type => self.chosen,
+            Step::Type => 0,
             Step::Fields(_, fields) => 1 + fields.focused_row(),
             Step::Ready { row, .. } => *row,
         }
@@ -225,7 +225,10 @@ impl Draft {
         let lead = " ".repeat(indent);
         let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
-            Step::Type => Vec::new(),
+            Step::Type => vec![Line::from(vec![
+                Span::raw(format!("{lead}child-type: ")),
+                Span::raw(render::printable(&self.types[self.chosen].child_type)),
+            ])],
             Step::Ready { node_path, .. } => {
                 let mut rows = vec![Line::from(format!(
                     "{lead}{}  Enter to create",
@@ -259,6 +262,17 @@ impl Draft {
                         let label =
                             format!("{property_lead}{}: ", render::printable(&property.label()));
                         let focused = i == fields.focus;
+                        if let Some(Some(choices)) = fields.choices.get(i) {
+                            let value = if focused {
+                                choices.value()
+                            } else {
+                                (!value.is_empty()).then_some(value.as_str())
+                            };
+                            return vec![Line::from(vec![
+                                Span::raw(label),
+                                Span::raw(value.map(render::dropdown::label).unwrap_or_default()),
+                            ])];
+                        }
                         arguments::value_lines(
                             label,
                             value,

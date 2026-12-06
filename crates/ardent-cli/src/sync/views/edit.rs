@@ -262,10 +262,14 @@ fn replace_tag_field(
         .property_definition(&target.field)
         .ok_or_else(stale)?;
     let value = definition.parse(draft).ok_or_else(|| {
-        io::Error::other(format!(
-            "{}: expected a permitted {declaration:?} value",
-            target.field
-        ))
+        if draft.is_empty() && definition.required {
+            io::Error::other(format!("{} is required", target.field))
+        } else {
+            io::Error::other(format!(
+                "{}: expected a permitted {declaration:?} value",
+                target.field
+            ))
+        }
     })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {

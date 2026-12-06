@@ -84,9 +84,9 @@ Enter.
 #### Scenario: Choose among permitted types
 
 - **WHEN** several child types are permitted
-- **THEN** a dropdown highlights the current type, indents its title one cell from the left border and reserves one cell
-  between each option and the right border. The reader can move with `j`/`k` or Down/Up, choose with Enter, and dismiss
-  it with Escape
+- **THEN** the draft displays `child-type:` and aligns the dropdown with its value. The menu has a distinct background,
+  a highlighted selection, one cell of horizontal padding, and no title or border.
+- **AND** the reader can move with `j`/`k` or Down/Up, choose with Enter, and dismiss the menu with Escape
 - **AND** the confirmed draft lists supplied values with the property viewer's circle glyph, with qualified owner labels
   where needed
 - **AND** a complete preview leaves it ready for Enter without writing source
@@ -113,7 +113,7 @@ Enter.
 
 When editing a writable property or supplying a creation field, the browser SHALL offer a keyboard dropdown for Boolean
 values, Tag references and explicit allowed values. The current value SHALL be selected if it is offered. Unrestricted
-text fields SHALL keep the text editor.
+text fields SHALL keep the text editor. These dropdowns SHALL use the same borderless menu as the child-type field.
 
 #### Scenario: Select a Boolean or Tag value
 
@@ -121,6 +121,7 @@ text fields SHALL keep the text editor.
 - **THEN** the dropdown offers `false` and `true`
 - **AND** a Tag property without a restriction offers the known tag IDs
 - **AND** an explicit restriction takes precedence, including an empty list that permits no selection
+- **AND** a required property omits the empty string even if it appears in the declared choices
 - **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
 
 

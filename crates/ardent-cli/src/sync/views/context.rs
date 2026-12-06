@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Candidates, Files, plugin_name, read_regular};
 use crate::sync::{Report, hash_part, source};
 
-const RECORD_SCHEMA: u32 = 5;
+const RECORD_SCHEMA: u32 = 6;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.

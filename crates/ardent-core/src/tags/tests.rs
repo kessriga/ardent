@@ -1157,6 +1157,12 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         property.parse("done"),
         Some(FieldValue::Text("done".into()))
     );
+    property.allowed_values = Some(vec![FieldValue::Text(String::new())]);
+    assert!(property.parse("").is_some());
+    property.required = true;
+    assert!(property.parse("").is_none());
+    property.allowed_values = None;
+    assert!(property.parse("").is_none());
     property.allowed_values = Some(vec![]);
     assert_eq!(property.parse("done"), None);
     property.allowed_values = Some(vec![

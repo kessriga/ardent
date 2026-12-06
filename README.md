@@ -321,7 +321,8 @@ leaves the source preview empty. A child required through more than one tag appe
 
 When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
 Enter to accept the selection and Esc to cancel. A property with `allowed-values` offers only its declared choices, in
-order. The same choices appear when creating a node that requires the property.
+order. Required properties omit the empty string. The same choices appear when creating a node that requires the
+property.
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
 you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` to choose from the project's known
@@ -485,6 +486,9 @@ node path. Creation rechecks the source and tag permissions and preserves the su
 own edits and checks again just before replacing the file. An external editor can still write between that final check
 and replacement.
 
+When creating a Rust item, Ardent checks names already declared or explicitly imported in the selected scope. If it
+cannot resolve an explicit import from the current file, it reserves that spelling for both types and values.
+
 A project can require an authored property when creating a source node. For example, if each new Rust field requires an
 integer `review.priority`, the form asks for the priority along with the field name and type. Approval writes the field
 to the Rust file and the priority to its anchored entry in `@tags.yaml`. If creation is interrupted, run `ardent sync`
@@ -499,12 +503,12 @@ can also use `ardent action run NODE create-node rust.fn reset` to supply the va
 
 ### Create a field or a checkbox
 
-Select a braced Rust struct and press `o`. In the child-type dropdown, use `j` and `k` or the arrow keys to highlight
-`rust.field`. Enter or `l` chooses it. Esc or `h` closes the dropdown. Enter the field name, press Tab, enter its
-declared type and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks
-for the type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On
-a tuple struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union
-and which belongs to its first field.
+Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Use `j` and `k` or the arrow keys
+to highlight `rust.field`. Enter or `l` chooses it. Esc or `h` closes the dropdown. Enter the field name, press Tab,
+enter its declared type and press Enter to preview, then Enter to create. You can submit just the name first. The next
+form asks for the type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before
+confirming. On a tuple struct, the format supplies the name. When creating a union, the form identifies which name
+belongs to the union and which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
 choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and

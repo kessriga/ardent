@@ -275,24 +275,24 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
     session.wait_screen(
-        &["┌─Child type", "│> rust.fn", "│  rust.doc-comment │"],
-        &["+ rust.fn"],
+        &["child-type: rust.fn", "rust.doc-comment"],
+        &["+ rust.fn", "┌─Child type", "> rust.fn"],
     )?;
     session.keys(b"h")?;
-    session.wait_screen(&["impl Engine"], &["┌─Child type"])?;
+    session.wait_screen(&["impl Engine"], &["child-type:"])?;
     session.keys(b"o")?;
-    session.wait_for("┌─Child type")?;
+    session.wait_for("child-type: rust.fn")?;
     session.keys(b"jkl")?;
     session.wait_screen(
         &["rust.fn", "⚬ name:"],
-        &["impl Engine properties", "┌─Child type"],
+        &["impl Engine properties", "child-type:"],
     )?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["impl Engine"], &["⚬ name:"])?;
     session.keys(b"a")?;
     session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["> ▸ @create-node"], &["┌─Child type"])?;
+    session.wait_screen(&["> ▸ @create-node"], &["child-type:"])?;
     session.keys(b"lj\r")?;
     session.wait_screen(&["rust.fn", "⚬ name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
@@ -622,14 +622,20 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         let before_edit = fs::read(&sidecar).ok();
         let movement = if after == "true" { b"j" } else { b"k" };
         session.keys(b"e")?;
-        session.wait_screen(&["Allowed values", &format!("> {before}")], &[])?;
+        session.wait_screen(
+            &["Editing", &format!("⚬ enabled: {before}"), "true", "false"],
+            &[],
+        )?;
         session.keys(movement)?;
-        session.wait_screen(&["Allowed values", &format!("> {after}")], &[])?;
+        session.wait_screen(&["Editing", &format!("⚬ enabled: {after}")], &[])?;
         session.keys(b"\x1b")?;
-        session.wait_screen(&[&format!("⚬ enabled: {before}")], &["Allowed values"])?;
+        session.wait_screen(&[&format!("⚬ enabled: {before}")], &["Editing"])?;
         assert_eq!(fs::read(&sidecar).ok(), before_edit);
         session.keys(b"e")?;
-        session.wait_screen(&["Allowed values", &format!("> {before}")], &[])?;
+        session.wait_screen(
+            &["Editing", &format!("⚬ enabled: {before}"), "true", "false"],
+            &[],
+        )?;
         session.keys(movement)?;
         session.keys(b"\r")?;
         let saved = format!("⚬ enabled: {after}");
@@ -2210,14 +2216,11 @@ fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
     };
     let mut session = open()?;
     session.keys(b"e")?;
-    session.wait_screen(&["Allowed values", "> urgent", "markdown.heading"], &[])?;
+    session.wait_screen(&["Editing", "⚬ route: urgent", "markdown.heading"], &[])?;
     session.keys(b"j\x1b")?;
-    session.wait_screen(&["⚬ route: urgent"], &["Allowed values"])?;
+    session.wait_screen(&["⚬ route: urgent"], &["Editing"])?;
     session.keys(b"ej\r")?;
-    session.wait_screen(
-        &["⚬ route: markdown.heading"],
-        &["Allowed values", "Saving…"],
-    )?;
+    session.wait_screen(&["⚬ route: markdown.heading"], &["Editing", "Saving…"])?;
     session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
