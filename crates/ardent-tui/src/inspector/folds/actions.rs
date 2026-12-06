@@ -372,7 +372,12 @@ fn argument(
                 .iter()
                 .filter_map(|v| {
                     let value = arg.value_type.display(v)?;
-                    Some((value.clone(), property("", value), None, Contents::Scalar))
+                    let contents = if arg.value_type == tags::ValueType::Tag {
+                        Contents::Tag(value.clone(), None)
+                    } else {
+                        Contents::Scalar
+                    };
+                    Some((value.clone(), property("", value), None, contents))
                 })
                 .collect(),
         ));

@@ -462,22 +462,17 @@ impl Page {
     }
 
     fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
-        if let Some(entry) = cursor.inspections.last() {
-            let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
-            let row = rows.get(entry.folds.position(&rows, entry.row))?;
+        let entry = cursor.inspections.last();
+        if cursor.list == PropertyList::Modal || entry.is_some() {
+            let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
+            let rows = self.fold_rows(cursor.list, entry.map(|e| e.source()), folds);
+            let row = rows.get(folds.position(&rows, root))?;
             if row.can_edit_action_enabled() && !self.action_restriction_ready(&cursor.folds) {
                 return None;
             }
             return row
                 .action_enabled_target(&self.document)
                 .or_else(|| row.declaration_edit_target(&self.document, self.tree.selected))
-                .map(Cow::Owned);
-        }
-        if cursor.list == PropertyList::Modal {
-            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
-            let row = rows.get(cursor.folds.position(&rows, cursor.row))?;
-            return row
-                .action_enabled_target(&self.document)
                 .map(Cow::Owned)
                 .or_else(|| row.edit_target(&self.document).map(Cow::Borrowed));
         }
@@ -646,12 +641,17 @@ impl Page {
         if !cursor.inspections.is_empty() {
             self.restore_inspections(&mut cursor);
         }
+        self.check_declaration_draft(&mut cursor);
+        self.cursor = Some(cursor);
+    }
+
+    fn check_declaration_draft(&self, cursor: &mut PropertyCursor) {
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.target.kind,
                 EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
             )
-            && !self.row_target(&cursor).is_some_and(|target| {
+            && !self.row_target(cursor).is_some_and(|target| {
                 let same_subject = match (&target.kind, &draft.target.kind) {
                     (
                         EditKind::Declaration { field: new, .. },
@@ -682,7 +682,6 @@ impl Page {
             cursor.error = Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
         }
-        self.cursor = Some(cursor);
     }
 
     pub(crate) fn restore_instance_action_cursor(&mut self) {
@@ -723,6 +722,7 @@ impl Page {
             if !cursor.inspections.is_empty() {
                 self.restore_inspections(&mut cursor);
             }
+            self.check_declaration_draft(&mut cursor);
             if let Some(draft) = cursor.draft.as_ref()
                 && matches!(draft.kind(), EditKind::ActionEnabled { .. })
                 && !draft.saving()

@@ -17,6 +17,12 @@ impl Browser {
         match self.focus {
             Focus::Explorer => Context::Explorer,
             _ if self.typing() => Context::Editor,
+            _ if self.property_cursor().is_some_and(|cursor| {
+                cursor.list == PropertyList::Modal || !cursor.inspections.is_empty()
+            }) =>
+            {
+                Context::Inspector
+            }
             _ if self.property_cursor().is_some() => Context::Properties,
             Focus::Source => Context::Source,
             Focus::Outline => Context::Outline,
@@ -48,7 +54,7 @@ impl Browser {
             return false;
         }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
-            if context == Context::Properties
+            if matches!(context, Context::Properties | Context::Inspector)
                 && let Some(Screen::Outline(page)) =
                     self.opened.as_mut().map(|file| &mut file.screen)
             {
@@ -78,27 +84,35 @@ impl Browser {
             | Action::ShowProperties
             | Action::ShowTag
             | Action::Edit => !multiline,
-            Action::Fold | Action::Unfold if context == Context::Properties => {
-                list_modal && !multiline
+            Action::Fold | Action::Unfold if context == Context::Properties => false,
+            Action::Fold | Action::Unfold | Action::ToggleGroup | Action::ToggleGroups
+                if context == Context::Inspector =>
+            {
+                true
             }
             Action::PageUp | Action::PageDown => true,
             _ => !multiline && !list_modal,
         });
-        if list_modal
-            && context == Context::Properties
+        if context == Context::Inspector
             && cursor.is_some_and(|cursor| cursor.error.is_none())
-            && let Some(action @ (Action::Fold | Action::Unfold | Action::Previous | Action::Next)) =
-                action
+            && let Some(
+                action @ (Action::Fold
+                | Action::Unfold
+                | Action::ToggleGroup
+                | Action::ToggleGroups
+                | Action::Previous
+                | Action::Next),
+            ) = action
             && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
         {
             page.navigate_property(action);
             return false;
         }
-        if inspecting && context == Context::Properties && action == Some(Action::Edit) {
+        if inspecting && context == Context::Inspector && action == Some(Action::Edit) {
             self.edit_key(KeyCode::Char('e'), submit);
             return false;
         }
-        if inspecting && context == Context::Properties {
+        if inspecting && context == Context::Inspector {
             let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
             else {
                 return false;
@@ -178,7 +192,9 @@ impl Browser {
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }
-            Some(action @ (Action::Previous | Action::Next)) if context == Context::Properties => {
+            Some(action @ (Action::Previous | Action::Next))
+                if matches!(context, Context::Properties | Context::Inspector) =>
+            {
                 let key = if action == Action::Next {
                     KeyCode::Down
                 } else {
@@ -393,7 +409,7 @@ mod tests {
         }
         for close in [Esc, Char('q')] {
             press(&mut browser, Char('b'));
-            assert_eq!(browser.context(), Context::Properties);
+            assert_eq!(browser.context(), Context::Inspector);
             assert!(
                 render::snapshot(&browser, 110, 30)
                     .0

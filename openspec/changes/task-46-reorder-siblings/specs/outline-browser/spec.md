@@ -150,3 +150,239 @@ SHALL show file and directory names and mark files with scan errors. Diagnostic 
 
 - **WHEN** the current operation finishes and no message remains
 - **THEN** the empty bar stays visible below the panes
+
+### Requirement: Inspect all properties on the selected node
+
+On a node, `p` SHALL select its type and list its properties. The full viewer SHALL show every declared property,
+including missing and empty values, regardless of `inline` or `show-when-empty`. The viewer SHALL show each inherited
+declaration once for this node, keeping its qualified identity and edit target. Closing SHALL preserve selection, folds
+and source position.
+
+#### Scenario: Inspect hidden properties with inline rows closed
+
+- **WHEN** a reader opens properties on a node with a type-supplied value and an effective visibility default
+- **THEN** the node's list shows the supplied value and effective visibility default
+- **AND** closing the viewer leaves the inline rows closed and the same node selected
+
+#### Scenario: Inspect a node with no properties
+
+- **WHEN** the reader opens the viewer on a node with only its type and visibility default
+- **THEN** unfolding the type shows its definition and pressing the edit key on the type keeps the selection
+
+#### Scenario: Trace the example checkbox's property order
+
+- **WHEN** the reader opens properties on the checkbox tagged `urgent` and `review`
+- **THEN** the checkbox type supplies the checkbox state, `#urgent` shows `issue.priority` and `#review` shows
+  `review.priority`
+- **AND** the stored deadline remains available and an edit to one priority preserves the other
+
+#### Scenario: Inspect from Source
+
+- **WHEN** Source has focus and the reader presses `p`
+- **THEN** the selected outline node’s property list opens and closing it returns to Source
+- **AND** when hints are enabled, the focused pane shows the configured keys for inline properties, the property list
+  and resize, by default `Tab properties · p property list · m resize`
+- **AND** Tab toggles the node’s inline rows in Outline, or returns to a suspended inline draft
+
+### Requirement: Unfold values in the property viewer
+
+Right or `l` SHALL unfold a tag reference using the same definition, property groups, values and edit targets as the `t`
+key. The referenced definition SHALL be independent of the entity that contains the reference. Left or `h` SHALL fold
+the row or select its parent. Foldable values SHALL show one state arrow and leaves one circle. Type values and
+individual tag entries SHALL display `#` before the tag name. Each entry SHALL show only the tag reference.
+
+#### Scenario: Compare a tag on two nodes
+
+- **WHEN** a reader unfolds `type: #rust.fn` on a public function and on a private function
+- **THEN** both show the same Rust function tag definition, including its action grants and declared children
+- **AND** pressing `t` on either type row opens that same definition
+- **AND** pressing `p` on the type row opens the declaration of `root.type`
+
+#### Scenario: Follow an applied tag
+
+- **WHEN** a reader unfolds `#review` in the tags list of a node with `review.reviewer` set to `Ada`
+- **THEN** the unfolded rows show the definition of `#review`
+- **AND** the node's own `#review` group shows `reviewer: Ada`
+- **AND** folding the list returns to one tags row without changing the selected outline node
+
+### Requirement: Inspect children contributed by a node’s tags
+
+The `children` row SHALL list only fixed children declared by the inspected subject's type or tags. On a concrete node,
+a matching child SHALL give access to its type, property values and effective `show-when-empty`, including when the
+outline hides it. In a tag definition, the same row SHALL list the declared fixed children and their defaults. Selection
+and source preview SHALL stay on the original node.
+
+#### Scenario: Inspect an omitted Rust clause
+
+- **WHEN** a reader opens `children → where` on `fn ping() {}`
+- **THEN** the child has type `rust.where` and shows its effective `show-when-empty: false`
+- **AND** a project override for this child changes the displayed effective value
+
+#### Scenario: Inspect a project contribution
+
+- **WHEN** a function carries `review` and the reader opens its fixed `review` child under `children`
+- **THEN** the reader can inspect the child's type `root` and its own visibility value
+
+#### Scenario: Inspect a struct with fields
+
+- **WHEN** a reader inspects a struct with two fields that appear as ordinary outline children
+- **THEN** its `children` row omits both fields and the outline still lists them
+
+#### Scenario: Match a child by its declared name
+
+- **WHEN** the outline identifies a numbered group of direct siblings as satisfying a required name
+- **THEN** the reader can distinguish those nodes by their numbered labels and inspect each one's properties
+- **AND** a group whose members all have anonymous fallback labels does not satisfy the declaration
+
+### Requirement: Inspect properties by contributor
+
+Root values SHALL stay unfolded in the first group without a heading. Other inherited properties SHALL appear once under
+the first direct contributor that supplies them, starting with the subject’s type and continuing through its listed tags
+in order. Local, view and computed rows SHALL retain their groups. Navigation SHALL skip group headings. Tab SHALL
+toggle the group containing the selected property. Shift+Tab SHALL toggle all groups with headings. Both bindings SHALL
+be configurable.
+
+#### Scenario: Inspect an action choice
+
+- **WHEN** the reader views an action in the expanded actions property or the action menu
+- **THEN** the row shows the action name followed by its description
+- **AND** each choice, including disabled choices, shows its target, arguments and declaring tags
+- **AND** the arguments row lists names in order and unfolds to show their available details
+
+#### Scenario: Fold the selected property's group
+
+- **WHEN** a reader selects `final` in the `#tag` group of the `#action` definition and presses Tab
+- **THEN** all properties in that group disappear and its heading reads `#tag...`
+- **AND** `>` selects the next visible property, or the nearest preceding visible property if none follows
+- **AND** other groups retain their fold state
+
+#### Scenario: Navigate between groups
+
+- **WHEN** the reader presses the next-property key at the last property before a group heading
+- **THEN** navigation skips that heading and selects the next visible property, if one exists
+
+#### Scenario: Fold and unfold all groups
+
+- **WHEN** the reader presses Shift+Tab with some groups unfolded and others folded
+- **THEN** only the root values and folded headings remain at that level
+- **AND** if the selected property disappears, `>` moves to the next visible property, or to the previous one if none
+  follows
+- **AND** pressing Shift+Tab again unfolds every group with a heading
+- **AND** the root values stay visible through both keypresses
+
+#### Scenario: Inspect a reviewed Rust function
+
+- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` heading
+- **AND** unfolding the reference to `#review` shows its own direct groups, including `#issue`
+
+#### Scenario: Unfold an action in place
+
+- **WHEN** a reader unfolds `actions` and then `@set-property`
+- **THEN** the action row reads `@set-property: Sets a source property on a node.`
+- **AND** its expanded rows show the same contributor groups as opening that action with `p`, including `tag.final`
+  under its direct type `#action`
+
+#### Scenario: Read a long description
+
+- **WHEN** an action, argument or property declaration has a description that exceeds the width of its list row
+- **THEN** the inline preview occupies one row and ends at a word boundary with `…`
+- **AND** unfolding the entry reveals the full description with word wrapping, including on narrow terminals
+- **AND** in the action menu, Enter on `@delete-node` opens deletion confirmation from either fold state
+
+#### Scenario: Inspect the method’s available actions
+
+- **WHEN** the reader expands the trait method’s actions
+- **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
+- **AND** expanding `type: #rust.fn → actions` shows the action declarations of the tag
+- **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
+  value type and applicable constraint
+- **AND** expanding the method's own children reveals its fixed parameter list and body
+
+### Requirement: Navigate and edit properties in the modal
+
+The modal SHALL use the configured property list actions for previous, next and edit. Movement SHALL stop at the list
+boundaries and keep the selected row visible. The modal SHALL distinguish writable and read-only rows as the inline list
+does. Editing SHALL use the existing editor and validation for the selected property. Saving or discarding a draft SHALL
+return to its row in the modal when the target still exists.
+
+#### Scenario: Navigate a long list
+
+- **WHEN** the reader uses Down or `j` to pass the last row that fits in the window
+- **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
+- **AND** the outline selection and source reading position stay in place
+
+#### Scenario: Keep a read-only property selected on refresh
+
+- **WHEN** the reader selects a read-only property and a refresh inserts another row above it
+- **THEN** the same property stays selected if it can still be identified
+- **AND** an unchanged value keeps its page, while an updated value is shown from the start
+
+#### Scenario: Read a long property
+
+- **WHEN** the reader selects a scalar property whose name and value are wider than the modal
+- **THEN** the selected row wraps so the reader can see its text
+- **AND** if the text fills the modal, Page Down and Page Up reveal the rest and return to the start without moving the
+  selection
+
+#### Scenario: Use remapped property actions
+
+- **WHEN** the reader uses a custom next-property binding and then a custom edit binding
+- **THEN** the modal selects the next row and opens its editor if it is writable
+
+#### Scenario: Respect the selected property's editor
+
+- **WHEN** the reader presses the default edit key `e` on a source property
+- **THEN** that row stays selected and no editor opens
+- **AND** editing a configured formula opens its existing formula editor above the list
+
+#### Scenario: Correct a rejected value
+
+- **WHEN** a writable stored row's editor rejects a draft
+- **THEN** the reader can see the reason and correct the draft even in a four-row terminal
+- **AND** saving a valid replacement returns to the same modal row with its updated value
+
+#### Scenario: Show a formula error once
+
+- **WHEN** the formula editor rejects a draft opened from the property list
+- **THEN** the reason appears once in the formula editor
+
+#### Scenario: Select a list summary
+
+- **WHEN** the selected property contains a list wider than the modal
+- **THEN** its summary occupies one row and unfolding it reveals the individual entries
+
+#### Scenario: Discover the property window controls
+
+- **WHEN** a reader opens the property list or a nested inspection with hints enabled
+- **THEN** the footer shows the configured bindings for navigating, folding values, inspecting properties and tags,
+  toggling one group or all groups, and closing the viewer
+- **AND** during value entry it shows the active editor’s controls
+- **AND** short windows give priority to property values and diagnostics
+
+### Requirement: Follow an action or an allowed reference in the property viewer
+
+The inspect command (default `p`) SHALL open the selected action, argument or property declaration. On a tag application
+or child-type choice it SHALL show the reference's own fields. The tag command (default `t`) and unfolding SHALL show
+the referenced tag definition. Closing a viewer SHALL restore the invoking row and folds. Inspection SHALL leave source
+unchanged.
+
+#### Scenario: Follow visibility through a function's action
+
+- **WHEN** a reader presses `p` on `set-property`, opens the `property` argument's `allowed-values`, selects
+  `visibility` and presses `p`
+- **THEN** the viewer shows the declaration of `rust.vis-item.visibility`
+- **AND** closing it selects `visibility` in the open list, and closing the action viewer selects `set-property`
+
+#### Scenario: Inspect a permitted child type and its grant
+
+- **WHEN** a reader selects `rust.fn` in the `child-type` argument's allowed values on a Rust impl
+- **THEN** pressing `p` opens the choice's properties, including `enabled` and `granted-by`
+- **AND** closing that viewer and pressing `t` opens the `#rust.fn` definition
+- **AND** unfolding the original choice shows the same definition in place
+
+#### Scenario: Check whether a tag application is required
+
+- **WHEN** a reader selects an application of `review` marked `required: false` in a tag definition
+- **THEN** pressing `p` shows `required: false` on the reference
+- **AND** pressing `t` on that reference or unfolding it shows the `#review` definition

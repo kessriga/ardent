@@ -187,17 +187,23 @@ fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_resu
     }
 }
 
+fn select_fixed_body(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Document>) {
+    browser.key(Char('p'), 6, false, load);
+    browser.select_inspector_path(&["@children/sample.file"], load);
+    browser.key(Right, 6, false, load);
+    browser.key(Down, 6, false, load);
+}
+
 #[test]
 fn hidden_child_row_in_the_property_viewer_is_read_only() {
     let load = |_: &str| Ok(document("x"));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Right, Down, Right, Down, Char('e')] {
-        browser.key(key, 6, false, &load);
-    }
+    select_fixed_body(&mut browser, &load);
+    browser.key(Char('e'), 6, false, &load);
     assert!(!browser.typing());
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains(">     ⚬ body"), "{rows}");
+    assert!(rows.contains(">   ⚬ body"), "{rows}");
 }
 
 #[test]
@@ -236,7 +242,8 @@ fn losing_a_nested_property_cancels_its_pending_save() {
     };
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Right, Down, Right, Down, Right, Down, Char('e')] {
+    select_fixed_body(&mut browser, &load);
+    for key in [Right, Down, Char('e')] {
         browser.key(key, 6, false, &load);
     }
     assert!(browser.typing());

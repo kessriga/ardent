@@ -38,6 +38,7 @@ pub(crate) enum ActionOwner {
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Reference(String),
     Argument(String),
     Action {
         label: String,
@@ -58,7 +59,7 @@ impl InspectionSubject {
             Self::Action { label, .. } | Self::Argument(label) => {
                 InspectionRows::Action(label, fields)
             }
-            Self::Property(key) => InspectionRows::Property(key, fields),
+            Self::Property(key) | Self::Reference(key) => InspectionRows::Property(key, fields),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
         }
@@ -70,15 +71,18 @@ impl InspectionSubject {
             | Self::Argument(key)
             | Self::Property(key)
             | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Reference(key) => Cow::Owned(format!("#{key} reference")),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Action { .. } | Self::Argument(_) | Self::Property(_) | Self::Child { .. } => {
-                InspectionKind::Property
-            }
+            Self::Action { .. }
+            | Self::Argument(_)
+            | Self::Property(_)
+            | Self::Reference(_)
+            | Self::Child { .. } => InspectionKind::Property,
             Self::Tag(_) => InspectionKind::Tag,
         }
     }
@@ -109,7 +113,9 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
-            InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => None,
+            InspectionSubject::Action { .. }
+            | InspectionSubject::Argument(_)
+            | InspectionSubject::Reference(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -173,9 +179,8 @@ impl Page {
                 InspectionSubject::Argument(name.to_owned()),
                 properties.to_vec(),
             ),
-            (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
-                self.document.tag_definitions.inspect_tag(id)?;
-                (InspectionSubject::Tag(id.into()), Vec::new())
+            (InspectionKind::Property, _) if let Some((id, fields)) = row.reference_fields() => {
+                (InspectionSubject::Reference(id.into()), fields.to_vec())
             }
             (InspectionKind::Property, Some((owner, child))) => (
                 InspectionSubject::Child {
@@ -321,13 +326,48 @@ mod tests {
 
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::Property;
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab, Up};
 
     use super::*;
     use crate::keymap::Keymap;
     use crate::render::snapshot;
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
+
+    impl Browser {
+        pub(crate) fn select_inspector_path(
+            &mut self,
+            path: &[&str],
+            load: &impl Fn(&str) -> io::Result<Document>,
+        ) {
+            let positions = |browser: &Browser| {
+                let Some(crate::Screen::Outline(page)) = browser.screen() else {
+                    unreachable!("expected an outline")
+                };
+                let cursor = page.cursor.as_ref().expect("property viewer");
+                let inspection = cursor.inspections.last();
+                let (root, folds) = inspection
+                    .map(|entry| (entry.row, &entry.folds))
+                    .unwrap_or((cursor.row, &cursor.folds));
+                let rows = page.fold_rows(cursor.list, inspection.map(Inspection::source), folds);
+                let target = rows
+                    .iter()
+                    .position(|row| row.path == path)
+                    .expect("visible inspector path");
+                (folds.position(&rows, root), target)
+            };
+            let (mut current, target) = positions(self);
+            while current != target {
+                let remaining = current.abs_diff(target);
+                self.key(if current < target { Down } else { Up }, 5, false, load);
+                current = positions(self).0;
+                assert!(
+                    current.abs_diff(target) < remaining,
+                    "unreachable property {path:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn folds_follow_tag_values_and_lists_while_p_inspects_the_selected_declaration() {
@@ -400,7 +440,7 @@ mod tests {
             press(&mut browser, key);
         }
         let values = screen(&browser);
-        assert!(!values.contains("final:"), "{values}");
+        assert!(values.contains("final: true"), "{values}");
         press(&mut browser, Char('t'));
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('g'));
@@ -445,7 +485,7 @@ mod tests {
         }
         let tags = screen(&browser);
         assert!(
-            tags.contains("⚬ #urgent") && tags.contains(">   ⚬ #review"),
+            tags.contains("▸ #urgent") && tags.contains(">   ▸ #review"),
             "{tags}"
         );
         press(&mut browser, Char('g'));
@@ -489,7 +529,7 @@ mod tests {
             refreshed.contains("> ⚬ tags:") && !refreshed.contains("Read this"),
             "{refreshed}"
         );
-        press(&mut browser, Down);
+        browser.select_inspector_path(&["2/deadline"], &load);
         press(&mut browser, Right);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
@@ -525,7 +565,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: #rust.fn") && open.contains("actions: Loading…"),
+            open.contains("> ▾ type: #rust.fn") && open.contains("type: #tag"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -546,18 +586,28 @@ mod tests {
     }
 
     #[test]
-    fn inspection_returns_to_the_same_copy_of_an_editable_value_after_refresh() {
+    fn inspection_returns_to_the_selected_definition_or_concrete_value_after_refresh() {
         use ardent_core::tags::ValueType;
         use ardent_core::view::FieldValue;
         use std::sync::Arc;
 
-        for (steps, expected) in [
-            (1, vec!["root.type", "root.description"]),
-            (2, vec!["root.description"]),
+        for expected in [
+            vec!["root.type", "root.description"],
+            vec!["root.description"],
         ] {
             let reordered = Cell::new(false);
             let load = |_: &str| {
                 let mut doc = editing_document("authored description")?;
+                doc.tag_definitions.extend_format_metadata(
+                    [(
+                        "markdown.paragraph".into(),
+                        ardent_core::tags::FormatTag {
+                            description: Some("prototype description".into()),
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                );
                 let rows = Arc::make_mut(&mut doc.properties)
                     .get_mut(&1)
                     .expect("properties");
@@ -591,9 +641,7 @@ mod tests {
             for key in [Down, Char('p'), Char('l')] {
                 press(&mut browser, key);
             }
-            for _ in 0..steps {
-                press(&mut browser, Down);
-            }
+            browser.select_inspector_path(&expected, &load);
             assert_eq!(
                 browser.property_cursor().expect("viewer").folds.selected,
                 expected
@@ -615,6 +663,15 @@ mod tests {
                 expected
             );
             press(&mut browser, Char('e'));
+            if expected.len() > 1 {
+                assert!(!browser.typing());
+                let screen = snapshot(&browser, 90, 32).0.join("\n");
+                assert!(
+                    screen.contains(">   ⚬ description: prototype description"),
+                    "{screen}"
+                );
+                continue;
+            }
             let draft = browser
                 .property_cursor()
                 .and_then(|cursor| cursor.draft.as_ref())
@@ -670,32 +727,14 @@ mod tests {
             );
             Ok(doc)
         };
-        for (start, row) in [(Char('v'), 2), (Tab, 1)] {
+        for start in [Char('v'), Tab] {
             let mut browser = Browser::new(files(None));
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
             let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
             press(&mut browser, Down);
             press(&mut browser, start);
-            for _ in 0..row {
-                press(&mut browser, Down);
-            }
-            let select_value_type = |browser: &mut Browser| {
-                let inspection = browser
-                    .property_cursor()
-                    .expect("viewer")
-                    .inspections
-                    .last()
-                    .expect("property");
-                let offset = inspection
-                    .fields
-                    .iter()
-                    .position(|f| f.2.as_deref() == Some("property.value-type"))
-                    .expect("value-type");
-                for _ in 0..offset {
-                    press(browser, Down);
-                }
-            };
+            browser.select_inspector_path(&["task.deadline"], &load);
             let before = snapshot(&browser, 70, 18).0;
             if start == Char('v') {
                 assert!(
@@ -722,12 +761,12 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            select_value_type(&mut browser);
+            browser.select_inspector_path(&["property.value-type"], &load);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
-            select_value_type(&mut browser);
+            browser.select_inspector_path(&["property.value-type"], &load);
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);

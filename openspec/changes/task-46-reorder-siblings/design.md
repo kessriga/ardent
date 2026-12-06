@@ -124,6 +124,22 @@ every listed tag in order. It collects each qualified declaration once. For exam
 `tag.final` through `#action` and `#tag`. An optional tag reference contributes declarations to this lookup. The
 `required` setting governs automatic tag application during creation.
 
+Keep root properties in the first group. For other inherited properties, visit the direct type first and then each
+direct tag in order. The first of these that supplies a declaration gets its row. The qualified declaration retains its
+original owner and edit target. Local, view and computed properties keep their own groups. A nested definition groups
+its properties by its own direct type and tags. Navigate between property rows, skipping group headings. Tab toggles the
+group containing the selected property. A folded heading retains its tag name and ends in `...`. The initial group has
+no heading and stays visible. Shift+Tab folds all groups with headings if any are open, or unfolds them if all are
+folded. When either command hides the selected property, move the cursor to the next visible property. If none follows,
+select the nearest preceding visible property.
+
+When a reader unfolds a reference, use the same subject and property groups as its dedicated inspector. For example,
+unfolding `#rust.fn` on two functions shows the same tag definition. Each function’s written visibility and applicable
+actions belong to its own inspector. On a tag application or a child-type choice, `p` inspects the reference itself.
+This preserves access to the application's `required` flag or the choice's `enabled` setting and grants. For a concrete
+node’s `children` row, resolve only the fixed children declared by its type or tags. A source child that satisfies a
+declaration remains inspectable there.
+
 ## Compatibility
 
 Ship updated Markdown and Rust guest packages with the host. A missing optional export disables the action for that

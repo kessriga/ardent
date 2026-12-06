@@ -31,7 +31,10 @@ after reordering Rust parameters remain outside the action.
 - `format-components` defines how a format plugin describes legal placements and source boundaries.
 - `markdown-format` covers mixed blocks, sections, lists and their nested contents.
 - `rust-format` covers items, fields, variants, signature lists and annotations.
-- `outline-browser` adds direct sibling movement and follows the selected node.
+- `outline-browser` adds direct sibling movement and follows the selected node. The property viewer groups inherited
+  properties under the direct type and tags, lets readers toggle one group with Tab or all groups with Shift+Tab, and
+  shows the same definition wherever a tag is unfolded. Its `children` row lists only fixed children supplied by the
+  type or tags.
 - `hosted-agent` binds a reviewed placement to its source, sibling and revision.
 - `sync` preserves saved data through a known change in node paths.
 - `ardent-schemas` describes the private recovery record for an interrupted view update.

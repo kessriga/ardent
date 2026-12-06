@@ -216,17 +216,18 @@ including empty ones. Press Tab on the outline node to see the inline list. Ther
 property until it has a value. An empty row does not create a value in the source. The title shows the node’s label
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
-your keymap: `jk move · hl fold · p property · t tag · q/Esc close` by default. Esc goes back one level and `q` closes
-the list. Press `e` on a writable value to edit it. When hints are on, the footer shows the editing controls.
+your keymap, including the group controls. Esc goes back one level and `q` closes the list. Press `e` on a writable
+value to edit it. When hints are on, the footer shows the editing controls.
 
-On a Rust function, unfold `type: #rust.fn` to see the values the Rust tag supplies for this function, such as a written
-visibility. To check why a child is hidden, unfold `children` and then `where`. Even for `fn ping() {}`, the child shows
-`type: #rust.where` and its effective `show-when-empty: false`.
+On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `type: #rust.fn` to see the same
+definition that `t` opens. Its values, declarations, children and action grants belong to `#rust.fn` wherever you unfold
+that reference. On the function itself, unfold `children` to inspect its fixed children, including an empty `where`
+clause. Ordinary outline children, such as individual fields of a struct, stay in the outline.
 
-Unfold `tags` to see each additional tag on its own row, such as `#review`. For example, `reviewer: Ada` appears at the
-top level and under `#review`. Editing either row updates the same value. A shared inherited property appears in the
-first tag group that supplies it, starting with the node's type. Stored view and computed values stay at the top level.
-Tab on the outline node shows the properties marked `inline` in a flat list.
+Unfold `tags` to see each additional tag, such as `#review`. Unfolding `#review` shows its definition. To edit
+`reviewer: Ada` on this function, select the value under the function's `#review` group. On a tag definition, press `p`
+on a tag application to read its `required` flag. Tab on the outline node shows the properties marked `inline` in a flat
+list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
@@ -306,9 +307,9 @@ the checkbox and its text. The editor works on rows that already exist.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
 label. Both priorities appear inline because each tag declares `value-type: integer` and `inline: true`. The short form
-`priority: integer` shows the value only in the property modal. Press `p`, unfold `tags`, then unfold `urgent` for the
-inherited issue priority or `review` for the review priority. Select the value and press `e` to edit it. Editing the
-review priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
+`priority: integer` shows the value only in the property modal. Press `p` to see `issue.priority` under `#urgent`, the
+first assigned tag that inherits it, and `review.priority` under `#review`. Press `e` to edit it. Editing the review
+priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
@@ -406,7 +407,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline or Source | Ctrl+h | Focus Explorer. |
 | Explorer | Ctrl+l | Return to the last focused right pane. A newly opened file starts in Outline. |
 | Outline / Source | Ctrl+j / Ctrl+k | Move down to Source / up to Outline. |
-| Open document or Explorer | Shift+Tab | Switch between Explorer and the last focused right pane. |
+| Explorer, Outline or Source navigation | Shift+Tab | Switch between Explorer and the last focused right pane. |
 | Outline or Source navigation | `m` | Reduce the other pane to a single labeled horizontal line. Press again or focus its minimized neighbor to restore the split. |
 | Explorer or Outline node | Space / `z` | Toggle one branch in place / collapse the entire tree. |
 | Explorer or Outline node | `j` / `k` | Select the next / previous visible entry or node across nesting levels. |
@@ -424,6 +425,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
+| Property viewer | Tab / Shift+Tab | Toggle the group containing the selected property / toggle all groups with headings. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
 | Selected type or individual tag | `t` / Esc | Inspect the tag definition / return to the selected tag. |
 | Selected property | `p` / Esc | Inspect the declaration / return one level. |
@@ -569,14 +571,18 @@ An agent can also propose deleting a Rust item or a Markdown section. The plan s
 deletion includes all its descendants. Approving the plan authorizes that deletion. A later step can use its result to
 act on the surviving parent. For example, after deleting a method, the agent can create a new method in the same impl.
 
-Press `p` on a node to see its properties. The first rows come from `root`, including `name`. Dotted lines identify the
-type and any additional tags. On the reviewed `fn observe` in `examples/rust/gauge.rs`, the `#rust.fn` section contains
-the function's properties, children and inherited actions. Expanding its `type: #rust.fn` row also shows those actions
-with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
-both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
+Press `p` on a node to see its properties. The first group, which includes the root properties, stays visible and has no
+heading. For inherited properties, the viewer checks the node’s type first, then its directly listed tags in order. Each
+property appears under the first one that supplies it. On `fn observe #review` in `examples/rust/gauge.rs`,
+`issue.priority` and `review.priority` both appear under `#review`. Unfold the `#review` reference to see that tag’s own
+groups, including its directly listed `#issue` tag. The function’s `children` row lists fixed children such as `params`
+and `body`.
 
-Dotted dividers also group properties when you inspect a declaration. For example, open `#action` to see which
-properties it declares under the `#action` divider. Unfolding a row shows its contents as a continuous list.
+Use `j` and `k` to select a property. Navigation skips the group headings. Press Tab to toggle the group containing the
+selected property. Folding hides all its properties and leaves the heading, such as `#review...`. If folding hides the
+selected property, `>` moves to the next visible property, or to the previous one if none follows. Shift+Tab folds all
+groups with headings if any are open. Press it again to unfold them. References you unfold in place show the same groups
+as their dedicated property viewer.
 
 Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
 descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
@@ -587,10 +593,10 @@ To inspect what a tag grants, select a function, press `p`, select its `type` ro
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
 press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its
 granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a
-`@create-node` action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag
-declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values. On
-a concrete action, `enabled` shows whether it can run. Choose a child type in the action picker to see the properties it
-needs.
+`@create-node` action, select a child type under `arguments → child-type → allowed-values`. Press `p` to see the
+choice's `enabled` setting and granting tags. Press `t` or unfold the choice to see the child type's definition. Press
+`p` on the `child-type` argument itself to inspect its value type, required flag and allowed values. Choose a child type
+in the action picker to see the properties it needs.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
@@ -635,11 +641,11 @@ On a method, select `params → self` and press `e`. Enter a receiver such as `s
 An agent can propose `set-property receiver-form` or `set-property binding-mutable` on the corresponding parameter.
 
 In the outline, select a written function’s `body` and press `e` to edit the text inside its braces. If an empty body is
-hidden, open that function’s property viewer and expand `type → children → body`. Set the child’s `show-when-empty`
-property to true. Close the viewer, select the newly visible `body` in the outline and press `e`. Alt+Enter inserts a
-newline in the standard editor or Vim Insert mode. The source pane and editor show the body between the outer braces.
-Start top-level statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s
-indentation in the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
+hidden, open that function’s property viewer and expand `children → body`. Set the child’s `show-when-empty` property to
+true. Close the viewer, select the newly visible `body` in the outline and press `e`. Alt+Enter inserts a newline in the
+standard editor or Vim Insert mode. The source pane and editor show the body between the outer braces. Start top-level
+statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s indentation in
+the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
 agent sees the same `set-property name`, `set-property declared-type` and `set-contents` actions for applicable nodes.
@@ -740,7 +746,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
 | `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
 | `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `move_sibling_up`, `move_sibling_down`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
+| `properties` | `previous`, `next`, `fold`, `unfold`, `toggle_group`, `toggle_groups`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and

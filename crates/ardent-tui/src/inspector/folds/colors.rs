@@ -19,7 +19,7 @@ impl Row<'_> {
         let definitions = &doc.tag_definitions;
         let tag = |id: &str| definitions.tag_color(id).map(|color| (id.len(), color));
         let single = match &self.contents {
-            Contents::Tag(id, node) | Contents::TagLeaf(id, node) => {
+            Contents::Tag(id, node) => {
                 let assigned = node
                     .and_then(|n| doc.tags.get(&n))
                     .and_then(|tags| tags.iter().find(|(name, _)| name == id))
@@ -27,6 +27,9 @@ impl Row<'_> {
                 assigned
                     .or_else(|| definitions.tag_color(id))
                     .map(|color| (value.len(), color))
+            }
+            Contents::ChildDefault(_, _, _) if let Some(id) = self.tag_value() => {
+                definitions.tag_color(id).map(|color| (value.len(), color))
             }
             Contents::AllowedType(id, _) => {
                 definitions.tag_color(id).map(|color| (value.len(), color))

@@ -1,150 +1,200 @@
-//! Lay out the concrete node's values by contributor without putting dividers in the cursor model.
-
+//! Lay out inherited properties under the first direct type or tag that supplies them.
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::tags::TagDefinitions;
 
-use super::{Contents, Field, NodeGroups, Projection, Row, actions, property};
+use super::{Contents, Field, Projection, Row, actions, property};
 use crate::Document;
 use crate::instance_actions::InstanceActions;
 
-impl<'a> Projection<'a, '_> {
-    /// Group the focused entity's properties while keeping each expanded subtree in its own order.
-    pub(super) fn group_inspection(&mut self, entity: &str) {
-        let mut groups = Vec::<(String, Vec<Row<'a>>)>::new();
-        let mut indices = BTreeMap::new();
-        let mut current = 0;
-        for row in self.rows.drain(..) {
-            if row.path.len() == 1 {
-                let source = row.declaration.as_deref().map_or_else(
-                    || entity.to_owned(),
-                    |key| external_source(key, &row.property.name, entity),
-                );
-                current = *indices.entry(source.clone()).or_insert_with(|| {
-                    groups.push((source, Vec::new()));
-                    groups.len() - 1
-                });
+/// A declaration appears under the first direct prototype that supplies it.
+pub(super) struct DirectGroups {
+    tags: Vec<String>,
+    properties: BTreeMap<String, String>,
+}
+
+impl DirectGroups {
+    pub(super) fn new(schema: &TagDefinitions, kind: Option<&str>, tags: &[String]) -> Self {
+        let mut direct = Vec::new();
+        let mut properties = BTreeMap::new();
+        for tag in kind.into_iter().chain(tags.iter().map(String::as_str)) {
+            if direct.iter().any(|id| id == tag) {
+                continue;
             }
-            groups[current].1.push(row);
+            direct.push(tag.to_owned());
+            for key in schema.property_keys(tag, &[]).unwrap_or_default() {
+                properties.entry(key).or_insert_with(|| format!("#{tag}"));
+            }
         }
-        groups.sort_by_key(|(label, _)| {
-            if label == "#root" {
+        Self {
+            tags: direct,
+            properties,
+        }
+    }
+
+    fn source(&self, key: &str, name: &str, own: &str) -> String {
+        if key
+            .rsplit_once('.')
+            .is_some_and(|(owner, _)| owner == "root")
+        {
+            return "#root".into();
+        }
+        if let Some(group) = self.properties.get(key) {
+            return group.clone();
+        }
+        if key.starts_with('@') {
+            return external_source(key, name, own);
+        }
+        match key.rsplit_once('.') {
+            Some((tag, _)) if self.tags.iter().any(|id| id == tag) => format!("#{tag}"),
+            _ => own.to_owned(),
+        }
+    }
+}
+
+impl<'a> Projection<'a, '_> {
+    pub(super) fn group_rows(
+        &mut self,
+        start: usize,
+        path: &[String],
+        root: Option<usize>,
+        entity: &str,
+        own: &str,
+        direct: &DirectGroups,
+    ) {
+        let mut order: Vec<String> = direct.tags.iter().map(|tag| format!("#{tag}")).collect();
+        let mut groups = BTreeMap::<String, Vec<Row<'a>>>::new();
+        let mut source = String::new();
+        for row in self.rows.drain(start..) {
+            if row.path.len() == path.len() + 1 {
+                source = if let Some(key) = &row.declaration {
+                    direct.source(key, &row.property.name, own)
+                } else if let Some(tag) = row.path.last().and_then(|id| {
+                    id.strip_prefix("@children/")
+                        .or_else(|| id.strip_prefix("@actions/"))
+                }) {
+                    format!("#{tag}")
+                } else {
+                    own.to_owned()
+                };
+                if !order.contains(&source) {
+                    order.push(source.clone());
+                }
+            }
+            groups.entry(source.clone()).or_default().push(row);
+        }
+        // Unqualified rows belong to the inspected entity and follow its ancestors.
+        order.sort_by_key(|name| {
+            if name == "#root" {
                 0
-            } else if label == entity {
+            } else if name == own {
                 2
             } else {
                 1
             }
         });
-        for (index, (label, mut fields)) in groups.into_iter().enumerate() {
-            if index > 0 {
-                fields[0].section = Some(label);
+        if !groups.contains_key("#root") {
+            order.retain(|label| label != "#root");
+        }
+        for (i, label) in order.into_iter().enumerate() {
+            let group = if i != 0 {
+                let mut header = path.to_vec();
+                header.push(format!(
+                    "@group/{}",
+                    if label.is_empty() { "entity" } else { &label }
+                ));
+                let folded = self.folds.group_folded(&header);
+                self.rows.push(Row {
+                    root: root.unwrap_or(usize::MAX),
+                    path: header.clone(),
+                    group: None,
+                    section: Some(if label.is_empty() {
+                        entity.to_owned()
+                    } else {
+                        label.clone()
+                    }),
+                    property: Cow::Owned(property("", String::new())),
+                    declaration: None,
+                    contents: Contents::Scalar,
+                    node_property: None,
+                    tag_leaf: false,
+                });
+                if folded {
+                    continue;
+                }
+                header
+            } else {
+                path.to_vec()
+            };
+            if let Some(mut rows) = groups.remove(&label) {
+                for row in &mut rows {
+                    if row.section.is_none() && row.group.is_none() {
+                        row.group = Some(group.clone());
+                    }
+                }
+                self.rows.extend(rows);
             }
-            self.rows.extend(fields);
         }
     }
 
-    pub(super) fn sections(&mut self, node: usize) {
+    pub(super) fn sections(&mut self, node: usize, outer_root: Option<usize>, path: &[String]) {
         let doc = &self.page.document;
-        let groups = NodeGroups::new(self.page, node);
+        let item = &doc.outline.nodes[node];
+        let schema = &doc.tag_definitions;
         let properties = self.page.properties(node);
-        let mut remaining: BTreeSet<_> = (0..properties.len()).collect();
-        for i in 0..properties.len() {
-            if doc.declarations.get(&(node, i)).is_some_and(|key| {
-                key.rsplit_once('.')
-                    .is_some_and(|(owner, _)| owner == "root")
-            }) {
-                remaining.remove(&i);
-                self.concrete_property(node, i, &groups);
-            }
-        }
-        let type_tag = &doc.outline.nodes[node].type_tag;
-        let routes = std::iter::once(type_tag.as_str()).chain(
-            doc.tags
-                .get(&node)
-                .into_iter()
-                .flatten()
-                .map(|(tag, _)| tag.as_str()),
-        );
-        let offers = self.page.instance_actions(node);
-        let mut seen = BTreeSet::new();
-        let child_owners: BTreeMap<_, _> = groups
+        let assigned: Vec<_> = doc
             .tags
-            .iter()
-            .flat_map(|(tag, group)| group.children.iter().map(move |&i| (i, tag.as_str())))
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|(id, _)| id.clone())
             .collect();
-        let mut children_by_tag = BTreeMap::<_, Vec<usize>>::new();
-        for child in self.page.tree.direct_children(node) {
-            let owner = child_owners.get(&child).copied().unwrap_or(type_tag);
-            children_by_tag.entry(owner).or_default().push(child);
+        let direct = DirectGroups::new(schema, Some(&item.type_tag), &assigned);
+        let start = self.rows.len();
+        for (i, field) in properties.iter().enumerate() {
+            let row = Row::from_node(doc, outer_root.unwrap_or(i), node, i, field, path);
+            self.append(row, &mut Vec::new());
         }
-        let mut list_index = properties.len();
-        for tag in routes.filter(|tag| seen.insert(*tag)) {
-            let start = self.rows.len();
-            let group = groups.tags.get(tag);
-            for &i in group.into_iter().flat_map(|g| &g.values) {
-                if remaining.remove(&i) {
-                    self.concrete_property(node, i, &groups);
+        let mut index = properties.len();
+        let offers = self.page.instance_actions(node);
+        let mut claimed = BTreeSet::new();
+        let mut named = None;
+        for tag in &direct.tags {
+            if let Ok(children) = schema.required_children(tag, &[]) {
+                let mut indices = Vec::new();
+                let mut has_children = false;
+                for child in children.into_iter().filter(|name| claimed.insert(*name)) {
+                    has_children = true;
+                    let named = named.get_or_insert_with(|| {
+                        doc.outline
+                            .named_children(node, self.page.tree.direct_children(node))
+                    });
+                    indices.extend(named.get(child).into_iter().flatten().copied());
+                }
+                if has_children {
+                    indices.sort_unstable();
+                    self.field(
+                        outer_root.unwrap_or(index),
+                        path,
+                        children_field(doc, tag, indices),
+                        &mut Vec::new(),
+                    );
+                    index += 1;
                 }
             }
-            let children = children_by_tag.remove(tag).unwrap_or_default();
-            if !children.is_empty() || group.is_some_and(|g| g.declares_children) {
-                self.field(
-                    list_index,
-                    &[],
-                    children_field(doc, tag, children),
-                    None,
-                    &mut Vec::new(),
-                );
-                list_index += 1;
-            }
-            let declares_actions = group.is_some_and(|g| g.declares_actions);
-            if let Some(field) = action_list(
-                &doc.outline.nodes[node].path,
-                tag,
-                tag == type_tag,
-                declares_actions,
-                &offers,
-                &doc.tag_definitions,
-            ) {
-                self.field(list_index, &[], field, None, &mut Vec::new());
-                list_index += 1;
-            }
-            if start > 0
-                && tag != "root"
-                && let Some(row) = self.rows.get_mut(start)
-            {
-                row.section = Some(format!("#{tag}"));
+            let is_type = tag == &item.type_tag;
+            let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
+                actions
+                    .iter()
+                    .any(|a| is_type || a.granted_by.iter().any(|owner| owner != "root"))
+            });
+            if let Some(field) = action_list(&item.path, tag, is_type, declared, &offers, schema) {
+                self.field(outer_root.unwrap_or(index), path, field, &mut Vec::new());
+                index += 1;
             }
         }
-        let label = &doc.outline.nodes[node].label;
-        let mut external = BTreeMap::<String, Vec<usize>>::new();
-        let mut own = Vec::new();
-        for i in remaining {
-            match doc.declarations.get(&(node, i)) {
-                Some(key) if !key.starts_with("@node/") => {
-                    let source = external_source(key, &properties[i].name, label);
-                    external.entry(source).or_default().push(i);
-                }
-                _ => own.push(i),
-            }
-        }
-        let own = (!own.is_empty()).then(|| (label.clone(), own));
-        for (source, values) in external.into_iter().chain(own) {
-            let start = self.rows.len();
-            for index in values {
-                self.concrete_property(node, index, &groups);
-            }
-            if start > 0 {
-                self.rows[start].section = Some(source);
-            }
-        }
-    }
-
-    fn concrete_property(&mut self, node: usize, index: usize, groups: &NodeGroups) {
-        let property = &self.page.properties(node)[index];
-        let row = Row::from_node(&self.page.document, index, node, index, property, &[]);
-        self.append(row, Some(groups), &mut Vec::new());
+        self.group_rows(start, path, outer_root, &item.label, "", &direct);
     }
 }
 

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 19:59'
+updated_date: '2026-12-06 20:34'
 labels: []
 milestone: m-4
 dependencies: []
@@ -95,6 +95,11 @@ same one-line ellipsis and full-text access as descriptions. Verify both interfa
 Use the displayed type and every tags reference for transitive property lookup. Drive inspector rows from qualified
 declarations, retain concrete values and edit targets, and verify tag.final, optional references, diamonds and cycle
 checks.
+
+Use the same tag definition for inline unfolding and t. Group inherited declarations under the direct type and listed
+tags. Skip headings during navigation. Tab folds the current property’s group and Shift+Tab toggles all headed groups.
+Move selection to the next visible property or the previous one when needed. Restrict children to fixed tag-provided
+children. Verify group navigation, edits and refresh.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -137,4 +142,9 @@ rules.
 
 The property lookup regressions and surrounding fast gate passed (105 core, 198 terminal and 56 CLI tests). Strict
 OpenSpec validation passed all 16 items.
+
+Unfolding a tag now shows the same definition as t. Inherited properties appear once under a direct type or tag;
+children lists contain only fixed children. Tab folds the selected property’s group. Shift+Tab toggles all headed
+groups. Keyboard regression tests cover mixed fold states, both cursor fallbacks, and nested inspectors. An individual
+tag reference’s p view retains the incoming reference settings.
 <!-- SECTION:NOTES:END -->
