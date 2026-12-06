@@ -344,3 +344,60 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn written_union_field_satisfies_a_named_child_and_keeps_its_required_properties() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  counted:
+    color: '#112233'
+    children: [count]
+  review:
+    color: '#223344'
+    properties:
+      priority: {value-type: integer, required: true}
+tag-extensions:
+  rust.union: {tags: [counted]}
+  rust.field: {tags: [review]}
+"##,
+    )?;
+    project.write(FILE, SOURCE)?;
+    project.sync()?.assert_success();
+
+    let args = [
+        "preview",
+        FILE,
+        "create-node",
+        "rust.union",
+        "U",
+        "count",
+        "u32",
+    ];
+    let draft = json_preview(action(&project, &args)?)?;
+    assert_eq!(draft["status"], "outstanding");
+    let missing = draft["properties"].as_array().ok_or("missing fields")?;
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0]["owner"], "first-field");
+    assert_eq!(missing[0]["declaration"], "review.priority");
+
+    let mut run = args.to_vec();
+    run[0] = "run";
+    run.push("3");
+    let path = successful(action(&project, &run)?)?;
+    project.sync()?.assert_success();
+    let stored = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(stored.entries.len(), 1);
+    assert_eq!(
+        stored.entries[0].anchor.link.path,
+        format!("{}/count", path.trim())
+    );
+    assert_eq!(
+        stored.entries[0].fields["review.priority"],
+        FieldValue::Integer(3)
+    );
+    Ok(())
+}

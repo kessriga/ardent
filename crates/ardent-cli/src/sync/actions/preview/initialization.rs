@@ -47,14 +47,28 @@ impl<'a> ScannedCreation<'a> {
     }
 
     fn child(&self, parent: &Node, parent_type: &str, role: &str, ty: &str) -> Option<&'a Node> {
-        let candidates = self.outline.nodes.iter().filter(|n| {
-            outline::parent_path(&n.path) == Some(&parent.path)
-                && if n.source_range().is_none() {
-                    tags::draft_owner_component(n.name()) == role
-                        && self.definitions.declared_child_type(parent_type, n.name()) == Some(ty)
-                } else {
-                    n.type_tag == ty
-                }
+        let nodes = &self.outline.nodes;
+        let direct = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| outline::parent_path(&n.path) == Some(&parent.path));
+        if ty == "root" {
+            let parent_index = nodes.iter().position(|n| n.path == parent.path)?;
+            let named = self
+                .outline
+                .named_children(parent_index, direct.map(|(i, _)| i));
+            let (_, matches) = named
+                .into_iter()
+                .find(|(name, _)| tags::draft_owner_component(name) == role)?;
+            return matches.first().map(|&i| &nodes[i]);
+        }
+        let candidates = direct.map(|(_, n)| n).filter(|n| {
+            if n.source_range().is_none() {
+                tags::draft_owner_component(n.name()) == role
+                    && self.definitions.declared_child_type(parent_type, n.name()) == Some(ty)
+            } else {
+                n.type_tag == ty
+            }
         });
         let mut by_type = candidates.clone();
         let first = by_type.next()?;
@@ -104,7 +118,8 @@ impl<'a> ScannedCreation<'a> {
                     node.owner, node.node_type
                 ))
             })?;
-            if !resolved.insert(&actual.path) {
+            // An untyped named requirement may describe the same child as a format binding.
+            if node.node_type != "root" && !resolved.insert(&actual.path) {
                 return Err(io::Error::other(format!(
                     "Multiple draft owners resolve to {}",
                     actual.path
@@ -177,10 +192,16 @@ impl<'a> ScannedCreation<'a> {
                 self.verify_written(owners[field.owner.as_str()].0, field, expected)?;
             }
         }
-        let declared: BTreeMap<_, _> = owners
-            .iter()
-            .map(|(&owner, &(node, ty))| (node.path.as_str(), (owner, ty)))
-            .collect();
+        let mut declared = BTreeMap::new();
+        for (&owner, &(node, ty)) in &owners {
+            if ty == "root" {
+                declared
+                    .entry(node.path.as_str())
+                    .or_insert((owner, node.type_tag.as_str()));
+            } else {
+                declared.insert(node.path.as_str(), (owner, ty));
+            }
+        }
         let prefix = format!("{result}/");
         let mut properties = Vec::new();
         let mut paths = BTreeMap::new();
