@@ -34,3 +34,9 @@ generics, where predicates and sibling annotations.
 
 - **WHEN** a caller tries to place a receiver after an ordinary parameter or move a synthetic empty function part
 - **THEN** the placement is unavailable and direct submission preserves the source
+
+#### Scenario: Preserve the block that owns a declaration
+
+- **WHEN** two local declarations appear as siblings in the outline but their source belongs to different lexical blocks
+- **THEN** a placement that would move either declaration into the other's block is unavailable, and direct submission
+  preserves the source

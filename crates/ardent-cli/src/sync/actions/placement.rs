@@ -167,6 +167,8 @@ impl Selection {
 
 struct Rotation {
     bytes: Vec<u8>,
+    // The preceding node can include the first payload's leading indentation in its scanner span.
+    preceding_indent_ends: (usize, usize),
     // Original node index and the original and new payload slots containing it.
     order: Vec<(usize, Option<usize>)>,
     slots: Vec<(usize, Range<usize>, Range<usize>)>,
@@ -276,8 +278,18 @@ impl Rotation {
         order.extend(
             (subtree_end(outline, *siblings.last()?)..outline.nodes.len()).map(|i| (i, None)),
         );
+        let start = ranges[0].start;
+        let end_of_indent = |source: &[u8]| {
+            start
+                + source[start..]
+                    .iter()
+                    .take_while(|b| matches!(b, b' ' | b'\t'))
+                    .count()
+        };
+        let preceding_indent_ends = (end_of_indent(source), end_of_indent(&bytes));
         Some(Self {
             bytes,
+            preceding_indent_ends,
             order,
             slots,
         })
@@ -322,7 +334,9 @@ impl Rotation {
 
     fn matches_range(&self, index: usize, old: &Node, new: &Node, slot: Option<usize>) -> bool {
         let Some(slot) = slot else {
-            return old.range == new.range;
+            return old.range == new.range
+                || (old.range.start == new.range.start
+                    && (old.range.end, new.range.end) == self.preceding_indent_ends);
         };
         let (root, from, to) = &self.slots[slot];
         let covered = if index == *root {
@@ -394,6 +408,30 @@ mod tests {
             new(&[item(0..4, vec![]), item(5..7, vec![])]),
         ] {
             assert!(rotation.correspondence(&old, &invalid, 3).is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preceding_node_can_claim_only_the_following_indent() -> io::Result<()> {
+        let source = b"x\nA\n B\n";
+        let old = Outline::build(
+            "demo",
+            "doc",
+            source,
+            &[item(0..2, vec![]), item(2..5, vec![]), item(5..7, vec![])],
+        );
+        let rotation = Rotation::new(source, &old, &[2, 3], &payloads(&[2..3, 4..6]), 1, 0)
+            .ok_or_else(|| io::Error::other("expected rotation"))?;
+        assert_eq!(rotation.bytes, b"x\n B\nA\n");
+        for (end, valid) in [(3, true), (4, false)] {
+            let new = Outline::build(
+                "demo",
+                "doc",
+                &rotation.bytes,
+                &[item(0..end, vec![]), item(3..5, vec![]), item(5..7, vec![])],
+            );
+            assert_eq!(rotation.correspondence(&old, &new, 3).is_some(), valid);
         }
         Ok(())
     }

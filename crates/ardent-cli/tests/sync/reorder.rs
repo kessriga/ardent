@@ -158,6 +158,14 @@ fn uneven_markdown_bullets_carry_their_indent_both_ways() -> TestResult {
         run(&p, &first, "after", &last)?;
         assert_eq!(fs::read_to_string(p.path("list.md"))?, source);
     }
+    let original = "- a\n- b\n - c\n";
+    let second = "list.md#list.1/item.2";
+    let third = "list.md#list.1/item.3";
+    p.write("list.md", original)?;
+    run(&p, third, "before", second)?;
+    assert_eq!(fs::read_to_string(p.path("list.md"))?, "- a\n - c\n- b\n");
+    run(&p, second, "after", third)?;
+    assert_eq!(fs::read_to_string(p.path("list.md"))?, original);
     Ok(())
 }
 

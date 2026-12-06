@@ -37,7 +37,17 @@ fn payloads(
     to: usize,
 ) -> Option<Placement> {
     let source_node = nodes.get(from)?;
-    nodes.get(to)?;
+    // The interval ends at the named sibling. For a before/after placement the insertion
+    // slot can be one sibling closer, and both must be in the mover's lexical scope.
+    let anchor = if from == 0 {
+        nodes.last()?
+    } else {
+        nodes.first()?
+    };
+    let owner = source_node.syntax.parent();
+    if anchor.syntax.parent() != owner || nodes.get(to)?.syntax.parent() != owner {
+        return None;
+    }
     if nodes.iter().any(|n| {
         matches!(
             n.kind.as_str(),
@@ -325,6 +335,16 @@ mod tests {
                 "{text}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_outline_siblings_in_different_lexical_blocks() -> Result<(), String> {
+        let text = "fn f() { {struct A;} {struct B;} }";
+        assert!(ranges(text, &["struct"], 1, 0)?.is_none());
+        let nested = "fn f() { struct A; {struct B;} struct C; }";
+        assert!(ranges(nested, &["struct"], 0, 2)?.is_some());
+        assert!(ranges(nested, &["struct"], 0, 1)?.is_none());
         Ok(())
     }
 
