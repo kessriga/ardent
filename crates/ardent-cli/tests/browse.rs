@@ -2387,7 +2387,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
         session.wait_for("notes.md")?;
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\t")?;
-        session.wait_screen(&["checked: false", "Inventory supplies"], &["deadline:"])?;
+        session.wait_screen(&["checked: false", "Inventory supplies"], &[])?;
         session.keys(b"q\x1b[B\t")?;
         Ok(session)
     };
@@ -2401,10 +2401,10 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
     let mut session = open()?;
     let screen = session.wait_for("deadline: 2026-12-01")?;
     assert_eq!(screen.matches("checked: false").count(), 2);
-    assert_eq!(screen.matches("deadline:").count(), 1);
+    assert_eq!(screen.matches("deadline:").count(), 2);
     session.keys(b"q\x1b[B\t")?;
     let screen = session.wait_for("Keep the receipt")?;
-    assert_eq!(screen.matches("deadline:").count(), 1);
+    assert_eq!(screen.matches("deadline:").count(), 2);
     let edited = ENTRY.replace("2026-12-01", "2026-12-02");
     fs::write(&stored, &edited)?;
     session.wait_screen(&["deadline: 2026-12-02"], &["deadline: 2026-12-01"])?;

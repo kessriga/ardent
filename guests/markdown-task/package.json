@@ -12,7 +12,7 @@
         "deadline": {
           "value-type": "string",
           "inline": true,
-          "show-when-empty": false,
+          "show-when-empty": true,
           "description": "The stored deadline. Edits accept dates in YYYY-MM-DD format."
         }
       }

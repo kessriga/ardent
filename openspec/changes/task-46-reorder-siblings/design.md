@@ -179,8 +179,8 @@ plugins. Keep package names for plugin selection, view files and the CEL `views`
 The `markdown-task` view plugin declares the mixin `#markdown.task` with `applies-to: [markdown.checkbox]`. Enabling the
 plugin adds a prototype reference to the mixin in the `tags` of `#markdown.checkbox`. Every checkbox inherits the
 optional String property `markdown.task.deadline` through its type, including checkboxes without a stored view entry.
-The full property viewer lets the reader set an unset deadline with the usual edit key. The date appears inline after a
-successful save.
+The plugin sets `inline` and `show-when-empty` to true. A reader can set the first deadline from either the inline list
+or the full property viewer.
 
 Use the same rule for every writable view property. Opening the editor creates no stored field, view entry or file. On
 save, validate through the plugin and recheck the target under the project lock. If one resolved entry from that plugin

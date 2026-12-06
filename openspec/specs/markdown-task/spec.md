@@ -11,7 +11,8 @@ file.
 
 The enabled `markdown-task` view plugin SHALL add `markdown.task` as a prototype in the `tags` of `markdown.checkbox`.
 Every checkbox SHALL inherit the mixin's optional String property `markdown.task.deadline`. The full property list SHALL
-show its declaration and its value, including an unset value. The inline list SHALL show a populated deadline.
+show its declaration and its value, including an unset value. The plugin SHALL set `inline` and `show-when-empty` to
+true on the deadline declaration.
 
 #### Scenario: Inspect the checkbox type
 
@@ -23,15 +24,16 @@ show its declaration and its value, including an unset value. The inline list SH
 #### Scenario: Two unchecked siblings
 
 - **WHEN** only the second of two unchecked Markdown checkboxes has a stored deadline of `2026-12-01`
-- **THEN** the second shows `checked: false` and `deadline: 2026-12-01` inline and the first shows only `checked: false`
-  inline
+- **THEN** the second shows `checked: false` and `deadline: 2026-12-01` inline and the first shows `checked: false` and
+  an empty `deadline` row inline
 - **AND** the full property list shows `deadline` on both checkboxes, empty on the first and populated on the second
 - **AND** inspecting either deadline opens the same `markdown.task.deadline` declaration
 
 #### Scenario: Checked item with and without a deadline
 
 - **WHEN** two checked items have entries and only one entry has a deadline
-- **THEN** both show `checked: true` and inherit `deadline`, and only the populated value appears inline
+- **THEN** both show `checked: true` and a `deadline` row inline, with the value empty on the checkbox without a
+  deadline
 
 #### Scenario: An entry points to a plain Markdown list item
 
@@ -83,7 +85,7 @@ deadline SHALL remain visible and editable even if it predates this input rule.
 
 #### Scenario: A checkbox has no deadline
 
-- **WHEN** the reader selects an unset deadline in the full property list and presses the edit key
+- **WHEN** the reader selects an unset deadline in the inline or full property list and presses the edit key
 - **THEN** the ordinary editor opens with an empty value and the stored data stays intact
 - **AND** saving `2028-02-29` supplies the deadline in the checkbox’s anchored `markdown-task` entry and reveals the
   value inline

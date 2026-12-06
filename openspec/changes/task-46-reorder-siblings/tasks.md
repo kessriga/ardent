@@ -85,8 +85,9 @@
       the checkbox type and the inherited deadline on checked and unchecked instances. Set an empty property through the
       ordinary editor. Verify the initial save creates an anchored entry or reuses the only eligible entry missing the
       field. Check cancellation, invalid input, stale targets and multiple candidate entries preserve the view file.
-      Confirm unset values stay hidden inline until saved. Edit each of two stored deadlines, reopen the project and
-      check the same entries and CEL view key. Disable the plugin and check the type, instances and view file.
+      Confirm each checkbox shows its deadline inline even when unset. Edit each of two stored deadlines, reopen the
+      project and check the same entries and CEL view key. Disable the plugin and check the type, instances and view
+      file.
 
 ## Workflow follow-up
 

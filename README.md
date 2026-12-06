@@ -291,10 +291,9 @@ tag-extensions:
 
 To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
 enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
-“Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`.
-The first checkbox has no stored deadline, so Tab shows only its checkbox state. To give it a deadline, press `p` on
-that checkbox, select the empty `deadline` row, press `e` and enter a date such as `2026-12-04`. Press Enter to save.
-The date then appears inline.
+“Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`. On
+the first checkbox, Tab shows `checked: false` and an empty `deadline` row. Select `deadline`, press `e`, enter a date
+such as `2026-12-04` and press Enter to save.
 
 To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
 first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
