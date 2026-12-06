@@ -74,6 +74,12 @@
 - [x] 5.6 Verify the `#node` hierarchy and grants, mixin compatibility, content values and creation bindings across
       core, the format host, the browser and both bundled packages.
 
+- [x] 5.7 Resolve action membership and fixed children through their prototypes. Verify `#tag` supplies `@set-property`,
+      `#node` adds creation, movement and deletion, and a structural leaf shows creation with an empty selector. Check
+      that execution requires a specific child-type grant and plugin support. Inspect `tag.children` on a tag and a
+      concrete node. Check direct property inspection and a user-defined `properties` field after removing the duplicate
+      list.
+
 ## Workflow follow-up
 
 - Archive the change and include the updated specs and completed TASK-46 record in the implementation PR.

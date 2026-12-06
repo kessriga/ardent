@@ -15,8 +15,11 @@ should take its children and deadline with it, even when another item takes its 
   approval.
 - Cover every source-backed sibling sequence in the packaged Rust and Markdown outlines wherever the format permits the
   order and the rescan preserves each subtree.
-- Give structural format types the shared prototype `#node`. It declares content and the primary edit and grants move
-  and delete. Mixins retain type `#tag` and can grant actions through `tag.actions`.
+- Give structural format types the shared prototype `#node`. It declares content and the primary edit and adds
+  `@create-node`, `@move-node` and `@delete-node` to the `@set-property` action inherited from `#tag`. Plugins and
+  project tags grant specific child types. Mixins retain type `#tag`.
+- Expose fixed children through the inspectable `tag.children` property. Show each property directly and remove the
+  inspector's duplicate `properties` list.
 - Keep view entries, tags, action restrictions and references on the same nodes through a reorder, including descendants
   whose positional paths change.
 

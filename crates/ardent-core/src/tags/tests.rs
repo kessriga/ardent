@@ -263,6 +263,87 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
 }
 
 #[test]
+fn action_list_membership_and_fixed_children_follow_prototypes_without_granting_targets()
+-> Result<(), Box<dyn Error>> {
+    use crate::actions::ArgumentEditor;
+    use ActionVerb::{CreateNode, DeleteNode, MoveNode, SetContents, SetProperty};
+
+    let mut defs = Config::from_yaml(
+        "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review: {color: '#123456', children: [note], actions: [[create-node, demo.item]]}
+",
+    )?
+    .tag_definitions;
+    defs.extend_format_metadata(
+        [
+            ("demo.item".into(), FormatTag::default()),
+            (
+                "demo.body".into(),
+                FormatTag {
+                    edit_action: Some(NodeEditDeclaration {
+                        action: PrimaryAction::SetContents,
+                        editor: ArgumentEditor::Multiline,
+                    }),
+                    ..Default::default()
+                },
+            ),
+            (
+                "demo.mixin".into(),
+                FormatTag {
+                    is_node: false,
+                    children: vec!["part".into()],
+                    ..Default::default()
+                },
+            ),
+        ]
+        .into(),
+    );
+
+    assert!(defs.action_verbs("root", &[])?.is_empty());
+    assert!(defs.grants_property("root", &[], "root.name")?);
+    for id in ["tag", "action", "argument", "property", "demo.mixin"] {
+        assert_eq!(defs.action_verbs(id, &[])?, [SetProperty]);
+        let keys = defs.property_keys(id, &[])?;
+        assert!(keys.iter().any(|key| key == "tag.children"));
+    }
+    assert_eq!(
+        defs.property_definition("tag.children")
+            .ok_or("child declaration")?
+            .value_type,
+        "List<Node>"
+    );
+    assert_eq!(
+        defs.required_children("demo.item", &["demo.mixin".into(), "review".into()])?,
+        ["part", "note"]
+    );
+    let structural = [SetProperty, CreateNode, MoveNode, DeleteNode];
+    assert_eq!(defs.action_verbs("node", &[])?, structural);
+    assert_eq!(defs.action_verbs("demo.item", &[])?, structural);
+    assert!(defs.create_grants("demo.item", &[])?.is_empty());
+    assert!(
+        !defs
+            .action_declarations("node", &[])?
+            .iter()
+            .any(|action| action.verb == CreateNode)
+    );
+
+    let assigned = ["review".into()];
+    assert_eq!(defs.action_verbs("review", &[])?, [SetProperty, CreateNode]);
+    assert_eq!(defs.action_verbs("demo.item", &assigned)?, structural);
+    assert_eq!(
+        defs.create_grants("demo.item", &assigned)?,
+        BTreeSet::from(["demo.item"])
+    );
+    assert_eq!(
+        defs.action_verbs("demo.body", &assigned)?,
+        [SetProperty, CreateNode, MoveNode, DeleteNode, SetContents]
+    );
+    Ok(())
+}
+
+#[test]
 fn project_tags_grant_only_the_named_format_property() -> Result<(), Box<dyn Error>> {
     let config = "schema: 1
 formats: {example: {}}

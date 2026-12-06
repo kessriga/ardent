@@ -381,7 +381,7 @@ mod tests {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
             doc.tag_definitions = Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review: {color: '#123456', description: Read this, children: [notes], properties: {reviewer: string}}",
+                "schema: 1\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review: {color: '#123456', description: Read this, children: [notes], properties: {reviewer: string, properties: string}}",
             ).expect("review tag").tag_definitions;
             doc.tag_definitions.extend_format_metadata(
                 [
@@ -451,7 +451,6 @@ mod tests {
             "tags: #rust.vis-item",
             "final: true",
             "children: generic-params, params, where, body",
-            "properties:",
         ] {
             assert!(definition.contains(text), "{definition}");
         }
@@ -511,17 +510,20 @@ mod tests {
         let cursor = page.cursor.as_ref().expect("property viewer");
         let entry = cursor.inspections.last().expect("review definition");
         let catalog = page.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
-        let declarations = catalog
+        let matching: Vec<_> = catalog
             .iter()
-            .find(|row| row.property.name == "properties")
-            .expect("declaration list");
-        assert!(
-            declarations
-                .property
-                .value
-                .split(", ")
-                .any(|key| key == "review.reviewer")
+            .filter(|row| row.property.name == "properties")
+            .collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(
+            matching[0].declaration.as_deref(),
+            Some("review.properties")
         );
+        browser.select_inspector_path(&["review.properties"], &load);
+        press(&mut browser, Char('p'));
+        assert!(screen(&browser).contains("⁘review.properties properties"));
+        press(&mut browser, Esc);
+        browser.select_inspector_path(&["root.type"], &load);
 
         press(&mut browser, Char('e'));
         assert!(!browser.typing());

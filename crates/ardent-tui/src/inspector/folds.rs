@@ -51,20 +51,18 @@ pub(crate) enum Contents {
     Tag(String, Option<usize>),
     Node(usize),
     List(Items, Vec<String>),
-    Declaration(String),
 }
 
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags(Option<usize>),
     DeclaredTags(BTreeMap<String, bool>),
-    Properties,
     Children(String),
 }
 
 impl Items {
     fn field(&self, id: &str) -> Field {
-        let (name, declaration, contents) = match self {
+        let (label, contents) = match self {
             Self::DeclaredTags(requirements) => {
                 let contents = match requirements.get(id) {
                     Some(required) => Contents::AllowedType(
@@ -78,20 +76,12 @@ impl Items {
                     ),
                     None => Contents::Tag(id.into(), None),
                 };
-                return (id.into(), property("", format!("#{id}")), None, contents);
+                (format!("#{id}"), contents)
             }
-            Self::Tags(owner) => {
-                return (
-                    id.into(),
-                    property("", format!("#{id}")),
-                    None,
-                    Contents::Tag(id.into(), *owner),
-                );
-            }
-            Self::Properties => ("", Some(id.into()), Contents::Declaration(id.into())),
-            Self::Children(owner) => ("", None, Contents::DeclaredChild(owner.clone(), id.into())),
+            Self::Tags(owner) => (format!("#{id}"), Contents::Tag(id.into(), *owner)),
+            Self::Children(owner) => (id.into(), Contents::DeclaredChild(owner.clone(), id.into())),
         };
-        (id.into(), property(name, id.into()), declaration, contents)
+        (id.into(), property("", label), None, contents)
     }
 }
 
@@ -161,15 +151,13 @@ impl Row<'_> {
         }
     }
 
-    pub(crate) fn description(&self, doc: &Document) -> Option<Cow<'_, str>> {
+    pub(crate) fn description(&self) -> Option<&str> {
         let fields = match &self.contents {
             Contents::Action(_, fields) | Contents::Argument(_, fields) => fields,
-            Contents::Declaration(key) => return doc.definition(key)?.description.map(Cow::Owned),
             _ => return None,
         };
         fields.iter().find_map(|(_, property, key, _)| {
-            (key.as_deref() == Some("root.description"))
-                .then_some(Cow::Borrowed(property.value.as_str()))
+            (key.as_deref() == Some("root.description")).then_some(property.value.as_str())
         })
     }
 
@@ -730,24 +718,11 @@ impl<'a> Projection<'a, '_> {
             Contents::DeclaredChild(owner, child) if open => {
                 child_fields(owner, child, &doc.tag_definitions)
             }
-            Contents::Declaration(key) => {
-                if let Some(definition) = doc.definition(key) {
-                    if open {
-                        property_fields(definition, key, &doc.tag_definitions)
-                    } else {
-                        vec![]
-                    }
-                } else {
-                    row.contents = Contents::Scalar;
-                    vec![]
-                }
-            }
             _ => vec![],
         };
         let entity = match &row.contents {
             Contents::Action(_, _) => Some(row.property.value.clone()),
             Contents::Argument(name, _) => Some(name.clone()),
-            Contents::Declaration(key) => Some(key.clone()),
             Contents::DeclaredChild(_, child) => Some(child.clone()),
             _ => None,
         };
@@ -960,7 +935,7 @@ fn declared_actions(
     grants: &[tags::ActionDeclaration],
     definitions: &TagDefinitions,
 ) -> (String, Contents) {
-    let actions = actions::declarations(ActionOwner::Tag(owner.into()), grants, definitions);
+    let actions = actions::declarations(owner, grants, definitions);
     let summary = actions
         .iter()
         .map(|(_, p, _, _)| p.value.as_str())
@@ -1051,16 +1026,10 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     add(
         "children",
         meta.children.join(", "),
-        None,
+        Some("tag.children"),
         Contents::List(Items::Children(owner.into()), meta.children),
     );
     let keys = meta.properties;
-    add(
-        "properties",
-        keys.join(", "),
-        None,
-        Contents::List(Items::Properties, keys.clone()),
-    );
     let (summary, contents) = declared_actions(owner, &meta.actions, definitions);
     add("actions", summary, Some("tag.actions"), contents);
     add(

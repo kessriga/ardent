@@ -49,6 +49,25 @@ width, the preview SHALL retain the visible prefix and end with `…`. Unfolding
 
 ## MODIFIED Requirements
 
+### Requirement: Open a tag definition explicitly
+
+The `properties.show_tag` action (default `t`) SHALL open the selected type or tag definition. The viewer SHALL list
+each property directly and open its declaration with `p`. It SHALL display `properties` only when a plugin or user
+declares a property with that name. Children and actions SHALL name their entries directly. Esc SHALL restore the
+selection and folds.
+
+#### Scenario: Inspect a user-defined property named properties
+
+- **WHEN** a project tag named `review` declares a String property named `properties`
+- **THEN** the inspector displays that property once and pressing `p` opens `review.properties`
+- **AND** a tag without such a declaration has no `properties` summary row
+
+#### Scenario: Switch between a value and its tag definition
+
+- **WHEN** a reader presses `t` on the `review` tag
+- **THEN** the definition shows which properties `review` declares, including declarations with no value on this node
+- **AND** Esc restores the selected `review` row and its open or closed state
+
 ### Requirement: Choose a tracked file
 
 From any project directory, `ardent browse` SHALL sync and list tracked files by directory. Directories SHALL start
@@ -207,10 +226,10 @@ individual tag entries SHALL display `#` before the tag name. Each entry SHALL s
 
 ### Requirement: Inspect children contributed by a node’s tags
 
-The `children` row SHALL list only fixed children declared by the inspected subject's type or tags. On a concrete node,
-a matching child SHALL give access to its type, property values and effective `show-when-empty`, including when the
-outline hides it. In a tag definition, the same row SHALL list the declared fixed children and their defaults. Selection
-and source preview SHALL stay on the original node.
+The `tag.children` property SHALL list fixed children declared by the subject's type or tags. In a tag definition it
+SHALL expose the declarations and their defaults. On a concrete node it SHALL expose the matching children with their
+own properties, including hidden children. Pressing `p` on the property SHALL open the `tag.children` declaration.
+Inspection SHALL preserve the selected outline node and source preview.
 
 #### Scenario: Inspect an omitted Rust clause
 

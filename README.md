@@ -237,8 +237,8 @@ outline to see which actions apply to that function. Esc takes you back to the r
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
 `⁘root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. Esc returns to the row you
-selected. Expand `children`, `properties` or `actions` to read the individual entries. Use Page Down and Page Up to read
-long scalar values.
+selected. Press `p` on `children` to open the `tag.children` declaration. Unfold it to read the fixed children. Select
+any other property directly and press `p` for its declaration. Use Page Down and Page Up to read long scalar values.
 
 On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
 `review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept
@@ -318,11 +318,17 @@ has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: 
 type `#tag`. The type of `#node` is `#tag`, whose type is `#root`. Ardent follows both `type` and every entry in `tags`
 at each step. A property reached by two paths appears once.
 
-Inspect `actions` on a tag to see the actions it grants or inherits. Structural nodes also inherit an optional String
-property, `node.content`. For example, a Markdown paragraph and a Rust documentation comment both expose their written
-text as `content`. A Rust function or Markdown list leaves `content` unset. Inspecting the declaration with `p` shows
-the shared `node.content` setting. An existing `show-when-empty` override on a former format-local `text` property still
-applies on that type. To set the shared default, use `tag-extensions.node.property-overrides.content`.
+Inspect `actions` on a tag to see the actions it declares or inherits. The `#tag` prototype supplies `@set-property`.
+The `#node` prototype also supplies `@create-node`, `@move-node` and `@delete-node`. To find which children you can
+create on a particular node, inspect the `child-type` argument of `@create-node`. Its choices come from explicit
+child-type grants in the format plugin or the project’s tags. A structural leaf still shows `@create-node` in its
+properties. If it has no child-type grants, the selector is empty and creation cannot run.
+
+Structural nodes also inherit an optional String property, `node.content`. For example, a Markdown paragraph and a Rust
+documentation comment both expose their written text as `content`. A Rust function or Markdown list leaves `content`
+unset. Inspecting the declaration with `p` shows the shared `node.content` setting. An existing `show-when-empty`
+override on a former format-local `text` property still applies on that type. To set the shared default, use
+`tag-extensions.node.property-overrides.content`.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it

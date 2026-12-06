@@ -109,25 +109,26 @@ impl<'a> Grant<'a> {
 pub(super) fn instances<'a>(
     owner: ActionOwner,
     actions: impl Iterator<Item = &'a InspectorAction>,
+    verbs: &[ActionVerb],
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
     rows(
         owner,
         actions.filter_map(Grant::instance).collect(),
-        &[],
+        verbs,
         definitions,
     )
 }
 
 pub(super) fn declarations(
-    owner: ActionOwner,
+    tag: &str,
     actions: &[ActionDeclaration],
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
     rows(
-        owner,
+        ActionOwner::Tag(tag.into()),
         actions.iter().map(|a| Grant::declared(a, None)).collect(),
-        &[ActionVerb::SetProperty, ActionVerb::CreateNode],
+        &definitions.action_verbs(tag, &[]).unwrap_or_default(),
         definitions,
     )
 }
@@ -139,19 +140,27 @@ fn rows(
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
     let mut rows = Vec::new();
-    let mut grouped = HashSet::new();
-    for grant in &grants {
-        match grant.verb {
-            ActionVerb::SetContents | ActionVerb::DeleteNode | ActionVerb::MoveNode => {
-                rows.push(standalone(&owner, grant, definitions))
-            }
-            verb if grouped.insert(verb) => rows.push(group(&owner, verb, &grants, definitions)),
-            _ => {}
+    let mut seen = HashSet::new();
+    for verb in declared_groups
+        .iter()
+        .copied()
+        .chain(grants.iter().map(|g| g.verb))
+    {
+        if !seen.insert(verb) {
+            continue;
         }
-    }
-    for &verb in declared_groups {
-        if grouped.insert(verb) {
-            rows.push(group(&owner, verb, &[], definitions));
+        match verb {
+            ActionVerb::SetProperty | ActionVerb::CreateNode => {
+                rows.push(group(&owner, verb, &grants, definitions));
+            }
+            ActionVerb::SetContents | ActionVerb::DeleteNode | ActionVerb::MoveNode => {
+                rows.extend(
+                    grants
+                        .iter()
+                        .filter(|g| g.verb == verb)
+                        .map(|g| standalone(&owner, g, definitions)),
+                );
+            }
         }
     }
     rows

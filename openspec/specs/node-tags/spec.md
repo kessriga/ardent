@@ -25,7 +25,8 @@ fingerprint.
 The type of `#node` SHALL be `#tag`, whose type is `#root`. The root SHALL have no type. Structural format types,
 including file types, SHALL have type `#node`. Format mixins, custom tags, `#action`, `#argument` and `#property` SHALL
 have type `#tag`. Each declaration MAY list other prototypes in `tags`. Every inheritance path SHALL end at `#root`. The
-`#tag` prototype SHALL declare `tag.color` and `tag.actions`. Each custom tag SHALL supply its own color.
+`#tag` prototype SHALL declare `tag.color`, `tag.actions` and `tag.children`. Each custom tag SHALL supply its own
+color.
 
 #### Scenario: Validate a project tag declaration
 
@@ -127,10 +128,17 @@ how the browser displays an empty node.
 
 ### Requirement: Resolve source action permissions
 
-Each tag SHALL declare the qualified child types it grants for creation and the qualified properties it grants for
-editing. Each selector's allowed values SHALL resolve grants from the node's type, its additional tags and their bases.
-Each distinct grant SHALL identify all declaring tags. Execution requires permission and plugin support on the target.
-An empty child requires an edit location from the plugin.
+Format plugins and project tags SHALL grant specific qualified child types for creation and qualified properties for
+editing. Each selector SHALL resolve those grants through the node's type and tags, retaining all grantors for each
+choice. Each creation grant SHALL name one child type. Execution SHALL require permission and format support at the
+target, including an insertion point for the requested child.
+
+#### Scenario: A structural type inherits creation with no child-type grant
+
+- **WHEN** a node inherits `@create-node` and its type and tags grant no child types
+- **THEN** its properties show the inherited `@create-node` action with no child-type choices, and a request naming any
+  child type fails before writing
+- **AND** the host accepts only grants naming a specific child type
 
 #### Scenario: Two tags grant the same action
 
@@ -195,10 +203,16 @@ even when its plugin supplies no writable name range.
 
 ### Requirement: Inherit structural actions from the node prototype
 
-The `#node` prototype SHALL grant `delete-node` and `move-node` on a selected source subtree. Each structural format
-type SHALL inherit both grants. Deletion SHALL remove the node and its descendants as one unit. Discovery SHALL offer it
-once when the owning format supports deletion on the selected node and the action is enabled there. Disabling it on a
-node SHALL restrict direct deletion of that node.
+The `#tag` prototype SHALL supply `@set-property` through `tag.actions`. The `#node` prototype SHALL inherit it and add
+`@create-node`, `@move-node` and `@delete-node`. Creation SHALL require a grant for the requested child type. Deletion
+SHALL remove the selected node and its descendants as one unit. Discovery SHALL offer deletion once when enabled and
+supported. Disabling it on a node SHALL restrict direct deletion of that node.
+
+#### Scenario: Compare a mixin with a structural type
+
+- **WHEN** a reader inspects a mixin whose type is `#tag` and a format type whose type is `#node`
+- **THEN** both inherit `@set-property` from `#tag`
+- **AND** only the structural type inherits the creation, movement and deletion actions from `#node`
 
 #### Scenario: Inspect an inherited grant
 
@@ -334,3 +348,15 @@ default primary edit SHALL be the single-line `@set-property root.name` action.
 - **THEN** the paragraph shows its written text in `node.content` and the list leaves that property unset
 - **AND** an action instance with type `#action` inherits `tag.actions` without inheriting the structural content or
   primary edit properties
+
+### Requirement: Resolve property and action values from their declarations
+
+The host SHALL define property and action values only on `#root`, `#node`, `#action`, `#property` and `#tag`. Format
+plugins and users SHALL supply all other domain values. The inspector SHALL resolve values through each entity's `type`
+and every listed tag, transitively. An absent value SHALL stay unset unless a declaration or instance supplies it.
+
+#### Scenario: Inspect a plugin type with an unset property
+
+- **WHEN** a plugin declares a property and neither the node, its type nor its tags supply a value
+- **THEN** the inspector shows the declared property with an empty value
+- **AND** if the project later supplies a value through an inherited tag, the same row shows that value

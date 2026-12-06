@@ -24,7 +24,7 @@ impl DirectGroups {
             }
             direct.push(tag.to_owned());
             for key in schema.property_keys(tag, &[]).unwrap_or_default() {
-                properties.entry(key).or_insert_with(|| format!("#{tag}"));
+                properties.entry(key).or_insert_with(|| tag.to_owned());
             }
         }
         Self {
@@ -41,7 +41,7 @@ impl DirectGroups {
             return "#root".into();
         }
         if let Some(group) = self.properties.get(key) {
-            return group.clone();
+            return format!("#{group}");
         }
         if key.starts_with('@') {
             return external_source(key, name, own);
@@ -184,6 +184,16 @@ impl<'a> Projection<'a, '_> {
                 index += 1;
             }
         }
+        if claimed.is_empty()
+            && let Some(tag) = direct.properties.get("tag.children")
+        {
+            self.field(
+                outer_root.unwrap_or(index),
+                path,
+                children_field(doc, tag, Vec::new()),
+                &mut Vec::new(),
+            );
+        }
         self.group_rows(start, path, &item.label, "", &direct);
     }
 }
@@ -220,7 +230,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
     (
         format!("@children/{tag}"),
         property("children", labels),
-        None,
+        Some("tag.children".into()),
         contents,
     )
 }
@@ -239,6 +249,11 @@ pub(super) fn action_list(
             ((*error).to_owned(), Contents::Scalar)
         }
         InstanceActions::Ready(actions) => {
+            let verbs = if is_type {
+                definitions.action_verbs(tag, &[]).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let fields = actions::instances(
                 super::ActionOwner::Instance {
                     node: node.into(),
@@ -247,6 +262,7 @@ pub(super) fn action_list(
                 actions
                     .iter()
                     .filter(|action| action.contributors.iter().any(|id| id == tag)),
+                &verbs,
                 definitions,
             );
             if fields.is_empty() && !declared {
@@ -369,7 +385,15 @@ formats: {rust: {}}",
         .tag_definitions;
         definitions.extend_format_metadata(
             ["rust.fn", "rust.vis-item"]
-                .map(|tag| (tag.into(), ardent_core::tags::FormatTag::default()))
+                .map(|tag| {
+                    (
+                        tag.into(),
+                        ardent_core::tags::FormatTag {
+                            is_node: tag == "rust.fn",
+                            ..Default::default()
+                        },
+                    )
+                })
                 .into(),
         );
         for action in &actions {
@@ -377,7 +401,7 @@ formats: {rust: {}}",
             let (_, summary, _, contents) = action_list(
                 &action.node_path,
                 &action.contributors[0],
-                true,
+                action.contributors[0] == "rust.fn",
                 true,
                 &offers,
                 &definitions,
@@ -386,9 +410,17 @@ formats: {rust: {}}",
             let Contents::Fields(rows) = contents else {
                 return Err("expected action list".into());
             };
-            assert_eq!(rows.len(), 1);
-            assert_eq!(summary.value, rows[0].1.value);
-            let Contents::Action(_, fields) = &rows[0].3 else {
+            let verb = if grant.verb == ActionVerb::SetProperty {
+                "@set-property"
+            } else {
+                "@create-node"
+            };
+            let selected = rows
+                .iter()
+                .find(|f| f.1.value == verb)
+                .expect("offered action");
+            assert!(summary.value.split(", ").any(|name| name == verb));
+            let Contents::Action(_, fields) = &selected.3 else {
                 return Err("expected action".into());
             };
             let arguments = fields
@@ -469,8 +501,33 @@ formats: {rust: {}}",
             &definitions,
         )
         .expect("declared but no offers");
-        assert!(empty.value.is_empty());
-        assert!(matches!(contents, Contents::Scalar));
+        assert!(
+            empty.value.contains("@set-property") && empty.value.contains("@create-node"),
+            "{}",
+            empty.value
+        );
+        let Contents::Fields(groups) = contents else {
+            return Err("expected inherited selectors".into());
+        };
+        for verb in ["@set-property", "@create-node"] {
+            let group = groups
+                .iter()
+                .find(|f| f.1.value == verb)
+                .expect("inherited action");
+            let Contents::Action(_, fields) = &group.3 else {
+                return Err("expected selector action".into());
+            };
+            assert!(
+                fields
+                    .iter()
+                    .any(|f| f.0 == "action.enabled" && f.1.value == "false")
+            );
+            assert!(
+                fields
+                    .iter()
+                    .any(|f| f.0 == "action.granted-by" && f.1.value.is_empty())
+            );
+        }
         Ok(())
     }
 }

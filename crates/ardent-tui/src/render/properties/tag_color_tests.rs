@@ -107,7 +107,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Right);
     browser.select_inspector_path(&["root.tags", "review"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "review", "children"], &load);
+    browser.select_inspector_path(&["root.tags", "review", "tag.children"], &load);
     press(&mut browser, Right);
     let expanded = modal(&browser, 100)?;
     for (prefix, value, color) in [
@@ -181,6 +181,14 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     };
     press(&mut browser, Char('p'));
     browser.select_inspector_path(&["@children/review"], &load);
+    press(&mut browser, Char('p'));
+    let declaration = crate::render::snapshot(&browser, 104, 35).0.join("\n");
+    assert!(
+        declaration.contains("⁘tag.children properties")
+            && declaration.contains("value-type: List<Node>"),
+        "{declaration}"
+    );
+    press(&mut browser, crossterm::event::KeyCode::Esc);
     let open = screen(&browser);
     assert!(
         open.contains("┄ #review ┄")

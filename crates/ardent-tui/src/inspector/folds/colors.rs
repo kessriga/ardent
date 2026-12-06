@@ -34,12 +34,6 @@ impl Row<'_> {
             Contents::AllowedType(id, _) => {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
-            Contents::Declaration(id) => {
-                return definitions
-                    .property_owner_color(id, value)
-                    .into_iter()
-                    .collect();
-            }
             Contents::List(Items::Tags(Some(node)), _) => {
                 let entries = doc
                     .tags
@@ -60,17 +54,6 @@ impl Row<'_> {
                     separator,
                     prefix,
                     ids.iter().map(|id| (id.as_str(), tag(id))),
-                );
-            }
-            Contents::List(Items::Properties, keys) => {
-                return list_colors(
-                    value,
-                    ", ",
-                    "",
-                    keys.iter().map(|key| {
-                        let owner = definitions.property_owner_color(key, key);
-                        (key.as_str(), owner.map(|(range, color)| (range.end, color)))
-                    }),
                 );
             }
             Contents::Children(_)

@@ -155,7 +155,16 @@ Give structural format types, including the file type, the prototype `#node`. Ke
 `rust.vis-item` on `#tag`. Both inherit `tag.actions`. A WIT `declaration.tags` marker distinguishes the two roles
 without changing the interface. Preserve the structural default for existing components and cached declarations.
 
-The `#root` prototype grants the name edit. The `#node` prototype selects it as the default primary edit and grants move
-and delete. A format can select a more specific primary edit. Bind existing Markdown text and Rust documentation text to
-the optional String `node.content`. A container can leave it unset. New creation signatures bind the `content` input to
-the same declaration. Continue to accept format-local text bindings from existing components.
+The `#tag` prototype supplies `@set-property` in `tag.actions`. The `#node` prototype adds `@create-node`, `@move-node`
+and `@delete-node` and selects the name edit as its default primary edit. Keep action membership separate from grants
+for specific arguments. For example, `#tag` supplies the verb and `#root` grants the `root.name` target. Plugins and
+project tags name each child type a structural parent permits. The host checks that grant and the plugin's insertion
+offer for every creation. An empty set of grants permits no child type. A format can select a more specific primary
+edit. Bind existing Markdown text and Rust documentation text to the optional String `node.content`. A container can
+leave it unset. New creation signatures bind the `content` input to the same declaration. Continue to accept
+format-local text bindings from existing components.
+
+Render the resolved `tag.children` declaration on tags and structural nodes. Its value on a tag describes fixed
+children. Its value on a node identifies the matching concrete children, including children supplied by a project tag.
+Pressing `p` inspects the same declaration in either case. Display each property at its own row and use that row for
+declaration inspection. A plugin or project can still declare a property named `properties`.

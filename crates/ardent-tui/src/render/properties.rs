@@ -183,12 +183,10 @@ pub(super) fn draw(
                 let width = usize::from(list.width);
                 let cells = width.saturating_sub(2);
                 if draft.is_none()
-                    && let Some(description) = row
-                        .description(&open.document)
-                        .filter(|text| !text.is_empty())
+                    && let Some(description) = row.description().filter(|text| !text.is_empty())
                 {
                     let label = property_text(&prefix, &property.name, &property.value);
-                    return Text::from(style.description_preview(&label, &description, cells));
+                    return Text::from(style.description_preview(&label, description, cells));
                 }
                 if draft.is_none()
                     && !property.name.is_empty()
@@ -552,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn the_action_tag_lists_root_type_as_a_property_and_renders_its_type_as_a_tag() {
+    fn the_action_tag_displays_its_type_and_opens_its_declaration_directly() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
             let fields = Arc::make_mut(&mut doc.properties)
@@ -572,16 +570,14 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
         assert!(screen(&browser).contains("#action properties"));
         assert!(screen(&browser).contains("type: #tag"));
-        for _ in 0..15 {
-            if screen(&browser).contains("> ▸ properties:") {
-                break;
-            }
-            press(&mut browser, Down);
-        }
-        press(&mut browser, Char('l'));
+        assert!(!screen(&browser).contains("properties:"));
+        browser.select_inspector_path(&["root.type"], &load);
+        press(&mut browser, Char('p'));
         let display = screen(&browser);
-        assert!(display.contains("▸ root.type"), "{display}");
-        assert!(!display.contains("#root.type"), "{display}");
+        assert!(
+            display.contains("⁘root.type properties") && display.contains("value-type: Tag"),
+            "{display}"
+        );
     }
 
     #[test]

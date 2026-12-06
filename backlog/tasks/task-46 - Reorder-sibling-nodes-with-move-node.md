@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 21:27'
+updated_date: '2026-12-06 21:53'
 labels: []
 milestone: m-4
 dependencies: []
@@ -107,6 +107,9 @@ separators. Verify keyboard navigation, rendering and selection across refresh.
 Introduce the node prototype and distinguish structural format types from mixins. Move node edit and structural grants
 to their prototype, bind existing source text values to node.content, and verify inspection, plugin discovery and
 creation with the bundled packages.
+
+Declare action membership on the tag and node prototypes. Keep permitted child types supplied by format and project
+grants. Make the fixed-children declaration inspectable and document prototype ownership in the project guide.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -165,4 +168,10 @@ delete grants come from #node. Mixins still grant actions through #tag. The pack
 Rust visibility hierarchies, and the CLI created a paragraph using node.content. Legacy CEL and template reads resolved
 the same value without adding a text row to the inspector. The fast gate passed all 370 tests and the guest workspace
 passed 155 tests.
+
+The inspector reads action membership from the prototype hierarchy. A structural type can inherit @create-node with an
+empty child-type selector. Rust and Markdown retain their plugin-defined child choices. Pressing p on children opened
+tag.children (List<Node>) on both the Gauge instance and #rust.struct in the running browser. Removed the duplicate
+properties index and retained direct inspection of user-defined properties with that name. The fast gate passed 109
+core, 208 terminal and 56 CLI tests.
 <!-- SECTION:NOTES:END -->

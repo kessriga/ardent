@@ -69,6 +69,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "The actions declared by this tag and its prototypes.",
             ),
             (
+                "tag.children",
+                "List<Node>",
+                "The fixed children declared by this tag and its prototypes.",
+            ),
+            (
                 "tag.final",
                 "Boolean",
                 "Whether this definition is closed to new property and child declarations.",

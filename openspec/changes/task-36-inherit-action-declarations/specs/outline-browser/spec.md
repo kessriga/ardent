@@ -15,11 +15,16 @@ without a breadcrumb on screen.
 
 ### Requirement: Open a tag definition explicitly
 
-The `properties.show_tag` action (default `t`) SHALL open the definition of the selected type or individual tag,
-including tags with no values on the node. The definition SHALL show its description when present, extension
-permissions, and declared properties and children. The children, properties and actions lists SHALL name their entries
-directly. Its type row SHALL follow the tag hierarchy, and its tags row SHALL list the additional prototypes. Esc SHALL
-restore the selection and folds.
+The `properties.show_tag` action (default `t`) SHALL open the selected type or tag definition. The viewer SHALL list
+each property directly and open its declaration with `p`. It SHALL display `properties` only when a plugin or user
+declares a property with that name. Children and actions SHALL name their entries directly. The type row SHALL follow
+the tag hierarchy and the tags row SHALL list the additional prototypes. Esc SHALL restore the selection and folds.
+
+#### Scenario: Inspect a user-defined property named properties
+
+- **WHEN** a project tag named `review` declares a String property named `properties`
+- **THEN** the inspector displays that property once and pressing `p` opens `review.properties`
+- **AND** a tag without such a declaration has no `properties` summary row
 
 #### Scenario: Switch between a value and its tag definition
 

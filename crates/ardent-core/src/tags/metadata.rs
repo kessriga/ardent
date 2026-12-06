@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TagDefinitions};
+use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -227,6 +227,30 @@ impl TagDefinitions {
             .chars()
             .filter(|ch| !ch.is_whitespace())
             .eq(spelling.chars())
+    }
+
+    /// Action-list members inherited by this type and its assigned tags, in contribution order.
+    /// Use [`Self::action_declarations`] to find the granted targets for a member.
+    pub fn action_verbs(
+        &self,
+        type_tag: &str,
+        assigned: &[String],
+    ) -> Result<Vec<ActionVerb>, AssignmentError> {
+        use ActionVerb::{CreateNode, DeleteNode, MoveNode, SetProperty};
+
+        let mut verbs = IndexSet::new();
+        let tags = std::iter::once(type_tag).chain(assigned.iter().map(String::as_str));
+        self.visit_prototypes(tags, |owner| match owner {
+            ROOT => {}
+            TAG => {
+                verbs.insert(SetProperty);
+            }
+            NODE => verbs.extend([CreateNode, MoveNode, DeleteNode]),
+            _ => self.declared_actions(owner, |verb, _| {
+                verbs.insert(verb);
+            }),
+        })?;
+        Ok(verbs.into_iter().collect())
     }
 
     /// Effective actions in contribution order, retaining every tag that declared each choice.
