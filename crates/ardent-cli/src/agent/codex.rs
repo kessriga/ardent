@@ -345,7 +345,8 @@ mod tests {
                 Some("list_files"),
                 Some("read_file"),
                 Some("outline"),
-                Some("actions")
+                Some("actions"),
+                Some("preview")
             ]
         );
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::tags::{MemberDefinition, PropertyDefinition, ValueType as CoreType};
 
@@ -12,6 +12,7 @@ use exports::ardent::format::tag_descriptions::Description;
 
 #[derive(Default)]
 pub(super) struct Descriptions {
+    required: BTreeSet<(String, String)>,
     tags: BTreeMap<String, String>,
     members: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -36,6 +37,10 @@ impl Descriptions {
         MemberDefinition::Detailed {
             kind,
             inline: member.inline,
+            required: self
+                .required
+                .contains(&(tag.to_owned(), member.name.clone())),
+            allowed_values: None,
             show_when_empty: None,
             description,
         }
@@ -111,6 +116,7 @@ impl Descriptions {
 impl Runtime {
     pub(super) fn descriptions(
         &mut self,
+        format: &str,
         registry: &Registry<'_>,
     ) -> Result<Descriptions, RuntimeError> {
         let entries = self.call(|i| {
@@ -126,6 +132,32 @@ impl Runtime {
                 .ardent_format_tag_descriptions()
                 .call_descriptions(&mut i.store)
         })?;
-        Descriptions::from_guest(entries, registry)
+        let mut descriptions = Descriptions::from_guest(entries, registry)?;
+        let required = self.call(|i| match i.creation_drafts()? {
+            Some(bindings) => bindings
+                .ardent_format_creation_drafts()
+                .call_required_properties(&mut i.store),
+            None => Ok(Vec::new()),
+        })?;
+        for key in required {
+            let Some((tag, member)) = key
+                .strip_prefix(format)
+                .and_then(|s| s.strip_prefix('.'))
+                .and_then(|s| s.split_once('.'))
+            else {
+                return Err(RuntimeError::Invalid("invalid required format property"));
+            };
+            if !registry
+                .members
+                .get(tag)
+                .is_some_and(|members| members.contains_key(member))
+                || !descriptions.required.insert((tag.into(), member.into()))
+            {
+                return Err(RuntimeError::Invalid(
+                    "unknown or duplicate required format property",
+                ));
+            }
+        }
+        Ok(descriptions)
     }
 }

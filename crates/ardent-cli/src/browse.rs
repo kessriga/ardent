@@ -226,7 +226,7 @@ fn load(
         );
     }
     edits.extend(presentation.edits);
-    let tag_rows = sync::views::tag_properties(
+    let mut tag_rows = sync::views::tag_properties(
         &root.join(ARDENT_DIR),
         path,
         &structure,
@@ -235,11 +235,10 @@ fn load(
         &mut edits,
         &mut declarations,
     );
-    presentation.diagnostics.extend(tag_rows.diagnostics);
     presentation.diagnostics.extend(metadata_error);
     presentation.diagnostics.extend(details.edit_error.take());
-    let tags = tag_rows.labels;
-    let defaults = sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tags);
+    let defaults =
+        sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tag_rows.labels);
     let hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
@@ -248,6 +247,13 @@ fn load(
         &properties,
         &declarations,
     );
+    tag_rows.apply_required(
+        &tag_definitions,
+        &structure.outline,
+        &mut properties,
+        &mut declarations,
+    );
+    presentation.diagnostics.extend(tag_rows.diagnostics);
     let property_definitions = properties::finish(
         &structure,
         &details,
@@ -267,7 +273,7 @@ fn load(
         hidden_empty_nodes,
         tag_definitions,
         property_definitions,
-        tags,
+        tags: tag_rows.labels,
         declarations,
         names: presentation.names,
         diagnostics: presentation.diagnostics,
@@ -434,6 +440,105 @@ mod tests {
         let updated = refreshed.highlights;
         assert_eq!(updated, changed_spans);
         assert!(!Arc::ptr_eq(&updated, &changed_spans));
+        Ok(())
+    }
+
+    #[test]
+    fn reopened_nodes_display_required_tags_and_child_defaults_without_writing_assignments()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ardent_core::tags::FormatTag;
+        let project = tempfile::tempdir()?;
+        let project_root = project.path();
+        let dir = project_root.join(ARDENT_DIR);
+        fs::create_dir(&dir)?;
+        let path = "sample.demo";
+        let bytes = b"";
+        fs::write(project_root.join(path), bytes)?;
+        let config = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  layout:
+    color: '#123461'
+    children: [slot]
+    child-defaults: {slot: {review.priority: 2}}
+  review: {color: '#123462', properties: {priority: {value-type: integer, required: true}}}
+  optional: {color: '#123463'}
+tag-extensions:
+  demo.file: {tags: [{tag: layout, required: true}]}
+  demo.part:
+    show-when-empty: false
+    tags: [{tag: review, required: true}, {tag: optional, required: false}]
+"##;
+        let config_path = dir.join(config::FILE_NAME);
+        fs::write(&config_path, config)?;
+        let slot = ScannedNode {
+            kind: "part".into(),
+            label: "slot".into(),
+            declared_name: true,
+            range: 0..0,
+            label_ranges: Vec::new(),
+            children: Vec::new(),
+        };
+        let structure = Structure::new(
+            Stamp {
+                size: 0,
+                mtime: SystemTime::UNIX_EPOCH,
+                hash: structure::content_hash(bytes),
+                format: "demo".into(),
+                format_version: "1".into(),
+                format_hash: String::new(),
+            },
+            Outline::build("demo", path, bytes, &[slot]),
+        );
+        layout::write_atomic(
+            &dir,
+            layout::structure_path(path),
+            structure.to_yaml()?.as_bytes(),
+        )?;
+        let reload = || -> Result<Document, Box<dyn std::error::Error>> {
+            let mut definitions =
+                Config::from_yaml(&fs::read_to_string(&config_path)?)?.tag_definitions;
+            definitions.resolve_formats(
+                BTreeMap::from([
+                    ("demo.file".into(), FormatTag::default()),
+                    ("demo.part".into(), FormatTag::default()),
+                ]),
+                Default::default(),
+            )?;
+            let mut plugins = DocumentPlugins::default();
+            plugins.tag_definitions = definitions;
+            Ok(load(project_root, path, &mut plugins, |_| {})?)
+        };
+        let row = |doc: &Document, node, key| -> String {
+            let (_, r) = doc
+                .declarations
+                .iter()
+                .find(|((n, _), k)| *n == node && *k == key)
+                .map(|(position, _)| *position)
+                .expect("displayed declaration");
+            doc.properties[&node][r].value.clone()
+        };
+        let sidecar = "views/sample.demo/@tags.yaml";
+        for _ in 0..2 {
+            let doc = reload()?;
+            assert_eq!(row(&doc, 0, "root.tags"), "#layout");
+            assert_eq!(row(&doc, 1, "root.tags"), "#review");
+            assert_eq!(row(&doc, 1, "review.priority"), "2");
+            assert_eq!(doc.tags[&1][0].0, "review");
+            assert!(doc.hidden_empty_nodes.contains(&1));
+            assert!(!dir.join(sidecar).exists());
+        }
+        let stored = format!(
+            "schema: 1\nentries:\n  - anchor: {{path: 'sample.demo#slot', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [optional, review]}}\n",
+            structure.outline.nodes[1].fingerprint
+        );
+        layout::write_atomic(&dir, sidecar, stored.as_bytes())?;
+        let doc = reload()?;
+        assert_eq!(row(&doc, 1, "root.tags"), "#optional #review");
+        assert_eq!(doc.tags[&1].len(), 2);
+        assert!(!doc.hidden_empty_nodes.contains(&1));
+        assert_eq!(fs::read_to_string(dir.join(sidecar))?, stored);
+        assert_eq!(fs::read_to_string(config_path)?, config);
         Ok(())
     }
 

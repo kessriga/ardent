@@ -34,8 +34,12 @@ pub(crate) fn save_edit_with_result(
             project.set_action_enabled(target, revision, value, active)?;
             return Ok(None);
         }
-        EditKind::Source { revision } => {
-            let changed = project.set_source_field(target, revision, value, active)?;
+        EditKind::Source { revision } | EditKind::ReviewedSource { revision, .. } => {
+            let changed = if let EditKind::ReviewedSource { digest, .. } = &target.kind {
+                project.set_reviewed_source_field(target, revision, value, digest, active)?
+            } else {
+                project.set_source_field(target, revision, value, active)?
+            };
             return match changed.refresh_error {
                 Some(error) if changed.node_path != target.node => {
                     Err(io::Error::other(NodeSourceSyncFailure {
@@ -254,9 +258,19 @@ fn replace_tag_field(
     if draft == target.original {
         return Ok(());
     }
-    let value = declaration
-        .parse(draft)
-        .ok_or_else(|| io::Error::other(format!("{}: expected {declaration:?}", target.field)))?;
+    let definition = definitions
+        .property_definition(&target.field)
+        .ok_or_else(stale)?;
+    let value = definition.parse(draft).ok_or_else(|| {
+        if draft.is_empty() && definition.required {
+            io::Error::other(format!("{} is required", target.field))
+        } else {
+            io::Error::other(format!(
+                "{}: expected a permitted {declaration:?} value",
+                target.field
+            ))
+        }
+    })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {
         index.update_refs_after_edit(entry);

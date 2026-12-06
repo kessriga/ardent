@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ardent_core::actions::{ArgumentEditor, AvailableActions, NodeAction};
+use ardent_core::actions::{
+    ArgumentEditor, AvailableActions, NodeAction, PreviewRequest, PropertyBinding,
+};
 use ardent_core::outline;
-use ardent_core::tags::{ActionVerb, TagDefinitions};
+use ardent_core::tags::ActionVerb;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -17,11 +19,24 @@ pub(super) struct Plan {
 
 /// Steps whose property arguments are bound to the declarations shown for approval.
 #[derive(Debug)]
-pub(super) struct ReviewedPlan(Vec<Step>);
+pub(super) struct ReviewedPlan {
+    steps: Vec<ReviewedStep>,
+    tag_revisions: actions::TagRevisions,
+}
+
+#[derive(Debug)]
+struct ReviewedStep {
+    action: Step,
+    path: String,
+    hash: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
+    #[serde(default)]
+    initialization: Vec<PropertyBinding>,
+    scope: Option<String>,
     verb: Verb,
     target: Target,
     arguments: Vec<String>,
@@ -29,7 +44,7 @@ struct Step {
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum Verb {
+pub(super) enum Verb {
     #[serde(alias = "create")]
     CreateNode,
     SetProperty,
@@ -37,6 +52,17 @@ enum Verb {
     SetContents,
     #[serde(alias = "delete")]
     DeleteNode,
+}
+
+impl From<Verb> for ActionVerb {
+    fn from(verb: Verb) -> Self {
+        match verb {
+            Verb::CreateNode => Self::CreateNode,
+            Verb::SetProperty => Self::SetProperty,
+            Verb::SetContents => Self::SetContents,
+            Verb::DeleteNode => Self::DeleteNode,
+        }
+    }
 }
 
 enum Displaced {
@@ -79,9 +105,9 @@ enum Target {
 }
 
 impl Target {
-    fn resolve(self, completed: &[String]) -> io::Result<String> {
+    fn resolve(&self, completed: &[String]) -> io::Result<String> {
         match self {
-            Self::Node { node_path } => Ok(node_path),
+            Self::Node { node_path } => Ok(node_path.clone()),
             Self::Result { step } => step
                 .checked_sub(1)
                 .and_then(|index| completed.get(index))
@@ -91,81 +117,55 @@ impl Target {
     }
 }
 
-#[derive(Clone)]
-enum ReviewedNode {
-    Existing(String),
-    Created { properties: Vec<String> },
-}
-
-impl ReviewedNode {
-    fn created(child_type: &str, definitions: &TagDefinitions) -> io::Result<Self> {
-        // The hosted contract supports these follow-up edits on a newly created Rust function.
-        let mut properties = Vec::new();
-        if child_type == "rust.fn" && definitions.contains_tag(child_type) {
-            for choice in definitions
-                .action_declarations(child_type, &[])
-                .map_err(io::Error::other)?
-            {
-                let Some((_, local)) = choice.target.rsplit_once('.') else {
-                    continue;
-                };
-                if choice.verb == ActionVerb::SetProperty
-                    && matches!(local, "name" | "visibility" | "return-type")
-                    && definitions.is_format_member(child_type, &choice.target)
-                {
-                    properties.push(choice.target);
-                }
-            }
-        }
-        Ok(Self::Created { properties })
-    }
-}
-
 impl Step {
-    fn review_target(&mut self, results: &[ReviewedNode]) -> io::Result<(ReviewedNode, usize)> {
-        let step = match &self.target {
-            Target::Node { node_path } => {
-                return Ok((ReviewedNode::Existing(node_path.clone()), 0));
-            }
+    fn target_path(&self, results: &[String], changed: &ChangedTargets) -> io::Result<String> {
+        let since = match &self.target {
+            Target::Node { .. } => 0,
             Target::Result { step } => *step,
         };
-        let target = step
-            .checked_sub(1)
-            .and_then(|index| results.get(index))
-            .ok_or_else(|| io::Error::other(format!("Invalid reference to step {step}")))?;
-        if let ReviewedNode::Created { properties } = target {
-            let unavailable = || {
-                io::Error::other(format!(
-                    "Invalid reference to step {step}: unavailable action for this step result"
-                ))
-            };
-            let (Verb::SetProperty, [name, _]) = (self.verb, self.arguments.as_mut_slice()) else {
-                return Err(unavailable());
-            };
-            let mut matches = properties
-                .iter()
-                .filter(|key| key.rsplit_once('.').is_some_and(|(_, local)| local == name));
-            let (Some(key), None) = (matches.next(), matches.next()) else {
-                return Err(unavailable());
-            };
-            name.clone_from(key);
+        let path = self.target.resolve(results)?;
+        if changed.includes(since, &path) {
+            return Err(io::Error::other(
+                "A prior action changes this target. Review the new outline first.",
+            ));
         }
-        Ok((target.clone(), step))
+        Ok(path)
+    }
+
+    fn prepare(
+        &self,
+        selected: &mut actions::Selection,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<actions::PreparedEdit> {
+        let request = PreviewRequest {
+            verb: self.verb.into(),
+            arguments: self.arguments.clone(),
+            initialization: self.initialization.clone(),
+            scope: self.scope.clone(),
+        };
+        selected
+            .preview_action(path, &request, active)?
+            .require_complete()
     }
 
     fn bind_offer(&mut self, available: &AvailableActions, path: &str) -> io::Result<()> {
         let permitted = match (self.verb, self.arguments.as_mut_slice()) {
-            (Verb::CreateNode, [child, args @ ..]) => available.create.iter().any(|s| {
-                s.child_type == *child
-                    && args.len() <= s.arguments.len()
-                    && !s.arguments.iter().skip(args.len()).any(|a| a.required)
-            }),
+            (Verb::DeleteNode, []) => available.delete.as_deref() == Some(path),
+            (Verb::CreateNode, [child, ..]) => {
+                if let Some(reason) = available.rejected_creations.get(child) {
+                    return Err(io::Error::other(format!(
+                        "Cannot initialize {child} on {path}: {reason}"
+                    )));
+                }
+                available.create.iter().any(|s| s.child_type == *child)
+            }
             (Verb::SetProperty, [property, _]) => {
-                if let Some(offer) = available
-                    .set_property
-                    .iter()
-                    .find(|offer| offer.node_path == path && offer.property == *property)
-                {
+                let mut matching = available.set_property.iter().filter(|offer| {
+                    offer.node_path == path
+                        && (offer.property == *property || offer.declaration == *property)
+                });
+                if let (Some(offer), None) = (matching.next(), matching.next()) {
                     property.clone_from(&offer.declaration);
                     true
                 } else {
@@ -216,6 +216,12 @@ impl Step {
             .arguments
             .iter()
             .map(|arg| format!("{arg:?}"))
+            .chain(self.initialization.iter().map(|binding| {
+                format!(
+                    "{} {} = {:?}",
+                    binding.owner, binding.declaration, binding.value
+                )
+            }))
             .collect::<Vec<_>>()
             .join(" ");
         format!("{} {arguments} on {target}", self.verb())
@@ -224,7 +230,7 @@ impl Step {
 
 impl Plan {
     pub(super) fn review(
-        mut self,
+        self,
         project: &Project,
         revisions: &mut BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
@@ -234,53 +240,69 @@ impl Plan {
         }
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
-        for (index, action) in self.steps.iter_mut().enumerate() {
-            if !matches!(
-                (action.verb, action.arguments.as_slice()),
-                (Verb::DeleteNode, [])
-                    | (Verb::CreateNode, [_, ..])
-                    | (Verb::SetProperty, [_, _])
-                    | (Verb::SetContents, [_])
-            ) {
-                return Err(io::Error::other("invalid action arguments"));
-            }
-            let (target, since) = action.review_target(&results)?;
-            if let ReviewedNode::Existing(path) = &target {
-                if rewritten.includes(since, path) {
+        let mut staged = BTreeMap::new();
+        let mut tag_revisions = actions::TagRevisions::new();
+        let mut reviewed = Vec::with_capacity(self.steps.len());
+        for (index, mut action) in self.steps.into_iter().enumerate() {
+            let path = action.target_path(&results, &rewritten)?;
+            let file = actions::source_file(&path);
+            expected(revisions, &path)?;
+            let (mut selected, disk_revision) =
+                project.select_preview(&path, active, staged.remove(&file))?;
+            super::observe(revisions, &file, &disk_revision)?;
+            let available = selected.collect_offers(&path)?;
+            action.bind_offer(&available, &path)?;
+            if let (Verb::CreateNode, [child, values @ ..]) =
+                (action.verb, action.arguments.as_slice())
+                && !values.is_empty()
+            {
+                if !action.initialization.is_empty() || action.scope.is_some() {
                     return Err(io::Error::other(
-                        "A prior action changes this target. Review the new outline first.",
+                        "Use either positional initialization values or scoped property bindings",
                     ));
                 }
-                expected(revisions, path)?;
-                if matches!(action.verb, Verb::DeleteNode) {
-                    let (parent, revision, displaced) =
-                        project.review_delete(path, None, Some(active))?;
-                    super::observe(revisions, &actions::source_file(path), &revision)?;
-                    rewritten.record(index, action.verb, path, displaced);
-                    results.push(ReviewedNode::Existing(parent));
-                    continue;
-                }
-                let property =
-                    matches!(action.verb, Verb::SetProperty).then(|| action.arguments[0].as_str());
-                let (available, displaced, definitions) =
-                    project.review_actions(path, None, Some(active), property)?;
-                super::observe(revisions, &actions::source_file(path), &available.revision)?;
-                action.bind_offer(&available, path)?;
-                rewritten.record(index, action.verb, path, displaced);
-                if matches!(action.verb, Verb::CreateNode) {
-                    results.push(ReviewedNode::created(&action.arguments[0], &definitions)?);
-                    continue;
+                let request = selected.positional_create(&path, child, values)?;
+                action.arguments = request.arguments;
+                action.initialization = request.initialization;
+                action.scope = request.scope;
+            }
+            let edit = action.prepare(&mut selected, &path, active)?;
+            if !active() {
+                return Err(io::Error::other("Planning cancelled"));
+            }
+            if edit.stored.is_some() {
+                let (path, revision) = selected.tag_revision();
+                let first = tag_revisions
+                    .entry(path.to_owned())
+                    .or_insert_with(|| revision.clone());
+                if first != revision {
+                    return Err(io::Error::other("The tag view changed during review."));
                 }
             }
-            results.push(target);
+            let hash = edit.candidate_digest();
+            let stage = selected.stage(edit.bytes, edit.stored);
+            rewritten.record(index, action.verb, &path, edit.displaced);
+            results.push(edit.path.clone());
+            reviewed.push(ReviewedStep {
+                action,
+                path: edit.path,
+                hash,
+            });
+            staged.insert(file, stage);
         }
-        Ok(ReviewedPlan(self.steps))
+        Ok(ReviewedPlan {
+            steps: reviewed,
+            tag_revisions,
+        })
     }
 }
 
 impl ReviewedPlan {
     pub(super) fn descriptions(&self) -> Vec<String> {
-        self.0.iter().map(Step::describe).collect()
+        self.steps
+            .iter()
+            .map(|step| step.action.describe())
+            .collect()
     }
 
     pub(super) fn execute(
@@ -292,53 +314,36 @@ impl ReviewedPlan {
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
-        for (index, action) in self.0.into_iter().enumerate() {
-            if !active() {
-                return Err(io::Error::other("Plan execution cancelled"));
-            }
-            let since = match &action.target {
-                Target::Node { .. } => 0,
-                Target::Result { step } => *step,
-            };
-            let target = action.target.resolve(&results)?;
-            if rewritten.includes(since, &target) {
-                return Err(io::Error::other(
-                    "a prior action replaced the target of this step",
-                ));
-            }
-            let revision = expected(&revisions, &target)?;
-            let mut displaced = BTreeSet::new();
-            let result = match (&action.verb, action.arguments.as_slice()) {
-                (Verb::CreateNode, [child_type, args @ ..]) => {
-                    project.create_at(&target, Some(revision), child_type, args, Some(active))
-                }
-                (Verb::SetProperty, [declaration, value]) => project
-                    .set_reviewed_property(&target, revision, declaration, value, active)
-                    .map(|(changed, revision, paths)| {
-                        displaced = paths;
-                        (changed, revision)
-                    }),
-                (Verb::SetContents, [value]) => project.edit_node_at(
-                    &target,
-                    Some(revision),
-                    NodeAction::SetContents,
-                    value,
-                    Some(active),
-                ),
-                (Verb::DeleteNode, []) => project
-                    .delete_at(&target, Some(revision), Some(active))
-                    .map(|(changed, revision, paths)| {
-                        displaced = paths;
-                        (changed, revision)
-                    }),
-                _ => Err(io::Error::other("invalid arguments")),
-            };
+        let mut tag_revisions = self.tag_revisions;
+        for (index, reviewed) in self.steps.into_iter().enumerate() {
+            let action = reviewed.action;
             let number = index + 1;
-            let (changed, new_revision) = result.map_err(|e| {
+            let rejected = |e: io::Error| {
                 io::Error::other(format!(
                     "Step {number} rejected after {index} completed: {e}"
                 ))
-            })?;
+            };
+            if !active() {
+                return Err(rejected(io::Error::other("Plan execution cancelled")));
+            }
+            let target = action.target_path(&results, &rewritten).map_err(rejected)?;
+            let revision = expected(&revisions, &target).map_err(rejected)?;
+            let mut result = || {
+                let selected = project.select(&target, Some(revision), Some(active))?;
+                selected.commit_reviewed(project, &mut tag_revisions, |selected| {
+                    let edit = action.prepare(selected, &target, active)?;
+                    if edit.path != reviewed.path || edit.candidate_digest() != reviewed.hash {
+                        return Err(io::Error::other(
+                            "The proposed edit changed. Review the plan again.",
+                        ));
+                    }
+                    if !active() {
+                        return Err(io::Error::other("Plan execution cancelled"));
+                    }
+                    Ok(edit)
+                })
+            };
+            let (changed, new_revision, displaced) = result().map_err(rejected)?;
             if let Some(error) = changed.refresh_error {
                 return Err(io::Error::other(CommittedAgentEdit {
                     step: number,

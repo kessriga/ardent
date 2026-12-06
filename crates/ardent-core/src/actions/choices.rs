@@ -1,8 +1,8 @@
 use super::{ActionParameter, AvailableActions, InspectedActions};
-use crate::tags::{ActionDeclaration, ActionVerb};
+use crate::tags::{ActionDeclaration, ActionVerb, TagDefinitions, ValueType};
 
 /// One property or child type on a concrete target at the discovery revision.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActionChoice {
     pub node_path: String,
     pub declaration: ActionDeclaration,
@@ -11,10 +11,55 @@ pub struct ActionChoice {
 }
 
 impl ActionParameter {
+    pub fn selector(verb: ActionVerb, targets: impl IntoIterator<Item = String>) -> Option<Self> {
+        let (name, value_type, description) = match verb {
+            ActionVerb::CreateNode => ("child-type", ValueType::Tag, "The type of child to create"),
+            ActionVerb::SetProperty => ("property", ValueType::Property, "The property to set"),
+            _ => return None,
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        Some(Self {
+            value_type,
+            description: Some(description.to_owned()),
+            allowed_values: Some(
+                targets
+                    .into_iter()
+                    .filter(|target| seen.insert(target.clone()))
+                    .map(crate::view::FieldValue::Text)
+                    .collect(),
+            ),
+            ..Self::required(name, None)
+        })
+    }
+
+    /// The second argument of set-property before the caller chooses a declaration.
+    pub fn property_value(constraint: Option<String>) -> Self {
+        Self {
+            description: Some("The new value of the selected property.".into()),
+            ..Self::required("value", constraint)
+        }
+    }
+
+    pub fn resolve_property(&mut self, key: &str, definitions: &TagDefinitions) {
+        if let Some(definition) = definitions.property_definition(key) {
+            self.value_type = definition.kind().unwrap_or(ValueType::String);
+            self.allowed_values = definition.allowed_values;
+            if let Some(description) = definition
+                .description
+                .filter(|text| !text.trim().is_empty())
+            {
+                self.description = Some(description);
+            }
+        }
+    }
+
     pub fn required(name: &str, constraint: Option<String>) -> Self {
         Self {
             name: name.to_owned(),
             required: true,
+            value_type: ValueType::String,
+            description: None,
+            allowed_values: None,
             constraint,
         }
     }
@@ -36,35 +81,33 @@ impl InspectedActions {
                 .is_none_or(|keys| !keys.contains(&key)),
             arguments,
         };
-        let creates = self.supported.create.iter().map(|offer| {
-            let mut arguments = vec![ActionParameter::required(
-                "child-type",
-                Some(offer.child_type.clone()),
-            )];
-            arguments.extend_from_slice(&offer.arguments);
-            choice(
+        let creates = self.supported.create.iter().filter_map(|offer| {
+            let arguments = vec![ActionParameter::selector(
+                ActionVerb::CreateNode,
+                [offer.child_type.clone()],
+            )?];
+            Some(choice(
                 node,
                 ActionVerb::CreateNode,
                 &offer.child_type,
                 format!("create-node {}", offer.child_type),
                 arguments,
-            )
+            ))
         });
-        let properties = self.supported.set_property.iter().map(|offer| {
+        let properties = self.supported.set_property.iter().filter_map(|offer| {
             let arguments = vec![
-                ActionParameter::required("property", Some(offer.property.clone())),
-                ActionParameter::required(
-                    "value",
+                ActionParameter::selector(ActionVerb::SetProperty, [offer.declaration.clone()])?,
+                ActionParameter::property_value(
                     (!offer.constraint.is_empty()).then(|| offer.constraint.clone()),
                 ),
             ];
-            choice(
+            Some(choice(
                 &offer.node_path,
                 ActionVerb::SetProperty,
                 &offer.declaration,
                 format!("set-property {}", offer.declaration),
                 arguments,
-            )
+            ))
         });
         creates.chain(properties).collect()
     }

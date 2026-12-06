@@ -40,7 +40,7 @@ fn delete_properties_explain_the_subtree_once() {
     };
     assert_eq!(
         value("description"),
-        Some("Deletes the selected node and all its descendants from the source file.")
+        Some("Deletes the node and its descendants from the source file.")
     );
     assert_eq!(value("arguments"), Some(""));
     assert_eq!(value("signature"), None);
@@ -93,11 +93,21 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
         let Contents::Action(_, properties) = &create.3 else {
             unreachable!()
         };
-        let allowed = properties
+        let inputs = properties
             .iter()
-            .find(|f| f.0 == "allowed-types")
+            .find(|f| f.0 == "arguments")
+            .expect("arguments");
+        let Contents::Fields(entries) = &inputs.3 else {
+            unreachable!()
+        };
+        let Contents::Argument(_, selector) = &entries[0].3 else {
+            unreachable!()
+        };
+        let allowed = selector
+            .iter()
+            .find(|f| f.0 == "allowed-values")
             .expect("allowed types");
-        assert_eq!(allowed.2.as_deref(), Some("action.allowed-types"));
+        assert_eq!(allowed.2.as_deref(), Some("argument.allowed-values"));
         assert!(allowed.1.value.is_empty());
         assert!(matches!(allowed.3, Contents::Scalar));
     }
@@ -128,7 +138,7 @@ fn function_document(show_where: bool) -> Document {
         &[scanned("fn", "outer", children)],
     );
     let schema = |prototypes: &[&str], children: &[&str]| FormatTag {
-        tags: prototypes.iter().copied().map(String::from).collect(),
+        tags: prototypes.iter().copied().map(Into::into).collect(),
         children: children.iter().copied().map(String::from).collect(),
         ..FormatTag::default()
     };
@@ -304,6 +314,12 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
                 .find(|row| row.path == path)
                 .expect("grantor row");
             assert_eq!(row.property.value, grantor);
+            assert!(
+                visible
+                    .iter()
+                    .filter(|row| row.path.len() > 1)
+                    .all(|row| row.section.is_none())
+            );
         }
     }
     let child = subject.document.outline.nodes[2].path.clone();
@@ -318,7 +334,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(page(&mut browser), &child_path);
     child_path.push("set-property");
     unfold(page(&mut browser), &child_path);
-    child_path.push("allowed-properties");
+    for name in ["arguments", "property"] {
+        child_path.push(name);
+        unfold(page(&mut browser), &child_path);
+    }
+    child_path.push("allowed-values");
     unfold(page(&mut browser), &child_path);
     let child_name = format!("root.name on {child}");
     child_path.push(&child_name);
@@ -412,10 +432,11 @@ fn direct_children_keep_concrete_paths_and_values_on_refresh() -> io::Result<()>
 #[test]
 fn repeated_children_keep_their_own_rows_without_tag_definition_metadata() -> io::Result<()> {
     let mut page = function_view(false)?;
-    assert!(!rows(&page).iter().any(|r| matches!(
-        r.property.name.as_str(),
-        "base" | "properties" | "allow-custom-children"
-    )));
+    assert!(
+        !rows(&page)
+            .iter()
+            .any(|r| matches!(r.property.name.as_str(), "base" | "properties" | "final"))
+    );
     select(&mut page, "children", "where, helper.1, helper.2");
     page.navigate_property(Action::Unfold);
     for (index, helper, description) in [
@@ -456,6 +477,43 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
             .iter()
             .any(|r| r.property.value.starts_with("helper"))
     );
+    Ok(())
+}
+
+#[test]
+fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
+    let mut doc = function_document(false);
+    let properties = Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("function");
+    let index = properties.len();
+    properties.push(property("memo", "a local value".into()));
+    properties.push(property("deadline", "Friday".into()));
+    doc.declarations.insert(
+        (1, index + 1),
+        format!("@node/{}.@computed.deadline", doc.outline.nodes[1].path),
+    );
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    let visible = rows(&page);
+    let own = visible
+        .iter()
+        .position(|row| row.section.as_deref() == Some("outer"))
+        .expect("divider names the function");
+    assert!(
+        visible[..own]
+            .iter()
+            .any(|row| row.section.as_deref() == Some("#rust.fn"))
+    );
+    assert_eq!(
+        visible[own..]
+            .iter()
+            .map(|row| row.property.name.as_str())
+            .collect::<Vec<_>>(),
+        ["memo", "deadline"]
+    );
+    assert!(visible[own + 1].section.is_none());
     Ok(())
 }
 
@@ -788,6 +846,136 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
         children
             .value_tag_colors(&page.document, &children.property.value)
             .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn action_tag_groups_top_level_fields_and_keeps_unfolded_declarations_together() -> io::Result<()> {
+    let page = Page::new(function_document(false))?;
+    let mut folds = Folds::default();
+    folds.opened.insert(vec!["properties".into()]);
+    let rows = page.fold_rows(
+        PropertyList::Modal,
+        Some(InspectionRows::Tag("action")),
+        &folds,
+    );
+    assert_eq!(rows.first().and_then(|row| row.section.as_deref()), None);
+    let mut section = "#root";
+    for row in rows.iter().filter(|row| row.path.len() == 1) {
+        if let Some(label) = row.section.as_deref() {
+            section = label;
+        }
+        match row.property.name.as_str() {
+            "final" => assert_eq!(section, "#tag"),
+            "properties" | "actions" => assert_eq!(section, "#action"),
+            "name" | "show-when-empty" => assert_eq!(section, "#root"),
+            _ => {}
+        }
+    }
+    let members: Vec<_> = rows
+        .iter()
+        .filter(|row| row.path.len() == 2 && row.path[0] == "properties")
+        .collect();
+    assert!(members.iter().all(|row| row.section.is_none()));
+    for key in ["root.type", "action.offered", "action.enabled"] {
+        assert!(
+            members
+                .iter()
+                .any(|row| row.declaration.as_deref() == Some(key))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn inspecting_an_actions_offered_list_and_enabled_opens_their_declarations() -> io::Result<()> {
+    use crate::instance_actions::InspectorAction;
+    use ardent_core::actions::AvailableActions;
+    let page = Page::new(function_document(false))?;
+    let path = "sample.rs#outer";
+    let offers = InspectorAction::explain(
+        path,
+        AvailableActions {
+            delete: Some(path.into()),
+            ..Default::default()
+        },
+    );
+    let groups = actions::instances(
+        ActionOwner::Instance {
+            node: path.into(),
+            tag: "root".into(),
+        },
+        offers.iter(),
+        &page.document.tag_definitions,
+    );
+    let Contents::Action(_, fields) = &groups[0].3 else {
+        return Err(io::Error::other("expected delete action"));
+    };
+    let inspected = InspectionRows::Action("@delete-node", fields);
+    let folds = Folds::default();
+    let rows = page.fold_rows(PropertyList::Modal, Some(inspected), &folds);
+    assert!(
+        rows.iter()
+            .any(|row| row.section.as_deref() == Some("#action"))
+    );
+    for (field, kind) in [("offered", "List<Action>"), ("enabled", "Boolean")] {
+        let row = rows
+            .iter()
+            .find(|row| row.property.name == field)
+            .expect("action field");
+        let info = page
+            .selected_inspection(
+                super::super::InspectionKind::Property,
+                PropertyList::Modal,
+                Some(inspected),
+                row.root,
+                &folds,
+            )
+            .expect("declaration viewer");
+        assert_eq!(info.subject.title(), format!("action.{field}"));
+        let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
+        assert!(
+            metadata
+                .iter()
+                .any(|r| r.section.as_deref() == Some("#property")
+                    && r.property.name == "value-type"
+                    && r.property.value == kind)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::Result<()> {
+    let mut doc = function_document(false);
+    doc.tag_definitions = ardent_core::config::Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  base: {color: '#123456'}\n  owner: {color: '#123456', tags: [base, {tag: review, required: false}]}\n  review: {color: '#123456'}\n",
+    ).map_err(io::Error::other)?.tag_definitions;
+    let page = Page::new(doc)?;
+    let mut folds = Folds::default();
+    folds.opened.insert(vec!["tags".into()]);
+    folds.opened.insert(vec!["tags".into(), "review".into()]);
+    let rows = page.fold_rows(
+        PropertyList::Modal,
+        Some(InspectionRows::Tag("owner")),
+        &folds,
+    );
+    let tags = rows
+        .iter()
+        .find(|row| row.path == ["tags"])
+        .expect("tags row");
+    assert_eq!(tags.declaration.as_deref(), Some("root.tags"));
+    assert_eq!(tags.property.value, "#base #review");
+    let required = rows
+        .iter()
+        .find(|row| row.path == ["tags", "review", "required"])
+        .expect("reference setting");
+    assert_eq!(required.property.value, "false");
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.property.name == "tag-applications")
     );
     Ok(())
 }

@@ -1,0 +1,326 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+use crate::sync::views::Defaults;
+use ardent_core::actions::{
+    CreateSignature, DraftNode, DraftProperty, PreviewRequest, PropertyBinding,
+};
+use ardent_core::outline::{self, Node, Outline};
+use ardent_core::tags::{self, TagDefinitions};
+use ardent_core::{structure, view::FieldValue};
+use ardent_format::SourceRows;
+
+use super::super::properties;
+
+pub(super) struct ScannedCreation<'a> {
+    outline: &'a Outline,
+    rows: &'a SourceRows,
+    definitions: &'a TagDefinitions,
+    source_indices: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> ScannedCreation<'a> {
+    pub(super) fn new(
+        source: &'a Outline,
+        composed: Option<&'a Outline>,
+        rows: &'a SourceRows,
+        definitions: &'a TagDefinitions,
+    ) -> Self {
+        Self {
+            outline: composed.unwrap_or(source),
+            rows,
+            definitions,
+            source_indices: source
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.path.as_str(), i))
+                .collect(),
+        }
+    }
+
+    fn read(&self, actual: &'a Node, key: &str) -> Option<&'a str> {
+        self.source_indices
+            .get(actual.path.as_str())
+            .and_then(|&index| properties::property_value(self.rows, index, key))
+            .or_else(|| (key == "root.name").then(|| actual.name()))
+    }
+
+    fn child(&self, parent: &Node, parent_type: &str, role: &str, ty: &str) -> Option<&'a Node> {
+        let nodes = &self.outline.nodes;
+        let direct = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| outline::parent_path(&n.path) == Some(&parent.path));
+        if ty == "root" {
+            let parent_index = nodes.iter().position(|n| n.path == parent.path)?;
+            let named = self
+                .outline
+                .named_children(parent_index, direct.map(|(i, _)| i));
+            let (_, matches) = named
+                .into_iter()
+                .find(|(name, _)| tags::draft_owner_component(name) == role)?;
+            return matches.first().map(|&i| &nodes[i]);
+        }
+        let candidates = direct.map(|(_, n)| n).filter(|n| {
+            if n.source_range().is_none() {
+                tags::draft_owner_component(n.name()) == role
+                    && self.definitions.declared_child_type(parent_type, n.name()) == Some(ty)
+            } else {
+                n.type_tag == ty
+            }
+        });
+        let mut by_type = candidates.clone();
+        let first = by_type.next()?;
+        if by_type.next().is_none() {
+            return Some(first);
+        }
+        let mut by_role = candidates.filter(|n| tags::draft_owner_component(n.name()) == role);
+        match (by_role.next(), by_role.next()) {
+            (Some(node), None) => Some(node),
+            _ => None,
+        }
+    }
+
+    fn owners<'d>(
+        &self,
+        signature: &'d CreateSignature,
+        result: &str,
+    ) -> io::Result<BTreeMap<&'d str, (&'a Node, &'d str)>> {
+        let mut resolved = BTreeSet::new();
+        let mut owners = BTreeMap::<&str, (&Node, &str)>::new();
+        let mut nodes: Vec<_> = signature.nodes.iter().collect();
+        nodes.sort_by_key(|n| {
+            if n.owner == "." {
+                0
+            } else {
+                1 + n.owner.matches('/').count()
+            }
+        });
+        for node in nodes {
+            let actual = if node.owner == "." {
+                self.outline
+                    .nodes
+                    .iter()
+                    .find(|n| n.path == result && n.type_tag == node.node_type)
+            } else {
+                let (parent, role) = node
+                    .owner
+                    .rsplit_once('/')
+                    .unwrap_or((".", node.owner.as_str()));
+                owners
+                    .get(parent)
+                    .and_then(|(p, ty)| self.child(p, ty, role, &node.node_type))
+            }
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "Cannot identify draft owner {} of type {} in the created subtree",
+                    node.owner, node.node_type
+                ))
+            })?;
+            // An untyped named requirement may describe the same child as a format binding.
+            if node.node_type != "root" && !resolved.insert(&actual.path) {
+                return Err(io::Error::other(format!(
+                    "Multiple draft owners resolve to {}",
+                    actual.path
+                )));
+            }
+            self.verify_supplied(actual, node)?;
+            owners.insert(&node.owner, (actual, &node.node_type));
+        }
+        Ok(owners)
+    }
+
+    fn verify_supplied(&self, actual: &'a Node, node: &DraftNode) -> io::Result<()> {
+        for key in &node.supplied {
+            let valid = self
+                .definitions
+                .property_definition(key)
+                .is_some_and(|definition| {
+                    self.read(actual, key).is_some_and(|text| {
+                        (!definition.required || !text.is_empty())
+                            && definition.parse(text).is_some()
+                    })
+                });
+            if !valid {
+                return Err(io::Error::other(format!(
+                    "Creation did not supply a valid {key} on {}",
+                    node.owner
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_written(
+        &self,
+        actual: &'a Node,
+        field: &DraftProperty,
+        expected: &str,
+    ) -> io::Result<()> {
+        let written = self.read(actual, &field.declaration);
+        if written == Some(expected)
+            || matches!(
+                field.declaration.as_str(),
+                "markdown.code.code" | "markdown.front_matter.text"
+            ) && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))
+        {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "Creation did not produce the requested {} on {}",
+            field.declaration, field.owner
+        )))
+    }
+
+    /// Bind source inputs and discover stored requirements on every node that the candidate actually adds.
+    pub(super) fn properties(
+        &self,
+        signature: &CreateSignature,
+        bindings: &[PropertyBinding],
+        result: &str,
+        defaults: &Defaults<'_>,
+    ) -> io::Result<ResolvedFields> {
+        let owners = self.owners(signature, result)?;
+        for field in signature.properties.iter().filter(|p| !p.stored) {
+            let expected = bindings
+                .iter()
+                .find(|b| b.owner == field.owner && b.declaration == field.declaration)
+                .map(|b| b.value.as_str())
+                .or(field.default_value.as_deref());
+            if let Some(expected) = expected {
+                self.verify_written(owners[field.owner.as_str()].0, field, expected)?;
+            }
+        }
+        let mut declared = BTreeMap::new();
+        for (&owner, &(node, ty)) in &owners {
+            if ty == "root" {
+                declared
+                    .entry(node.path.as_str())
+                    .or_insert((owner, node.type_tag.as_str()));
+            } else {
+                declared.insert(node.path.as_str(), (owner, ty));
+            }
+        }
+        let prefix = format!("{result}/");
+        let mut properties = Vec::new();
+        let mut paths = BTreeMap::new();
+        for (index, actual) in self.outline.nodes.iter().enumerate() {
+            let (owner, ty) = if let Some(&(owner, ty)) = declared.get(actual.path.as_str()) {
+                (owner.to_owned(), ty)
+            } else if let Some(relative) = actual.path.strip_prefix(&prefix) {
+                // A format can choose any owner spelling. Reserve a distinct identity for this scanned path.
+                let mut owner = relative.to_owned();
+                while owners.contains_key(owner.as_str()) || paths.contains_key(&owner) {
+                    owner.insert(0, '@');
+                }
+                (owner, actual.type_tag.as_str())
+            } else {
+                continue;
+            };
+            if paths.len() >= tags::MAX_DRAFT_NODES {
+                return Err(io::Error::other("creation exceeds the draft node limit"));
+            }
+            properties.extend(
+                self.definitions
+                    .scanned_creation_fields(
+                        ty,
+                        &owner,
+                        |key| self.read(actual, key),
+                        |key| defaults.value(index, key),
+                    )
+                    .map_err(io::Error::other)?,
+            );
+            paths.insert(owner, actual.path.clone());
+        }
+        // Keep advertised slots in the order that discovery and positional callers already use.
+        let order: BTreeMap<_, _> = signature
+            .properties
+            .iter()
+            .enumerate()
+            .map(|(i, f)| ((f.owner.as_str(), f.declaration.as_str()), i))
+            .collect();
+        properties.sort_by_key(|f| {
+            order
+                .get(&(f.owner.as_str(), f.declaration.as_str()))
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        Ok(ResolvedFields { properties, paths })
+    }
+}
+
+pub(super) struct ResolvedFields {
+    pub properties: Vec<DraftProperty>,
+    paths: BTreeMap<String, String>,
+}
+
+pub(super) fn stale() -> io::Error {
+    io::Error::other(
+        "Initialization belongs to a different preview. Preview the selected action again.",
+    )
+}
+
+impl ResolvedFields {
+    /// A binding discovered by parsing a value belongs to that particular candidate subtree.
+    pub(super) fn scope(
+        &self,
+        base: &str,
+        signature: &CreateSignature,
+        values: &[String],
+        request: &PreviewRequest,
+    ) -> io::Result<String> {
+        let discovered = |owner: &str, key: &str| {
+            !signature
+                .properties
+                .iter()
+                .any(|p| p.owner == owner && p.declaration == key)
+        };
+        let scope = if self
+            .properties
+            .iter()
+            .any(|p| discovered(&p.owner, &p.declaration))
+        {
+            let hash = structure::content_hash(&serde_json::to_vec(&(values, &self.properties))?);
+            format!("{base}.{hash}")
+        } else {
+            base.into()
+        };
+        let old = request.scope.as_deref();
+        if old.is_some_and(|old| old != base && old != scope)
+            || old != Some(scope.as_str())
+                && request
+                    .initialization
+                    .iter()
+                    .any(|b| discovered(&b.owner, &b.declaration))
+        {
+            return Err(stale());
+        }
+        Ok(scope)
+    }
+
+    /// Store only the reader's explicit inputs. Inherited defaults remain live after creation.
+    pub(super) fn stored(
+        &self,
+        bindings: &[PropertyBinding],
+    ) -> io::Result<Vec<(String, String, FieldValue)>> {
+        let mut stored = Vec::new();
+        for field in &self.properties {
+            if let Some(binding) = bindings
+                .iter()
+                .find(|b| b.owner == field.owner && b.declaration == field.declaration)
+            {
+                let value = field
+                    .value_type
+                    .parse_allowed(&binding.value, field.allowed_values.as_deref())
+                    .ok_or_else(|| io::Error::other("Invalid stored initialization"))?;
+                stored.push((
+                    self.paths[&field.owner].clone(),
+                    field.declaration.clone(),
+                    value,
+                ));
+            }
+        }
+        Ok(stored)
+    }
+}

@@ -5,19 +5,12 @@ use std::ops::Range;
 use ardent_core::actions::Created;
 use ardent_core::highlight::{Category, Highlight};
 use ardent_core::outline::{self, Outline};
-use ardent_core::structure;
 use ardent_format::RuntimeError;
 
-use super::{Project, Selection, action_revision, refresh_after_edit, source_insertion};
-
-pub(super) struct Deletion {
-    candidate: Vec<u8>,
-    parent: String,
-    displaced: BTreeSet<String>,
-}
+use super::{PreparedEdit, Project, Selection};
 
 impl Selection {
-    pub(super) fn deletion(&mut self) -> io::Result<Option<Deletion>> {
+    pub(super) fn deletion(&mut self) -> io::Result<Option<PreparedEdit>> {
         let Some(index) = self.index.filter(|index| *index != 0) else {
             return Ok(None);
         };
@@ -59,14 +52,15 @@ impl Selection {
                         .is_ok_and(|spans| only_comments_and_space(&self.bytes, gap, &spans))
             })
         })
-        .map(|(parent, displaced)| Deletion {
-            candidate,
-            parent,
+        .map(|(parent, displaced)| PreparedEdit {
+            stored: None,
+            bytes: candidate,
+            path: parent,
             displaced,
         }))
     }
 
-    fn require_deletion(&mut self) -> io::Result<Deletion> {
+    pub(crate) fn prepare_delete(&mut self) -> io::Result<PreparedEdit> {
         self.deletion()?
             .ok_or_else(|| io::Error::other("The selected subtree cannot be deleted."))
     }
@@ -168,56 +162,20 @@ fn survivors(
 }
 
 impl Project {
-    pub(crate) fn review_delete(
-        &self,
-        path: &str,
-        revision: Option<&str>,
-        active: Option<&dyn Fn() -> bool>,
-    ) -> io::Result<(String, String, BTreeSet<String>)> {
-        let mut selection = self.select(path, revision, active)?;
-        let deletion = selection.require_deletion()?;
-        Ok((
-            deletion.parent,
-            action_revision(
-                &selection.plugin,
-                &structure::content_hash(&selection.bytes),
-            ),
-            deletion.displaced,
-        ))
-    }
-
     pub(crate) fn delete_at(
         &self,
         path: &str,
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let mut selection = self.select(path, revision, active)?;
-        let deletion = selection.require_deletion()?;
-        if active.is_some_and(|active| !active()) {
-            return Err(io::Error::other("Deletion cancelled"));
-        }
-        source_insertion::publish(
-            &self.root,
-            &selection.file,
-            &selection.bytes,
-            &deletion.candidate,
-        )?;
-        let revision = action_revision(
-            &selection.plugin,
-            &structure::content_hash(&deletion.candidate),
-        );
-        let refresh_error = refresh_after_edit(self, &selection.file, selection.lock)
-            .err()
-            .map(|error| error.to_string());
-        Ok((
-            Created {
-                node_path: deletion.parent,
-                refresh_error,
-            },
-            revision,
-            deletion.displaced,
-        ))
+        self.select(path, revision, active)?
+            .commit(self, |selected| {
+                let deletion = selected.prepare_delete()?;
+                if active.is_some_and(|active| !active()) {
+                    return Err(io::Error::other("Deletion cancelled"));
+                }
+                Ok(deletion)
+            })
     }
 }
 

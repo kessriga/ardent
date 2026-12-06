@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use ardent_core::actions::{ActionParameter, DELETE_NODE_DESCRIPTION};
+use ardent_core::actions::ActionParameter;
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{ActionOwner, Contents, Field, Items, property};
-use crate::instance_actions::{self, InspectorAction};
+use crate::instance_actions::InspectorAction;
 
 struct Grant<'a> {
     verb: ActionVerb,
@@ -54,15 +54,12 @@ impl<'a> Grant<'a> {
         let mut fields = vec![
             enabled(self.enabled(), self.instance),
             grantors(self.granted_by.to_vec()),
-            arguments(
-                self.verb,
-                self.instance
-                    .map_or(&[], |a| a.signature.arguments.as_slice()),
-            ),
         ];
         if let Some(action) = self.instance {
             fields.push(scalar("node-path", &action.node_path, None));
-            if !action.supported && action.can_change_enabled {
+            if let Some(reason) = &action.rejection {
+                fields.push(scalar("availability", reason, None));
+            } else if !action.supported && action.can_change_enabled {
                 fields.push(scalar(
                     "availability",
                     "Clearing the override leaves this action unavailable on this node.",
@@ -73,12 +70,23 @@ impl<'a> Grant<'a> {
         fields
     }
 
-    fn choice(&self, label: &str) -> Field {
+    fn value_argument(&self, definitions: &TagDefinitions) -> Field {
+        let mut value = self
+            .instance
+            .and_then(|action| action.signature.arguments.get(1))
+            .cloned()
+            .unwrap_or_else(|| ActionParameter::property_value(None));
+        value.resolve_property(self.target, definitions);
+        arguments(vec![argument(&value, None)])
+    }
+
+    fn choice(&self, label: &str, definitions: &TagDefinitions) -> Field {
         let (declaration, contents) = match self.verb {
-            ActionVerb::SetProperty => (
-                Some(self.target.to_owned()),
-                Contents::Fields(self.details()),
-            ),
+            ActionVerb::SetProperty => {
+                let mut details = self.details();
+                details.push(self.value_argument(definitions));
+                (Some(self.target.to_owned()), Contents::Fields(details))
+            }
             _ => (
                 None,
                 Contents::AllowedType(self.target.to_owned(), self.details()),
@@ -88,11 +96,7 @@ impl<'a> Grant<'a> {
             || self.target.into(),
             |a| format!("{} on {}", self.target, a.node_path),
         );
-        let label = match self.instance.and_then(|a| a.label.split_once(" on ")) {
-            Some((_, path)) => format!("{label} on {path}"),
-            None => label.into(),
-        };
-        (id, property("", label), declaration, contents)
+        (id, property("", label.to_owned()), declaration, contents)
     }
 }
 
@@ -153,18 +157,10 @@ fn group(
     grants: &[Grant<'_>],
     definitions: &TagDefinitions,
 ) -> Field {
-    let (name, list, description) = if verb == ActionVerb::SetProperty {
-        (
-            "set-property",
-            "allowed-properties",
-            "Sets a source property on a node.",
-        )
+    let name = if verb == ActionVerb::SetProperty {
+        "set-property"
     } else {
-        (
-            "create-node",
-            "allowed-types",
-            "Creates a child under a node.",
-        )
+        "create-node"
     };
     let choices: Vec<_> = grants.iter().filter(|g| g.verb == verb).collect();
     let mut tags = Vec::new();
@@ -173,11 +169,9 @@ fn group(
             tags.push(tag.clone());
         }
     }
-    let mut fields = root_fields(name, description, definitions);
+    let mut fields = root_fields(name, verb.description(), definitions);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
-    // Subsequent create arguments depend on the selected child type.
-    fields.push(arguments(verb, &[]));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
     let labels = tags::label_suffixes(keys.into_iter().map(|key| {
         let label = if verb == ActionVerb::SetProperty {
@@ -187,22 +181,48 @@ fn group(
         };
         (key, label)
     }));
-    let choices: Vec<_> = choices.iter().map(|g| g.choice(labels[g.target])).collect();
-    let labels = choices
+    let mut seen = HashSet::new();
+    let references: Vec<_> = choices
         .iter()
-        .map(|f| f.1.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    fields.push((
-        list.into(),
-        property(list, labels),
-        Some(format!("action.{list}")),
-        if choices.is_empty() {
-            Contents::Scalar
-        } else {
-            Contents::Fields(choices)
-        },
-    ));
+        .filter(|g| seen.insert(g.target))
+        .map(|g| g.choice(labels[g.target], definitions))
+        .collect();
+    if let Some(selector) =
+        ActionParameter::selector(verb, choices.iter().map(|g| g.target.to_owned()))
+    {
+        let mut entries = vec![argument(&selector, Some(references))];
+        if verb == ActionVerb::SetProperty {
+            entries.push(argument(&ActionParameter::property_value(None), None));
+        }
+        fields.push(arguments(entries));
+    }
+    let offers: Vec<_> = choices
+        .iter()
+        .filter_map(|grant| {
+            let action = grant.instance?;
+            let mut details = grant.details();
+            let reference = match grant.verb {
+                ActionVerb::SetProperty => Contents::Declaration(grant.target.into()),
+                _ => Contents::AllowedType(grant.target.into(), Vec::new()),
+            };
+            details.push((
+                "declaration".into(),
+                property("declaration", grant.target.into()),
+                (grant.verb == ActionVerb::SetProperty).then(|| grant.target.into()),
+                reference,
+            ));
+            if grant.verb == ActionVerb::SetProperty {
+                details.push(grant.value_argument(definitions));
+            }
+            Some((
+                format!("{} on {}", grant.target, action.node_path),
+                property("", action.label.clone()),
+                None,
+                Contents::Fields(details),
+            ))
+        })
+        .collect();
+    fields.push(list("offered", Some("action.offered"), offers));
     (
         name.into(),
         property("", format!("@{name}")),
@@ -212,15 +232,18 @@ fn group(
 }
 
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
-    let (name, description) = match grant.verb {
-        ActionVerb::SetContents => (
-            "set-contents",
-            "Replaces the editable contents of the selected node.",
-        ),
-        _ => ("delete-node", DELETE_NODE_DESCRIPTION),
+    let name = match grant.verb {
+        ActionVerb::SetContents => "set-contents",
+        _ => "delete-node",
     };
-    let mut fields = root_fields(name, description, definitions);
+    let mut fields = root_fields(name, grant.verb.description(), definitions);
     fields.extend(grant.details());
+    let inputs = if grant.verb == ActionVerb::SetContents {
+        vec![argument(&ActionParameter::required("value", None), None)]
+    } else {
+        Vec::new()
+    };
+    fields.push(arguments(inputs));
     if grant.verb == ActionVerb::SetContents && !grant.target.is_empty() {
         fields.push((
             "target-type".into(),
@@ -236,6 +259,19 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             fields.push(scalar("editor", editor.as_str(), None));
         }
     }
+    let offers = grant
+        .instance
+        .iter()
+        .map(|action| {
+            (
+                action.node_path.clone(),
+                property("", action.label.clone()),
+                None,
+                Contents::Fields(grant.details()),
+            )
+        })
+        .collect();
+    fields.push(list("offered", Some("action.offered"), offers));
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = format!("{name} {}", grant.target);
     if let Some(instance) = grant.instance {
@@ -307,49 +343,79 @@ fn scalar(name: &str, value: &str, key: Option<&str>) -> Field {
     )
 }
 
-fn arguments(verb: ActionVerb, parameters: &[ActionParameter]) -> Field {
-    let defaults: &[&str] = match verb {
-        ActionVerb::SetProperty => &["property", "value"],
-        ActionVerb::CreateNode => &["child-type"],
-        ActionVerb::SetContents => &["value"],
-        ActionVerb::DeleteNode => &[],
-    };
-    let arguments: Vec<_> = if parameters.is_empty() {
-        defaults
-            .iter()
-            .map(|&name| (name, name.to_owned()))
-            .collect()
-    } else {
-        parameters
-            .iter()
-            .map(|arg| (arg.name.as_str(), instance_actions::parameter_label(arg)))
-            .collect()
-    };
-    let names = arguments
+fn list(name: &str, declaration: Option<&str>, entries: Vec<Field>) -> Field {
+    let labels = entries
         .iter()
-        .map(|(name, _)| *name)
+        .map(|f| f.1.value.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let entries: Vec<Field> = arguments
-        .into_iter()
-        .enumerate()
-        .map(|(index, (name, label))| {
-            (
-                format!("{index}/{name}"),
-                property("", label),
-                None,
-                Contents::Scalar,
-            )
-        })
-        .collect();
+    let mut field = scalar(name, &labels, declaration);
+    if !entries.is_empty() {
+        field.3 = Contents::Fields(entries);
+    }
+    field
+}
+
+fn arguments(entries: Vec<Field>) -> Field {
+    let names = entries
+        .iter()
+        .map(|f| f.0.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut field = list("arguments", Some("action.arguments"), entries);
+    field.1.value = names;
+    field
+}
+
+fn argument(arg: &ActionParameter, references: Option<Vec<Field>>) -> Field {
+    let mut fields = vec![
+        (
+            "type".into(),
+            property("type", "argument".into()),
+            Some("root.type".into()),
+            Contents::Tag("argument".into(), None),
+        ),
+        scalar("name", &arg.name, Some("root.name")),
+    ];
+    if let Some(description) = &arg.description {
+        fields.push(scalar("description", description, Some("root.description")));
+    }
+    fields.push(scalar(
+        "required",
+        &arg.required.to_string(),
+        Some("argument.required"),
+    ));
+    fields.push(scalar(
+        "value-type",
+        &format!("{:?}", arg.value_type),
+        Some("argument.value-type"),
+    ));
+    if let Some(constraint) = &arg.constraint {
+        fields.push(scalar("constraint", constraint, None));
+    }
+    if let Some(references) = references {
+        fields.push(list(
+            "allowed-values",
+            Some("argument.allowed-values"),
+            references,
+        ));
+    } else if let Some(values) = &arg.allowed_values {
+        fields.push(list(
+            "allowed-values",
+            Some("argument.allowed-values"),
+            values
+                .iter()
+                .filter_map(|v| {
+                    let value = arg.value_type.display(v)?;
+                    Some((value.clone(), property("", value), None, Contents::Scalar))
+                })
+                .collect(),
+        ));
+    }
     (
-        "arguments".into(),
-        property("arguments", names),
-        Some("action.arguments".into()),
-        if entries.is_empty() {
-            Contents::Scalar
-        } else {
-            Contents::Fields(entries)
-        },
+        arg.name.clone(),
+        property("", arg.name.clone()),
+        None,
+        Contents::Argument(arg.name.clone(), fields),
     )
 }

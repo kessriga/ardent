@@ -39,13 +39,29 @@ pub(super) fn read(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<Property> {
         }
     }
     if kind == "generic"
-        && let Some(bounds) = node.child_by_field_name("bounds")
-        && let Ok(text) = bounds.utf8_text(source)
-        && let Some(value) = text.strip_prefix(':')
+        && let Some(range) = bound_range(node)
+        && !range.is_empty()
+        && let Ok(value) = std::str::from_utf8(&source[range])
     {
-        result.push(properties::inline("bound", value.trim()));
+        result.push(properties::inline("bound", value));
     }
     result
+}
+
+pub(super) fn bound_range(node: Node<'_>) -> Option<Range<usize>> {
+    if !matches!(node.kind(), "type_parameter" | "lifetime_parameter") {
+        return None;
+    }
+    if let Some(bounds) = node.child_by_field_name("bounds") {
+        let mut cursor = bounds.walk();
+        let mut terms = bounds.named_children(&mut cursor).filter(|n| !n.is_extra());
+        let first = terms.next()?;
+        let last = terms.last().unwrap_or(first);
+        Some(first.start_byte()..last.end_byte())
+    } else {
+        let end = node.child_by_field_name("name")?.end_byte();
+        Some(end..end)
+    }
 }
 
 pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
@@ -124,4 +140,57 @@ pub(super) fn tuple_field_modifier(node: Node<'_>) -> Option<Node<'_>> {
         previous = previous.and_then(|sibling| sibling.prev_sibling());
     }
     previous.filter(|sibling| sibling.kind() == "visibility_modifier")
+}
+
+pub(super) fn initialization_fields(
+    kind: &str,
+    node: Node<'_>,
+    source: &[u8],
+) -> Vec<ardent_format_guest::tags::Field> {
+    use ardent_format_guest::tags::{self, Value};
+    let mut fields = Vec::new();
+    let mut add = |tag, name, value: Option<&str>| {
+        if let Some(text) = value {
+            fields.push(tags::field(tag, name, Value::Text(text.to_owned())));
+        }
+    };
+    let field = |key| {
+        node.child_by_field_name(key)
+            .and_then(|n| n.utf8_text(source).ok())
+    };
+    match kind {
+        "static" | "const" => add(kind, "initializer", field("value")),
+        "impl" => {
+            add("impl", "declared-type", field("type"));
+            add("trait-impl", "trait", field("trait"));
+        }
+        "generic" | "where-predicate" => {
+            let start = super::annotations::leading(kind, node).start;
+            add(
+                kind,
+                "declaration",
+                std::str::from_utf8(&source[start..node.end_byte()]).ok(),
+            );
+        }
+        "extern" => {
+            let abi = node
+                .named_children(&mut node.walk())
+                .find(|n| n.kind() == "extern_modifier")
+                .and_then(|n| n.named_child(0))
+                .and_then(|n| n.utf8_text(source).ok())
+                .map(|s| s.trim_matches('"'))
+                .unwrap_or("C");
+            add(kind, "abi", Some(abi));
+        }
+        "attribute" => add(
+            kind,
+            "meta",
+            node.named_children(&mut node.walk())
+                .find(|n| n.kind() == "attribute")
+                .and_then(|n| n.utf8_text(source).ok()),
+        ),
+        "doc-comment" => add(kind, "text", Some(field("doc").unwrap_or_default().trim())),
+        _ => {}
+    }
+    fields
 }

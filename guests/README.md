@@ -106,10 +106,27 @@ qualified type of a child it permits. On discovery, `signatures` receives the cu
 parent's zero-based scanner index, or `none` for the file root. Return the child types supported at that location and
 the ordered argument names for each type. Each child type and each name within a signature can appear once.
 
-The host intersects those signatures with the node's tag permissions. To submit, it calls `prepare` with the same
-source, parent, qualified child type and trailing arguments. Validate the complete request and return an insertion
-offset and bytes, or an error message. The host checks the insertion and writes the source. For example, the Rust plugin
-advertises `rust.fn` with one required argument named `name` on an inherent implementation.
+Export `source-creation-drafts` to bind the ordered inputs to properties. Its `describe` function receives the source,
+parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
+for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
+through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
+declares or inherits. Each owner and property pair can have only one value.
+
+For example, a union's first two inputs both initialize `root.name`. The union owns the first value and its
+`first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
+`required-properties`, list declarations that every instance of their tag needs. Use the signature's required flag for
+requirements that depend on source form, such as the name of a braced field. A tuple field supplies its name.
+
+The host intersects each offer with the parent’s grants. Preview asks for the outstanding properties. When the request
+is complete, the host calls `prepare` with the source, parent, child type and the format's bound values in input order.
+The host handles any required stored view properties separately. Validate the inputs and return an insertion offset and
+bytes, or an error. Only the host can publish a verified insertion.
+
+Use `source-creation-arguments` to supply contextual descriptions and value constraints for the ordered inputs. Its
+`describe` function receives the same source and scanner index, child type and input name. The reported value type must
+match the property declaration. A missing or invalid binding disables that child choice and supplies its rejection
+reason. Other valid signatures from the same parent remain available. The host recognizes earlier packaged Rust and
+Markdown signatures when each input maps to an existing property. A scanner can omit all creation exports.
 
 The optional `property-actions` world adds a constraint for a create argument and source-backed property edits. In
 `grants`, name a local type and a property it declares to grant edits by default. Given the owning declaration's scanner
@@ -158,9 +175,10 @@ member name to describe that property. Each tag or member can have one descripti
 Export `source-tag-layouts` to publish required direct child names. Each `layouts` entry names a tag from your
 `source-tags` declarations or the host-supplied `file` tag and lists its required children. A node of that type,
 including a type derived from it, must supply each name once in its scanner result. A declared name has a named node
-path even when its part is empty. Set `allow-custom-children` and `allow-custom-properties` independently to allow
-project extensions to that tag. Both default to false when the plugin omits the layout. Project tags can supply their
-own children and properties on the same node.
+path even when its part is empty. The host exposes one extension permission, `final`. In the version 0.1 layout
+interface, set both `allow-custom-children` and `allow-custom-properties` to true to permit project declarations. If
+either is false or the layout is absent, the tag is final. Project tags can still supply their own children and
+properties on the node.
 
 Export `source-tag-child-types` to identify a named child's type before the host scans a file. Each entry supplies the
 local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the

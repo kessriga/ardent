@@ -1,4 +1,5 @@
 //! Validate one source insertion and publish it while the caller owns the project lock.
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
@@ -6,7 +7,6 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use ardent_core::outline::{self, Node, Outline};
-use ardent_core::structure;
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
 
@@ -15,34 +15,127 @@ mod unix_metadata;
 #[cfg(windows)]
 mod windows_metadata;
 
-use super::source;
+use super::{actions::PreparedEdit, source};
 use crate::{staging::Stage, update};
 
-pub(super) fn commit(
-    root: &Path,
+pub(super) fn prepare(
     file: &str,
     original: &[u8],
-    parent: &Node,
+    before: &Outline,
+    parent_index: usize,
     child_type: &str,
     (offset, inserted): (usize, Vec<u8>),
     plugin: &mut FormatPlugin,
-) -> io::Result<(String, String)> {
-    let source_path = Path::new(file);
-    let target = Target::open(root, source_path, original)?;
-    let candidate = insert(original, parent, offset, &inserted)?;
-    let result = plugin.outline(file, &candidate).map_err(io::Error::other)?;
-    let child = inserted_child(&result, parent, child_type, offset..offset + inserted.len())?;
-    target.replace(original, &candidate)?;
-    Ok((child.path.clone(), structure::content_hash(&candidate)))
+) -> io::Result<(PreparedEdit, Outline)> {
+    let parent = &before.nodes[parent_index];
+    let bytes = insert(original, parent, offset, &inserted)?;
+    let after = plugin.outline(file, &bytes).map_err(io::Error::other)?;
+    let span = offset..offset + inserted.len();
+    let child = inserted_child(&after, parent, child_type, span.clone())?;
+    let displaced = survivors(before, &after, child, &span, &bytes)?;
+    Ok((
+        PreparedEdit {
+            stored: None,
+            bytes,
+            path: child.path.clone(),
+            displaced,
+        },
+        after,
+    ))
 }
 
-pub(super) fn publish(
-    root: &Path,
-    file: &str,
-    original: &[u8],
+fn survivors(
+    before: &Outline,
+    after: &Outline,
+    child: &Node,
+    span: &Range<usize>,
     candidate: &[u8],
-) -> io::Result<()> {
-    Target::open(root, Path::new(file), original)?.replace(original, candidate)
+) -> io::Result<BTreeSet<String>> {
+    let ancestors: BTreeSet<_> = std::iter::successors(outline::parent_path(&child.path), |p| {
+        outline::parent_path(p)
+    })
+    .collect();
+    let prefix = format!("{}/", child.path);
+    let mut remaining = after
+        .nodes
+        .iter()
+        .filter(|n| n.path != child.path && !n.path.starts_with(&prefix));
+    let bad = || io::Error::other("the insertion changed another outline node");
+    let unshift = |offset: usize| offset - offset.saturating_sub(span.start).min(span.len());
+    let mut paths = HashMap::new();
+    let mut displaced = BTreeSet::new();
+    for old in &before.nodes {
+        let new = remaining.next().ok_or_else(bad)?;
+        let parent = match outline::parent_path(&old.path) {
+            Some(parent) => Some(*paths.get(parent).ok_or_else(bad)?),
+            None => None,
+        };
+        if outline::parent_path(&new.path) != parent
+            || old.name() != new.name()
+            || old.kind != new.kind
+            || old.type_tag != new.type_tag
+            || old.range.start != unshift(new.range.start)
+            || old.range.end != unshift(new.range.end)
+        {
+            return Err(bad());
+        }
+        // A neighboring Markdown block can acquire spacing before the inserted block.
+        // Its source must not acquire any of the new declaration or item text.
+        let overlap = span.start.max(new.range.start)..span.end.min(new.range.end);
+        if !overlap.is_empty()
+            && !ancestors.contains(new.path.as_str())
+            && !shared_block_spacing(candidate, overlap, new, child)
+        {
+            return Err(bad());
+        }
+        paths.insert(old.path.as_str(), new.path.as_str());
+        if old.path != new.path {
+            displaced.insert(old.path.clone());
+        }
+    }
+    if remaining.next().is_some() {
+        return Err(bad());
+    }
+    Ok(displaced)
+}
+
+/// The scanner can include the next quoted line's continuation prefix in the preceding Markdown item.
+fn shared_block_spacing(
+    source: &[u8],
+    span: Range<usize>,
+    previous: &Node,
+    inserted: &Node,
+) -> bool {
+    let Some(bytes) = source.get(span.clone()) else {
+        return false;
+    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return true;
+    }
+    if !previous.type_tag.starts_with("markdown.") || span.end > inserted.range.start {
+        return false;
+    }
+    let prefix = |start: usize| {
+        source
+            .get(..start)
+            .and_then(|s| s.rsplit(|b| *b == b'\n').next())
+    };
+    let Some(continuation) = prefix(inserted.range.start) else {
+        return false;
+    };
+    if !continuation.contains(&b'>')
+        || !continuation
+            .iter()
+            .all(|b| matches!(b, b'>' | b' ' | b'\t'))
+        || prefix(previous.range.start) != Some(continuation)
+    {
+        return false;
+    }
+    let line_start = inserted.range.start - continuation.len();
+    span.start >= line_start
+        || source[span.start..span.end.min(line_start)]
+            .iter()
+            .all(u8::is_ascii_whitespace)
 }
 
 fn insert(original: &[u8], parent: &Node, offset: usize, bytes: &[u8]) -> io::Result<Vec<u8>> {
@@ -75,27 +168,25 @@ fn inserted_child<'a>(
     child_type: &str,
     inserted: Range<usize>,
 ) -> io::Result<&'a Node> {
-    let expected = parent.range.start..parent.range.end + inserted.len();
-    if !outline
-        .nodes
-        .iter()
-        .any(|n| n.path == parent.path && n.type_tag == parent.type_tag && n.range == expected)
-    {
+    let unshift =
+        |offset: usize| offset - offset.saturating_sub(inserted.start).min(inserted.len());
+    if !outline.nodes.iter().any(|n| {
+        n.path == parent.path
+            && n.type_tag == parent.type_tag
+            && unshift(n.range.start) == parent.range.start
+            && unshift(n.range.end) == parent.range.end
+    }) {
         return Err(io::Error::other(
             "the insertion changed the selected parent",
         ));
     }
     let mut children = outline.nodes.iter().filter(|n| {
         outline::parent_path(&n.path) == Some(parent.path.as_str())
-            && n.range.start < inserted.end
-            && inserted.start < n.range.end
-    });
-    let child = children.next().filter(|n| {
-        n.type_tag == child_type
             && n.range.start >= inserted.start
             && n.range.end <= inserted.end
             && !n.range.is_empty()
     });
+    let child = children.next().filter(|n| n.type_tag == child_type);
     match (child, children.next()) {
         (Some(child), None) => Ok(child),
         _ => Err(io::Error::other(
@@ -104,7 +195,7 @@ fn inserted_child<'a>(
     }
 }
 
-struct Target<'a> {
+pub(super) struct Target<'a> {
     root: &'a Path,
     relative_dir: &'a Path,
     name: &'a OsStr,
@@ -113,7 +204,7 @@ struct Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    fn open(root: &'a Path, relative: &'a Path, original: &[u8]) -> io::Result<Self> {
+    pub(super) fn open(root: &'a Path, relative: &'a Path, original: &[u8]) -> io::Result<Self> {
         if !relative
             .components()
             .all(|c| matches!(c, Component::Normal(_)))
@@ -137,7 +228,7 @@ impl<'a> Target<'a> {
         })
     }
 
-    fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
+    pub(super) fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
         let path = self.directory.pinned_path()?;
         let current_dir = Directory::open(self.root, self.relative_dir)?;
         if self.directory.identity()? != current_dir.identity()? {
@@ -337,6 +428,12 @@ impl Directory {
             if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
                 return Err(io::Error::other("expected a regular source file"));
             }
+            #[cfg(target_os = "macos")]
+            {
+                // Darwin's _DELETE_OK checks the destination's delete ACL and immutable flag.
+                let delete_ok = posix::Access::from_bits_retain(1 << 12);
+                posix::accessat(&self.file, name, delete_ok, AtFlags::empty())?;
+            }
             let file = File::from(posix::openat(
                 &self.file,
                 name,
@@ -356,8 +453,10 @@ impl Directory {
             use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
             let path = self.path.join(name);
             // CopyFileEx requires a read-only source handle. Check write access while pinning this name.
+            const GENERIC_WRITE: u32 = 0x4000_0000;
+            const DELETE: u32 = 0x0001_0000;
             let writable = File::options()
-                .write(true)
+                .access_mode(GENERIC_WRITE | DELETE)
                 .share_mode(0x3)
                 .custom_flags(0x00200000)
                 .open(&path)?;
@@ -448,6 +547,66 @@ mod tests {
         outline.nodes.remove(3);
         outline.nodes[1].path = String::from("src.rs#impl Other/fn reset");
         assert!(inserted_child(&outline, &parent, "rust.fn", 13..28).is_err());
+    }
+
+    #[test]
+    fn insertion_may_renumber_siblings_but_cannot_adopt_them() {
+        let parent = "a.md";
+        let before = Outline {
+            nodes: vec![
+                node(parent, "markdown.file", 0..8),
+                node("a.md#item.1", "markdown.item", 0..8),
+            ],
+        };
+        let mut after = Outline {
+            nodes: vec![
+                node(parent, "markdown.file", 0..11),
+                node("a.md#item.1", "markdown.item", 0..3),
+                node("a.md#item.2", "markdown.item", 3..11),
+            ],
+        };
+        let span = 0..3;
+        assert_eq!(
+            survivors(&before, &after, &after.nodes[1], &span, b"neworiginal").ok(),
+            Some(BTreeSet::from(["a.md#item.1".to_owned()]))
+        );
+        after.nodes[2].path = "a.md#item.1/item.1".into();
+        assert!(survivors(&before, &after, &after.nodes[1], &span, b"neworiginal").is_err());
+    }
+
+    #[test]
+    fn a_surviving_sibling_can_gain_spacing_but_cannot_gain_syntax() {
+        let before = Outline {
+            nodes: vec![
+                node("a.md", "markdown.file", 0..8),
+                node("a.md#item.1", "markdown.item", 0..8),
+            ],
+        };
+        let after = Outline {
+            nodes: vec![
+                node("a.md", "markdown.file", 0..11),
+                node("a.md#item.1", "markdown.item", 0..10),
+                node("a.md#item.2", "markdown.item", 10..11),
+            ],
+        };
+        let check = |bytes: &[u8]| survivors(&before, &after, &after.nodes[2], &(8..11), bytes);
+        assert!(check(b"original \n!").is_ok());
+        assert!(check(b"originalXX!").is_err());
+    }
+
+    #[test]
+    fn a_shared_quote_prefix_must_match_the_existing_container() {
+        let source = b"> 1) Old\n> 2) New\n";
+        let previous = node("a#quote/list/item.1", "markdown.item", 2..11);
+        let next = node("a#quote/list/item.2", "markdown.item", 11..18);
+        assert!(shared_block_spacing(source, 9..11, &previous, &next));
+        assert!(!shared_block_spacing(source, 8..12, &previous, &next));
+        assert!(!shared_block_spacing(
+            b"x 1) Old\n> 2) New\n",
+            9..11,
+            &previous,
+            &next
+        ));
     }
 
     #[test]

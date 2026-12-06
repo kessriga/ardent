@@ -259,7 +259,14 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ actions:", "▸ @create-node")?;
     session.keys(b"p")?;
-    session.select_lower_property_row("> ▸ type:", "▸ allowed-types:")?;
+    session.select_lower_property_row("> ▸ type:", "▸ arguments:")?;
+    let action = session.wait_selected_property("▸ arguments:")?;
+    assert_eq!(
+        selected_property_row(&action),
+        Some("▸ arguments: child-type")
+    );
+    session.keys(b"ljl")?;
+    session.select_lower_property_row("▾ child-type", "▸ allowed-values:")?;
     session.keys(b"ljp")?;
     session.wait_screen(&["#rust.fn properties", "name: rust.fn"], &[])?;
     session.keys(b"\x1b")?;
@@ -267,22 +274,41 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
-    session.wait_screen(&["+ rust.fn", "name:"], &["impl Engine properties"])?;
+    session.wait_screen(
+        &["child-type: rust.fn", "rust.doc-comment"],
+        &["+ rust.fn", "┌─Child type", "> rust.fn"],
+    )?;
+    session.keys(b"h")?;
+    session.wait_screen(&["impl Engine"], &["child-type:"])?;
+    session.keys(b"o")?;
+    session.wait_for("child-type: rust.fn")?;
+    session.keys(b"jkl")?;
+    session.wait_screen(
+        &["rust.fn", "⚬ name:"],
+        &["impl Engine properties", "child-type:"],
+    )?;
     session.keys(b"\x1b")?;
-    session.wait_screen(&["impl Engine"], &["+ rust.fn"])?;
+    session.wait_screen(&["impl Engine"], &["⚬ name:"])?;
     session.keys(b"a")?;
     session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["> ▸ @create-node"], &["+ rust.fn"])?;
+    session.wait_screen(&["> ▸ @create-node"], &["child-type:"])?;
     session.keys(b"lj\r")?;
-    session.wait_screen(&["+ rust.fn", "name:"], &["Actions:"])?;
+    session.wait_screen(&["rust.fn", "⚬ name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
+    session.wait_for("Enter to create")?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        "impl Engine {}\nimpl Default for Engine {}\n"
+    );
+    session.keys(b"\r")?;
     session.wait_until("select the new function", |screen| {
-        screen
-            .contents()
-            .lines()
-            .filter_map(|row| row.split_once("││"))
-            .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
+        let view = screen.contents();
+        view.contains("Created ")
+            && view
+                .lines()
+                .filter_map(|row| row.split_once("││"))
+                .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains("fn reset"))
     })?;
     assert_eq!(
         fs::read_to_string(path)?,
@@ -291,6 +317,147 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<()> {
+    for (format, file, source, child, arguments, property, replacement, expected) in [
+        (
+            "rust",
+            "a.rs",
+            "struct Counters {}\n",
+            "rust.field",
+            &b"u32\r"[..],
+            "declared-type",
+            &b"\x7f\x7f\x7fu64\r"[..],
+            "count: u64",
+        ),
+        (
+            "markdown",
+            "a.md",
+            "- keep\n",
+            "markdown.checkbox",
+            &b"review\r"[..],
+            "checked",
+            &b"j\r"[..],
+            "- [x] review",
+        ),
+    ] {
+        let project = common::temp_dir()?;
+        let root = project.path();
+        common::create_project(root, &[format])?;
+        let path = root.join(file);
+        fs::write(&path, source)?;
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 42, 110)?;
+        session.wait_for(file)?;
+        session.open_selected_file()?;
+        session.keys(b"ja")?;
+        session.select_lower_property_row("▸", "▸ @create-node")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
+        session.keys(b"\r")?;
+        let initial = if format == "rust" { "name:" } else { "text:" };
+        session.wait_screen(&[child, &format!("⚬ {initial}")], &[])?;
+        if format == "rust" {
+            session.keys(b"count\r")?;
+            session.wait_screen(&["⚬ declared-type:"], &["⚬ name:", "Enter to create"])?;
+            assert_eq!(fs::read_to_string(&path)?, source);
+        }
+        session.keys(arguments)?;
+        session.wait_for("Enter to create")?;
+        assert_eq!(fs::read_to_string(&path)?, source);
+        session.keys(b"\r")?;
+        let label = if format == "rust" { "count" } else { "item.2" };
+        session.wait_until("finish creation and select the child", |screen| {
+            let view = screen.contents();
+            view.contains("Created ")
+                && view
+                    .lines()
+                    .filter_map(|line| line.split_once("││"))
+                    .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains(label))
+        })?;
+        session.keys(b"a")?;
+        session.select_lower_property_row("▸", "▸ @set-property")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("▾ @set-property", &format!("▸ {property}"))?;
+        session.keys(b"\r")?;
+        session.wait_for("Editing")?;
+        session.keys(replacement)?;
+        session.wait_for("Press Enter to apply")?;
+        session.keys(b"\r")?;
+        session.wait_until("save the edited property", |_| {
+            fs::read_to_string(&path).is_ok_and(|s| s.contains(expected))
+        })?;
+        assert!(fs::read_to_string(path)?.contains(expected));
+        session.keys(b"\x1bq")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() -> io::Result<()> {
+    use ardent_core::view::{FieldValue, ViewFile};
+    for (child, argument, text, block) in [
+        (
+            "markdown.code",
+            "code",
+            &b"first\x1b\r    second"[..],
+            "```\nfirst\n    second\n```",
+        ),
+        (
+            "markdown.front_matter",
+            "text",
+            &b"first: one\x1b\rsecond: two"[..],
+            "---\nfirst: one\nsecond: two\n---",
+        ),
+    ] {
+        let project = common::temp_dir()?;
+        let root = project.path();
+        common::create_project(root, &["markdown"])?;
+        let config = format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review: {{color: '#123456', properties: {{note: {{value-type: string, required: true}}}}}}\ntag-extensions:\n  {child}: {{tags: [{{tag: review, required: true}}]}}\n"
+        );
+        fs::write(root.join(".ardent/config.yaml"), config)?;
+        let path = root.join("note.md");
+        let sidecar = root.join(".ardent/views/note.md/@tags.yaml");
+        let before = "# Start\n";
+        fs::write(&path, before)?;
+        let (master, slave) = pty::open_terminal(42)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 42, 110)?;
+        session.wait_for("note.md")?;
+        session.open_selected_file()?;
+        session.keys(b"a")?;
+        session.select_lower_property_row("▸", "▸ @create-node")?;
+        session.keys(b"l")?;
+        session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
+        session.keys(b"\r")?;
+        session.wait_screen(
+            &[child, &format!("⚬ {argument}:"), "Alt+Enter newline"],
+            &[],
+        )?;
+        session.keys(text)?;
+        session.keys(b"\rreview\x1b\rnotes\r")?;
+        session.wait_screen(&["Enter to create", "review", "notes"], &[])?;
+        assert_eq!(fs::read_to_string(&path)?, before);
+        assert!(!sidecar.exists());
+        session.keys(b"\r")?;
+        session.wait_for("Created ")?;
+        let source = fs::read_to_string(&path)?;
+        assert!(source.contains(block), "{source}");
+        let view = ViewFile::from_yaml(&fs::read_to_string(&sidecar)?).map_err(io::Error::other)?;
+        assert_eq!(view.entries.len(), 1);
+        assert_eq!(
+            view.entries[0].fields["review.note"],
+            FieldValue::Text("review\nnotes".into())
+        );
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+    }
     Ok(())
 }
 
@@ -347,20 +514,28 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.select_lower_property_row("> ▸ type:", "▸ actions:")?;
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
+    session.wait_for("@set-property: Sets a source property on a node.")?;
+    session.resize(&slave, 42, 43)?;
+    session.wait_screen(&["@set-property: Sets a…"], &["a node."])?;
+    session.keys(b"l")?;
+    session.wait_screen(&["description: Sets a", "property on a node."], &[])?;
+    session.keys(b"h")?;
+    session.resize(&slave, 42, 110)?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
             "@set-property properties",
             "name: set-property",
             "type: #action ",
-            "allowed-properties:",
             "arguments: property, value",
         ],
         &[],
     )?;
-    session.select_lower_property_row("> ▸ type:", "▸ allowed-properties:")?;
+    session.select_lower_property_row("> ▸ type:", "▸ arguments:")?;
+    session.keys(b"ljl")?;
+    session.select_lower_property_row("▾ property", "▸ allowed-values:")?;
     session.keys(b"l")?;
-    session.select_lower_property_row("▾ allowed-properties:", "▸ visibility")?;
+    session.select_lower_property_row("▾ allowed-values:", "▸ visibility")?;
     session.keys(b"p")?;
     session.wait_screen(
         &["⁘rust.vis-item.visibility properties", "name: visibility"],
@@ -376,14 +551,14 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "┌ Actions: engine.rs#fn reset ",
             "│ jk move · hl fold · q/Esc close",
-            "▸ @set-property",
+            "▸ @set-property: Sets a source property on a node.",
         ],
         &[
             "▸ visibility",
             "▸ return-type",
             "Target:",
             "engine.rs#fn reset/return",
-            "value (required text)",
+            "▸ value",
         ],
     )?;
     session.keys(b"?")?;
@@ -392,9 +567,15 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ @set-property", "▸ return-type")?;
     session.keys(b"l")?;
-    session.wait_screen(&["▾ return-type", "value (required text)"], &[])?;
-    session.keys(b"h")?;
-    session.wait_screen(&["▸ return-type"], &["value (required text)"])?;
+    session.wait_screen(&["▾ return-type", "▸ value"], &[])?;
+    session.select_lower_property_row("▾ return-type", "▸ value")?;
+    session.keys(b"l")?;
+    session.wait_screen(
+        &["▾ value", "⚬ required: true", "⚬ value-type: String"],
+        &[],
+    )?;
+    session.keys(b"hhh")?;
+    session.wait_screen(&["▸ return-type"], &["▸ value"])?;
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["Actions: engine.rs"])?;
     session.keys(b"q")?;
@@ -425,9 +606,11 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.keys(b"l")?;
         session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
         session.keys(b"p")?;
-        session.select_lower_property_row("> ▸ type:", "▸ allowed-properties:")?;
+        session.select_lower_property_row("> ▸ type:", "▸ arguments:")?;
+        session.keys(b"ljl")?;
+        session.select_lower_property_row("▾ property", "▸ allowed-values:")?;
         session.keys(b"l")?;
-        session.select_lower_property_row("▾ allowed-properties:", "▸ visibility")?;
+        session.select_lower_property_row("▾ allowed-values:", "▸ visibility")?;
         session.keys(b"lj")?;
         Ok(session)
     };
@@ -435,10 +618,26 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
     for (before, after) in [("true", "false"), ("false", "true")] {
         let mut session = open()?;
         session.wait_selected_property(&format!("⚬ enabled: {before}"))?;
+        let sidecar = root.join(".ardent/views/lib.rs/@tags.yaml");
+        let before_edit = fs::read(&sidecar).ok();
+        let movement = if after == "true" { b"j" } else { b"k" };
         session.keys(b"e")?;
-        session.wait_for("Editing")?;
-        session.keys(&vec![0x7f; before.len()])?;
-        session.keys(format!("{after}\r").as_bytes())?;
+        session.wait_screen(
+            &["Editing", &format!("⚬ enabled: {before}"), "true", "false"],
+            &[],
+        )?;
+        session.keys(movement)?;
+        session.wait_screen(&["Editing", &format!("⚬ enabled: {after}")], &[])?;
+        session.keys(b"\x1b")?;
+        session.wait_screen(&[&format!("⚬ enabled: {before}")], &["Editing"])?;
+        assert_eq!(fs::read(&sidecar).ok(), before_edit);
+        session.keys(b"e")?;
+        session.wait_screen(
+            &["Editing", &format!("⚬ enabled: {before}"), "true", "false"],
+            &[],
+        )?;
+        session.keys(movement)?;
+        session.keys(b"\r")?;
         let saved = format!("⚬ enabled: {after}");
         session.wait_until("save the selected visibility permission", |screen| {
             let text = screen.contents();
@@ -461,7 +660,6 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.keys(b"qq")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
-        let sidecar = root.join(".ardent/views/lib.rs/@tags.yaml");
         let text = fs::read_to_string(&sidecar)?;
         if after == "false" {
             assert!(text.contains("set-property rust.vis-item.visibility"));
@@ -605,7 +803,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         &["─ @set-contents "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
-    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.keys(b"ej\r")?;
     session.wait_screen(
         &["fn reset properties", "⚬ show-when-empty: true"],
         &[
@@ -662,7 +860,7 @@ fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties(
     session.keys(b"qjp")?;
     session.wait_for("buffer properties")?;
     session.select_lower_property_row("> ▸ type:", "⚬ binding-mutable: false")?;
-    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.keys(b"ej\r")?;
     session.wait_screen(&["⚬ binding-mutable: true"], &["Editing", "Saving…"])?;
     assert_eq!(
         fs::read_to_string(&path)?,
@@ -687,7 +885,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         .write_all(
             b"tag-definitions:
   issue: {color: '#888888', properties: {priority: integer}}
-  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer}}
+  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer, blocked: {value-type: string, allowed-values: []}}}
 ",
         )?;
     let source = include_str!("../../../examples/rust/gauge.rs");
@@ -726,6 +924,18 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         Ok(session)
     };
 
+    {
+        let mut session = open()?;
+        let before = fs::read(&tags)?;
+        session.select_lower_property_row("> ▸ type:", "⚬ blocked:")?;
+        session.keys(b"e")?;
+        session.wait_for("No allowed values")?;
+        session.keys(b"jx\r")?;
+        session.wait_for("No allowed values")?;
+        session.keys(b"\x1b")?;
+        session.wait_screen(&["⚬ blocked:"], &["No allowed values"])?;
+        assert_eq!(fs::read(&tags)?, before);
+    }
     let mut session = open()?;
     let mut selected = "> ▸ type:".to_owned();
     for (field, value) in [
@@ -780,9 +990,11 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.keys(b"l")?;
     reopened.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     reopened.keys(b"p")?;
-    reopened.select_lower_property_row("> ▸ type:", "▸ allowed-properties:")?;
+    reopened.select_lower_property_row("> ▸ type:", "▸ arguments:")?;
+    reopened.keys(b"ljl")?;
+    reopened.select_lower_property_row("▾ property", "▸ allowed-values:")?;
     reopened.keys(b"l")?;
-    reopened.select_lower_property_row("▾ allowed-properties:", "▸ visibility")?;
+    reopened.select_lower_property_row("▾ allowed-values:", "▸ visibility")?;
     reopened.keys(b"p")?;
     reopened.wait_screen(
         &["⁘rust.vis-item.visibility properties", "name: visibility"],
@@ -842,9 +1054,9 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
     session.keys(b"p")?;
     session.wait_for("⁘rust.vis-item.visibility properties")?;
-    session.keys(b"jjjj")?;
+    session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
-    session.keys(b"e\x7f\x7f\x7f\x7ffalse\r")?;
+    session.keys(b"ek\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
     session.keys(b"q\t")?;
     session.wait_screen(
@@ -867,9 +1079,10 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"l")?;
     session.select_lower_property_row("> ▾ properties:", "▸ rust.vis-item.visibility")?;
     session.wait_for(">   ▸ rust.vis-item.visibility")?;
-    session.keys(b"pjjjj")?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
-    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.keys(b"ej\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
     session.keys(b"q")?;
     session.wait_screen(
@@ -908,7 +1121,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     session.wait_for("⁘root.show-when-empty properties")?;
     session.keys(b"\x1b")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
-    session.keys(b"e\x7f\x7f\x7f\x7f\x7ftrue\r")?;
+    session.keys(b"ej\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
     session.keys(b"ql")?;
     session.wait_screen(
@@ -929,7 +1142,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     assert!(fs::read_to_string(&config)?.contains("root.show-when-empty: true"));
     open_generic_params_default(&mut reopened)?;
     reopened.wait_for("> ⚬ show-when-empty: true")?;
-    reopened.keys(b"e\x7f\x7f\x7f\x7f\r")?;
+    reopened.keys(b"ej\r")?;
     reopened.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
     reopened.keys(b"q")?;
     reopened.wait_screen(
@@ -1847,7 +2060,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"jljj")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"t")?;
-        session.wait_for("allow-custom-properties: true")?;
+        session.wait_for("final: false")?;
         session.keys(b"\x1b")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"ljj")?;
@@ -1882,9 +2095,9 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     assert!(session.child.wait()?.success());
     let mut reopened = open()?;
     reopened.wait_for(">     ⚬ review.priority: 2")?;
-    reopened.keys(b"pjjj")?;
-    reopened.wait_for("inline: true")?;
-    reopened.keys(b"e\x1b[F\x7f\x7f\x7f\x7ffalse\r")?;
+    reopened.keys(b"p")?;
+    reopened.select_lower_property_row("▸ type:", "⚬ inline: true")?;
+    reopened.keys(b"ek\r")?;
     reopened.wait_until("save review.priority inline setting", |_| {
         fs::read_to_string(root.join(".ardent/config.yaml"))
             .ok()
@@ -1960,6 +2173,68 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     assert!(session.child.wait()?.success());
     assert!(fs::read_to_string(stored)?.contains("2032-12-01"));
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    Ok(())
+}
+
+#[test]
+fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
+    use ardent_core::view::{FieldValue, ViewFile};
+
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review:\n    color: '#0000ff'\n    properties:\n      route: {value-type: tag, inline: true, allowed-values: [urgent, markdown.heading]}\n",
+    )?;
+    let source = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), source)?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    let mut entry = ViewFile::from_yaml(include_str!(
+        "../../../examples/.ardent/views/notes.md/@tags.yaml"
+    ))
+    .map_err(io::Error::other)?;
+    entry.entries[0].fields.shift_remove("issue.priority");
+    entry.entries[0].fields.shift_remove("review.priority");
+    entry.entries[0]
+        .fields
+        .insert("review.route".into(), FieldValue::Text("urgent".into()));
+    fs::write(&tags, ardent_core::yaml::to_string(&entry)?)?;
+
+    let open = || -> io::Result<Session> {
+        let (master, slave) = pty::open_terminal(35)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.wait_for("notes.md")?;
+        session.open_selected_file()?;
+        session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
+        session.wait_screen(&["item.2 #urgent #review", "Send the report"], &[])?;
+        session.keys(b"p")?;
+        session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ route:")?;
+        Ok(session)
+    };
+    let mut session = open()?;
+    session.keys(b"e")?;
+    session.wait_screen(&["Editing", "⚬ route: urgent", "markdown.heading"], &[])?;
+    session.keys(b"j\x1b")?;
+    session.wait_screen(&["⚬ route: urgent"], &["Editing"])?;
+    session.keys(b"ej\r")?;
+    session.wait_screen(&["⚬ route: markdown.heading"], &["Editing", "Saving…"])?;
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(tags)?).map_err(io::Error::other)?;
+    assert_eq!(
+        saved.entries[0].fields["review.route"],
+        FieldValue::Text("markdown.heading".into())
+    );
+    let mut reopened = open()?;
+    reopened.wait_selected_property("⚬ route: markdown.heading")?;
+    reopened.keys(b"qq")?;
+    reopened.wait_restored()?;
+    assert!(reopened.child.wait()?.success());
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, source);
     Ok(())
 }
 

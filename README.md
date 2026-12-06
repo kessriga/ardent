@@ -4,9 +4,9 @@ Ardent is a terminal outliner for structured text. It reads the files in a proje
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
 > **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers can create a Rust function, edit its properties, delete a permitted source subtree in
-> either format, or approve a hosted agent's plan to make those edits. The markdown-task view plugin shows stored
-> deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
+> Rust supply outlines. Readers can create children, edit source properties and delete permitted subtrees in both
+> formats. They can also preview and approve an agent's plan to make those edits. The markdown-task view plugin shows
+> stored deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -319,9 +319,29 @@ A tag can require named direct children. For example, `children: [review]` under
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
 leaves the source preview empty. A child required through more than one tag appears once.
 
-The Boolean properties `allow-custom-children` and `allow-custom-properties` control additions to each tag definition.
-Both default to true for project tags. To extend an existing tag, add a `tag-extensions` entry in project config. This
-example gives each node carrying `review` an `approval` child and declares a string property named `review.decision`.
+When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
+Enter to accept the selection and Esc to cancel. A property with `allowed-values` offers only its declared choices, in
+order. Required properties omit the empty string. The same choices appear when creating a node that requires the
+property.
+
+A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
+you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` to choose from the project's known
+tags.
+
+A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
+tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
+declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use the
+`tags` property on a declaration to apply another tag. For example, this project requires `review` on each Rust field:
+
+```yaml
+tag-extensions:
+  rust.field:
+    tags: [review]
+```
+
+Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
+This example gives each node carrying `review` an `approval` child and declares a string property named
+`review.decision`.
 
 ```yaml
 tag-extensions:
@@ -331,9 +351,10 @@ tag-extensions:
       decision: string
 ```
 
-Set either permission to false in the owner's definition to close that part of the definition. The Rust plugin sets both
-to false for `rust.fn`. A project can still assign `review` to a function and store a value for `review.decision` in its
-tag entry. The child and value belong to the outline and leave the Rust file untouched.
+Set `final: true` on a definition to close it to new property and child declarations. Rust's `rust.fn` and `rust.field`
+are final. A project can still set their declared properties, including `tags`, or assign `review` to one function and
+store `review.decision` in its tag entry. The child and value belong to the outline and leave the Rust file untouched.
+For projects using the earlier extension flags, either flag set to false makes the definition final.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
@@ -430,16 +451,18 @@ if it still exists.
 
 ### Create a Rust function
 
-Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `o`, type
-`reset` and press Enter. The draft creates `fn reset() {}` inside `morning`. The outline selects the new function and
-the bottom bar confirms creation for one second by default. To try an associated function, select `impl Entry` under
-`mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress and errors. If the name
-already exists in this block, the bar shows the reason, Source stays visible, and the name stays selected for
-correction. If the function was written but sync failed, fix the reported problem and press the Create child key again
-to retry sync. When a plugin offers several child types, select one first and press Enter to edit its arguments. The
-Rust plugin offers this action on inline modules and inherent implementations. An external declaration such as
-`mod morning;` has no body to edit. The two implementation types, `rust.inherent-impl` and `rust.trait-impl`, inherit
-from `rust.impl` and keep the structural kind `impl`. Trait implementations do not offer this action.
+Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `o`, choose
+`rust.fn`, enter `reset` and press Enter to preview. Press Enter again to create `fn reset() {}` inside `morning`. The
+outline selects the new function and the bottom bar confirms creation for one second by default. To try an associated
+function, select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows
+progress and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the
+name stays selected for correction. If the function was written but sync failed, fix the reported problem and press the
+Create child key again to retry sync. When a plugin offers several child types, move with `j`/`k` in the dropdown and
+press Enter or `l` to see which properties need values. The Rust plugin offers this action on inline modules and
+inherent implementations. An external declaration such as `mod morning;` has no body to edit. The two implementation
+types, `rust.inherent-impl` and `rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`.
+Inherent implementations and trait declarations offer functions, associated constants and associated types. On a trait
+implementation, creation adds an outer attribute or a doc comment.
 
 Scripts and agents can discover and run the same action in the example project:
 
@@ -457,10 +480,40 @@ parent's node path. Ardent rejects the edit if the source, owning format, or ins
 
 The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
 
-The list prints `create-node rust.fn <name>`. Listing reads the current source and tag assignments without updating
-project structures or views. A successful run prints the new node path. Creation rechecks the source and tag permissions
-and preserves the surrounding bytes. Ardent serializes its own edits and checks again just before replacing the file. An
-external editor can still write between that final check and replacement.
+The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
+the current source and tag assignments without updating project structures or views. A successful run prints the new
+node path. Creation rechecks the source and tag permissions and preserves the surrounding bytes. Ardent serializes its
+own edits and checks again just before replacing the file. An external editor can still write between that final check
+and replacement.
+
+When creating a Rust item, Ardent checks names already declared or explicitly imported in the selected scope. If it
+cannot resolve an explicit import from the current file, it reserves that spelling for both types and values.
+
+A project can require an authored property when creating a source node. For example, if each new Rust field requires an
+integer `review.priority`, the form asks for the priority along with the field name and type. Approval writes the field
+to the Rust file and the priority to its anchored entry in `@tags.yaml`. If creation is interrupted, run `ardent sync`
+to finish recovery. If a file has changed in the meantime, sync reports the conflict and preserves both files. Changing
+the tag view after preview, even to add a YAML comment, requires a fresh approval.
+
+To inspect the values a command needs, run `ardent action preview NODE create-node rust.fn`. The result identifies the
+new function's `root.name` and gives you a scope for that preview. You can pass that scope with `--scope` and repeat
+`--initialize '{"owner":".","declaration":"root.name","value":"reset"}'` for each property, before the action verb. Use
+the completed preview’s `digest` with `action run --digest` and the same request to apply the exact candidate. Scripts
+can also use `ardent action run NODE create-node rust.fn reset` to supply the values in preview order.
+
+### Create a field or a checkbox
+
+Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Use `j` and `k` or the arrow keys
+to highlight `rust.field`. Enter or `l` chooses it. Esc or `h` closes the dropdown. Enter the field name, press Tab,
+enter its declared type and press Enter to preview, then Enter to create. You can submit just the name first. The next
+form asks for the type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before
+confirming. On a tuple struct, the format supplies the name. When creating a union, the form identifies which name
+belongs to the union and which belongs to its first field.
+
+Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
+choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and
+select the new unchecked item. Press `a`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
+preview the new value and Enter again to apply it.
 
 ### Ask an agent to edit the selection
 
@@ -479,11 +532,16 @@ disappeared, select a node and start a new request. If the agent asks a question
 Press Tab to browse while the agent plans. Press `g` in the outline to return to the agent. Esc closes a text field,
 where `q` is ordinary text. During planning, `q` cancels the request.
 
-Read the bullets in execution order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32` on the
-new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step and the
-approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes and
-syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q` during
-execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
+The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
+node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
+`root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
+
+Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
+files untouched. Read the steps in order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32`
+on the new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step
+and the approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes
+and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
+during execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
 `fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
 step fails, the modal identifies the completed edits.
 
@@ -497,18 +555,29 @@ the function's properties, children and inherited actions. Expanding its `type: 
 with their settings for this function. Expand `children` to see its parameters and body. The `#review` section contains
 both `issue.priority` and `review.priority`, because `review` inherits from `issue`.
 
+Dotted dividers also group properties when you inspect a declaration. For example, open `#action` to see which
+properties it declares under the `#action` divider. Unfolding a row shows its contents as a continuous list.
+
+Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
+descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
+declarations and arguments in the inspector follow the same rule.
+
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
-select `@set-property` and press `p` to open the action's properties. Unfold `allowed-properties` and press `p` on
-`visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its granting tag is
-`rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a `@create-node` action,
-press `p` on a child type in `allowed-types` to open its tag declaration. On a node, unfold a choice and then
-`arguments` to see which arguments are required and what values they accept.
+select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
+press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its
+granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `root`. In a
+`@create-node` action, press `p` on a child type under `arguments → child-type → allowed-values` to open its tag
+declaration. Press `p` on `child-type` itself to inspect the argument's value type, required flag and allowed values. On
+a concrete action, `offered` lists the offers for that selection and `enabled` shows whether it can run. Choose a child
+type in the action picker to see the properties it needs.
 
 Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
 child type to start its draft. Enter on either group leaves the list as it is, even with a single choice. The list
-identifies the target and arguments for each choice. Press Left to fold or `q` to close. To change the shortcut, bind
-`outline.show_actions` in your keymap.
+identifies the target and arguments for each choice. Once you choose a property, the `value` argument shows that
+property’s description when one is available. Unfold an argument to read its type, required flag and any allowed values
+or constraint. While entering a creation field, use Page Down and Page Up to read help that extends beyond the bottom
+bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
 key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
@@ -522,13 +591,13 @@ descendants.
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
 same way. The editor uses the same granted `set-property` action as an approved agent plan. A trait method inherits its
-visibility, so its visibility row is read-only. Inspect `visibility` under `@set-property → allowed-properties` in its
-property viewer to see `enabled` set to `false`. The same action is enabled on a free function and on the static
-`EAST_LADDER`. On either node, select `visibility` in the property viewer and press `e` to change the modifier. To turn
-it off for the selected node, edit its `enabled` row to `false`. Set it back to `true` to allow visibility edits again.
-The action list and hosted agent can show disabled choices. All callers enforce the setting when an edit starts. If sync
-finds several possible destinations for a moved node, its restrictions apply to the original candidates until you
-confirm the anchor.
+visibility, so its visibility row is read-only. Inspect `visibility` under
+`@set-property → arguments → property → allowed-values` in its property viewer to see `enabled` set to `false`. The same
+action is enabled on a free function and on the static `EAST_LADDER`. On either node, select `visibility` in the
+property viewer and press `e` to change the modifier. To turn it off for the selected node, edit its `enabled` row to
+`false`. Set it back to `true` to allow visibility edits again. The action list and hosted agent can show disabled
+choices. All callers enforce the setting when an edit starts. If sync finds several possible destinations for a moved
+node, its restrictions apply to the original candidates until you confirm the anchor.
 
 The `set-property name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to
 change its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children

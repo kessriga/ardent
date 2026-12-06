@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ACTION, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions};
+use super::{
+    ACTION, ARGUMENT, ActionVerb, AssignmentError, FormatTag, PROPERTY, ROOT, TAG, TagDefinitions,
+};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -37,12 +39,11 @@ pub struct ActionDeclaration {
 pub struct TagMetadata {
     /// The structural type of the definition itself. The root has no type.
     pub type_tag: Option<String>,
-    /// Additional prototypes declared on this definition, in contribution order.
+    /// Tag references declared on this definition, including optional applications, in declaration order.
     pub tags: Vec<String>,
     pub description: Option<String>,
     pub color: Option<Rgb>,
-    pub allow_custom_children: bool,
-    pub allow_custom_properties: bool,
+    pub is_final: bool,
     pub show_when_empty: bool,
     pub edit_action: Option<NodeEditDeclaration>,
     pub children: Vec<String>,
@@ -54,6 +55,45 @@ pub struct TagMetadata {
 impl TagDefinitions {
     pub fn tag_color(&self, id: &str) -> Option<Rgb> {
         self.custom.get(id).map(|tag| tag.color)
+    }
+
+    pub fn has_required_tag_applications(&self) -> bool {
+        self.custom
+            .keys()
+            .chain(self.formats.keys())
+            .chain(self.extensions.keys())
+            .any(|owner| self.instance_tags(owner).next().is_some())
+    }
+
+    fn instance_tags<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a str, Rgb)> {
+        let local = self
+            .declaration(owner)
+            .into_iter()
+            .flat_map(|(tags, _)| tags)
+            .filter(|r| matches!(r, super::TagReference::Application(_)));
+        local
+            .chain(
+                self.extensions
+                    .get(owner)
+                    .into_iter()
+                    .flat_map(|ext| &ext.tags),
+            )
+            .filter(|r| r.contributes())
+            .filter_map(|r| self.tag_color(r.id()).map(|color| (r.id(), color)))
+    }
+
+    /// Additional custom tags this type or authored tag applies to its instances, including inherited requirements.
+    pub fn required_tags(&self, owner: &str) -> Result<Vec<(String, Rgb)>, AssignmentError> {
+        let mut tags = IndexMap::new();
+        if self.contains_tag(owner) {
+            self.visit_prototypes(std::iter::once(owner), |id| {
+                tags.extend(
+                    self.instance_tags(id)
+                        .map(|(id, color)| (id.to_owned(), color)),
+                );
+            })?;
+        }
+        Ok(tags.into_iter().collect())
     }
 
     /// The displayed owner in a qualified member name, including a shortened dotted tag ID.
@@ -211,9 +251,9 @@ impl TagDefinitions {
             _ => Some(TAG.into()),
         };
         let tags = self
-            .declaration(id)
-            .map(|(tags, _)| tags.to_vec())
-            .unwrap_or_default();
+            .declared_tag_refs(id)
+            .map(|r| r.id().to_owned())
+            .collect();
         let mut properties = IndexSet::new();
         let mut children = IndexSet::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
@@ -225,20 +265,24 @@ impl TagDefinitions {
                     "root.show-when-empty",
                     "root.name",
                 ],
-                TAG => &[
-                    "tag.color",
-                    "tag.edit-action",
-                    "tag.allow-custom-children",
-                    "tag.allow-custom-properties",
-                ],
+                TAG => &["tag.color", "tag.edit-action", "tag.final"],
                 ACTION => &[
                     "action.enabled",
                     "action.granted-by",
                     "action.arguments",
-                    "action.allowed-properties",
-                    "action.allowed-types",
+                    "action.offered",
                 ],
-                PROPERTY => &["property.value-type", "property.inline"],
+                PROPERTY => &[
+                    "property.required",
+                    "property.value-type",
+                    "property.inline",
+                    "property.allowed-values",
+                ],
+                ARGUMENT => &[
+                    "argument.required",
+                    "argument.value-type",
+                    "argument.allowed-values",
+                ],
                 _ => &[],
             };
             properties.extend(builtins.iter().copied().map(String::from));
@@ -256,23 +300,18 @@ impl TagDefinitions {
             }
         })
         .ok()?;
-        let (allow_custom_children, allow_custom_properties) = self
+        let is_final = self
             .custom
             .get(id)
-            .map(|tag| (tag.allow_custom_children, tag.allow_custom_properties))
-            .or_else(|| {
-                self.formats
-                    .get(id)
-                    .map(|tag| (tag.allow_custom_children, tag.allow_custom_properties))
-            })
-            .unwrap_or_default();
+            .map(|t| t.is_final)
+            .or_else(|| self.formats.get(id).map(|t| t.is_final))
+            .unwrap_or(true);
         Some(TagMetadata {
             type_tag,
             tags,
             description: self.tag_description(id).map(String::from),
             color: self.custom.get(id).map(|tag| tag.color),
-            allow_custom_children,
-            allow_custom_properties,
+            is_final,
             show_when_empty: self.show_when_empty(id),
             edit_action: self.edit_action(id),
             children: children.into_iter().collect(),

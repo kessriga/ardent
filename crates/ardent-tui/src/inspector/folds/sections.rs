@@ -9,20 +9,54 @@ use crate::Document;
 use crate::instance_actions::InstanceActions;
 
 impl<'a> Projection<'a, '_> {
+    /// Group the focused entity's properties while keeping each expanded subtree in its own order.
+    pub(super) fn group_inspection(&mut self, entity: &str) {
+        let mut groups = Vec::<(String, Vec<Row<'a>>)>::new();
+        let mut indices = BTreeMap::new();
+        let mut current = 0;
+        for row in self.rows.drain(..) {
+            if row.path.len() == 1 {
+                let source = row.declaration.as_deref().map_or_else(
+                    || entity.to_owned(),
+                    |key| external_source(key, &row.property.name, entity),
+                );
+                current = *indices.entry(source.clone()).or_insert_with(|| {
+                    groups.push((source, Vec::new()));
+                    groups.len() - 1
+                });
+            }
+            groups[current].1.push(row);
+        }
+        groups.sort_by_key(|(label, _)| {
+            if label == "#root" {
+                0
+            } else if label == entity {
+                2
+            } else {
+                1
+            }
+        });
+        for (index, (label, mut fields)) in groups.into_iter().enumerate() {
+            if index > 0 {
+                fields[0].section = Some(label);
+            }
+            self.rows.extend(fields);
+        }
+    }
+
     pub(super) fn sections(&mut self, node: usize) {
         let doc = &self.page.document;
         let groups = NodeGroups::new(self.page, node);
         let properties = self.page.properties(node);
         let mut remaining: BTreeSet<_> = (0..properties.len()).collect();
-        let root_rows = (0..properties.len()).filter(|&i| {
-            doc.declarations.get(&(node, i)).is_none_or(|key| {
+        for i in 0..properties.len() {
+            if doc.declarations.get(&(node, i)).is_some_and(|key| {
                 key.rsplit_once('.')
                     .is_some_and(|(owner, _)| owner == "root")
-            })
-        });
-        for i in root_rows {
-            remaining.remove(&i);
-            self.concrete_property(node, i, &groups);
+            }) {
+                remaining.remove(&i);
+                self.concrete_property(node, i, &groups);
+            }
         }
         let type_tag = &doc.outline.nodes[node].type_tag;
         let routes = std::iter::once(type_tag.as_str()).chain(
@@ -76,24 +110,34 @@ impl<'a> Projection<'a, '_> {
                 self.field(list_index, &[], field, None, &mut Vec::new());
                 list_index += 1;
             }
-            if tag != "root"
+            if start > 0
+                && tag != "root"
                 && let Some(row) = self.rows.get_mut(start)
             {
                 row.section = Some(format!("#{tag}"));
             }
         }
+        let label = &doc.outline.nodes[node].label;
         let mut external = BTreeMap::<String, Vec<usize>>::new();
+        let mut own = Vec::new();
         for i in remaining {
-            let key = &doc.declarations[&(node, i)];
-            let source = external_source(key, &properties[i].name);
-            external.entry(source).or_default().push(i);
+            match doc.declarations.get(&(node, i)) {
+                Some(key) if !key.starts_with("@node/") => {
+                    let source = external_source(key, &properties[i].name, label);
+                    external.entry(source).or_default().push(i);
+                }
+                _ => own.push(i),
+            }
         }
-        for (source, values) in external {
+        let own = (!own.is_empty()).then(|| (label.clone(), own));
+        for (source, values) in external.into_iter().chain(own) {
             let start = self.rows.len();
             for index in values {
                 self.concrete_property(node, index, &groups);
             }
-            self.rows[start].section = Some(source);
+            if start > 0 {
+                self.rows[start].section = Some(source);
+            }
         }
     }
 
@@ -104,7 +148,7 @@ impl<'a> Projection<'a, '_> {
     }
 }
 
-fn external_source(key: &str, name: &str) -> String {
+fn external_source(key: &str, name: &str, entity: &str) -> String {
     if let Some(view) = key.strip_prefix("@view.") {
         let provider = view
             .strip_suffix(name)
@@ -112,13 +156,13 @@ fn external_source(key: &str, name: &str) -> String {
             .and_then(|s| s.split_once('.'))
             .map_or(view, |(_, provider)| provider);
         format!("View {provider}")
-    } else if key.starts_with("@computed.") || key.contains(".@computed.") {
+    } else if key.starts_with("@node/") {
+        entity.into()
+    } else if key.starts_with("@computed.") {
         "Computed".into()
     } else {
-        key.rsplit_once('.').map_or_else(
-            || "Other properties".into(),
-            |(owner, _)| format!("#{owner}"),
-        )
+        key.rsplit_once('.')
+            .map_or_else(|| entity.into(), |(owner, _)| format!("#{owner}"))
     }
 }
 
@@ -197,10 +241,23 @@ mod tests {
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
+    fn description(field: &super::super::Field) -> &str {
+        let Contents::Argument(_, fields) = &field.3 else {
+            unreachable!()
+        };
+        &fields
+            .iter()
+            .find(|f| f.0 == "description")
+            .expect("description")
+            .1
+            .value
+    }
+
     #[test]
     fn actual_action_signatures_fold_under_their_contributing_tag() -> Result<(), String> {
         let actions = [
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::SetProperty,
                     target: "rust.fn.return-type".into(),
@@ -214,11 +271,15 @@ mod tests {
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
                 signature: Signature {
-                    arguments: vec![ActionParameter::required("value", Some("type".into()))],
+                    arguments: vec![
+                        ActionParameter::required("property", None),
+                        ActionParameter::property_value(Some("type".into())),
+                    ],
                     ..Signature::default()
                 },
             },
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::SetProperty,
                     target: "rust.vis-item.visibility".into(),
@@ -234,6 +295,7 @@ mod tests {
                 signature: Signature::default(),
             },
             InspectorAction {
+                rejection: None,
                 declaration: Some(ActionDeclaration {
                     verb: ActionVerb::CreateNode,
                     target: "comment".into(),
@@ -247,20 +309,29 @@ mod tests {
                 can_change_enabled: false,
                 label: "create-node comment".into(),
                 signature: Signature {
-                    arguments: vec![
-                        ActionParameter::required("child-type", Some("comment".into())),
-                        ActionParameter {
-                            name: "child-type".into(),
-                            required: false,
-                            constraint: Some("identifier".into()),
-                        },
-                    ],
+                    arguments: vec![ActionParameter::required(
+                        "child-type",
+                        Some("comment".into()),
+                    )],
                     ..Signature::default()
                 },
             },
         ];
         let offers = InstanceActions::Ready(&actions);
-        let definitions = TagDefinitions::default();
+        let mut definitions = ardent_core::config::Config::browse_settings(
+            "schema: 1
+tag-extensions:
+  rust.fn: {properties: {return-type: {value-type: string, description: Return type}}}
+  rust.vis-item: {properties: {visibility: {value-type: string, description: Visibility modifier}}}
+formats: {rust: {}}",
+        )
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+        definitions.extend_format_metadata(
+            ["rust.fn", "rust.vis-item"]
+                .map(|tag| (tag.into(), ardent_core::tags::FormatTag::default()))
+                .into(),
+        );
         for action in &actions {
             let grant = action.declaration.as_ref().expect("grant");
             let (_, summary, _, contents) = action_list(
@@ -280,9 +351,19 @@ mod tests {
             let Contents::Action(_, fields) = &rows[0].3 else {
                 return Err("expected action".into());
             };
-            let choices = fields
+            let arguments = fields
                 .iter()
-                .find(|f| f.1.name.starts_with("allowed-"))
+                .find(|f| f.0 == "arguments")
+                .expect("arguments");
+            let Contents::Fields(inputs) = &arguments.3 else {
+                return Err("expected inputs".into());
+            };
+            let Contents::Argument(_, selector) = &inputs[0].3 else {
+                return Err("expected selector".into());
+            };
+            let choices = selector
+                .iter()
+                .find(|f| f.0 == "allowed-values")
                 .expect("choices");
             let Contents::Fields(entries) = &choices.3 else {
                 return Err("expected allowed list".into());
@@ -302,35 +383,38 @@ mod tests {
                 _ => return Err("expected inspectable choice".into()),
             };
             assert!(details.iter().all(|field| field.0 != "signature"));
-            let arguments = details
-                .iter()
-                .find(|field| field.0 == "arguments")
-                .expect("arguments");
-            let Contents::Fields(parameters) = &arguments.3 else {
-                return Err("expected argument rows".into());
-            };
-            let (summary, labels): (_, &[&str]) = match grant.target.as_str() {
-                "comment" => (
-                    "child-type, child-type",
-                    &[
-                        "child-type (required text): comment",
-                        "child-type (optional text): identifier",
-                    ],
-                ),
-                "rust.fn.return-type" => ("value", &["value (required text): type"]),
-                _ => ("property, value", &["property", "value"]),
-            };
-            if parameters.len() == 2 {
-                assert_ne!(parameters[0].0, parameters[1].0);
+            if grant.verb == ActionVerb::SetProperty {
+                let group_value = inputs.iter().find(|f| f.0 == "value").expect("value");
+                assert_eq!(
+                    description(group_value),
+                    "The new value of the selected property."
+                );
             }
-            assert_eq!(arguments.1.value, summary);
-            assert_eq!(
-                parameters
-                    .iter()
-                    .map(|f| f.1.value.as_str())
-                    .collect::<Vec<_>>(),
-                labels
-            );
+            let offers = fields.iter().find(|f| f.0 == "offered").expect("offered");
+            assert_eq!(offers.2.as_deref(), Some("action.offered"));
+            let Contents::Fields(offers) = &offers.3 else {
+                return Err("expected offers".into());
+            };
+            let Contents::Fields(offer) = &offers[0].3 else {
+                return Err("expected offer".into());
+            };
+            for fields in [offer, details] {
+                let arguments = fields.iter().find(|f| f.0 == "arguments");
+                if grant.verb == ActionVerb::SetProperty {
+                    let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
+                        return Err("expected concrete arguments".into());
+                    };
+                    let definition = definitions
+                        .property_definition(&grant.target)
+                        .expect("declaration");
+                    assert_eq!(
+                        description(&inputs[0]),
+                        definition.description.expect("description")
+                    );
+                } else {
+                    assert!(arguments.is_none());
+                }
+            }
             assert_eq!(details[0].1.value, action.enabled.to_string());
             assert_eq!(
                 matches!(details[0].3, Contents::ActionEnabled { .. }),

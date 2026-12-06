@@ -200,6 +200,123 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
 }
 
 #[test]
+fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_empty() {
+    use ardent_core::tags::PropertyDefinition;
+    use ardent_core::view::FieldValue;
+
+    for (values, required, offered) in [
+        (vec!["later", "soon"], false, vec!["later", "soon"]),
+        (vec!["", "soon"], false, vec!["", "soon"]),
+        (vec!["", "later", "soon"], true, vec!["later", "soon"]),
+        (vec![""], true, vec![]),
+        (vec![], false, vec![]),
+    ] {
+        let load = |_: &str| {
+            let mut doc = editing_document("soon")?;
+            doc.declarations.insert((1, 2), "demo.deadline".into());
+            let mut def = PropertyDefinition::new("String", true);
+            def.required = required;
+            def.allowed_values = Some(
+                values
+                    .iter()
+                    .map(|value| FieldValue::Text((*value).into()))
+                    .collect(),
+            );
+            doc.property_definitions.insert("demo.deadline".into(), def);
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        let saved = RefCell::new(Vec::new());
+        let press = |b: &mut Browser, key: KeyCode| {
+            b.handle_key(key.into(), &Paging::default(), &load, |target, text, _| {
+                assert_eq!(target.original, "soon");
+                saved.borrow_mut().push(text.to_owned());
+                let (tx, rx) = mpsc::channel();
+                tx.send(Ok(None)).expect("send result");
+                Ok(rx)
+            });
+        };
+        browser.enter(&load);
+        for key in [Down, KeyCode::Tab, Char('j'), Char('e')] {
+            press(&mut browser, key);
+        }
+        let choices = browser
+            .property_cursor()
+            .expect("cursor")
+            .draft
+            .as_ref()
+            .expect("draft")
+            .value_choices()
+            .expect("dropdown");
+        assert_eq!(choices.0, offered);
+        assert_eq!(choices.1, usize::from(!offered.is_empty()));
+        for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
+            press(&mut browser, key);
+        }
+        assert!(saved.borrow().is_empty());
+        press(&mut browser, Char('k'));
+        press(&mut browser, Enter);
+        if offered.is_empty() {
+            assert!(browser.typing() && saved.borrow().is_empty());
+        } else {
+            assert_eq!(saved.borrow().as_slice(), [offered[0]]);
+        }
+    }
+}
+
+#[test]
+fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
+    use ardent_core::tags::PropertyDefinition;
+    use ardent_core::view::FieldValue;
+
+    let allowed = RefCell::new(vec![
+        FieldValue::Text("soon".into()),
+        FieldValue::Text("later".into()),
+    ]);
+    let load = |_: &str| {
+        let mut doc = editing_document("soon")?;
+        let key = "demo.deadline";
+        doc.declarations.insert((1, 2), key.into());
+        let mut definition = PropertyDefinition::new("String", true);
+        definition.allowed_values = Some(allowed.borrow().clone());
+        doc.property_definitions.insert(key.into(), definition);
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, KeyCode::Tab, Char('j'), Char('e'), Down] {
+        browser.key(key, 5, false, &load);
+    }
+    browser.refresh(files(None), &load);
+    let cursor = browser.property_cursor().expect("property row");
+    assert_eq!(
+        cursor
+            .draft
+            .as_ref()
+            .and_then(Draft::value_choices)
+            .map(|(_, i)| i),
+        Some(1)
+    );
+    allowed.borrow_mut().clear();
+    browser.refresh(files(None), &load);
+    let cursor = browser.property_cursor().expect("property row");
+    assert!(cursor.draft.is_none());
+    assert!(
+        cursor
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Allowed values changed"))
+    );
+    browser.key(Char('e'), 5, false, &load);
+    let choices = browser
+        .property_cursor()
+        .and_then(|c| c.draft.as_ref())
+        .and_then(Draft::value_choices)
+        .expect("refreshed picker");
+    assert!(choices.0.is_empty());
+}
+
+#[test]
 fn retry_after_a_committed_source_edit_only_syncs() {
     use ardent_core::properties::{EditKind, SourceSyncFailure};
     let load = |_: &str| {

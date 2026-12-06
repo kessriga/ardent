@@ -3,10 +3,12 @@
 use std::io;
 use std::time::Instant;
 
-use ardent_core::actions::CreateSignature;
+use ardent_core::actions::{
+    ActionPreview, CreateSignature, DraftProperty, PreviewRequest, PropertyBinding,
+};
+use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 pub(super) mod arguments;
 mod worker;
@@ -14,6 +16,7 @@ use arguments::Arguments;
 pub(super) use worker::Pending;
 use worker::{Operation, Response};
 
+use crate::value_choices::ValueChoices;
 use crate::{Action, Browser, Document, Screen, render};
 
 pub(super) struct RefreshFailure {
@@ -28,71 +31,189 @@ pub(super) struct Draft {
     types: Vec<CreateSignature>,
     chosen: usize,
     step: Step,
+    request: PreviewRequest,
+    initial_scope: Option<String>,
+    seen_properties: Vec<DraftProperty>,
     pub(super) error: Option<String>,
-    pub(super) error_scroll: usize,
+    pub(super) status_scroll: usize,
 }
 
 enum Step {
     Type,
-    Fields(Arguments),
+    Fields(Vec<DraftProperty>, Arguments),
+    Ready {
+        node_path: String,
+        digest: String,
+        row: usize,
+    },
+}
+
+fn create_request(child_type: &str) -> PreviewRequest {
+    PreviewRequest {
+        verb: ActionVerb::CreateNode,
+        arguments: vec![child_type.to_owned()],
+        initialization: Vec::new(),
+        scope: None,
+    }
 }
 
 impl Draft {
-    pub(super) fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
-        let mut draft = Self {
+    fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
+        let request = create_request(&types[0].child_type);
+        Self {
             parent,
             revision,
             types,
             chosen: 0,
             step: Step::Type,
+            request,
+            initial_scope: None,
+            seen_properties: Vec::new(),
             error: None,
-            error_scroll: 0,
-        };
-        if draft.types.len() == 1 {
-            draft.choose();
+            status_scroll: 0,
         }
-        draft
     }
 
-    fn choose(&mut self) {
-        let signature = &self.types[self.chosen];
-        self.step = Step::Fields(Arguments {
-            values: vec![String::new(); signature.arguments.len()],
-            focus: signature
-                .arguments
-                .iter()
-                .position(|a| a.required)
-                .unwrap_or(0),
-            caret: 0,
-            selected: false,
-        });
+    fn receive(&mut self, request: PreviewRequest, preview: ActionPreview, tags: &TagDefinitions) {
+        self.request = request;
+        self.error = None;
+        self.status_scroll = 0;
+        self.step = match preview {
+            ActionPreview::Outstanding { scope, properties } => {
+                self.initial_scope.get_or_insert_with(|| scope.clone());
+                self.request.scope = Some(scope);
+                for property in &properties {
+                    if let Some(previous) = self.seen_properties.iter_mut().find(|previous| {
+                        previous.owner == property.owner
+                            && previous.declaration == property.declaration
+                    }) {
+                        previous.clone_from(property);
+                    } else {
+                        self.seen_properties.push(property.clone());
+                    }
+                }
+                let mut fields = Arguments {
+                    values: vec![String::new(); properties.len()],
+                    focus: properties.iter().position(|p| p.required).unwrap_or(0),
+                    caret: 0,
+                    selected: false,
+                    choices: Vec::new(),
+                };
+                fields.resolve_choices(&properties, tags);
+                Step::Fields(properties, fields)
+            }
+            ActionPreview::Complete { node_path, digest } => Step::Ready {
+                node_path,
+                digest,
+                row: 0,
+            },
+        };
+    }
+
+    fn correct_fields(&mut self, tags: &TagDefinitions) {
+        let Step::Fields(properties, fields) = &mut self.step else {
+            return;
+        };
+        if !self.request.initialization.is_empty() {
+            // A whole-source syntax check can reject a value supplied in an earlier round.
+            let prior = &self.request.initialization;
+            let mut combined = Vec::new();
+            let mut values = Vec::new();
+            for property in &self.seen_properties {
+                let value = properties
+                    .iter()
+                    .position(|p| {
+                        p.owner == property.owner && p.declaration == property.declaration
+                    })
+                    .and_then(|index| fields.values.get(index))
+                    .or_else(|| {
+                        prior
+                            .iter()
+                            .find(|b| matches_field(b, property))
+                            .map(|b| &b.value)
+                    });
+                if let Some(value) = value {
+                    combined.push(property.clone());
+                    values.push(value.clone());
+                }
+            }
+            *properties = combined;
+            fields.values = values;
+            fields.focus = 0;
+            fields.caret = fields.values.first().map_or(0, String::len);
+        }
+        fields.resolve_choices(properties, tags);
+        fields.selected = true;
+    }
+
+    pub(super) fn value_choices(&self) -> Option<(&[String], usize)> {
+        let Step::Fields(_, fields) = &self.step else {
+            return None;
+        };
+        fields
+            .choices
+            .get(fields.focus)?
+            .as_ref()
+            .map(ValueChoices::options)
+    }
+
+    pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
+        matches!(self.step, Step::Type).then_some((&self.types, self.chosen))
     }
 
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
-            Step::Type => self.chosen,
-            Step::Fields(fields) => fields.focus,
+            Step::Type => 0,
+            Step::Fields(_, fields) => 1 + fields.focused_row(),
+            Step::Ready { row, .. } => *row,
         }
     }
 
     pub(super) fn argument_help(&self) -> Option<String> {
-        let Step::Fields(fields) = &self.step else {
+        if matches!(self.step, Step::Type) {
+            return Some("j/k or ↑/↓ choose · l/→/Enter select · h/←/Esc cancel".into());
+        }
+        if matches!(self.step, Step::Ready { .. }) && !self.request.initialization.is_empty() {
+            return Some("↑/↓ review values · Enter create · Esc cancel".into());
+        }
+        let Step::Fields(properties, fields) = &self.step else {
             return None;
         };
-        if !fields.values.get(fields.focus)?.is_empty() {
+        let signature = self.types.get(self.chosen)?;
+        let argument = properties.get(fields.focus)?;
+        if argument.description.is_none()
+            && argument.constraint.is_none()
+            && argument.allowed_values.is_none()
+            && !fields.values.get(fields.focus)?.is_empty()
+        {
             return None;
         }
-        let signature = self.types.get(self.chosen)?;
-        let argument = signature.arguments.get(fields.focus)?;
         let requirement = if argument.required {
             "required"
         } else {
             "optional"
         };
         let mut help = format!(
-            "@create-node {}  {} (text, {requirement})",
-            signature.child_type, argument.name
+            "@create-node {}  {} ({:?}, {requirement})",
+            signature.child_type, argument.declaration, argument.value_type
         );
+        if self.value_choices().is_some() {
+            help.push_str(" — j/k or ↑/↓ choose · Enter preview · Tab next field");
+        } else if argument.value_type == ValueType::String {
+            help.push_str(" — Alt+Enter newline");
+        }
+        if let Some(description) = &argument.description {
+            help.push_str(" — ");
+            help.push_str(description);
+        }
+        if let Some(values) = &argument.allowed_values {
+            let choices = values
+                .iter()
+                .filter_map(|value| argument.value_type.display(value))
+                .collect::<Vec<_>>();
+            help.push_str(" — allowed: ");
+            help.push_str(&choices.join(", "));
+        }
         if let Some(constraint) = &argument.constraint {
             help.push_str(" — ");
             help.push_str(constraint);
@@ -101,86 +222,191 @@ impl Draft {
     }
 
     pub(super) fn lines(&self, indent: usize, width: usize) -> Vec<Line<'static>> {
-        let lead = format!("{}+ ", " ".repeat(indent));
+        let lead = " ".repeat(indent);
+        let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
-            Step::Type => self
-                .types
-                .iter()
-                .map(|kind| Line::from(format!("{lead}{}", render::printable(&kind.child_type))))
-                .collect(),
-            Step::Fields(Arguments {
-                values,
-                focus,
-                caret,
-                selected,
-            }) => {
-                let signature = &self.types[self.chosen];
-                let kind = render::printable(&signature.child_type);
-                if values.is_empty() {
-                    return vec![Line::from(format!("{lead}{kind}  Enter to create"))];
+            Step::Type => vec![Line::from(vec![
+                Span::raw(format!("{lead}child-type: ")),
+                Span::raw(render::printable(&self.types[self.chosen].child_type)),
+            ])],
+            Step::Ready { node_path, .. } => {
+                let mut rows = vec![Line::from(format!(
+                    "{lead}{}  Enter to create",
+                    render::printable(node_path)
+                ))];
+                for binding in &self.request.initialization {
+                    let declaration = render::printable(&binding.declaration);
+                    let label = if binding.owner == "." {
+                        format!("{property_lead}{declaration}: ")
+                    } else {
+                        format!(
+                            "{property_lead}{} / {declaration}: ",
+                            render::printable(&binding.owner)
+                        )
+                    };
+                    rows.extend(arguments::value_lines(
+                        label,
+                        &binding.value,
+                        None,
+                        false,
+                        width,
+                    ));
                 }
-                signature
-                    .arguments
-                    .iter()
-                    .zip(values)
-                    .enumerate()
-                    .map(|(i, (arg, value))| {
-                        let label = format!("{lead}{kind}  {}: ", render::printable(&arg.name));
-                        if *focus != i {
-                            return Line::from(label + value);
-                        }
-                        if *selected {
-                            Line::from(vec![
+                rows
+            }
+            Step::Fields(properties, fields) => {
+                let kind = render::printable(&self.types[self.chosen].child_type);
+                let mut rows = vec![Line::from(format!("{lead}{kind}"))];
+                rows.extend(properties.iter().zip(&fields.values).enumerate().flat_map(
+                    |(i, (property, value))| {
+                        let label =
+                            format!("{property_lead}{}: ", render::printable(&property.label()));
+                        let focused = i == fields.focus;
+                        if let Some(Some(choices)) = fields.choices.get(i) {
+                            let value = if focused {
+                                choices.value()
+                            } else {
+                                (!value.is_empty()).then_some(value.as_str())
+                            };
+                            return vec![Line::from(vec![
                                 Span::raw(label),
-                                Span::styled(value.clone(), Modifier::REVERSED),
-                            ])
-                        } else {
-                            render::editable_line(label, value, *caret, width, |text, _| {
-                                Line::from(text)
-                            })
+                                Span::raw(value.map(render::dropdown::label).unwrap_or_default()),
+                            ])];
                         }
-                    })
-                    .collect()
+                        arguments::value_lines(
+                            label,
+                            value,
+                            focused.then_some(fields.caret),
+                            focused && fields.selected,
+                            width,
+                        )
+                    },
+                ));
+                rows
             }
         }
     }
 
-    /// Return the positional arguments once the reader submits all required fields.
-    fn key(&mut self, event: KeyEvent) -> Option<Vec<String>> {
+    fn key(&mut self, event: KeyEvent) -> Option<Operation> {
         let modifiers = event.modifiers - KeyModifiers::SHIFT;
         let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(event.code, KeyCode::Char(_));
+        if modifiers == KeyModifiers::ALT && event.code == KeyCode::Enter {
+            if self.value_choices().is_some() {
+                return None;
+            }
+            if let Step::Fields(properties, fields) = &mut self.step
+                && properties
+                    .get(fields.focus)
+                    .is_some_and(|property| property.value_type == ValueType::String)
+            {
+                fields.insert_newline();
+                if self.error.take().is_some() {
+                    self.status_scroll = 0;
+                }
+            }
+            return None;
+        }
         if !(modifiers.is_empty() || altgr) {
             return None;
         }
         let signature = &self.types[self.chosen];
         match &mut self.step {
             Step::Type => match event.code {
-                KeyCode::Up | KeyCode::BackTab => self.chosen = self.chosen.saturating_sub(1),
-                KeyCode::Down | KeyCode::Tab => {
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                    self.chosen = self.chosen.saturating_sub(1)
+                }
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
                     self.chosen = (self.chosen + 1).min(self.types.len() - 1)
                 }
-                KeyCode::Enter => self.choose(),
+                KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
+                    return Some(Operation::Preview(create_request(&signature.child_type)));
+                }
                 _ => {}
             },
-            Step::Fields(fields) if event.code == KeyCode::Enter => {
-                match fields.submit(signature) {
-                    Ok(args) => return Some(args),
+            Step::Ready { digest, row, .. } => match event.code {
+                KeyCode::Up => *row = row.saturating_sub(1),
+                KeyCode::Down => {
+                    let last = self
+                        .request
+                        .initialization
+                        .iter()
+                        .map(|b| b.value.split('\n').count())
+                        .sum();
+                    *row = (*row + 1).min(last);
+                }
+                KeyCode::Enter => {
+                    return Some(Operation::Create {
+                        request: self.request.clone(),
+                        digest: digest.clone(),
+                    });
+                }
+                _ => {}
+            },
+            Step::Fields(properties, fields) if event.code == KeyCode::Enter => {
+                if !fields.choose() {
+                    self.error = Some("No allowed values for this field".into());
+                    self.status_scroll = 0;
+                    return None;
+                }
+                let mut request = self.request.clone();
+                let changes_source = request.scope != self.initial_scope
+                    && properties
+                        .iter()
+                        .zip(&fields.values)
+                        .any(|(property, value)| {
+                            !property.stored
+                                && self
+                                    .request
+                                    .initialization
+                                    .iter()
+                                    .find(|b| matches_field(b, property))
+                                    .map_or("", |b| b.value.as_str())
+                                    != value
+                        });
+                let relevant = |property: &DraftProperty| {
+                    !changes_source
+                        || signature.properties.iter().any(|p| {
+                            p.owner == property.owner && p.declaration == property.declaration
+                        })
+                };
+                match fields.submit(properties, relevant) {
+                    Ok(values) => {
+                        request.initialization.retain(|binding| {
+                            !properties.iter().any(|p| matches_field(binding, p))
+                        });
+                        if changes_source {
+                            request.scope.clone_from(&self.initial_scope);
+                            request.initialization.retain(|binding| {
+                                signature
+                                    .properties
+                                    .iter()
+                                    .any(|p| matches_field(binding, p))
+                            });
+                        }
+                        request.initialization.extend(values);
+                        return Some(Operation::Preview(request));
+                    }
                     Err(message) => {
                         self.error = Some(message);
-                        self.error_scroll = 0;
+                        self.status_scroll = 0;
                     }
                 }
             }
-            Step::Fields(fields) => {
-                if fields.edit(event.code) {
-                    self.error = None;
-                    self.error_scroll = 0;
+            Step::Fields(_, fields) => {
+                let previous_focus = fields.focus;
+                let cleared_error = fields.edit(event.code) && self.error.take().is_some();
+                if cleared_error || (fields.focus != previous_focus && self.error.is_none()) {
+                    self.status_scroll = 0;
                 }
             }
         }
         None
     }
+}
+
+fn matches_field(binding: &PropertyBinding, property: &DraftProperty) -> bool {
+    binding.owner == property.owner && binding.declaration == property.declaration
 }
 
 pub(super) enum Pick {
@@ -245,30 +471,32 @@ impl Browser {
         let Some(draft) = &mut page.create else {
             return false;
         };
-        if event.code == KeyCode::Esc && event.modifiers.is_empty() {
+        let dismiss_type = matches!(draft.step, Step::Type)
+            && matches!(event.code, KeyCode::Left | KeyCode::Char('h'));
+        if event.modifiers.is_empty() && (event.code == KeyCode::Esc || dismiss_type) {
             page.create = None;
             return true;
         }
-        if draft.error.is_some() && event.modifiers.is_empty() {
+        if event.modifiers.is_empty() {
+            let start = frame.first_row.unwrap_or(draft.status_scroll);
             match event.code {
                 KeyCode::PageUp => {
-                    draft.error_scroll = draft.error_scroll.saturating_sub(frame.page_height);
+                    draft.status_scroll = start.saturating_sub(frame.page_height);
                     return true;
                 }
                 KeyCode::PageDown if frame.more => {
-                    draft.error_scroll = draft.error_scroll.saturating_add(frame.page_height);
+                    draft.status_scroll = start.saturating_add(frame.page_height);
                     return true;
                 }
                 _ => {}
             }
         }
-        let Some(arguments) = draft.key(event) else {
+        let Some(operation) = draft.key(event) else {
             return true;
         };
-        let kind = draft.types[draft.chosen].child_type.clone();
         let parent = draft.parent.clone();
         let revision = draft.revision.clone();
-        self.start_action(parent, revision, Operation::Create { kind, arguments });
+        self.start_action(parent, revision, operation);
         true
     }
 
@@ -330,21 +558,34 @@ impl Browser {
                     && page.document.action_revision.clone() == pending.revision
             });
         match outcome {
-            Ok(Response::Types(types)) => {
+            Ok(Response::Types(types, preview)) => {
                 let Some(page) = page.filter(|_| same_target) else {
                     return Vec::new();
                 };
                 if types.is_empty() {
                     return std::mem::take(&mut pending.input);
                 }
-                page.create = Some(Box::new(Draft::new(
-                    pending.parent.clone(),
-                    pending.revision.clone(),
-                    types,
-                )));
-                page.tree.navigate(Action::Unfold);
-                for key in std::mem::take(&mut pending.input) {
-                    self.create_key(key, &render::Paging::default());
+                let mut draft = Draft::new(pending.parent.clone(), pending.revision.clone(), types);
+                if let Some((request, preview)) = preview {
+                    draft.receive(request, preview, &page.document.tag_definitions);
+                    page.tree.navigate(Action::Unfold);
+                }
+                let ready = matches!(draft.step, Step::Ready { .. });
+                page.create = Some(Box::new(draft));
+                if !ready {
+                    self.replay_draft_input(&mut pending);
+                }
+            }
+            Ok(Response::Preview(request, preview)) => {
+                if same_target
+                    && let Some(page) = page
+                    && let Some(draft) = page.create.as_mut()
+                {
+                    page.tree.navigate(Action::Unfold);
+                    draft.receive(request, preview, &page.document.tag_definitions);
+                    if matches!(draft.step, Step::Fields(..)) {
+                        self.replay_draft_input(&mut pending);
+                    }
                 }
             }
             Ok(Response::Property(declaration)) => {
@@ -400,14 +641,13 @@ impl Browser {
                 }
             }
             Err(error) => {
-                if !pending.listing()
-                    && let Some(draft) = page.and_then(|page| page.create.as_mut())
+                if (!pending.listing() || pending.previewing())
+                    && let Some(page) = page
+                    && let Some(draft) = page.create.as_mut()
                 {
                     draft.error = Some(error.to_string());
-                    draft.error_scroll = 0;
-                    if let Step::Fields(fields) = &mut draft.step {
-                        fields.selected = true;
-                    }
+                    draft.status_scroll = 0;
+                    draft.correct_fields(&page.document.tag_definitions);
                 } else {
                     self.closed_draft_message = Some(error.to_string());
                     if same_target && pending.replays_unavailable_input() {
@@ -417,6 +657,12 @@ impl Browser {
             }
         }
         Vec::new()
+    }
+
+    fn replay_draft_input(&mut self, pending: &mut Pending) {
+        for key in std::mem::take(&mut pending.input) {
+            self.create_key(key, &render::Paging::default());
+        }
     }
 
     fn show_created(&mut self, path: String, load: &impl Fn(&str) -> io::Result<Document>) {

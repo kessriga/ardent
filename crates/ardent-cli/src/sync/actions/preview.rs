@@ -1,0 +1,368 @@
+//! Resolve an action on a locked source snapshot without publishing its candidate.
+use std::{collections::BTreeMap, io};
+
+use ardent_core::actions::{
+    ActionPreview, CreateSignature, Created, DraftProperty, Initialization, NodeAction,
+    PreviewRequest, PropertyBinding,
+};
+use ardent_core::tags::ActionVerb;
+use ardent_core::{outline::Outline, structure};
+
+use crate::sync::{creation_store, views::Defaults};
+
+use super::{PreparedEdit, Project, Selection, action_revision, source_insertion};
+
+mod initialization;
+
+pub(crate) enum Preview {
+    Outstanding {
+        scope: String,
+        properties: Vec<DraftProperty>,
+    },
+    Complete(PreparedEdit),
+}
+
+impl Preview {
+    pub(crate) fn require_complete(self) -> io::Result<PreparedEdit> {
+        match self {
+            Self::Complete(edit) => Ok(edit),
+            Self::Outstanding { properties, .. } => {
+                let missing = properties
+                    .iter()
+                    .map(|p| format!("{} on {}", p.declaration, p.owner))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(io::Error::other(format!(
+                    "Required initialization properties: {missing}"
+                )))
+            }
+        }
+    }
+}
+
+impl Selection {
+    fn offered_creation(&self, path: &str, child: &str) -> io::Result<&CreateSignature> {
+        if let Some(error) = self.creations.rejected.get(child) {
+            return Err(io::Error::other(format!(
+                "Cannot initialize {child} on {path}: {error}"
+            )));
+        }
+        self.create_offers()
+            .find(|signature| signature.child_type == child)
+            .ok_or_else(|| {
+                io::Error::other(format!("create-node {child} is not permitted on {path}"))
+            })
+    }
+
+    fn revision(&self) -> String {
+        action_revision(&self.plugin, &structure::content_hash(&self.bytes))
+    }
+
+    fn scope(&self, path: &str, signature: &CreateSignature) -> io::Result<String> {
+        let encoded = serde_json::to_vec(&(path, self.revision(), signature))?;
+        Ok(structure::content_hash(&encoded))
+    }
+
+    pub(crate) fn positional_create(
+        &mut self,
+        path: &str,
+        child: &str,
+        values: &[String],
+    ) -> io::Result<PreviewRequest> {
+        let signature = self.offered_creation(path, child)?;
+        let source_count = signature
+            .properties
+            .iter()
+            .take_while(|p| !p.stored)
+            .count();
+        let (native, authored) = values.split_at(values.len().min(source_count));
+        let mut request = PreviewRequest {
+            verb: ActionVerb::CreateNode,
+            arguments: vec![child.to_owned()],
+            scope: Some(self.scope(path, signature)?),
+            initialization: signature
+                .bind_positional(native)
+                .map_err(io::Error::other)?,
+        };
+        if !authored.is_empty() {
+            let Preview::Outstanding { scope, properties } =
+                self.preview_action(path, &request, &|| true)?
+            else {
+                return Err(io::Error::other(format!(
+                    "too many initialization values for {child}"
+                )));
+            };
+            if authored.len() > properties.len() {
+                return Err(io::Error::other(format!(
+                    "too many initialization values for {child}"
+                )));
+            }
+            request.scope = Some(scope);
+            request
+                .initialization
+                .extend(
+                    properties
+                        .into_iter()
+                        .zip(authored)
+                        .map(|(p, value)| PropertyBinding {
+                            owner: p.owner,
+                            declaration: p.declaration,
+                            value: value.clone(),
+                        }),
+                );
+        }
+        Ok(request)
+    }
+
+    pub(crate) fn preview_action(
+        &mut self,
+        path: &str,
+        request: &PreviewRequest,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Preview> {
+        if !active() {
+            return Err(io::Error::other("Action preview cancelled"));
+        }
+        if request.verb != ActionVerb::CreateNode
+            && (!request.initialization.is_empty() || request.scope.is_some())
+        {
+            return Err(io::Error::other(
+                "This action has no initialization properties",
+            ));
+        }
+        let preview = match (request.verb, request.arguments.as_slice()) {
+            (ActionVerb::CreateNode, [child]) => self.preview_creation(path, child, request)?,
+            (ActionVerb::SetProperty, [key, value]) => {
+                let reviewed = key.contains('.').then_some((key.as_str(), active));
+                Preview::Complete(self.prepare_property(path, key, value, reviewed)?)
+            }
+            (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
+            (ActionVerb::SetContents, [value]) => {
+                Preview::Complete(self.prepare_contents(NodeAction::SetContents, value, None)?)
+            }
+            _ => return Err(io::Error::other("Invalid action arguments")),
+        };
+        if !active() {
+            return Err(io::Error::other("Action preview cancelled"));
+        }
+        Ok(preview)
+    }
+
+    fn preview_creation(
+        &mut self,
+        path: &str,
+        child: &str,
+        request: &PreviewRequest,
+    ) -> io::Result<Preview> {
+        let signature = self.offered_creation(path, child)?.clone();
+        let scope = self.scope(path, &signature)?;
+        if request.scope.is_none() && !request.initialization.is_empty()
+            || request
+                .scope
+                .as_deref()
+                .is_some_and(|old| old.split('.').next() != Some(scope.as_str()))
+        {
+            return Err(initialization::stale());
+        }
+        let mut native = signature.clone();
+        native.properties.retain(|field| !field.stored);
+        let source_bindings: Vec<_> = request
+            .initialization
+            .iter()
+            .filter(|binding| {
+                native
+                    .properties
+                    .iter()
+                    .any(|p| p.owner == binding.owner && p.declaration == binding.declaration)
+            })
+            .cloned()
+            .collect();
+        let Initialization::Complete(values) = native
+            .resolve_values(&source_bindings)
+            .map_err(io::Error::other)?
+        else {
+            if request.scope.as_ref().is_some_and(|old| old != &scope) {
+                return Err(initialization::stale());
+            }
+            let Initialization::Outstanding(properties) = signature
+                .resolve_values(&request.initialization)
+                .map_err(io::Error::other)?
+            else {
+                return Err(io::Error::other("Missing source initialization"));
+            };
+            return Ok(Preview::Outstanding { scope, properties });
+        };
+        let (mut edit, outline, resolved) =
+            self.scan_creation(&signature, &values, &source_bindings)?;
+        let candidate_scope = resolved.scope(&scope, &signature, &values, request)?;
+        native
+            .properties
+            .extend(resolved.properties.iter().cloned());
+        if let Initialization::Outstanding(properties) = native
+            .resolve_values(&request.initialization)
+            .map_err(io::Error::other)?
+        {
+            return Ok(Preview::Outstanding {
+                scope: candidate_scope,
+                properties,
+            });
+        }
+        let stored = resolved.stored(&request.initialization)?;
+        if !stored.is_empty() {
+            edit.stored = Some(creation_store::prepare(&self.tags, &outline, stored)?);
+        }
+        Ok(Preview::Complete(edit))
+    }
+
+    fn scan_creation(
+        &mut self,
+        signature: &CreateSignature,
+        values: &[String],
+        source_bindings: &[PropertyBinding],
+    ) -> io::Result<(PreparedEdit, Outline, initialization::ResolvedFields)> {
+        let index = self
+            .index
+            .ok_or_else(|| io::Error::other("The selected parent has no source"))?;
+        let insertion = self
+            .plugin
+            .prepare_create(&self.bytes, index, &signature.child_type, values)
+            .map_err(io::Error::other)?;
+        let (edit, outline) = source_insertion::prepare(
+            &self.file,
+            &self.bytes,
+            &self.outline,
+            index,
+            &signature.child_type,
+            insertion,
+            &mut self.plugin,
+        )?;
+        let rows = self
+            .plugin
+            .source_properties(&edit.bytes, &outline)
+            .map_err(io::Error::other)?;
+        let composed = self.tags.compose_local(&outline, &self.definitions)?;
+        let scanned = initialization::ScannedCreation::new(
+            &outline,
+            composed.as_ref(),
+            &rows,
+            &self.definitions,
+        );
+        let visible = composed.as_ref().unwrap_or(&outline);
+        creation_store::check_unassigned(
+            &self.tags,
+            &self.file,
+            visible,
+            &edit.path,
+            &self.definitions,
+        )?;
+        let defaults = self.creation_defaults(index, visible)?;
+        let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
+        Ok((edit, composed.unwrap_or(outline), fields))
+    }
+
+    fn creation_defaults(&self, index: usize, visible: &Outline) -> io::Result<Defaults<'_>> {
+        let mut parent_tags = BTreeMap::new();
+        if self.definitions.has_child_defaults() {
+            let parent = &self.outline.nodes[index];
+            let assigned = self.tags.lookup(&self.file, self.tag_outline()).assigned(
+                parent,
+                &self.bytes,
+                &self.definitions,
+            )?;
+            let tags = assigned
+                .into_iter()
+                .filter_map(|id| self.definitions.tag_color(&id).map(|color| (id, color)))
+                .collect();
+            if let Some(parent_index) = visible.nodes.iter().position(|n| n.path == parent.path) {
+                parent_tags.insert(parent_index, tags);
+            }
+        }
+        Ok(Defaults::resolve(&self.definitions, visible, &parent_tags))
+    }
+
+    fn digest(
+        &self,
+        path: &str,
+        request: &PreviewRequest,
+        edit: &PreparedEdit,
+    ) -> io::Result<String> {
+        let encoded = serde_json::to_vec(&(
+            path,
+            self.revision(),
+            match request.verb {
+                ActionVerb::CreateNode => "create-node",
+                ActionVerb::SetProperty => "set-property",
+                ActionVerb::SetContents => "set-contents",
+                ActionVerb::DeleteNode => "delete-node",
+            },
+            &request.arguments,
+            &request.initialization,
+            &request.scope,
+            &edit.path,
+            edit.digest(),
+        ))?;
+        Ok(structure::content_hash(&encoded))
+    }
+
+    pub(crate) fn confirmed_action(
+        &mut self,
+        path: &str,
+        request: &PreviewRequest,
+        digest: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedEdit> {
+        let edit = self
+            .preview_action(path, request, active)?
+            .require_complete()?;
+        if self.digest(path, request, &edit)? != digest {
+            return Err(io::Error::other(
+                "The verified edit changed. Preview the action again.",
+            ));
+        }
+        Ok(edit)
+    }
+
+    pub(crate) fn public_preview(
+        &mut self,
+        path: &str,
+        request: &PreviewRequest,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<ActionPreview> {
+        match self.preview_action(path, request, active)? {
+            Preview::Outstanding { scope, properties } => {
+                Ok(ActionPreview::Outstanding { scope, properties })
+            }
+            Preview::Complete(edit) => Ok(ActionPreview::Complete {
+                digest: self.digest(path, request, &edit)?,
+                node_path: edit.path,
+            }),
+        }
+    }
+}
+
+impl Project {
+    pub(crate) fn preview_action_at(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+        request: &PreviewRequest,
+        hosted: Option<&dyn Fn() -> bool>,
+    ) -> io::Result<ActionPreview> {
+        let mut selected = self.select(path, revision, hosted)?;
+        selected.public_preview(path, request, hosted.unwrap_or(&|| true))
+    }
+
+    pub(super) fn submit_preview(
+        &self,
+        path: &str,
+        revision: &str,
+        request: &PreviewRequest,
+        digest: &str,
+    ) -> io::Result<Created> {
+        self.select(path, Some(revision), None)?
+            .commit(self, |selected| {
+                selected.confirmed_action(path, request, digest, &|| true)
+            })
+            .map(|(created, _, _)| created)
+    }
+}

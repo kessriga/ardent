@@ -139,15 +139,8 @@ fn permitted(doc: &Document, node: usize, key: &str) -> io::Result<bool> {
 
 fn batch_keys(doc: &Document, node: usize, keys: &[String]) -> io::Result<BTreeSet<String>> {
     let mut supported = BTreeSet::new();
-    let mut names = BTreeSet::new();
     for key in keys {
         if permitted(doc, node, key)? {
-            let Some((_, name)) = key.rsplit_once('.') else {
-                continue;
-            };
-            if !names.insert(name) {
-                return Ok(BTreeSet::new());
-            }
             supported.insert(key.clone());
         }
     }
@@ -194,12 +187,11 @@ mod tests {
     use std::{error::Error, fs, path::Path};
 
     #[test]
-    fn ambiguous_local_actions_are_unavailable_even_when_one_declaration_has_no_row()
-    -> io::Result<()> {
+    fn qualified_actions_share_a_local_name_but_require_an_unambiguous_target() -> io::Result<()> {
         use ardent_core::outline::{Outline, ScannedNode};
         use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
 
-        let tag = |name: &str, tags: Vec<String>| FormatTag {
+        let tag = |name: &str, tags| FormatTag {
             tags,
             properties: [("value".into(), MemberDefinition::Type(ValueType::String))]
                 .into_iter()
@@ -254,17 +246,17 @@ mod tests {
             constraint: String::new(),
         };
         assert_eq!(batch_keys(&doc, 1, &keys[1..])?, [keys[1].clone()].into());
-        assert!(batch_keys(&doc, 1, &keys)?.is_empty());
+        assert_eq!(batch_keys(&doc, 1, &keys)?, keys.clone().into());
         assert_eq!(
             fallback_keys(&doc, 1, 1, None, &[2], |_| Ok(vec![action("derived")]))?,
             [keys[1].clone()].into()
         );
         // Owner and parent each export an action for the same local field on the selected node.
-        assert!(
+        assert_eq!(
             fallback_keys(&doc, 1, 1, Some(0), &[2], |owner| Ok(vec![action(
                 if owner == 1 { "derived" } else { "base" }
-            )]))?
-            .is_empty()
+            )]))?,
+            keys.into()
         );
         // The owner's inherited action matches both the selection and its child.
         assert!(

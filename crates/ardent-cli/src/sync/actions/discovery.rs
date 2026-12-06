@@ -49,10 +49,8 @@ pub(super) fn format(
         },
     );
     let walk = if let Some(active) = hosted {
-        let scope = config
-            .tag_definitions
-            .referenced_format_tags()
-            .is_empty()
+        let schema = &config.tag_definitions;
+        let scope = (!schema.needs_tag_catalog() && schema.referenced_format_tags().is_empty())
             .then_some(file);
         patterns.readable_walk(root, scope, active)?
     } else {

@@ -1,8 +1,8 @@
 //! Inspect action groups and start a specific choice at the reviewed revision.
 
-use crate::instance_actions::{self, InspectorAction};
+use crate::instance_actions::InspectorAction;
 use crate::keymap::Action;
-use ardent_core::actions::{ActionChoice, AvailableActions, DELETE_NODE_DESCRIPTION};
+use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -28,6 +28,7 @@ pub(super) enum Invocation {
 struct Entry {
     depth: usize,
     label: String,
+    description: Option<String>,
     expanded: Option<bool>,
     invocation: Option<Invocation>,
 }
@@ -37,15 +38,62 @@ impl Entry {
         Self {
             depth,
             label,
+            description: None,
             expanded: Some(false),
             invocation,
         }
+    }
+
+    fn action(label: String, verb: ActionVerb, invocation: Option<Invocation>) -> Self {
+        Self {
+            description: Some(verb.description().into()),
+            ..Self::branch(0, label, invocation)
+        }
+    }
+
+    fn parameter(depth: usize, parameter: &ActionParameter, label: String) -> Vec<Self> {
+        let mut row = Self::branch(depth, label, None);
+        if let Some(description) = parameter.description.as_ref().filter(|s| !s.is_empty()) {
+            let paragraphs = description.replace("\r\n", "\n");
+            row.description = Some(
+                paragraphs
+                    .split('\n')
+                    .map(review_text)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        let child = depth + 1;
+        let mut rows = vec![
+            row,
+            Self::detail(child, format!("name: {}", parameter.name)),
+            Self::detail(child, format!("required: {}", parameter.required)),
+            Self::detail(child, format!("value-type: {:?}", parameter.value_type)),
+        ];
+        if let Some(constraint) = &parameter.constraint {
+            rows.push(Self::detail(child, format!("constraint: {constraint}")));
+        }
+        if let Some(values) = &parameter.allowed_values {
+            if values.is_empty() {
+                rows.push(Self::detail(child, "allowed-values: []".into()));
+            } else {
+                rows.push(Self::branch(child, "allowed-values".into(), None));
+                rows.extend(values.iter().filter_map(|value| {
+                    parameter
+                        .value_type
+                        .display(value)
+                        .map(|value| Self::detail(child + 1, value))
+                }));
+            }
+        }
+        rows
     }
 
     fn detail(depth: usize, label: String) -> Self {
         Self {
             depth,
             label,
+            description: None,
             expanded: None,
             invocation: None,
         }
@@ -78,39 +126,65 @@ impl ActionList {
                 .filter(|choice| choice.declaration.verb == verb)
                 .peekable();
             if choices.peek().is_some() {
-                entries.push(Entry::branch(0, format!("@{label}"), None));
+                entries.push(Entry::action(format!("@{label}"), verb, None));
             }
+            let choices: Vec<_> = choices.collect();
+            let keys: std::collections::BTreeSet<_> = choices
+                .iter()
+                .map(|c| c.declaration.target.as_str())
+                .collect();
+            let labels = ardent_core::tags::label_suffixes(keys.into_iter().map(|key| {
+                let local = if verb == ActionVerb::SetProperty {
+                    key.rsplit('.').next().unwrap_or(key)
+                } else {
+                    key
+                };
+                (key, local)
+            }));
             for choice in choices {
-                Self::push_choice(&mut entries, target, choice);
+                Self::push_choice(
+                    &mut entries,
+                    target,
+                    choice,
+                    labels[choice.declaration.target.as_str()],
+                );
+                if verb == ActionVerb::CreateNode
+                    && let Some(reason) = actions.rejected_creations.get(&choice.declaration.target)
+                {
+                    entries.push(Entry::detail(2, reason.clone()));
+                }
             }
         }
         actions.create.clear();
         actions.set_property.clear();
         for action in InspectorAction::explain(target, actions) {
-            let invocation = if action.key == "delete-node" && action.node_path == target {
+            let verb = if action.key == "delete-node" {
+                ActionVerb::DeleteNode
+            } else {
+                ActionVerb::SetContents
+            };
+            let invocation = if verb == ActionVerb::DeleteNode && action.node_path == target {
                 Invocation::Delete
             } else {
                 Invocation::Close
             };
-            entries.push(Entry::branch(
-                0,
+            entries.push(Entry::action(
                 format!("@{}", action.label),
+                verb,
                 Some(invocation),
             ));
             let details = action
                 .signature
                 .arguments
                 .iter()
-                .map(instance_actions::parameter_label)
+                .flat_map(|parameter| Entry::parameter(1, parameter, parameter.name.clone()))
                 .chain(
                     action
                         .signature
                         .editor
-                        .map(|editor| format!("editor: {}", editor.as_str())),
-                )
-                .chain((action.key == "delete-node").then(|| DELETE_NODE_DESCRIPTION.to_owned()));
-            for line in details {
-                let mut row = Entry::detail(1, line);
+                        .map(|editor| Entry::detail(1, format!("editor: {}", editor.as_str()))),
+                );
+            for mut row in details {
                 row.invocation = Some(Invocation::Close);
                 entries.push(row);
             }
@@ -121,14 +195,10 @@ impl ActionList {
         }
     }
 
-    fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice) {
+    fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice, label: &str) {
         let declaration = &choice.declaration;
         let key = &declaration.target;
-        let mut label = if declaration.verb == ActionVerb::SetProperty {
-            key.rsplit('.').next().unwrap_or(key).to_owned()
-        } else {
-            key.clone()
-        };
+        let mut label = label.to_owned();
         if choice.node_path != target {
             let relative = choice
                 .node_path
@@ -153,19 +223,20 @@ impl ActionList {
             })
         };
         entries.push(Entry::branch(1, label, invocation));
-        entries.push(Entry::detail(2, format!("declaration: {key}")));
+        let mut arguments = choice.arguments.iter();
+        let declaration_label = format!("declaration: {key}");
+        if let Some(selector) = arguments.next() {
+            entries.extend(Entry::parameter(2, selector, declaration_label));
+        } else {
+            entries.push(Entry::detail(2, declaration_label));
+        }
         if !declaration.granted_by.is_empty() {
             entries.push(Entry::detail(
                 2,
                 format!("granted-by: {}", declaration.granted_by.join(", ")),
             ));
         }
-        entries.extend(
-            choice
-                .arguments
-                .iter()
-                .map(|arg| Entry::detail(2, instance_actions::parameter_label(arg))),
-        );
+        entries.extend(arguments.flat_map(|arg| Entry::parameter(2, arg, arg.name.clone())));
     }
 
     fn visible_indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -242,29 +313,39 @@ impl ActionList {
             .iter()
             .position(|&i| i == self.selected)
             .unwrap_or(0);
-        let labels = visible.iter().map(|&index| {
-            let row = &self.entries[index];
-            let marker = match row.expanded {
-                Some(true) => '▾',
-                Some(false) => '▸',
-                None => '⚬',
-            };
-            format!(
-                "{}{marker} {}",
-                "  ".repeat(row.depth),
-                review_text(&row.label)
-            )
-        });
         let width = usize::from(area.width.saturating_sub(2));
         let start = (selected + 1).saturating_sub(height);
         let mut selected_page = Paging::default();
-        let items = labels
+        let items = visible
+            .iter()
             .enumerate()
             .skip(start)
             .take(height)
-            .map(|(index, label)| {
+            .map(|(index, &entry)| {
+                let row = &self.entries[entry];
+                let marker = match row.expanded {
+                    Some(true) => '▾',
+                    Some(false) => '▸',
+                    None => '⚬',
+                };
+                let label = format!(
+                    "{}{marker} {}",
+                    "  ".repeat(row.depth),
+                    review_text(&row.label)
+                );
                 let offset = if index == selected { scroll } else { 0 };
-                let (lines, paging) = display::wrapped_page(&label, width, height, offset);
+                let (lines, paging) = match &row.description {
+                    Some(description) if row.expanded == Some(true) => render::description_page(
+                        &format!("{label}: {description}"),
+                        width,
+                        height,
+                        offset,
+                    ),
+                    Some(description) => {
+                        return Text::from(render::description_preview(&label, description, width));
+                    }
+                    None => display::wrapped_page(&label, width, height, offset),
+                };
                 if index == selected {
                     selected_page = paging;
                 }
@@ -279,8 +360,7 @@ impl ActionList {
 mod tests {
     use super::*;
     use ardent_core::actions::{
-        ArgumentEditor, CreateArgument, CreateSignature, NodeAction, NodeActionOffer,
-        PropertyAction,
+        ArgumentEditor, CreateSignature, NodeAction, NodeActionOffer, PropertyAction,
     };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -306,19 +386,104 @@ mod tests {
     }
 
     #[test]
+    fn deletion_shows_its_description_once_and_still_opens_confirmation() {
+        let target = "engine.rs#fn reset";
+        let mut list = ActionList::from_offers(
+            target,
+            AvailableActions {
+                delete: Some(target.into()),
+                ..Default::default()
+            },
+        );
+        let (compact, _) = view(&list, 30, 4, 0);
+        assert!(
+            compact
+                .lines()
+                .next()
+                .expect("action")
+                .trim_end()
+                .ends_with('…'),
+            "{compact}"
+        );
+        assert_eq!(compact.lines().filter(|l| !l.trim().is_empty()).count(), 1);
+        assert!(matches!(
+            list.selected_invocation(),
+            Some(Invocation::Delete)
+        ));
+        list.navigate(Action::Unfold);
+        let rows = view(&list, 200, 4, 0).0;
+        assert!(rows.contains("▾ @delete-node:"));
+        assert_eq!(
+            rows.matches(ActionVerb::DeleteNode.description()).count(),
+            1
+        );
+        let (_, first) = view(&list, 30, 1, 0);
+        assert!(first.more);
+        let (last, last_page) = view(&list, 30, 1, usize::MAX);
+        assert!(
+            last.contains(
+                ActionVerb::DeleteNode
+                    .description()
+                    .split_whitespace()
+                    .last()
+                    .expect("description")
+            ),
+            "{last}"
+        );
+        assert!(!last_page.more);
+        list.navigate(Action::Fold);
+        assert_eq!(view(&list, 30, 4, 0).0, compact);
+        assert!(matches!(
+            list.selected_invocation(),
+            Some(Invocation::Delete)
+        ));
+    }
+
+    #[test]
+    fn parameter_descriptions_keep_project_text_readable_in_full() {
+        let mut parameter = ActionParameter::required("value", None);
+        parameter.description = Some(
+            "Choose one.\r\n\r\nUse the values defined by the project. Preserve END\u{202e}".into(),
+        );
+        let mut list = ActionList {
+            entries: Entry::parameter(1, &parameter, parameter.name.clone()),
+            selected: 0,
+        };
+        let (compact, _) = view(&list, 30, 2, 0);
+        assert!(compact.contains("▸ value: Choose one.…"), "{compact}");
+        assert_eq!(compact.lines().filter(|l| !l.trim().is_empty()).count(), 1);
+        list.navigate(Action::Unfold);
+        let (first, page) = view(&list, 30, 2, 0);
+        assert!(first.contains("▾ value: Choose one."), "{first}");
+        assert!(
+            first
+                .lines()
+                .nth(1)
+                .expect("blank paragraph")
+                .trim()
+                .is_empty(),
+            "{first}"
+        );
+        let (next, _) = view(&list, 30, 2, page.page_height);
+        assert!(next.contains("Use the values defined"), "{next}");
+        assert!(page.more);
+        let (last, page) = view(&list, 30, 2, usize::MAX);
+        assert!(last.contains(r"END\u{202e}"), "{last}");
+        assert!(!page.more);
+    }
+
+    #[test]
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
             revision: "r1".into(),
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
-                arguments: vec![CreateArgument {
-                    name: "name".into(),
-                    required: true,
-                    constraint: Some("identifier".into()),
-                }],
+                properties: vec![],
+                nodes: vec![],
             }],
             set_property: [
                 target,
@@ -345,8 +510,8 @@ mod tests {
         let mut list = ActionList::new(target, snapshot.supported, choices);
         list.navigate(Action::Previous);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("> ▸ @create-node"));
-        assert!(rows.contains("▸ @set-property"));
+        assert!(rows.contains("> ▸ @create-node:"));
+        assert!(rows.contains("▸ @set-property:"));
         assert!(!rows.contains("rust.fn"));
         assert!(list.selected_invocation().is_none());
         list.navigate(Action::Unfold);
@@ -356,8 +521,16 @@ mod tests {
         );
         list.navigate(Action::Unfold);
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains("⚬ child-type (required text): rust.fn"));
-        assert!(rows.contains("⚬ name (required text): identifier"));
+        assert!(!rows.contains("⚬ child-type"));
+        assert!(rows.contains("declaration: rust.fn"));
+        assert!(!rows.contains("⚬ name:"));
+        list.navigate(Action::Next);
+        list.navigate(Action::Unfold);
+        let rows = view(&list, 100, 12, 0).0;
+        assert!(rows.contains("⚬ name: child-type"));
+        assert!(rows.contains("⚬ value-type: Tag"));
+        list.navigate(Action::Fold);
+        list.navigate(Action::Fold);
         for action in [
             Action::Fold,
             Action::Fold,
@@ -383,6 +556,7 @@ mod tests {
     fn explains_the_live_node_edit_and_its_argument_editor() {
         let target = "example#block";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             revision: String::new(),
             create: Vec::new(),
@@ -397,14 +571,20 @@ mod tests {
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
         assert!(rows.contains("▾ @set-contents"));
-        assert!(rows.contains("⚬ value (required text)"));
+        assert!(rows.contains("▸ value"));
         assert!(rows.contains("⚬ editor: multiline"));
+        list.navigate(Action::Next);
+        list.navigate(Action::Unfold);
+        let rows = view(&list, 60, 10, 0).0;
+        assert!(rows.contains("⚬ required: true"));
+        assert!(rows.contains("⚬ value-type: String"));
     }
 
     #[test]
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            rejected_creations: Default::default(),
             delete: None,
             node_edits: Vec::new(),
             revision: String::new(),
@@ -418,7 +598,15 @@ mod tests {
                 })
                 .collect(),
         };
-        let mut list = ActionList::from_offers(target, actions);
+        let snapshot = ardent_core::actions::InspectedActions {
+            supported: actions,
+            disabled: Default::default(),
+        };
+        let mut choices = snapshot.choices(target);
+        let argument = &mut choices.last_mut().expect("last field").arguments[1];
+        argument.value_type = ardent_core::tags::ValueType::Boolean;
+        argument.allowed_values = Some(vec![ardent_core::view::FieldValue::Flag(false)]);
+        let mut list = ActionList::new(target, snapshot.supported, choices);
         list.navigate(Action::Unfold);
         for _ in 0..20 {
             list.navigate(Action::Next);
@@ -427,13 +615,26 @@ mod tests {
         list.navigate(Action::Unfold);
         list.navigate(Action::Next);
         list.navigate(Action::Next);
-        list.navigate(Action::Next);
+        list.navigate(Action::Unfold);
+        for _ in 0..4 {
+            list.navigate(Action::Next);
+        }
         let (first, page) = view(&list, 25, 3, 0);
-        assert!(first.contains(">     ⚬ value"));
+        assert!(first.contains(">       ⚬ constraint:"));
         assert!(page.more);
-        let (last, page) = view(&list, 25, 3, page.page_height);
-        assert!(last.contains(r"END\u{202e}"));
+        let (last, page) = view(&list, 25, 3, usize::MAX);
+        assert!(
+            last.replace(['\n', ' '], "").contains(r"END\u{202e}"),
+            "{last}"
+        );
         assert!(!page.more);
         assert!(view(&list, 70, 5, 30).0.contains(r"END\u{202e}"));
+        list.navigate(Action::Next);
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Next);
+        let rows = view(&list, 70, 16, 0).0;
+        assert!(rows.contains("⚬ value-type: Boolean"), "{rows}");
+        assert!(rows.contains("▾ allowed-values"), "{rows}");
+        assert!(rows.contains("⚬ false"), "{rows}");
     }
 }

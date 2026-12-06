@@ -9,6 +9,9 @@ mod action_writes;
 #[path = "action_properties.rs"]
 mod action_properties;
 
+#[path = "stored_creation.rs"]
+mod stored_creation;
+
 #[test]
 fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResult {
     use ardent_core::tags::{ActionVerb, TagDefinitions};
@@ -115,17 +118,15 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
     );
     let name = format!("set-property name <value> on {parent} (One Rust identifier)");
     let delete = format!("delete-node on {parent} (this node and all its descendants)");
-    assert_eq!(
-        String::from_utf8(listed.stdout)?
-            .lines()
-            .collect::<Vec<_>>(),
-        [
-            "create-node rust.fn <name>",
-            visibility.as_str(),
-            name.as_str(),
-            delete.as_str()
-        ]
-    );
+    let output = String::from_utf8(listed.stdout)?;
+    for expected in [
+        "create-node rust.fn",
+        visibility.as_str(),
+        name.as_str(),
+        delete.as_str(),
+    ] {
+        assert!(output.lines().any(|line| line == expected), "{output}");
+    }
     let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
     assert!(!clash.status.success());
     assert_eq!(std::fs::read_to_string(project.path(file))?, source);
@@ -151,12 +152,11 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    assert_eq!(
-        String::from_utf8(listed.stdout)?
-            .lines()
-            .collect::<Vec<_>>(),
-        [visibility, name, delete]
-    );
+    let output = String::from_utf8(listed.stdout)?;
+    assert!(!output.contains("create-node rust.fn"), "{output}");
+    for expected in [visibility, name, delete] {
+        assert!(output.lines().any(|line| line == expected), "{output}");
+    }
     assert!(
         !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
             .status
@@ -191,20 +191,29 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         "{}",
         String::from_utf8_lossy(&list.stderr)
     );
-    assert_eq!(
-        String::from_utf8(list.stdout)?.trim(),
-        format!(
-            "create-node rust.fn <name>\ndelete-node on {parent} (this node and all its descendants)"
-        )
+    let output = String::from_utf8(list.stdout)?;
+    assert!(
+        output.lines().any(|line| line == "create-node rust.fn"),
+        "{output}"
+    );
+    assert!(
+        output.contains(&format!(
+            "delete-node on {parent} (this node and all its descendants)"
+        )),
+        "{output}"
     );
     assert!(!project.structure_path(file).exists());
     assert!(!project.structure_path("docs/spec.md").exists());
     assert_eq!(std::fs::read_to_string(project.path(stored))?, view);
     let denied = action(&["list", other])?;
     assert!(denied.status.success());
-    assert_eq!(
-        String::from_utf8(denied.stdout)?.trim(),
-        format!("delete-node on {other} (this node and all its descendants)")
+    let output = String::from_utf8(denied.stdout)?;
+    assert!(!output.contains("create-node rust.fn"), "{output}");
+    assert!(
+        output.contains(&format!(
+            "delete-node on {other} (this node and all its descendants)"
+        )),
+        "{output}"
     );
     for (node, trailing, expected) in [
         (other, vec!["reset"], "not permitted"),
@@ -694,10 +703,9 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
 
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
-    let old = current.replacen("schema: 6", "schema: 5", 1).replace(
-        "allow_custom_children: false",
-        "allow_custom_children: true",
-    );
+    let old = current
+        .replacen("schema: 7", "schema: 6", 1)
+        .replace("final: true", "final: false");
     assert_ne!(old, current);
     project.write(cache, &old)?;
     let extended = format!("{config}tag-extensions: {{rust.fn: {{children: [review]}}}}\n");

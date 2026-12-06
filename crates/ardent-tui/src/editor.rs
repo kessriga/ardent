@@ -2,9 +2,11 @@
 
 #[cfg(test)]
 mod node_tests;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod vim;
+use preview::PickerPreview;
 
 use std::borrow::Cow;
 use std::io;
@@ -15,8 +17,9 @@ use std::sync::{Arc, Weak};
 use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
-    EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
+    DeclarationField, EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
 };
+use ardent_core::tags::ValueType;
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -24,6 +27,7 @@ use crate::body::BodyText;
 use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
+use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Focus, Page, Screen};
 use vim::{Mode, Operator};
 
@@ -104,6 +108,8 @@ pub(super) struct Draft {
     body: Option<BodyText>,
     editor: ArgumentEditor,
     lifetime: Arc<()>,
+    picker: Option<PickerPreview>,
+    choices: Option<ValueChoices>,
     pending: Option<Receiver<io::Result<Option<String>>>>,
 }
 
@@ -129,6 +135,8 @@ impl Draft {
                 _ => ArgumentEditor::SingleLine,
             },
             lifetime: Arc::new(()),
+            picker: None,
+            choices: None,
             pending: None,
         }
     }
@@ -140,19 +148,34 @@ impl Draft {
         }
     }
 
+    pub(crate) fn value_choices(&self) -> Option<(&[String], usize)> {
+        if self.saving()
+            || self.target.kind == EditKind::RefreshSource
+            || matches!(
+                self.picker,
+                Some(PickerPreview::Pending(_) | PickerPreview::Ready(_))
+            )
+        {
+            return None;
+        }
+        self.choices.as_ref().map(ValueChoices::options)
+    }
+
     pub(super) fn kind(&self) -> &EditKind {
         &self.target.kind
     }
 
     pub(super) fn multiline_name(&self) -> Option<&str> {
-        (self.editor == ArgumentEditor::Multiline).then_some(&self.target.row_name)
+        (self.choices.is_none() && self.editor == ArgumentEditor::Multiline)
+            .then_some(&self.target.row_name)
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        matches!(
-            self.mode,
-            Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
-        )
+        self.choices.is_none()
+            && matches!(
+                self.mode,
+                Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
+            )
     }
 
     pub(super) fn vim_insert(&self) -> bool {
@@ -163,7 +186,20 @@ impl Draft {
         self.pending.is_some()
     }
 
+    pub(super) fn preview_status(&self) -> Option<&'static str> {
+        match self.picker.as_ref()? {
+            PickerPreview::Editing => None,
+            PickerPreview::Pending(_) => Some("Previewing property edit…"),
+            PickerPreview::Ready(_) => {
+                Some("Press Enter to apply the previewed value, or Esc to cancel.")
+            }
+        }
+    }
+
     pub(super) fn mode_label(&self) -> Option<&'static str> {
+        if self.choices.is_some() {
+            return None;
+        }
         match self.mode {
             Mode::Normal(_) => Some("NORMAL"),
             Mode::Insert => Some("INSERT"),
@@ -176,6 +212,10 @@ impl Draft {
             return String::new();
         }
         let hints: &[&str] = match self.mode {
+            _ if self.value_choices().is_some() => {
+                &["j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
+            }
+            _ if self.picker.is_some() => &["Enter preview/apply", "Esc cancel"],
             Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
             Mode::Insert if self.multiline_name().is_none() => &["Enter save", "Esc normal"],
             Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
@@ -344,6 +384,73 @@ impl Document {
 }
 
 impl Page {
+    fn property_draft(
+        &self,
+        target: &EditTarget,
+        preset: PropertyEditor,
+        body: Option<BodyText>,
+    ) -> Draft {
+        let mut draft = Draft::new(target, preset, body);
+        draft.choices = self.edit_choices(target);
+        draft
+    }
+
+    fn edit_choices(&self, target: &EditTarget) -> Option<ValueChoices> {
+        let doc = &self.document;
+        let (definition, fallback) = match &target.kind {
+            EditKind::ActionEnabled { .. } => {
+                (doc.definition("action.enabled"), Some(ValueType::Boolean))
+            }
+            EditKind::Declaration { field, .. } => {
+                let key = match field {
+                    DeclarationField::PropertyInline => "property.inline",
+                    DeclarationField::PropertyShowWhenEmpty
+                    | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
+                    _ => return None,
+                };
+                (doc.definition(key), Some(ValueType::Boolean))
+            }
+            EditKind::ChildDefault { declaration, .. }
+            | EditKind::Tag { declaration, .. }
+            | EditKind::UnsetTag { declaration, .. } => {
+                (doc.definition(&target.field), Some(*declaration))
+            }
+            EditKind::Source { .. } | EditKind::Stored | EditKind::String => {
+                let selected = self.tree.selected;
+                let node = if doc.outline.nodes[selected].path == target.node {
+                    selected
+                } else {
+                    doc.outline
+                        .nodes
+                        .iter()
+                        .position(|node| node.path == target.node)?
+                };
+                let (position, _) = doc
+                    .edits
+                    .range((node, 0)..=(node, usize::MAX))
+                    .find(|(_, candidate)| same_field(target, candidate))?;
+                (doc.definition(doc.declarations.get(position)?), None)
+            }
+            _ => return None,
+        };
+        let kind = definition.as_ref().and_then(|d| d.kind()).or(fallback)?;
+        let allowed = definition
+            .as_ref()
+            .and_then(|d| d.allowed_values.as_deref());
+        let required = definition.as_ref().is_some_and(|d| d.required);
+        let mut choices = ValueChoices::new(
+            kind,
+            allowed,
+            required,
+            &doc.tag_definitions,
+            &target.original,
+        )?;
+        if matches!(target.kind, EditKind::ChildDefault { .. }) {
+            choices.allow_clear(&target.original);
+        }
+        Some(choices)
+    }
+
     pub(super) fn toggle_inline(&mut self) {
         let node = self.tree.selected;
         self.tree.navigate(Action::ToggleProperties);
@@ -414,9 +521,11 @@ impl Page {
         }) else {
             return false;
         };
+        let mut draft = self.property_draft(target, preset, None);
+        draft.picker = Some(PickerPreview::Editing);
         let mut cursor = PropertyCursor {
             list: PropertyList::Modal,
-            draft: Some(Draft::new(target, preset, None)),
+            draft: Some(draft),
             ..PropertyCursor::default()
         };
         self.select_node_property(&mut cursor, *row);
@@ -451,6 +560,20 @@ impl Page {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
+        if let Some(draft) = cursor.draft.as_ref()
+            && !draft.saving()
+            && draft.target.kind != EditKind::RefreshSource
+            && self
+                .edit_choices(&draft.target)
+                .as_ref()
+                .map(|choices| choices.options().0)
+                != draft.choices.as_ref().map(|choices| choices.options().0)
+        {
+            cursor.draft = None;
+            cursor.error =
+                Some("Allowed values changed. Reopen the property to choose again.".into());
+            cursor.error_scroll = 0;
+        }
         if cursor.list == PropertyList::Node || cursor.saving_name() {
             self.cursor = Some(cursor);
             return;
@@ -740,6 +863,11 @@ impl Browser {
         let Some(draft) = &mut cursor.draft else {
             return false;
         };
+        if let Some(result) = draft.picker.as_mut().and_then(PickerPreview::poll) {
+            cursor.error = result.err().map(|error| error.to_string());
+            cursor.error_scroll = 0;
+            return true;
+        }
         let Some(pending) = &draft.pending else {
             return false;
         };
@@ -801,7 +929,12 @@ impl Browser {
             return false;
         };
         let node = page.tree.selected;
-        let Some(mut cursor) = page.cursor.take() else {
+        let cursor = page.cursor.take().filter(|cursor| {
+            !(cursor.list == PropertyList::Node
+                && cursor.draft.is_none()
+                && key == KeyCode::Char('e'))
+        });
+        let Some(mut cursor) = cursor else {
             if key != KeyCode::Char('e') {
                 return false;
             }
@@ -822,7 +955,7 @@ impl Browser {
             };
             page.cursor = Some(PropertyCursor {
                 list: PropertyList::Node,
-                draft: Some(Draft::new(&target, self.property_editor, body)),
+                draft: Some(page.property_draft(&target, self.property_editor, body)),
                 ..PropertyCursor::default()
             });
             return true;
@@ -835,11 +968,59 @@ impl Browser {
             match key {
                 _ if draft.saving() => {}
                 KeyCode::Enter => {
+                    if draft.value_choices().is_some() {
+                        let Some(value) = draft.choices.as_ref().and_then(ValueChoices::value)
+                        else {
+                            page.cursor = Some(cursor);
+                            return true;
+                        };
+                        draft.text = value.to_owned();
+                        draft.caret = draft.text.len();
+                    }
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
+                    let mut target = draft.target.clone();
+                    match (&draft.picker, &target.kind) {
+                        (Some(PickerPreview::Editing), EditKind::Source { .. }) => {
+                            let result = self
+                                .actions
+                                .clone()
+                                .ok_or_else(|| {
+                                    io::Error::other("source action service unavailable")
+                                })
+                                .and_then(|host| {
+                                    PickerPreview::start(
+                                        &target,
+                                        draft.source_value().into_owned(),
+                                        host,
+                                        Arc::downgrade(&draft.lifetime),
+                                    )
+                                });
+                            match result {
+                                Ok(preview) => {
+                                    draft.picker = Some(preview);
+                                    cursor.error = None;
+                                }
+                                Err(error) => cursor.error = Some(error.to_string()),
+                            }
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
+                        (Some(PickerPreview::Pending(_)), _) => {
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
+                        (Some(PickerPreview::Ready(digest)), EditKind::Source { revision }) => {
+                            target.kind = EditKind::ReviewedSource {
+                                revision: revision.clone(),
+                                digest: digest.clone(),
+                            }
+                        }
+                        _ => {}
+                    }
                     match submit(
-                        &draft.target,
+                        &target,
                         &draft.source_value(),
                         Arc::downgrade(&draft.lifetime),
                     ) {
@@ -855,6 +1036,7 @@ impl Browser {
                 }
                 KeyCode::Esc
                     if draft.target.kind == EditKind::RefreshSource
+                        || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {
                     if cursor.list == PropertyList::Node {
@@ -865,7 +1047,25 @@ impl Browser {
                 }
                 KeyCode::Esc => {}
                 _ if draft.target.kind == EditKind::RefreshSource => {}
-                key => draft.edit(key),
+                key if draft.choices.is_some() => {
+                    if draft
+                        .choices
+                        .as_mut()
+                        .is_some_and(|choices| choices.navigate(key))
+                    {
+                        if draft.picker.is_some() {
+                            draft.picker = Some(PickerPreview::Editing);
+                        }
+                        cursor.error = None;
+                    }
+                }
+                key => {
+                    if draft.picker.is_some() {
+                        draft.picker = Some(PickerPreview::Editing);
+                        cursor.error = None;
+                    }
+                    draft.edit(key);
+                }
             }
         } else {
             // A removed edit target can leave only its diagnostic. Esc dismisses it.
@@ -885,7 +1085,7 @@ impl Browser {
                 KeyCode::Char('e') => {
                     cursor.draft = page
                         .row_target(&cursor)
-                        .map(|target| Draft::new(&target, self.property_editor, None));
+                        .map(|target| page.property_draft(&target, self.property_editor, None));
                 }
                 KeyCode::Esc => return true,
                 _ => {}

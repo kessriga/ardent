@@ -20,7 +20,7 @@ impl Project {
 impl Selection {
     pub(super) fn inspected(&mut self, path: &str) -> io::Result<InspectedActions> {
         let disabled = std::mem::take(&mut self.disabled_actions);
-        let (supported, _) = self.collect_offers(path, None)?;
+        let supported = self.collect_offers(path)?;
         Ok(InspectedActions {
             supported,
             disabled,
@@ -74,23 +74,25 @@ impl Selection {
                 }
             }
         }
+        for choice in &mut choices {
+            if choice.declaration.verb == ActionVerb::SetProperty
+                && let Some(value) = choice.arguments.get_mut(1)
+            {
+                value.resolve_property(&choice.declaration.target, &self.definitions);
+            }
+        }
         Ok((inspected.into_available(path), choices))
     }
 }
 
 fn unavailable(path: &str, declaration: ActionDeclaration) -> Option<ActionChoice> {
-    let target = &declaration.target;
-    let arguments = match declaration.verb {
-        ActionVerb::SetProperty => vec![
-            ActionParameter::required("property", Some(target.rsplit('.').next()?.to_owned())),
-            ActionParameter::required("value", None),
-        ],
-        ActionVerb::CreateNode => vec![ActionParameter::required(
-            "child-type",
-            Some(target.clone()),
-        )],
-        _ => return None,
-    };
+    let mut arguments = vec![ActionParameter::selector(
+        declaration.verb,
+        [declaration.target.clone()],
+    )?];
+    if declaration.verb == ActionVerb::SetProperty {
+        arguments.push(ActionParameter::property_value(None));
+    }
     Some(ActionChoice {
         node_path: path.to_owned(),
         declaration,

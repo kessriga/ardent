@@ -270,3 +270,25 @@ interface primary-property-edits {
 world source-primary-property-edits {
     export primary-property-edits;
 }
+
+/// Optional metadata for a trailing argument on the selected creation signature.
+interface creation-arguments {
+    enum value-type { text, boolean, integer, number }
+    record metadata { description: string, value-type: value-type, constraint: option<string> }
+    describe: func(source: list<u8>, parent: option<u32>, child-type: string, argument: string) -> option<metadata>;
+}
+
+world source-creation-arguments {
+    export creation-arguments;
+}
+
+interface creation-drafts {
+    record node { owner: string, node-type: string, supplied: list<string> }
+    record binding { input: string, owner: string, declaration: string }
+    record structure { nodes: list<node>, properties: list<binding> }
+    /// Bind the selected source-creation signature to properties in prepare order.
+    describe: func(source: list<u8>, parent: option<u32>, child-type: string, inputs: list<string>) -> result<structure, string>;
+    /// Qualified property declarations that every instance of their declaring tag requires.
+    required-properties: func() -> list<string>;
+}
+world source-creation-drafts { export creation-drafts; }

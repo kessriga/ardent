@@ -1,0 +1,501 @@
+use super::*;
+use crate::{
+    config::Config,
+    tags::{FormatTag, ValueType},
+    view::FieldValue,
+};
+
+const CONFIG: &str = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review:
+    color: '#123456'
+    properties:
+      priority: {value-type: string, required: true, allowed-values: [low, high]}
+  optional: {color: '#123456', tags: [{tag: review, required: false}]}
+tag-extensions:
+  demo.part: {tags: [{tag: review, required: true}]}
+  demo.section:
+    child-defaults: {slot: {review.priority: high}}
+"##;
+
+fn schema() -> Result<TagDefinitions, String> {
+    let mut definitions = Config::from_yaml(CONFIG)
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+    let mut section = FormatTag::default();
+    section.children.push("slot".into());
+    section
+        .child_types
+        .insert("slot".into(), "demo.part".into());
+    definitions.resolve_formats(
+        BTreeMap::from([
+            ("demo.section".into(), section),
+            ("demo.part".into(), FormatTag::default()),
+            ("demo.other".into(), FormatTag::default()),
+        ]),
+        BTreeSet::new(),
+    )?;
+    Ok(definitions)
+}
+
+fn signature(ty: &str) -> CreateSignature {
+    CreateSignature {
+        child_type: ty.into(),
+        nodes: vec![DraftNode {
+            owner: ".".into(),
+            node_type: ty.into(),
+            supplied: vec!["root.name".into()],
+        }],
+        properties: Vec::new(),
+    }
+}
+
+fn field(owner: &str, declaration: &str) -> DraftProperty {
+    DraftProperty {
+        owner: owner.into(),
+        declaration: declaration.into(),
+        value_type: ValueType::String,
+        required: false,
+        stored: false,
+        allowed_values: None,
+        description: None,
+        constraint: None,
+        default_value: None,
+    }
+}
+
+#[test]
+fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(), String> {
+    let defs = schema()?;
+    let mut section = signature("demo.section");
+    defs.resolve_creation(&mut section)?;
+    assert_eq!(section.nodes[1].owner, "slot");
+    assert_eq!(section.nodes[1].node_type, "demo.part");
+    assert!(section.properties.is_empty());
+    let first = section.clone();
+    defs.resolve_creation(&mut section)?;
+    assert_eq!(section, first);
+    assert_eq!(
+        defs.required_children("demo.section", &[])
+            .map_err(|e| e.to_string())?,
+        ["slot"]
+    );
+    assert!(
+        defs.property_definition("root.name")
+            .is_some_and(|p| p.required)
+    );
+    assert!(
+        defs.inspect_tag("property")
+            .is_some_and(|tag| tag.properties.iter().any(|p| p == "property.required"))
+    );
+    let mut part = signature("demo.part");
+    defs.resolve_creation(&mut part)?;
+    assert_eq!(part.properties.len(), 1);
+    assert!(part.properties[0].stored);
+    assert_eq!(part.properties[0].declaration, "review.priority");
+    let first = part.clone();
+    defs.resolve_creation(&mut part)?;
+    assert_eq!(part, first);
+    defs.resolve_creation(&mut signature("demo.other"))?;
+    defs.resolve_creation(&mut signature("optional"))?;
+    assert_eq!(defs.tag_applications("optional").len(), 1);
+    assert!(!defs.tag_applications("optional")[0].required);
+    assert!(
+        !defs
+            .grants_property("demo.part", &[], "review.priority")
+            .map_err(|e| e.to_string())?
+    );
+    let mut stored = Fields::new();
+    stored.insert("review.priority".into(), FieldValue::Text("high".into()));
+    assert!(defs.assignment_for_type(Some("demo.part"), &stored).is_ok());
+    assert!(
+        defs.assignment_for_type(Some("demo.part"), &Fields::new())
+            .is_ok()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Result<(), String> {
+    let defs = schema()?;
+    let mut draft = signature("demo.section");
+    draft.nodes[0].supplied.clear();
+    draft.nodes.push(DraftNode {
+        owner: "variable".into(),
+        node_type: "demo.part".into(),
+        supplied: Vec::new(),
+    });
+    draft.properties = vec![field(".", "root.name"), field("variable", "root.name")];
+    defs.resolve_creation(&mut draft)?;
+    assert!(draft.properties.iter().all(|field| field.required));
+    assert!(draft.properties[2].stored);
+    assert_eq!(draft.properties[2].owner, "variable");
+    assert_eq!(draft.properties[2].declaration, "review.priority");
+    assert_eq!(
+        draft.properties[2].allowed_values,
+        Some(vec![
+            FieldValue::Text("low".into()),
+            FieldValue::Text("high".into())
+        ])
+    );
+    for (owner, key) in [
+        ("missing", "root.name"),
+        ("variable", "root.name"),
+        (".", "review.priority"),
+        (".", "missing.property"),
+    ] {
+        let mut bad = draft.clone();
+        bad.properties.push(field(owner, key));
+        assert!(defs.resolve_creation(&mut bad).is_err());
+    }
+    let mut wrong = signature("demo.section");
+    wrong.nodes.push(DraftNode {
+        owner: "slot".into(),
+        node_type: "demo.other".into(),
+        supplied: vec!["root.name".into()],
+    });
+    assert!(defs.resolve_creation(&mut wrong).is_err());
+    Ok(())
+}
+
+#[test]
+fn the_tags_value_on_a_final_format_type_contributes_required_members()
+-> Result<(), Box<dyn std::error::Error>> {
+    let yaml = r##"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {color: '#123456', properties: {priority: {value-type: integer, required: true}}}
+  label: {color: '#654321'}
+tag-extensions:
+  rust.field: {tags: [review, {tag: label, required: false}]}
+"##;
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    defs.resolve_formats(
+        BTreeMap::from([("rust.field".into(), FormatTag::default())]),
+        BTreeSet::new(),
+    )?;
+    let field = defs.inspect_tag("rust.field").ok_or("missing field")?;
+    assert!(field.is_final);
+    assert_eq!(field.tags, ["review", "label"]);
+    assert_eq!(
+        defs.required_tags("rust.field")?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        ["review"]
+    );
+    let mut draft = signature("rust.field");
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(draft.properties.len(), 1);
+    assert_eq!(draft.properties[0].declaration, "review.priority");
+    Ok(())
+}
+
+#[test]
+fn old_member_and_catalog_spellings_round_trip_without_new_flags()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::yaml;
+    let old = "tags: []\nproperties: {label: string}\nchildren: []\nallow_custom_children: false\nallow_custom_properties: false\n";
+    let catalog: FormatTag = serde_saphyr::from_str(old)?;
+    assert!(catalog.tags.is_empty());
+    assert!(catalog.is_final);
+    assert!(!catalog.properties["label"].property_definition().required);
+    let serialized = yaml::to_string(&catalog)?;
+    assert!(!serialized.contains("tag-applications"));
+    assert!(!serialized.contains("allow_custom"));
+    assert!(serialized.contains("final: true"));
+    assert_eq!(serde_saphyr::from_str::<FormatTag>(&serialized)?, catalog);
+    let mixed = old
+        .replace(
+            "tags: []",
+            "tags: [demo.base]\ntag-applications: [{tag: review, required: true}]",
+        )
+        .replace(
+            "allow_custom_properties: false",
+            "allow_custom_properties: true",
+        );
+    let mixed: FormatTag = serde_saphyr::from_str(&mixed)?;
+    assert!(mixed.is_final);
+    assert_eq!(
+        mixed.tags.iter().map(|r| r.id()).collect::<Vec<_>>(),
+        ["demo.base", "review"]
+    );
+    let saved = yaml::to_string(&mixed)?;
+    assert!(!saved.contains("tag-applications") && !saved.contains("allow_custom"));
+    assert_eq!(serde_saphyr::from_str::<FormatTag>(&saved)?, mixed);
+    Ok(())
+}
+
+#[test]
+fn defaults_are_inherited_through_the_parents_required_tag_and_the_childs_prototype()
+-> Result<(), String> {
+    let config = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review:
+    color: '#123456'
+    properties:
+      priority: {value-type: string, required: true, allowed-values: [low, high]}
+  derived-review: {color: '#123457', tags: [review]}
+  parent-defaults:
+    color: '#123458'
+    children: [slot]
+    child-defaults: {slot: {review.priority: low}}
+tag-extensions:
+  demo.part: {tags: [{tag: derived-review, required: true}]}
+  demo.section: {tags: [{tag: parent-defaults, required: true}]}
+"##;
+    let mut defs = Config::from_yaml(config)
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+    let mut base = FormatTag::default();
+    base.children.push("slot".into());
+    base.child_types.insert("slot".into(), "demo.part".into());
+    defs.resolve_formats(
+        BTreeMap::from([
+            ("demo.section".into(), base),
+            ("demo.part".into(), FormatTag::default()),
+        ]),
+        BTreeSet::new(),
+    )?;
+    let mut draft = signature("demo.section");
+    draft.nodes.push(DraftNode {
+        owner: "slot".into(),
+        node_type: "demo.part".into(),
+        supplied: vec!["root.name".into()],
+    });
+    defs.resolve_creation(&mut draft)?;
+    assert!(draft.properties.is_empty());
+    assert!(
+        matches!(draft.resolve_values(&[])?, crate::actions::Initialization::Complete(values) if values.is_empty())
+    );
+    assert_eq!(
+        defs.effective_child_defaults("demo.section", &[])
+            .map_err(|error| error.to_string())?["slot"]["review.priority"],
+        FieldValue::Text("low".into())
+    );
+    let mut fields = Fields::new();
+    fields.insert("review.priority".into(), FieldValue::Text("other".into()));
+    assert!(
+        defs.assignment_for_type(Some("demo.part"), &fields)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn cycles_through_a_package_fail_without_replacing_the_current_definitions() -> Result<(), String> {
+    let config = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review: {color: '#123456', tags: [demo.part]}
+tag-extensions:
+  demo.part: {tags: [{tag: review, required: true}]}
+"##;
+    let mut defs = Config::from_yaml(config)
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+    let original = defs.clone();
+    let error = defs
+        .resolve_formats(
+            BTreeMap::from([("demo.part".into(), FormatTag::default())]),
+            BTreeSet::new(),
+        )
+        .expect_err("cyclic application");
+    assert!(error.contains("cyclic tag hierarchy"));
+    assert_eq!(defs, original);
+    Ok(())
+}
+
+#[test]
+fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -> Result<(), String>
+{
+    let defs = schema()?;
+    let mut draft = signature("demo.part");
+    draft.nodes.push(DraftNode {
+        owner: "nested".into(),
+        node_type: "demo.part".into(),
+        supplied: vec!["root.name".into()],
+    });
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(
+        draft
+            .properties
+            .iter()
+            .map(|p| (p.owner.as_str(), p.declaration.as_str(), p.stored))
+            .collect::<Vec<_>>(),
+        [
+            (".", "review.priority", true),
+            ("nested", "review.priority", true)
+        ]
+    );
+    let resolved = draft.clone();
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(draft, resolved);
+    let outstanding = draft.resolve_values(&[])?;
+    assert!(
+        matches!(outstanding, crate::actions::Initialization::Outstanding(fields) if fields == draft.properties)
+    );
+
+    let mut unbound = signature("demo.part");
+    unbound.nodes[0].supplied.clear();
+    assert!(
+        defs.resolve_creation(&mut unbound)
+            .expect_err("missing native name")
+            .contains("root.name")
+    );
+    for spoof in [false, true] {
+        let mut invalid = signature("demo.part");
+        if spoof {
+            invalid.nodes[0].supplied.push("review.priority".into());
+        } else {
+            invalid.properties.push(field(".", "review.priority"));
+        }
+        assert!(defs.resolve_creation(&mut invalid).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn tag_applications_accept_only_assignable_custom_tags() {
+    for target in ["root", "demo.part", "unknown"] {
+        let config = format!(
+            "schema: 1\nformats: {{demo: {{}}}}\ntag-extensions:\n  demo.part: {{tags: [{{tag: {target}, required: false}}]}}"
+        );
+        let error = Config::from_yaml(&config).expect_err("invalid application");
+        assert!(
+            error.to_string().contains("must be a custom tag"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn oversized_required_layouts_fail_without_mutating_the_proposal() {
+    let mut defs = TagDefinitions::default();
+    let tag = FormatTag {
+        children: (0..MAX_DRAFT_NODES).map(|i| format!("child-{i}")).collect(),
+        ..Default::default()
+    };
+    defs.extend_format_metadata(BTreeMap::from([("demo.wide".into(), tag)]));
+    let mut draft = signature("demo.wide");
+    let original = draft.clone();
+    assert_eq!(
+        defs.resolve_creation(&mut draft),
+        Err("creation exceeds the draft node limit".into())
+    );
+    assert_eq!(draft, original);
+}
+
+#[test]
+fn project_named_children_keep_distinct_owners_even_for_reserved_characters() -> Result<(), String>
+{
+    let mut defs = TagDefinitions::default();
+    let tag = FormatTag {
+        children: [".", "a/b", "a%2Fb"].map(String::from).to_vec(),
+        ..Default::default()
+    };
+    defs.extend_format_metadata(BTreeMap::from([("demo.named".into(), tag)]));
+    let mut draft = signature("demo.named");
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(
+        draft
+            .nodes
+            .iter()
+            .map(|n| n.owner.as_str())
+            .collect::<Vec<_>>(),
+        [".", "%2E", "a%2Fb", "a%252Fb"]
+    );
+    Ok(())
+}
+
+#[test]
+fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_creation()
+-> Result<(), String> {
+    let source = CONFIG.replace(
+        "priority: {value-type: string, required: true, allowed-values: [low, high]}",
+        "priority: {value-type: tag, required: true, allowed-values: [review, demo.other]}\n      any: tag"
+    ).replace("review.priority: high", "review.priority: demo.other");
+    let config = |text: &str| {
+        Config::from_yaml(text)
+            .map(|config| config.tag_definitions)
+            .map_err(|e| e.to_string())
+    };
+    let mut defs = config(&source)?;
+    assert!(config(&source.replace("demo.other", "unknown")).is_err());
+    assert!(
+        config(&source.replace("review.priority: demo.other", "review.priority: root")).is_err()
+    );
+    let mut section = FormatTag::default();
+    section.children.push("slot".into());
+    section
+        .child_types
+        .insert("slot".into(), "demo.part".into());
+    let mut formats = BTreeMap::from([
+        ("demo.section".into(), section),
+        ("demo.part".into(), FormatTag::default()),
+    ]);
+    assert!(
+        defs.resolve_formats(formats.clone(), BTreeSet::new())
+            .is_err()
+    );
+    formats.insert("demo.other".into(), FormatTag::default());
+    defs.resolve_formats(formats, BTreeSet::new())?;
+    let restricted = defs
+        .property_definition("review.priority")
+        .expect("restricted tag");
+    assert_eq!(
+        restricted.allowed_values,
+        Some(vec![
+            FieldValue::Text("review".into()),
+            FieldValue::Text("demo.other".into())
+        ])
+    );
+    let unrestricted = defs
+        .property_definition("review.any")
+        .expect("unrestricted tag");
+    for name in ["root", "demo.other", "review"] {
+        assert!(unrestricted.parse(name).is_some());
+    }
+    assert!(unrestricted.parse("missing").is_none());
+    let assignment: Fields = [
+        ("tags".into(), FieldValue::Texts(vec!["review".into()])),
+        ("review.priority".into(), FieldValue::Text("review".into())),
+        ("review.any".into(), FieldValue::Text("root".into())),
+    ]
+    .into();
+    for (key, value, accepted) in [
+        ("review.priority", "demo.other", true),
+        ("review.priority", "root", false),
+        ("review.any", "demo.part", true),
+        ("review.any", "demo.unknown", false),
+    ] {
+        let mut fields = assignment.clone();
+        fields.insert(key.into(), FieldValue::Text(value.into()));
+        assert_eq!(defs.assignment(&fields).is_ok(), accepted, "{key}: {value}");
+        assert_eq!(
+            defs.parse_edit(&assignment, key, value).is_ok(),
+            accepted,
+            "{key}: {value}"
+        );
+    }
+    let mut section = signature("demo.section");
+    defs.resolve_creation(&mut section)?;
+    assert!(
+        section.properties.is_empty(),
+        "the named child inherits demo.other"
+    );
+    let mut part = signature("demo.part");
+    defs.resolve_creation(&mut part)?;
+    for (tag, accepted) in [
+        ("review", true),
+        ("demo.other", true),
+        ("root", false),
+        ("demo.unknown", false),
+    ] {
+        let bindings = part.bind_positional(&[tag.into()])?;
+        assert_eq!(part.resolve_values(&bindings).is_ok(), accepted, "{tag}");
+    }
+    Ok(())
+}

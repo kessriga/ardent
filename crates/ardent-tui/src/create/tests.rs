@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ardent_core::actions::{CreateArgument, Created, SourceActions};
+use ardent_core::actions::{Created, Initialization, SourceActions};
 use ardent_core::outline::ScannedNode;
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 
@@ -9,6 +9,8 @@ use super::*;
 use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
 use ardent_core::structure;
+use ardent_core::tags::ValueType;
+use ardent_core::view::FieldValue;
 
 struct Fixture {
     types: Vec<CreateSignature>,
@@ -33,14 +35,6 @@ impl SourceActions for Fixture {
             .lock()
             .expect("submissions")
             .push(args.to_vec());
-        if args
-            .first()
-            .is_some_and(|name| name.starts_with("duplicate"))
-        {
-            return Err(io::Error::other(
-                "name already exists in this implementation",
-            ));
-        }
         let name = args.first().map_or("new", String::as_str);
         Ok(Created {
             node_path: format!(
@@ -49,6 +43,50 @@ impl SourceActions for Fixture {
             ),
             refresh_error: (name == "retry").then(|| "initial refresh failed".into()),
         })
+    }
+
+    fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
+        let offer = self
+            .types
+            .iter()
+            .find(|s| request.arguments == [s.child_type.as_str()])
+            .expect("listed");
+        match offer
+            .resolve_values(&request.initialization)
+            .map_err(io::Error::other)?
+        {
+            Initialization::Outstanding(properties) => Ok(ActionPreview::Outstanding {
+                scope: "fixture".into(),
+                properties,
+            }),
+            Initialization::Complete(values) => {
+                if values.first().is_some_and(|v| v.starts_with("duplicate")) {
+                    return Err(io::Error::other(
+                        "name already exists in this implementation",
+                    ));
+                }
+                Ok(ActionPreview::Complete {
+                    node_path: format!("notes.md#{}", values.join(" ")),
+                    digest: "candidate".into(),
+                })
+            }
+        }
+    }
+
+    fn execute_preview(
+        &mut self,
+        node: &str,
+        revision: &str,
+        request: &PreviewRequest,
+        digest: &str,
+    ) -> io::Result<Created> {
+        assert_eq!(digest, "candidate");
+        let values = request
+            .initialization
+            .iter()
+            .map(|binding| binding.value.clone())
+            .collect::<Vec<_>>();
+        self.create(node, revision, &request.arguments[0], &values)
     }
 
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
@@ -65,12 +103,19 @@ impl SourceActions for Fixture {
 fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
     CreateSignature {
         child_type: kind.into(),
-        arguments: fields
+        nodes: vec![],
+        properties: fields
             .iter()
-            .map(|(name, required)| CreateArgument {
-                name: (*name).into(),
+            .map(|(name, required)| DraftProperty {
+                stored: false,
                 required: *required,
+                owner: ".".into(),
+                declaration: format!("root.{name}"),
+                value_type: ValueType::String,
+                description: None,
+                default_value: None,
                 constraint: None,
+                allowed_values: None,
             })
             .collect(),
     }
@@ -115,12 +160,7 @@ fn name_correction_and_creation_run_through_outline_input() {
     };
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
-    assert!(
-        snapshot(&browser, 110, 30)
-            .0
-            .join("\n")
-            .contains("+ rust.fn  name:")
-    );
+    assert!(snapshot(&browser, 110, 30).0.join("\n").contains("⚬ name:"));
     for c in "duplicate".chars() {
         press(&mut browser, Char(c), &load);
     }
@@ -133,9 +173,11 @@ fn name_correction_and_creation_run_through_outline_input() {
     );
     press(&mut browser, Char('q'), &load);
     press(&mut browser, Enter, &load);
+    assert!(submissions.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
-        &[vec![String::from("duplicate")], vec![String::from("q")]]
+        &[vec![String::from("q")]]
     );
     let Some(Screen::Outline(page)) = browser.screen() else {
         unreachable!("open file")
@@ -162,6 +204,79 @@ fn name_correction_and_creation_run_through_outline_input() {
 }
 
 #[test]
+fn contextual_validation_refocuses_the_invalid_field_for_replacement() {
+    use ardent_core::view::FieldValue;
+    let mut offer = signature("rust.field", &[("name", true), ("priority", true)]);
+    offer.properties[1].value_type = ValueType::Integer;
+    offer.properties[1].allowed_values = Some(vec![FieldValue::Integer(2)]);
+    let mut arguments = Arguments {
+        choices: Vec::new(),
+        values: vec!["long_name".into(), "3".into()],
+        focus: 0,
+        caret: 9,
+        selected: false,
+    };
+    assert!(arguments.submit(&offer.properties, |_| true).is_err());
+    assert_eq!(arguments.focus, 1);
+    arguments.edit(Char('2'));
+    let bindings = arguments
+        .submit(&offer.properties, |_| true)
+        .expect("corrected priority");
+    assert_eq!(bindings[1].value, "2");
+}
+
+#[test]
+fn a_partial_preview_keeps_both_owners_and_allows_correction_before_confirmation() {
+    let mut offer = signature(
+        "rust.union",
+        &[("name", true), ("name", true), ("declared-type", true)],
+    );
+    offer.properties[1].owner = "first-field".into();
+    offer.properties[2].owner = "first-field".into();
+    offer.properties[2].declaration = "rust.field.declared-type".into();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![offer],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for c in "duplicate".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let form = snapshot(&browser, 100, 24).0.join("\n");
+    assert!(form.contains("first-field / name:") && form.contains("first-field / declared-type:"));
+    for c in "byte".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Tab, &load);
+    for c in "u8".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("name already exists")
+    );
+    press(&mut browser, Char('U'), &load);
+    press(&mut browser, Enter, &load);
+    assert!(calls.lock().expect("submissions").is_empty());
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("Enter to create")
+    );
+    press(&mut browser, Enter, &load);
+    assert_eq!(calls.lock().expect("submissions")[0], ["U", "byte", "u8"]);
+}
+
+#[test]
 fn choose_a_type_and_confirm_a_parameterless_request() {
     let submissions = Arc::new(Mutex::new(Vec::new()));
     let mut browser = Browser::new(files(None));
@@ -172,7 +287,12 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
-    assert!(!snapshot(&browser, 110, 30).0.join("\n").contains("+ rust."));
+    assert!(
+        !snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("child-type:")
+    );
     browser.actions = Some(Arc::new(Mutex::new(Fixture {
         types: vec![
             signature("rust.fn", &[("name", true)]),
@@ -182,12 +302,45 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     })));
     press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
-    assert!(picker.contains("+ rust.fn"));
-    assert!(picker.contains("+ rust.empty"));
-    press(&mut browser, Esc, &load);
-    press(&mut browser, Char('o'), &load);
-    press(&mut browser, Down, &load);
-    press(&mut browser, Enter, &load);
+    assert!(
+        picker.contains("child-type: rust.fn") && !picker.contains("┌─Child type"),
+        "{picker}"
+    );
+    assert!(
+        picker.contains(" rust.empty ") && !picker.contains("> rust."),
+        "{picker}"
+    );
+    let lines: Vec<_> = picker.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| line.contains("child-type: rust.fn"))
+        .expect("type input");
+    let column = |line: &str, value: &str| line.split_once(value).expect("type").0.chars().count();
+    let value_column = column(lines[row], "rust.fn");
+    assert_eq!(column(lines[row + 1], "rust.fn"), value_column);
+    assert_eq!(column(lines[row + 2], "rust.empty"), value_column);
+    for key in [Char('h'), KeyCode::Left, Esc] {
+        press(&mut browser, key, &load);
+        assert!(
+            !snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("child-type:")
+        );
+        press(&mut browser, Char('o'), &load);
+    }
+    for key in [Down, Char('k'), Char('j'), KeyCode::Up, Down] {
+        press(&mut browser, key, &load);
+    }
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("child-type: rust.empty")
+    );
+    let narrow = snapshot(&browser, 16, 34).0.join("\n");
+    assert!(narrow.contains("rust.empty"), "{narrow}");
+    press(&mut browser, KeyCode::Right, &load);
     assert!(submissions.lock().expect("submissions").is_empty());
     assert!(
         snapshot(&browser, 110, 30)
@@ -200,6 +353,37 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         submissions.lock().expect("submissions").as_slice(),
         &[Vec::<String>::new()]
     );
+}
+
+#[test]
+fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: (1..=16)
+            .map(|i| signature(&format!("rust.kind{i}"), &[("name", true)]))
+            .collect(),
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for _ in 1..16 {
+        press(&mut browser, Char('j'), &load);
+    }
+    let menu = snapshot(&browser, 70, 18).0.join("\n");
+    assert!(
+        menu.contains("child-type: rust.kind16") && !menu.contains("rust.kind5"),
+        "{menu}"
+    );
+    press(&mut browser, Char('l'), &load);
+    for c in "hjkl".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    press(&mut browser, Enter, &load);
+    let ready = snapshot(&browser, 80, 24).0.join("\n");
+    assert!(ready.contains("⚬ root.name: hjkl"), "{ready}");
+    assert!(calls.lock().expect("submissions").is_empty());
 }
 
 #[test]
@@ -246,8 +430,8 @@ fn cancel_a_queued_submission_before_the_service_can_take_it() -> io::Result<()>
         "notes.md".into(),
         structure::content_hash(b"before"),
         Operation::Create {
-            kind: "rust.fn".into(),
-            arguments: vec!["later".into()],
+            request: create_request("rust.fn"),
+            digest: "candidate".into(),
         },
     )?;
     assert!(pending.cancel());
@@ -321,10 +505,168 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
     drop(busy);
     browser.finish_action(&load);
     browser.finish_action(&load);
+    assert!(submissions.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
     );
+}
+
+#[test]
+fn type_and_partial_previews_replay_buffered_fields_but_require_fresh_confirmation() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![
+            signature("rust.field", &[("name", true), ("declared-type", true)]),
+            signature("rust.fn", &[("name", true)]),
+        ],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    for key in [Enter, Char('x'), Enter, Char('T'), Enter, Enter] {
+        browser.key(key, 12, false, &load);
+    }
+    for _ in 0..3 {
+        browser.finish_action(&load);
+    }
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("Enter to create")
+    );
+    assert!(calls.lock().expect("submissions").is_empty());
+    press(&mut browser, Enter, &load);
+    assert_eq!(calls.lock().expect("submissions")[0], ["x", "T"]);
+}
+
+#[test]
+fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_changes() {
+    let offer = signature("rust.union", &[("name", true)]);
+    let name = offer.properties[0].clone();
+    let mut note = signature("review", &[("note", true)]).properties.remove(0);
+    note.declaration = "review.note".into();
+    note.owner = "generated/child".into();
+    note.stored = true;
+    let mut draft = Draft::new("types.rs".into(), "rev".into(), vec![offer]);
+    let initial = create_request("rust.union");
+    draft.receive(
+        initial,
+        ActionPreview::Outstanding {
+            scope: "source".into(),
+            properties: vec![name],
+        },
+        &TagDefinitions::default(),
+    );
+    draft.key(Char('U').into());
+    let Some(Operation::Preview(first)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    draft.receive(
+        first,
+        ActionPreview::Outstanding {
+            scope: "generated".into(),
+            properties: vec![note],
+        },
+        &TagDefinitions::default(),
+    );
+    draft.key(Char('a').into());
+    draft.key(KeyEvent::new(Enter, KeyModifiers::ALT));
+    draft.key(Char('b').into());
+    draft.correct_fields(&TagDefinitions::default());
+    let Some(Operation::Preview(unchanged)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(unchanged.scope.as_deref(), Some("generated"));
+    assert_eq!(unchanged.initialization[1].value, "a\nb");
+    assert_eq!(unchanged.initialization[1].owner, "generated/child");
+    assert_eq!(draft.lines(0, 80).len(), 4);
+    draft.key(Char('V').into());
+    if let Step::Fields(properties, _) = &mut draft.step {
+        properties[1].allowed_values = Some(Vec::new());
+    }
+    let Some(Operation::Preview(changed)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(changed.scope.as_deref(), Some("source"));
+    assert_eq!(changed.initialization.len(), 1);
+    assert_eq!(changed.initialization[0].value, "V");
+    draft.receive(
+        unchanged,
+        ActionPreview::Complete {
+            node_path: "types.rs#U".into(),
+            digest: "candidate".into(),
+        },
+        &TagDefinitions::default(),
+    );
+    for _ in 0..5 {
+        draft.key(Down.into());
+    }
+    let preview_rows = draft.lines(0, 80);
+    assert_eq!(preview_rows[1].to_string(), "  ⚬ root.name: U");
+    assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
+    assert_eq!(draft.focused_row(), 3);
+    assert!(draft.lines(0, 80)[3].to_string().contains('b'));
+}
+
+#[test]
+fn creation_help_pages_through_the_active_fields_description_and_constraint() {
+    let mut offer = signature("rust.fn", &[("name", true), ("note", true)]);
+    offer.properties[0].description = Some(
+        "First paragraph.\n\nRead the entire explanation before choosing the function name.".into(),
+    );
+    offer.properties[0].allowed_values = Some(vec![
+        FieldValue::Text("alpha".into()),
+        FieldValue::Text("beta".into()),
+    ]);
+    offer.properties[0].constraint =
+        Some("The name must also satisfy the format constraint. END".into());
+    offer.properties[1].description = Some("Second field.".into());
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![offer],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    let first = snapshot(&browser, 26, 12);
+    assert!(first.0.join("\n").contains("PgUp/PgDn help") && first.1.more);
+    let mut pages = Vec::new();
+    let mut page = first.1;
+    while page.more {
+        assert!(browser.create_key(KeyCode::PageDown.into(), &page));
+        let (screen, next) = snapshot(&browser, 26, 12);
+        assert!(next.first_row > page.first_row);
+        pages.extend(
+            screen[screen.len() - next.page_height..]
+                .iter()
+                .map(|line| line.trim().to_owned()),
+        );
+        page = next;
+    }
+    let text = pages.join(" ");
+    assert!(
+        text.contains("entire explanation") && text.contains("alpha, beta") && text.contains("END"),
+        "{text}"
+    );
+    press(&mut browser, Char('j'), &load);
+    assert!(snapshot(&browser, 26, 12).0.join("\n").contains("END"));
+    assert!(browser.create_key(KeyCode::PageUp.into(), &page));
+    assert!(snapshot(&browser, 26, 12).1.first_row < page.first_row);
+    press(&mut browser, Tab, &load);
+    let (screen, second) = snapshot(&browser, 64, 18);
+    assert!(screen.join("\n").contains("Second field."));
+    assert_eq!(second.first_row, Some(0));
+    press(&mut browser, KeyCode::BackTab, &load);
+    let (screen, reset) = snapshot(&browser, 26, 12);
+    assert!(screen.join("\n").contains("PgUp/PgDn help"));
+    assert_eq!(reset.first_row, Some(0));
+    assert!(screen.join("\n").contains("name: beta"));
 }
 
 #[test]
@@ -394,6 +736,7 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
     for c in "retry".chars() {
         press(&mut browser, Char(c), &load);
     }
+    press(&mut browser, Enter, &load);
     press(&mut browser, Enter, &load);
     let feedback = snapshot(&browser, 40, 20).0.join("\n");
     assert!(feedback.contains("Child created. Press o"));
@@ -491,4 +834,27 @@ fn picker_rechecks_only_the_chosen_child_type_before_opening_the_draft() {
             assert_eq!(draft.types, [signature("rust.fn", &[("new-name", true)])]);
         }
     }
+}
+
+#[test]
+fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
+    let mut offer = signature("markdown.item", &[("checked", true)]);
+    offer.properties[0].value_type = ValueType::Boolean;
+    let properties = offer.properties.clone();
+    let mut draft = Draft::new("notes.md".into(), "rev".into(), vec![offer]);
+    draft.receive(
+        create_request("markdown.item"),
+        ActionPreview::Outstanding {
+            scope: "scope".into(),
+            properties,
+        },
+        &TagDefinitions::default(),
+    );
+    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 0);
+    draft.key(Char('j').into());
+    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 1);
+    let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
+        unreachable!()
+    };
+    assert_eq!(request.initialization[0].value, "true");
 }

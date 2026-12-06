@@ -152,6 +152,52 @@ impl Stored {
         self.publish(root, path, view, source, &text)
     }
 
+    /// Exercise the destination's creation and replacement access before a paired source write.
+    pub(super) fn preflight_save(&self, root: &Path, path: &Path) -> io::Result<()> {
+        let parent = path
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or_else(|| io::Error::other("missing view directory"))?;
+        let directory = layout::create_dir(root, parent)?;
+        let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
+        let probe = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
+        let file = self.stage_file(stage.path(), root, path, path)?;
+        file.persist(&probe).map_err(|e| e.error)?;
+        probe.close()?;
+        self.check_revision(root, path)
+    }
+
+    fn stage_file(
+        &self,
+        stage: &Path,
+        root: &Path,
+        path: &Path,
+        source: &Path,
+    ) -> io::Result<tempfile::NamedTempFile> {
+        let file = tempfile::NamedTempFile::new_in(stage)?;
+        let reference = root.join(if self.digest.is_some() { path } else { source });
+        // A new sidecar inherits creation permissions from its destination directory.
+        let new_reference;
+        let reference = if self.digest.is_none() && source == path {
+            let parent = reference
+                .parent()
+                .ok_or_else(|| io::Error::other("missing view directory"))?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix(".ardent-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o666));
+            }
+            new_reference = builder.tempfile_in(parent)?;
+            new_reference.path()
+        } else {
+            &reference
+        };
+        crate::update::prepare_access(file.path(), reference).map_err(io::Error::other)?;
+        Ok(file)
+    }
+
     fn publish(
         &mut self,
         root: &Path,
@@ -177,36 +223,12 @@ impl Stored {
             }
             self.digest = None;
         } else {
-            let reference = root.join(if self.digest.is_some() { path } else { source });
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
             layout::write_atomic_checked(
                 root,
                 path,
                 text.as_bytes(),
-                |_| {
-                    let file = tempfile::NamedTempFile::new_in(stage.path())?;
-                    // For a new sidecar, take creation permissions from its destination directory.
-                    let new_reference;
-                    let reference = if self.digest.is_none() && source == path {
-                        let parent = reference
-                            .parent()
-                            .ok_or_else(|| io::Error::other("missing view directory"))?;
-                        let mut builder = tempfile::Builder::new();
-                        builder.prefix(".ardent-");
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            builder.permissions(fs::Permissions::from_mode(0o666));
-                        }
-                        new_reference = builder.tempfile_in(parent)?;
-                        new_reference.path()
-                    } else {
-                        &reference
-                    };
-                    crate::update::prepare_access(file.path(), reference)
-                        .map_err(io::Error::other)?;
-                    Ok(file)
-                },
+                |_| self.stage_file(stage.path(), root, path, source),
                 || self.check_revision(root, path),
             )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));
@@ -216,7 +238,7 @@ impl Stored {
     }
 }
 
-fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
+pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
     let text = yaml::to_string(view)?;
     if text.len() > limit {
         return Err(io::Error::other(format!(

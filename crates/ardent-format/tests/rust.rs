@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, PrimaryAction};
+use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
 #[test]
@@ -20,22 +21,31 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(outline.nodes[3].type_tag, "rust.trait-impl");
     let definitions = rust.tag_definitions()?;
     let ty = &definitions[&parent.type_tag];
-    assert_eq!(ty.tags, ["rust.impl"]);
-    assert_eq!(ty.actions[0].child_type(), "rust.fn");
+    assert_eq!(ty.tags, [TagReference::from("rust.impl")]);
+    assert!(ty.actions.iter().any(|a| a.child_type() == "rust.fn"));
     let signature = rust
         .create_signatures(source, 2)?
-        .pop()
+        .into_iter()
+        .find(|s| s.child_type == "rust.fn")
         .ok_or("missing signature")?;
     assert_eq!(signature.child_type, "rust.fn");
-    assert_eq!(signature.arguments[0].name, "name");
-    assert!(signature.arguments[0].required);
+    assert_eq!(signature.properties[0].declaration, "root.name");
+    assert!(signature.properties[0].required);
+    assert_eq!(
+        signature.properties[0].description.as_deref(),
+        Some("The name of the function")
+    );
     assert!(
-        signature.arguments[0]
+        signature.properties[0]
             .constraint
             .as_deref()
             .is_some_and(|text| text.contains("identifier"))
     );
-    assert!(rust.create_signatures(source, 3)?.is_empty());
+    assert!(
+        rust.create_signatures(source, 3)?
+            .iter()
+            .all(|s| s.child_type != "rust.fn")
+    );
     assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
     let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
     let mut candidate = source.to_vec();
@@ -52,11 +62,47 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_created_field_exposes_its_writable_declared_type() -> Result<(), Box<dyn Error>> {
+    let mut rust = common::plugin("rust")?;
+    let mut bytes = b"struct Counters { #[keep] total: usize }".to_vec();
+    let signature = rust
+        .create_signatures(&bytes, 1)?
+        .into_iter()
+        .find(|s| s.child_type == "rust.field")
+        .ok_or("missing rust.field")?;
+    assert_eq!(
+        signature
+            .properties
+            .iter()
+            .map(|a| (a.declaration.as_str(), a.required))
+            .collect::<Vec<_>>(),
+        [("root.name", true), ("rust.field.declared-type", true)]
+    );
+    let (offset, insert) =
+        rust.prepare_create(&bytes, 1, "rust.field", &["count".into(), "u32".into()])?;
+    bytes.splice(offset..offset, insert);
+    let outline = rust.outline("sample.rs", &bytes)?;
+    let field = outline
+        .nodes
+        .iter()
+        .position(|n| n.path == "sample.rs#struct Counters/count")
+        .ok_or("missing created field")?;
+    let (range, replacement) =
+        rust.prepare_property(&bytes, field, "declared-type", "Option<u64>")?;
+    bytes.splice(range, replacement);
+    assert_eq!(
+        bytes,
+        b"struct Counters { #[keep] total: usize, count: Option<u64> }"
+    );
+    Ok(())
+}
+
+#[test]
 fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
     let mut source = b"impl A { fn reset() {} }".to_vec();
     let tags = rust.tag_definitions()?;
-    assert_eq!(tags["rust.fn"].tags, ["rust.vis-item"]);
+    assert_eq!(tags["rust.fn"].tags, [TagReference::from("rust.vis-item")]);
     assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.return-type"]);
     assert_eq!(
         tags["rust.vis-item"].set_properties,
@@ -90,7 +136,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let tags = rust.tag_definitions()?;
     assert!(tags["rust.parameter"].edit_action.is_none());
     let receiver = &tags["rust.receiver"];
-    assert_eq!(receiver.tags, ["rust.parameter"]);
+    assert_eq!(receiver.tags, [TagReference::from("rust.parameter")]);
     assert_eq!(receiver.set_properties, ["rust.receiver.receiver-form"]);
     assert_eq!(
         receiver.edit_action,

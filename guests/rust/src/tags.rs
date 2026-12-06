@@ -16,6 +16,7 @@ impl Guest for Component {
         let visibility = ("visibility", ValueType::Text, true);
         let ty = ("declared-type", ValueType::Text, true);
         let bound = ("bound", ValueType::Text, true);
+        let initializer = ("initializer", ValueType::Text, false);
         let mut declarations = vec![tags::declaration("vis-item", &[visibility])];
         for (kind, members) in [
             ("fn", &[("return-type", ValueType::Text, true)][..]),
@@ -25,8 +26,8 @@ impl Guest for Component {
             ("enum", &[]),
             ("trait", &[]),
             ("field", &[ty]),
-            ("static", &[ty]),
-            ("const", &[ty]),
+            ("static", &[ty, initializer]),
+            ("const", &[ty, initializer]),
             ("type", &[ty]),
         ] {
             let mut item = tags::declaration(kind, members);
@@ -46,13 +47,26 @@ impl Guest for Component {
             "doc-comment",
             "body",
         ] {
-            declarations.push(tags::declaration(kind, &[]));
+            let member = match kind {
+                "impl" => Some("declared-type"),
+                "extern" => Some("abi"),
+                "where-predicate" => Some("declaration"),
+                "attribute" => Some("meta"),
+                "doc-comment" => Some("text"),
+                _ => None,
+            };
+            let members = member.map(|name| (name, ValueType::Text, false));
+            declarations.push(tags::declaration(kind, members.as_slice()));
         }
         for name in ["inherent-impl", "trait-impl"] {
             declarations.push(Declaration {
                 name: name.into(),
                 tags: vec!["impl".into()],
-                members: Vec::new(),
+                members: if name == "trait-impl" {
+                    tags::declaration(name, &[("trait", ValueType::Text, false)]).members
+                } else {
+                    Vec::new()
+                },
             });
         }
         declarations.extend([
@@ -60,7 +74,10 @@ impl Guest for Component {
                 "parameter",
                 &[ty, ("binding-mutable", ValueType::Boolean, true)],
             ),
-            tags::declaration("generic", &[ty, bound]),
+            tags::declaration(
+                "generic",
+                &[ty, bound, ("declaration", ValueType::Text, false)],
+            ),
         ]);
         let mut receiver =
             tags::declaration("receiver", &[("receiver-form", ValueType::Text, true)]);
@@ -77,7 +94,8 @@ impl Guest for Component {
                     let values = properties::read(kind, syntax, &source);
                     let name = properties::name(kind, syntax)
                         .and_then(|node| node.utf8_text(&source).ok());
-                    if values.is_empty() && name.is_none() && kind != "impl" {
+                    let written = properties::initialization_fields(kind, syntax, &source);
+                    if values.is_empty() && written.is_empty() && name.is_none() && kind != "impl" {
                         return None;
                     }
                     let fields = values
@@ -95,6 +113,7 @@ impl Guest for Component {
                             };
                             tags::field(declaring_tag, &p.name, value)
                         })
+                        .chain(written)
                         .chain(
                             name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
                         )
@@ -176,6 +195,12 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
                     "declared-type" => "The type written in the source.",
                     "binding-mutable" => "Whether the parameter binding is declared mutable.",
                     "receiver-form" => "The receiver as written in the method signature.",
+                    "initializer" => "The expression that supplies the initial value.",
+                    "trait" => "The trait being implemented.",
+                    "abi" => "The calling convention of the extern block.",
+                    "declaration" => "The written declaration, including its bounds.",
+                    "meta" => "The contents of the attribute brackets.",
+                    "text" => "The text of the documentation comment.",
                     "bound" => "The bounds written on the generic parameter.",
                     _ => continue,
                 };

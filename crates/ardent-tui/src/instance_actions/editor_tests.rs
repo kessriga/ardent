@@ -1,7 +1,7 @@
 use std::io;
 
 use ardent_core::properties::{EditKind, Property};
-use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter};
+use crossterm::event::KeyCode::{self, Char, Down, Enter};
 
 use super::*;
 use crate::tests::{files, scanned_document};
@@ -33,6 +33,7 @@ fn set_offers(browser: &mut Browser, supported: bool) {
     page.inspected_actions.entries.insert(
         node.path.clone(),
         vec![InspectorAction {
+            rejection: None,
             declaration: None,
             contributors: vec![node.type_tag.clone()],
             key: "set-property sample.fn.visibility".into(),
@@ -62,7 +63,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(
         screen.contains("@set-property properties")
-            && screen.contains("allowed-properties: visibility"),
+            && screen.contains("arguments: property, value"),
         "{screen}"
     );
     press(&mut browser, &[Down; 8]);
@@ -71,10 +72,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let draft = cursor.draft.as_ref().expect("enabled editor");
     assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));
     assert_eq!(draft.text, "true");
-    press(&mut browser, &[Backspace; 4]);
-    for letter in "false".chars() {
-        press(&mut browser, &[Char(letter)]);
-    }
+    press(&mut browser, &[KeyCode::Up]);
     assert!(browser.edit_key(Enter, |target, text, _| {
         assert_eq!(target.field, "set-property sample.fn.visibility");
         assert_eq!(target.original, "true");
@@ -126,7 +124,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     let catalog = screen(&browser);
     assert!(catalog.contains(">   ▸ @set-property"), "{catalog}");
     press(&mut browser, &[Char('p')]);
-    assert!(screen(&browser).contains("allowed-properties: name"));
+    assert!(screen(&browser).contains("arguments: property, value"));
     press(&mut browser, &[KeyCode::Esc]);
     assert_eq!(screen(&browser), catalog);
 }

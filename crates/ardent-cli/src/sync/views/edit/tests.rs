@@ -112,12 +112,60 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 }
 
 #[test]
+fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = CONFIG.replace(
+        "reviewer: {value-type: string, inline: true}",
+        "reviewer: {value-type: string, required: true, allowed-values: ['', Ada]}",
+    );
+    fs::write(dir.join("config.yaml"), config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    let original = FieldValue::Text("Ada".into());
+    entry
+        .fields
+        .insert("review.reviewer".into(), original.clone());
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::String,
+            original,
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "review.reviewer".into(),
+        row_name: "review.reviewer".into(),
+        original: "Ada".into(),
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    let session = sync::Project::new(root);
+    let report = sync::run_at(&session, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let bytes = fs::read(dir.join(TAG_PATH))?;
+    let error = save_edit(&session, &target, "", &|| true).expect_err("required reviewer");
+    assert!(
+        error.to_string().contains("review.reviewer is required"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.join(TAG_PATH))?, bytes);
+    Ok(())
+}
+
+#[test]
 fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
     let session = sync::Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
-    fs::write(dir.join("config.yaml"), CONFIG)?;
+    let config = CONFIG.replace(
+        "description: \"Priority of the review.\"",
+        "allowed-values: [1, 2], description: \"Priority of the review.\"",
+    );
+    fs::write(dir.join("config.yaml"), config)?;
     let mut example = ViewFile::from_yaml(TAGS)?;
     example.entries[0]
         .fields
@@ -175,6 +223,13 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         .values()
         .find(|edit| edit.field == "review.priority")
         .ok_or("missing review priority")?;
+    let before = fs::read(dir.join(TAG_PATH))?;
+    let rejected = save_edit(&session, review, "3", &|| true).expect_err("outside allowed-values");
+    assert!(
+        rejected.to_string().contains("review.priority"),
+        "{rejected}"
+    );
+    assert_eq!(fs::read(dir.join(TAG_PATH))?, before);
     save_edit(&session, review, "2", &|| true)?;
     let reopened = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     assert_eq!(
@@ -325,6 +380,13 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     )?)?;
     let source =
         report.browse_formats[0].properties(NOTES.as_bytes(), structure.outline.nodes.len())?;
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == "notes.md#list.1/item.2")
+        .ok_or("missing checkbox")?;
+    let source_rows = source[&node].len();
     let (rows, edits) = views::properties(
         &mut report.views,
         &ardent,
@@ -334,17 +396,13 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         None,
         &mut Default::default(),
     );
-    let node = structure
-        .outline
-        .nodes
-        .iter()
-        .position(|node| node.path == "notes.md#list.1/item.2")
-        .ok_or("missing checkbox")?;
     assert_eq!(edits.len(), 2);
     assert_eq!(rows[&node][0].name, "checked");
-    assert!(!edits.contains_key(&(node, 0)));
-    assert_eq!(edits[&(node, 1)].entry, "4k2m9qx7tb");
-    let target = &edits[&(node, 2)];
+    assert!((0..source_rows).all(|row| !edits.contains_key(&(node, row))));
+    assert_eq!(rows[&node][source_rows].name, "deadline");
+    assert_eq!(edits[&(node, source_rows)].entry, "4k2m9qx7tb");
+    let target = &edits[&(node, source_rows + 1)];
+    assert_eq!(target.entry, "6k2m9qx7tb");
     assert_eq!(target.original, "next Friday");
 
     let mut concurrent = ViewFile::from_yaml(&fs::read_to_string(&view_path)?)?;

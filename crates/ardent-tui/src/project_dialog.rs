@@ -82,6 +82,7 @@ impl Dialog {
             request,
             stage: Stage::Prompt,
             input: Arguments {
+                choices: Vec::new(),
                 values: vec![String::new()],
                 focus: 0,
                 caret: 0,

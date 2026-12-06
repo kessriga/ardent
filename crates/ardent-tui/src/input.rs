@@ -319,9 +319,6 @@ impl Browser {
             if frame.page_height == 0 || frame.width == 0 {
                 return;
             }
-            if let Some(top) = frame.first_row {
-                page.scroll = top;
-            }
             scroll(&mut page.scroll, action, frame);
             source::remember_top(page, frame.width);
         } else {
@@ -354,6 +351,7 @@ impl Browser {
 }
 
 fn scroll(offset: &mut usize, action: Action, frame: &Paging) {
+    *offset = frame.first_row.unwrap_or(*offset);
     if action == Action::PageUp {
         *offset = offset.saturating_sub(frame.page_height);
     } else if frame.more {
@@ -425,7 +423,8 @@ mod tests {
         use KeyCode::{Char, Down, Tab};
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
-            doc.declarations.insert((1, 1), "root.description".into());
+            doc.declarations.insert((1, 0), "root.description".into());
+            doc.declarations.insert((1, 1), "root.name".into());
             Ok(doc)
         };
         for start in [Tab, Char('p')] {

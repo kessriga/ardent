@@ -32,7 +32,8 @@ pub(super) fn resolve(
 ) -> Result<(), String> {
     let mut required = definitions.referenced_format_tags();
     required.extend(edited_format_tag);
-    if required.is_empty() {
+    let catalog = definitions.needs_tag_catalog();
+    if required.is_empty() && !catalog {
         return Ok(());
     }
     let mut deferred = required.clone();
@@ -43,7 +44,7 @@ pub(super) fn resolve(
             .copied()
             .filter(|id| id.split_once('.').is_some_and(|(ns, _)| ns == plugin.name))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() && !catalog {
             continue;
         }
         let declarations = match sources {
@@ -58,11 +59,13 @@ pub(super) fn resolve(
             }
         };
         deferred.retain(|id| !missing.contains(id));
+        // Scanner-only packages declare their implicit kinds through their outlines.
+        let collect_kinds = catalog && declarations.len() == 1;
         schemas.extend(declarations);
         missing.retain(|id| !schemas.contains_key(*id));
         let mut incomplete = !walk.errors.is_empty();
         for (i, file) in walk.files.iter().enumerate() {
-            if missing.is_empty() {
+            if missing.is_empty() && !collect_kinds {
                 break;
             }
             if file.format != index {
@@ -93,8 +96,8 @@ pub(super) fn resolve(
                 }
             };
             for node in nodes {
-                if missing.remove(node.type_tag.as_str()) {
-                    schemas.insert(node.type_tag, FormatTag::default());
+                if missing.remove(node.type_tag.as_str()) || collect_kinds {
+                    schemas.entry(node.type_tag).or_default();
                 }
             }
         }

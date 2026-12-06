@@ -73,14 +73,16 @@ pub(super) fn draw(
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
                     Color::LightBlue
                 }
-                Some(InspectionSubject::Action { .. }) => Color::Magenta,
+                Some(InspectionSubject::Action { .. } | InspectionSubject::Argument(_)) => {
+                    Color::Magenta
+                }
                 None => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
-                InspectionSubject::Action { .. } => "",
+                InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
@@ -188,6 +190,38 @@ pub(super) fn draw(
                 value_tags,
             );
             let width = usize::from(list.width);
+            let cells = width.saturating_sub(2);
+            if draft.is_none()
+                && let Some(description) = row
+                    .description(&open.document)
+                    .filter(|text| !text.is_empty())
+            {
+                let label = property_text(&prefix, &property.name, &property.value);
+                return Text::from(style.description_preview(&label, &description, cells));
+            }
+            if draft.is_none()
+                && !property.name.is_empty()
+                && row.declaration.as_deref() == Some("root.description")
+            {
+                let label = format!("{prefix}{}", printable(&property.name));
+                if index == selected || row.nested() {
+                    let (lines, page) = if index == selected {
+                        value.description(&prefix, property, cells, height)
+                    } else {
+                        super::description_page(
+                            &format!("{label}: {}", property.value),
+                            cells,
+                            height,
+                            0,
+                        )
+                    };
+                    if index == selected {
+                        paging = page;
+                    }
+                    return Text::from(lines).style(style.at(0));
+                }
+                return Text::from(style.description_preview(&label, &property.value, cells));
+            }
             if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
                 let (text, page) =
                     value.page(&prefix, property, &style, width.saturating_sub(2), height);
@@ -198,6 +232,22 @@ pub(super) fn draw(
             }
         });
         selected_list(frame, list, items, selected_line.saturating_sub(start));
+        if !list.is_empty()
+            && let Some(choices) = cursor
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.value_choices())
+        {
+            // Expanded descriptions above the draft can occupy several screen rows.
+            let anchor = list
+                .rows()
+                .position(|row| frame.buffer_mut()[(row.x, row.y)].symbol() == ">")
+                .unwrap_or(0);
+            let row = &rows[selected];
+            let column =
+                2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
+            super::dropdown::values(frame, list, anchor, column, choices);
+        }
     }
     paging
 }
@@ -231,10 +281,30 @@ impl PropertyValue {
         let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
-            && rendered.text != property_text(prefix, &property.name, &property.value)
+            && rendered.text
+                != if declaration == Some("root.description") {
+                    format!("{prefix}{}: {}", printable(&property.name), property.value)
+                } else {
+                    property_text(prefix, &property.name, &property.value)
+                }
         {
             *self = Self::default();
         }
+    }
+
+    fn description(
+        &self,
+        prefix: &str,
+        property: &Property,
+        width: usize,
+        height: usize,
+    ) -> (Vec<Line<'static>>, Paging) {
+        let mut rendered = self.rendered.borrow_mut();
+        if rendered.text.is_empty() || rendered.prefix != prefix {
+            rendered.prefix = prefix.into();
+            rendered.text = format!("{prefix}{}: {}", printable(&property.name), property.value);
+        }
+        super::description_page(&rendered.text, width, height, self.scroll)
     }
 
     fn page(
@@ -291,6 +361,124 @@ mod tests {
     use crate::render::{draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus, Screen};
+
+    #[test]
+    fn empty_lists_and_special_values_have_distinct_dropdown_labels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
+        terminal
+            .draw(|frame| super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0)))?;
+        let cells = terminal.backend().buffer().content();
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("No allowed values"));
+        assert!(
+            !cells
+                .iter()
+                .any(|cell| cell.modifier.contains(Modifier::REVERSED))
+        );
+        let choices = ["", "(empty)", "two\nlines"].map(String::from);
+        terminal.draw(|frame| {
+            super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, 1))
+        })?;
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains(r#""(empty)""#));
+        assert!(text.contains(r#""two\nlines""#));
+        let cells = terminal.backend().buffer();
+        let normal = cells[(0, 1)].bg;
+        let selected = cells[(0, 2)].bg;
+        assert_ne!(normal, Color::Reset);
+        assert_ne!(selected, normal);
+        assert_eq!(cells[(0, 2)].symbol(), " ");
+        assert_eq!(cells[(1, 2)].symbol(), "\"");
+        assert_eq!(cells[(13, 2)].bg, selected);
+        assert_eq!(cells[(13, 2)].symbol(), " ");
+        assert_eq!(cells[(14, 2)].bg, Color::Reset);
+        Ok(())
+    }
+
+    #[test]
+    fn constrained_property_editors_show_the_current_value_and_follow_selection() {
+        use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+        use ardent_core::tags::{FormatTag, PropertyDefinition};
+        use ardent_core::view::FieldValue;
+
+        let declaration = "demo.deadline";
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            doc.declarations.insert((1, 2), declaration.into());
+            doc.property_definitions.insert(
+                declaration.into(),
+                PropertyDefinition {
+                    allowed_values: Some(
+                        ["", "Friday", "Monday"]
+                            .map(|v| FieldValue::Text(v.into()))
+                            .into(),
+                    ),
+                    ..PropertyDefinition::new("String", true)
+                },
+            );
+            let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
+            target.row_name = declaration.into();
+            target.kind = EditKind::Source {
+                revision: doc.action_revision.clone(),
+            };
+            doc.tag_definitions.extend_format_metadata(
+                [(
+                    doc.outline.nodes[1].type_tag.clone(),
+                    FormatTag {
+                        edit_action: Some(NodeEditDeclaration {
+                            action: PrimaryAction::SetProperty(declaration.into()),
+                            editor: ArgumentEditor::SingleLine,
+                        }),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
+            Ok(doc)
+        };
+        for keys in [
+            vec![Char('e')],
+            vec![Tab, Down, Char('e')],
+            vec![Char('p'), Up, Char('e')],
+            vec![],
+        ] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            browser.key(Down, 6, false, &load);
+            if keys.is_empty() {
+                let preset = browser.property_editor;
+                let Screen::Outline(page) = &mut browser.opened.as_mut().expect("file").screen
+                else {
+                    unreachable!();
+                };
+                assert!(page.edit_source_choice(declaration, preset));
+            } else {
+                for key in &keys {
+                    browser.key(*key, 6, false, &load);
+                }
+            }
+            let screen = snapshot(&browser, 76, 30).0.join("\n");
+            for label in ["Friday", "(empty)", "Monday"] {
+                assert!(screen.contains(label), "{keys:?}: {screen}");
+            }
+            browser.key(Down, 6, false, &load);
+            let narrow = snapshot(&browser, 14, 14).0.join("\n");
+            assert!(narrow.contains("Monday"), "{keys:?}: {narrow}");
+            browser.key(Esc, 6, false, &load);
+            assert!(!browser.typing());
+            let Screen::Outline(page) = browser.screen().expect("outline") else {
+                unreachable!()
+            };
+            assert_eq!(page.document.properties[&1][2].value, "Friday");
+        }
+    }
 
     #[test]
     fn selected_and_wrapped_properties_use_the_same_marker_as_single_line_rows() {
@@ -360,6 +548,39 @@ mod tests {
         property.value.push('x');
         value.refresh_text("▸ ", &property, key);
         assert_eq!(value.scroll, 0);
+    }
+
+    #[test]
+    fn the_action_tag_lists_root_type_as_a_property_and_renders_its_type_as_a_tag() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let fields = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node");
+            fields[0].name = "type".into();
+            fields[0].value = "action".into();
+            doc.declarations.insert((1, 0), "root.type".into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |browser: &mut Browser, key| browser.key(key, 0, false, &load);
+        for key in [Down, Char('p'), Char('t')] {
+            press(&mut browser, key);
+        }
+        let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
+        assert!(screen(&browser).contains("#action properties"));
+        assert!(screen(&browser).contains("type: #tag"));
+        for _ in 0..15 {
+            if screen(&browser).contains("> ▸ properties:") {
+                break;
+            }
+            press(&mut browser, Down);
+        }
+        press(&mut browser, Char('l'));
+        let display = screen(&browser);
+        assert!(display.contains("▸ root.type"), "{display}");
+        assert!(!display.contains("#root.type"), "{display}");
     }
 
     #[test]
@@ -533,6 +754,10 @@ mod tests {
             let rows = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
+            let hidden_index = usize::from(collision.get());
+            doc.declarations
+                .insert((1, hidden_index), "root.description".into());
+            doc.declarations.insert((1, 2), "root.name".into());
             let checked = &mut rows[1];
             if collision.get() {
                 checked.name = "checkbox.checked".into();

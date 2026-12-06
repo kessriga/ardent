@@ -1,0 +1,181 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::tags::{ActionVerb, ValueType};
+use crate::view::FieldValue;
+
+/// Relative owners live only within one creation preview. The proposed child uses ".".
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftNode {
+    pub owner: String,
+    pub node_type: String,
+    pub supplied: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DraftProperty {
+    /// Stored properties are published in the authored tag view, separate from component inputs.
+    pub stored: bool,
+    pub owner: String,
+    pub declaration: String,
+    pub description: Option<String>,
+    pub value_type: ValueType,
+    pub allowed_values: Option<Vec<FieldValue>>,
+    pub constraint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+    pub required: bool,
+}
+
+impl DraftProperty {
+    pub fn label(&self) -> String {
+        let name = self
+            .declaration
+            .rsplit('.')
+            .next()
+            .unwrap_or(&self.declaration);
+        if self.owner == "." {
+            name.to_owned()
+        } else {
+            format!("{} / {name}", self.owner)
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CreateSignature {
+    pub child_type: String,
+    pub nodes: Vec<DraftNode>,
+    /// In the positional order accepted by the component's insertion interface.
+    pub properties: Vec<DraftProperty>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropertyBinding {
+    pub owner: String,
+    pub declaration: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Initialization {
+    Outstanding(Vec<DraftProperty>),
+    Complete(Vec<String>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewRequest {
+    pub verb: ActionVerb,
+    pub arguments: Vec<String>,
+    pub initialization: Vec<PropertyBinding>,
+    pub scope: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum ActionPreview {
+    Outstanding {
+        scope: String,
+        properties: Vec<DraftProperty>,
+    },
+    Complete {
+        node_path: String,
+        digest: String,
+    },
+}
+
+impl CreateSignature {
+    /// Translate the selector-first command shorthand before validating the request.
+    pub fn bind_positional(&self, values: &[String]) -> Result<Vec<PropertyBinding>, String> {
+        if values.len() > self.properties.len() {
+            return Err(format!(
+                "too many initialization values for {}",
+                self.child_type
+            ));
+        }
+        Ok(self
+            .properties
+            .iter()
+            .zip(values)
+            .map(|(property, value)| PropertyBinding {
+                owner: property.owner.clone(),
+                declaration: property.declaration.clone(),
+                value: value.clone(),
+            })
+            .collect())
+    }
+
+    pub fn resolve_values(&self, bindings: &[PropertyBinding]) -> Result<Initialization, String> {
+        let mut supplied = BTreeMap::new();
+        for binding in bindings {
+            if supplied
+                .insert(
+                    (binding.owner.as_str(), binding.declaration.as_str()),
+                    binding.value.as_str(),
+                )
+                .is_some()
+            {
+                return Err(format!(
+                    "duplicate value for {} on {}",
+                    binding.declaration, binding.owner
+                ));
+            }
+        }
+        let mut outstanding = Vec::new();
+        let mut ordered = Vec::new();
+        let mut supplied_slots = 0;
+        for property in &self.properties {
+            let value = supplied
+                .remove(&(property.owner.as_str(), property.declaration.as_str()))
+                .or(property.default_value.as_deref());
+            if let Some(value) = value {
+                if property.required && value.is_empty() {
+                    return Err(format!("{} is required", property.label()));
+                }
+                if property
+                    .value_type
+                    .parse_allowed(value, property.allowed_values.as_deref())
+                    .is_none()
+                {
+                    return Err(format!(
+                        "{} expects a permitted {:?} value",
+                        property.label(),
+                        property.value_type
+                    ));
+                }
+                if !property.stored {
+                    supplied_slots = ordered.len() + 1;
+                }
+            } else if property.required {
+                outstanding.push(property.clone());
+            }
+            if !property.stored {
+                ordered.push(value.unwrap_or_default().to_owned());
+            }
+        }
+        if let Some(((owner, declaration), _)) = supplied.first_key_value() {
+            return Err(format!("unexpected value for {declaration} on {owner}"));
+        }
+        if outstanding.is_empty() {
+            ordered.truncate(supplied_slots);
+            Ok(Initialization::Complete(ordered))
+        } else {
+            Ok(Initialization::Outstanding(outstanding))
+        }
+    }
+
+    pub fn validate_arguments(&self, values: &[String]) -> Result<(), String> {
+        match self.resolve_values(&self.bind_positional(values)?)? {
+            Initialization::Complete(_) => Ok(()),
+            Initialization::Outstanding(properties) => {
+                Err(format!("{} is required", properties[0].label()))
+            }
+        }
+    }
+
+    pub fn accepts(&self, values: &[String]) -> bool {
+        self.validate_arguments(values).is_ok()
+    }
+}

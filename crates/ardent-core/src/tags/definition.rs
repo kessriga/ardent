@@ -7,19 +7,45 @@ use serde::{Deserialize, Serialize};
 use super::{TagDefinitions, ValueType};
 
 /// Metadata displayed when inspecting a property declaration.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
     pub value_type: String,
+    pub allowed_values: Option<Vec<crate::view::FieldValue>>,
     pub inline: bool,
+    pub required: bool,
     pub show_when_empty: Option<bool>,
     pub description: Option<String>,
 }
 
 impl PropertyDefinition {
+    /// Read an editor value using the same type and membership checks as an action argument.
+    pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
+        if self.required && draft.is_empty() {
+            return None;
+        }
+        self.kind()?
+            .parse_allowed(draft, self.allowed_values.as_deref())
+    }
+
+    pub fn kind(&self) -> Option<ValueType> {
+        match self.value_type.as_str() {
+            "String" => Some(ValueType::String),
+            "Boolean" => Some(ValueType::Boolean),
+            "Number" => Some(ValueType::Number),
+            "Integer" => Some(ValueType::Integer),
+            "Tag" => Some(ValueType::Tag),
+            "Property" => Some(ValueType::Property),
+            "ValueType" | "TypeReference" => Some(ValueType::TypeReference),
+            _ => None,
+        }
+    }
+
     pub fn new(value_type: impl Into<String>, inline: bool) -> Self {
         Self {
             value_type: value_type.into(),
             inline,
+            required: false,
+            allowed_values: None,
             show_when_empty: None,
             description: None,
         }
@@ -31,6 +57,14 @@ impl PropertyDefinition {
 pub enum MemberDefinition {
     Type(ValueType),
     Detailed {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        required: bool,
+        #[serde(
+            default,
+            rename = "allowed-values",
+            skip_serializing_if = "Option::is_none"
+        )]
+        allowed_values: Option<Vec<super::DeclarationValue>>,
         #[serde(rename = "value-type", alias = "type")]
         kind: ValueType,
         #[serde(default, alias = "visible")]
@@ -60,10 +94,16 @@ impl MemberDefinition {
         let mut definition = PropertyDefinition::new(format!("{kind:?}"), inline);
         if let Self::Detailed {
             description,
+            required,
+            allowed_values,
             show_when_empty,
             ..
         } = self
         {
+            definition.required = *required;
+            definition.allowed_values = allowed_values
+                .as_ref()
+                .map(|values| values.iter().map(super::DeclarationValue::value).collect());
             definition.description.clone_from(description);
             definition.show_when_empty = *show_when_empty;
         }
@@ -72,6 +112,58 @@ impl MemberDefinition {
 }
 
 impl TagDefinitions {
+    fn project_members(&self) -> impl Iterator<Item = &Members> {
+        self.custom
+            .values()
+            .map(|tag| &tag.properties)
+            .chain(self.extensions.values().map(|tag| &tag.properties))
+    }
+
+    /// Fields with unrestricted tag references need the full catalog of enabled formats.
+    pub fn needs_tag_catalog(&self) -> bool {
+        self.project_members().any(|members| {
+            members.values().any(|member| {
+                matches!(
+                    member,
+                    MemberDefinition::Type(ValueType::Tag)
+                        | MemberDefinition::Detailed {
+                            kind: ValueType::Tag,
+                            allowed_values: None,
+                            ..
+                        }
+                )
+            })
+        })
+    }
+
+    pub(super) fn configured_tag_values(&self) -> impl Iterator<Item = &str> {
+        let choices = self.project_members().flat_map(|members| {
+            members.iter().flat_map(|(_, member)| match member {
+                MemberDefinition::Detailed {
+                    kind: ValueType::Tag,
+                    allowed_values: Some(values),
+                    ..
+                } => values.as_slice(),
+                _ => &[],
+            })
+        });
+        let defaults = self
+            .custom
+            .values()
+            .map(|tag| &tag.child_defaults)
+            .chain(self.extensions.values().map(|tag| &tag.child_defaults))
+            .flat_map(|defaults| defaults.values())
+            .flat_map(|fields| fields.iter())
+            .filter_map(|(key, value)| {
+                let (_, member) = self.project_property_source(key)?;
+                (member.settings().0 == ValueType::Tag).then_some(value)
+            });
+        choices.chain(defaults).filter_map(|value| match value {
+            super::DeclarationValue::Text(tag) => Some(tag.as_str()),
+            _ => None,
+        })
+    }
+
     /// Locate a qualified declaration in the project configuration. Inherited members keep the declaring tag's key.
     pub fn project_property_source(&self, key: &str) -> Option<(&'static str, &MemberDefinition)> {
         let (owner, name) = key.rsplit_once('.')?;
@@ -107,6 +199,8 @@ impl TagDefinitions {
                 *member = MemberDefinition::Detailed {
                     kind: *kind,
                     inline: true,
+                    required: false,
+                    allowed_values: None,
                     show_when_empty: None,
                     description: None,
                 };

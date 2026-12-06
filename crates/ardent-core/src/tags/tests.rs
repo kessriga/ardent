@@ -14,10 +14,9 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     for (key, kind) in [
         ("root.name", "String"),
         ("action.enabled", "Boolean"),
-        ("action.arguments", "List<String>"),
+        ("action.offered", "List<Action>"),
+        ("action.arguments", "List<Argument>"),
         ("action.granted-by", "List<Tag>"),
-        ("action.allowed-properties", "List<Property>"),
-        ("action.allowed-types", "List<Tag>"),
     ] {
         assert!(metadata.properties.iter().any(|name| name == key), "{key}");
         assert_eq!(
@@ -27,6 +26,21 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
             kind
         );
     }
+    let argument = defs.inspect_tag("argument").ok_or("missing argument tag")?;
+    assert_eq!(defs.prototypes("argument"), Some(vec!["root"]));
+    for key in [
+        "root.name",
+        "root.description",
+        "argument.required",
+        "argument.value-type",
+        "argument.allowed-values",
+    ] {
+        assert!(argument.properties.iter().any(|p| p == key));
+    }
+    assert!(
+        defs.property_definition("property.allowed-values")
+            .is_some()
+    );
     assert!(defs.tag_color("set-property").is_some());
     Ok(())
 }
@@ -436,8 +450,10 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
             value_type: "Integer".into(),
+            required: false,
             inline: true,
             show_when_empty: None,
+            allowed_values: None,
             description: Some("Priority of the issue.".into())
         })
     );
@@ -555,6 +571,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         [
             "root.description",
             "root.show-when-empty",
+            "property.required",
             "property.value-type",
             "property.inline",
             "issue.priority",
@@ -602,7 +619,7 @@ tag-extensions:
     ]);
     assert_eq!(defs.assignment(&fields)?.properties[0].value, "Ada");
     assert_eq!(
-        defs.property_definition("tag.allow-custom-properties")
+        defs.property_definition("tag.final")
             .ok_or("permission declaration")?
             .value_type,
         "Boolean"
@@ -611,40 +628,47 @@ tag-extensions:
 }
 
 #[test]
-fn permissions_control_additions_to_their_owner_independently() {
+fn final_definitions_accept_values_and_reject_structural_extensions() {
     let config = r##"schema: 1
 tag-definitions:
-  review: {color: "#4477aa", allow-custom-properties: false, children: [review]}
+  review: {color: "#4477aa", final: true, children: [review], properties: {priority: integer}}
+  label: {color: "#222222"}
 tag-extensions:
-  review: {children: [approval]}
+  review: {tags: [label], show-when-empty: false}
 "##;
-    assert!(Config::from_yaml(config).is_ok());
-    for (yaml, expected) in [
-        (
-            config.replace("allow-custom-properties", "allow-custom-children"),
-            "approval",
-        ),
-        (
-            config.replace("children: [approval]", "properties: {reviewer: string}"),
-            "reviewer",
-        ),
-        (config.replace("[approval]", "[review]"), "already declared"),
-        (config.replace("[approval]", "[' ']"), "blank"),
-        (
-            config.replace(
-                "review: {children: [approval]}",
-                "unknown: {children: [approval]}",
-            ),
-            "unknown",
-        ),
-    ] {
-        let error = Config::from_yaml(&yaml).expect_err("invalid extension");
-        assert!(error.to_string().contains(expected), "{error}");
+    let defs = Config::from_yaml(config)
+        .expect("existing properties can be set")
+        .tag_definitions;
+    let inspect = defs.inspect_tag("review").expect("review");
+    assert!(inspect.is_final);
+    assert_eq!(inspect.tags, ["label"]);
+    assert!(!inspect.show_when_empty);
+    assert!(!defs.inspect_tag("label").expect("label").is_final);
+    for extension in ["children: [approval]", "properties: {reviewer: string}"] {
+        let closed = config.replace("tags: [label], show-when-empty: false", extension);
+        assert!(Config::from_yaml(&closed).is_err());
+        assert!(Config::from_yaml(&closed.replace("final: true", "final: false")).is_ok());
+        for legacy in [
+            "allow-custom-children: false",
+            "allow-custom-properties: false",
+            "allow-custom-children: true, allow-custom-properties: false",
+        ] {
+            assert!(Config::from_yaml(&closed.replace("final: true", legacy)).is_err());
+        }
     }
-    let properties_only = config
-        .replace("allow-custom-properties", "allow-custom-children")
-        .replace("children: [approval]", "properties: {reviewer: string}");
-    assert!(Config::from_yaml(&properties_only).is_ok());
+    for bad in [
+        "final: null",
+        "final: perhaps",
+        "final: true, allow-custom-children: true",
+        "unrecognized: true",
+    ] {
+        assert!(
+            Config::from_yaml(&config.replace("final: true", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    let field: Fields = [("review.priority".into(), FieldValue::Integer(3))].into();
+    assert!(defs.assignment_for_type(Some("review"), &field).is_ok());
     assert!(ConfigScope::User.parse(config).is_err());
 }
 
@@ -703,7 +727,7 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
         )
         .is_err()
     );
-    tag.allow_custom_properties = true;
+    tag.is_final = false;
     defs.resolve_formats(BTreeMap::from([("rust.fn".into(), tag)]), BTreeSet::new())?;
     assert_eq!(defs.required_children("rust.fn", &[])?, ["params"]);
     assert_eq!(
@@ -871,7 +895,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     assert_eq!(review.type_tag.as_deref(), Some("tag"));
     assert_eq!(review.tags, ["issue"]);
     assert_eq!(review.color, Some(Rgb(0, 0, 255)));
-    assert!(review.allow_custom_children && review.allow_custom_properties);
+    assert!(!review.is_final);
     assert_eq!(review.children, ["review", "approval"]);
     assert!(review.properties.contains(&"issue.priority".to_owned()));
     assert_eq!(
@@ -1124,4 +1148,52 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
         ]
     );
     Ok(())
+}
+
+#[test]
+fn property_and_argument_rules_distinguish_types_and_empty_choices() {
+    let mut property = PropertyDefinition::new("String", false);
+    assert_eq!(
+        property.parse("done"),
+        Some(FieldValue::Text("done".into()))
+    );
+    property.allowed_values = Some(vec![FieldValue::Text(String::new())]);
+    assert!(property.parse("").is_some());
+    property.required = true;
+    assert!(property.parse("").is_none());
+    property.allowed_values = None;
+    assert!(property.parse("").is_none());
+    property.allowed_values = Some(vec![]);
+    assert_eq!(property.parse("done"), None);
+    property.allowed_values = Some(vec![
+        FieldValue::Text("todo".into()),
+        FieldValue::Text("done".into()),
+    ]);
+    assert!(property.parse("done").is_some());
+    assert!(property.parse("other").is_none());
+    property.value_type = "Number".into();
+    property.allowed_values = Some(vec![FieldValue::Number(1.0)]);
+    assert_eq!(property.parse("1"), Some(FieldValue::Number(1.0)));
+    property.value_type = "Boolean".into();
+    property.allowed_values = Some(vec![FieldValue::Flag(false)]);
+    assert_eq!(property.parse("false"), Some(FieldValue::Flag(false)));
+    assert!(property.parse("true").is_none());
+    for (verb, reference, kind) in [
+        (ActionVerb::CreateNode, "rust.field", ValueType::Tag),
+        (
+            ActionVerb::SetProperty,
+            "rust.field.declared-type",
+            ValueType::Property,
+        ),
+    ] {
+        let selector =
+            crate::actions::ActionParameter::selector(verb, [reference.into()]).expect("selector");
+        assert_eq!(selector.value_type, kind);
+        let choices = selector.allowed_values.as_deref();
+        assert_eq!(
+            kind.parse_allowed(reference, choices),
+            Some(FieldValue::Text(reference.into()))
+        );
+        assert!(kind.parse_allowed("other.name", choices).is_none());
+    }
 }

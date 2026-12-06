@@ -22,6 +22,7 @@ pub(crate) struct InspectorAction {
     pub(crate) enabled: bool,
     pub(crate) can_change_enabled: bool,
     pub(crate) supported: bool,
+    pub(crate) rejection: Option<String>,
     pub(crate) contributors: Vec<String>,
     pub(crate) label: String,
     pub(crate) signature: Signature,
@@ -31,16 +32,6 @@ pub(crate) struct InspectorAction {
 pub(crate) struct Signature {
     pub(crate) arguments: Vec<ActionParameter>,
     pub(crate) editor: Option<ArgumentEditor>,
-}
-
-pub(crate) fn parameter_label(arg: &ActionParameter) -> String {
-    let required = if arg.required { "required" } else { "optional" };
-    let mut text = format!("{} ({required} text)", arg.name);
-    if let Some(constraint) = &arg.constraint {
-        text.push_str(": ");
-        text.push_str(constraint);
-    }
-    text
 }
 
 impl InspectorAction {
@@ -109,6 +100,7 @@ impl InspectorAction {
             signature,
             enabled: true,
             supported: true,
+            rejection: None,
             can_change_enabled: path == target,
             contributors: Vec::new(),
             node_path: path.into(),
@@ -122,6 +114,7 @@ impl InspectorAction {
             key,
             signature: Signature::default(),
             supported: false,
+            rejection: None,
             enabled: false,
             can_change_enabled: overridden,
             contributors: Vec::new(),
@@ -207,6 +200,7 @@ fn describe_instance(
 ) -> Vec<InspectorAction> {
     let selected = &doc.outline.nodes[node];
     let path = &selected.path;
+    let rejected = std::mem::take(&mut snapshot.supported.rejected_creations);
     let mut own = BTreeMap::new();
     let mut descendants = Vec::new();
     for mut action in InspectorAction::explain(path, snapshot.supported) {
@@ -234,6 +228,9 @@ fn describe_instance(
             action.label = format!("set-contents (#{})", declaration.target);
             action
         };
+        if declaration.verb == ActionVerb::CreateNode {
+            action.rejection = rejected.get(&declaration.target).cloned();
+        }
         action.declaration = Some(declaration);
         action.contributors = contributors;
         rows.push(action);
@@ -248,6 +245,13 @@ fn describe_instance(
     attach_descendant_grants(doc, &mut descendants);
     rows.extend(own.into_values());
     rows.extend(descendants);
+    for action in &mut rows {
+        if let Some(key) = action.key.strip_prefix("set-property ")
+            && let Some(value) = action.signature.arguments.get_mut(1)
+        {
+            value.resolve_property(key, &doc.tag_definitions);
+        }
+    }
     rows
 }
 

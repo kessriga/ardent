@@ -1,32 +1,114 @@
 use ardent_format_guest::actions::{Argument, Grant, Guest, Insertion, Signature};
 use tree_sitter::Node;
-use unicode_normalization::UnicodeNormalization;
 
-use super::{Component, ENGINE, tags};
+use super::{Component, ENGINE, parameters, tags};
+use declaration::Form;
 
-const FUNCTION: &str = "rust.fn";
+mod declaration;
+mod insertion;
+mod names;
+
+pub(super) fn constraint(child: &str, argument: &str) -> Option<&'static str> {
+    declaration::constraint(child, argument)
+}
+
+const SCOPES: &[&str] = &["file", "mod", "body"];
+const ITEMS: &[&str] = &[
+    "fn",
+    "mod",
+    "inherent-impl",
+    "trait-impl",
+    "trait",
+    "struct",
+    "enum",
+    "union",
+    "const",
+    "static",
+    "type",
+    "macro",
+    "extern",
+];
+const ASSOCIATED: &[&str] = &["fn", "const", "type"];
+const ANNOTATED: &[&str] = &[
+    "file",
+    "body",
+    "mod",
+    "inherent-impl",
+    "trait-impl",
+    "trait",
+    "fn",
+    "struct",
+    "enum",
+    "union",
+    "const",
+    "static",
+    "type",
+    "macro",
+    "extern",
+    "field",
+    "variant",
+    "generic",
+    "parameter",
+];
+const LISTS: &[(&str, &[&str])] = &[
+    ("struct", &["field"]),
+    ("union", &["field"]),
+    ("variant", &["field"]),
+    ("enum", &["variant"]),
+    ("params", &["parameter", "receiver"]),
+    ("generic-params", &["generic"]),
+    ("where", &["where-predicate"]),
+];
+
+fn pairs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SCOPES
+        .iter()
+        .flat_map(|p| ITEMS.iter().map(move |c| (*p, *c)))
+        .chain(
+            ["inherent-impl", "trait"]
+                .into_iter()
+                .flat_map(|p| ASSOCIATED.iter().map(move |c| (p, *c))),
+        )
+        .chain(["fn", "static", "type"].into_iter().map(|c| ("extern", c)))
+        .chain(
+            LISTS
+                .iter()
+                .flat_map(|(p, cs)| cs.iter().map(move |c| (*p, *c))),
+        )
+        .chain(ANNOTATED.iter().flat_map(|p| {
+            ["attribute", "doc-comment"]
+                .into_iter()
+                .map(move |c| (*p, c))
+        }))
+}
 
 impl Guest for Component {
     fn grants() -> Vec<Grant> {
-        ["inherent-impl", "mod"]
-            .into_iter()
-            .map(|owner| Grant {
+        pairs()
+            .map(|(owner, child)| Grant {
                 owner: owner.into(),
-                child_type: FUNCTION.into(),
+                child_type: format!("rust.{child}"),
             })
             .collect()
     }
 
     fn signatures(source: Vec<u8>, parent: Option<u32>) -> Result<Vec<Signature>, String> {
-        Ok(with_body(&source, parent, |_| Signature {
-            child_type: FUNCTION.into(),
-            arguments: vec![Argument {
-                name: "name".into(),
-                required: true,
-            }],
+        Ok(with_target(&source, parent, |target| {
+            target
+                .choices()
+                .map(|child| Signature {
+                    child_type: format!("rust.{child}"),
+                    arguments: declaration::inputs(child, target.form())
+                        .iter()
+                        .map(|name| Argument {
+                            name: (*name).into(),
+                            required: true,
+                        })
+                        .collect(),
+                })
+                .collect()
         })?
-        .into_iter()
-        .collect())
+        .unwrap_or_default())
     }
 
     fn prepare(
@@ -35,17 +117,17 @@ impl Guest for Component {
         child_type: String,
         arguments: Vec<String>,
     ) -> Result<Insertion, String> {
-        if child_type != FUNCTION {
-            return Err(format!("unsupported child type {child_type}"));
-        }
-        let [name] = arguments.as_slice() else {
-            return Err("rust.fn requires exactly one argument: name".into());
-        };
-        if !valid_identifier(name) {
-            return Err("name must be one Rust function identifier".into());
-        }
-        with_body(&source, parent, |body| insert(body, &source, name))?
-            .ok_or("creating a function requires an inherent impl or an inline module")?
+        let child = child_type
+            .strip_prefix("rust.")
+            .ok_or("unknown Rust child type")?;
+        with_target(&source, parent, |target| {
+            if !target.choices().any(|choice| choice == child) {
+                return Err(format!("cannot create {child_type} at this location"));
+            }
+            let declaration = declaration::render(child, target.form(), &arguments)?;
+            target.insert(&source, child, &declaration, &arguments)
+        })?
+        .ok_or("missing parent")?
     }
 }
 
@@ -58,126 +140,186 @@ pub(super) fn valid_identifier(name: &str) -> bool {
         && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
 }
 
-fn with_body<T>(
+struct Target<'a, 'tree> {
+    tag: &'a str,
+    syntax: Option<Node<'tree>>,
+    start: usize,
+}
+
+fn with_target<T>(
     source: &[u8],
     parent: Option<u32>,
-    read: impl Fn(Node<'_>) -> T,
+    read: impl FnOnce(Target<'_, '_>) -> T,
 ) -> Result<Option<T>, String> {
-    let Some(parent) = parent else {
-        return Ok(None);
-    };
     ENGINE.with(|engine| {
-        let engine = engine.as_ref().map_err(ToString::to_string)?;
-        let mut matches = engine
-            .collect(source, |index, kind, syntax, _| {
-                if index != parent
-                    || !(kind == "mod"
-                        || (kind == "impl" && tags::impl_type(syntax) == "inherent-impl"))
-                {
-                    return None;
-                }
-                syntax.child_by_field_name("body").map(&read)
+        engine
+            .as_ref()
+            .map_err(ToString::to_string)?
+            .with_target(source, parent, |kind, syntax, span| {
+                let tag = match (kind, syntax) {
+                    ("impl", Some(node)) => tags::impl_type(node),
+                    _ => kind,
+                };
+                read(Target {
+                    tag,
+                    syntax,
+                    start: span.start,
+                })
             })
-            .map_err(|error| error.to_string())?;
-        Ok(matches.pop())
+            .map_err(|err| err.to_string())
     })
 }
 
-fn insert(body: Node<'_>, source: &[u8], name: &str) -> Result<Insertion, String> {
-    let spelling = name.strip_prefix("r#").unwrap_or(name);
-    let mut cursor = body.walk();
-    let mut member_indent = None;
-    for member in body.named_children(&mut cursor) {
-        let prefix = line_prefix(source, member.start_byte());
-        if member_indent.is_none() && !prefix.is_empty() && prefix.iter().all(is_indent) {
-            member_indent = Some(prefix);
+impl<'tree> Target<'_, 'tree> {
+    fn container(&self) -> Option<Node<'tree>> {
+        let node = self.syntax?;
+        match self.tag {
+            "file" | "body" | "params" | "generic-params" | "where" => Some(node),
+            _ => node.child_by_field_name("body"),
         }
-        let has_value_name = match member.kind() {
-            "function_item" | "const_item" | "function_signature_item" | "static_item" => true,
-            "struct_item" => member
-                .child_by_field_name("body")
-                .is_none_or(|body| body.kind() == "ordered_field_declaration_list"),
-            _ => false,
+    }
+
+    fn form(&self) -> Form {
+        match self.tag {
+            "trait" => Form::Trait,
+            "extern" => Form::Foreign,
+            _ if self
+                .container()
+                .is_some_and(|n| n.kind() == "ordered_field_declaration_list") =>
+            {
+                Form::Tuple
+            }
+            _ => Form::Definition,
+        }
+    }
+
+    fn choices(&self) -> impl Iterator<Item = &'static str> + '_ {
+        pairs().filter_map(|(parent, child)| {
+            if parent != self.tag {
+                return None;
+            }
+            let eligible = match child {
+                "receiver" => self.syntax.is_some_and(can_accept_receiver),
+                "attribute" | "doc-comment" => self.syntax.is_some(),
+                "generic" | "where-predicate" => true,
+                _ => self.container().is_some(),
+            };
+            eligible.then_some(child)
+        })
+    }
+
+    fn insert(
+        &self,
+        source: &[u8],
+        child: &str,
+        text: &str,
+        args: &[String],
+    ) -> Result<Insertion, String> {
+        if matches!(child, "attribute" | "doc-comment") {
+            return self.annotation(source, child, text);
+        }
+        if child == "generic" {
+            return self.insert_generic(source, text);
+        }
+        let Some(container) = self.container() else {
+            let content = match child {
+                "where-predicate" => format!(" where {text} "),
+                _ => return Err("missing written body".into()),
+            };
+            return insertion::at(self.start, content);
         };
-        if has_value_name
-            && let Some(existing) = member.child_by_field_name("name")
-            && let Ok(existing) = existing.utf8_text(source)
-            && existing
-                .strip_prefix("r#")
-                .unwrap_or(existing)
-                .nfc()
-                .eq(spelling.nfc())
-        {
-            return Err(format!("name {name} is already in use in this block"));
+        if declaration::inputs(child, self.form()).first() == Some(&"name") {
+            names::check(container, source, child, &args[0])?;
+        }
+        match self.tag {
+            "where" | "params" | "generic-params" | "enum" | "struct" | "union" | "variant" => {
+                insertion::in_list(container, source, child, text)
+            }
+            "file" => insertion::end_of_file(source, text),
+            "body" => insertion::in_function_body(container, source, text),
+            _ => insertion::append_block(container, source, text),
+        }
+    }
+    fn insert_generic(&self, source: &[u8], text: &str) -> Result<Insertion, String> {
+        use syn::GenericParam;
+        let parameter =
+            syn::parse_str::<GenericParam>(text).map_err(|_| "expected one generic parameter")?;
+        let (ident, prefix) = match &parameter {
+            GenericParam::Lifetime(p) => (&p.lifetime.ident, "'"),
+            GenericParam::Type(p) if p.default.is_none() => (&p.ident, ""),
+            GenericParam::Const(p) if p.default.is_none() => (&p.ident, ""),
+            _ => return Err("function generic parameters cannot have defaults".into()),
+        };
+        let name = ident.to_string();
+        if !valid_identifier(&name) {
+            return Err("invalid generic parameter name".into());
+        }
+        let Some(container) = self.syntax else {
+            return insertion::at(self.start, format!("<{text}>"));
+        };
+        names::check(container, source, "generic", &format!("{prefix}{name}"))?;
+        if matches!(parameter, GenericParam::Lifetime(_)) {
+            insertion::prepend_list(container, text)
+        } else {
+            insertion::in_list(container, source, "generic", text)
         }
     }
 
-    let close = body
-        .end_byte()
-        .checked_sub(1)
-        .ok_or("missing closing brace")?;
-    if source.get(close) != Some(&b'}') {
-        return Err("missing closing brace".into());
-    }
-    let closing_prefix = line_prefix(source, close);
-    let closing_on_own_line = closing_prefix.iter().all(is_indent);
-    let base_indent = if closing_on_own_line {
-        closing_prefix
-    } else {
-        let start = body.parent().ok_or("missing enclosing item")?.start_byte();
-        line_prefix(source, start)
-            .split(|b| !is_indent(b))
-            .next()
-            .unwrap_or_default()
-    };
-    let newline: &[u8] = match source[..close]
-        .iter()
-        .rposition(|b| *b == b'\n')
-        .or_else(|| source.iter().position(|b| *b == b'\n'))
-    {
-        Some(i) if i > 0 && source[i - 1] == b'\r' => b"\r\n",
-        _ => b"\n",
-    };
-    let offset = if closing_on_own_line {
-        close - closing_prefix.len()
-    } else {
-        close
-    };
-    let mut bytes = Vec::new();
-    if !closing_on_own_line {
-        bytes.extend_from_slice(newline);
-    }
-    if let Some(indent) = member_indent {
-        bytes.extend_from_slice(indent);
-    } else {
-        bytes.extend_from_slice(base_indent);
-        bytes.extend_from_slice(if base_indent.contains(&b'\t') {
-            b"\t"
+    fn annotation(&self, source: &[u8], child: &str, text: &str) -> Result<Insertion, String> {
+        let inner = matches!(self.tag, "file" | "body");
+        let annotation = match (child, inner) {
+            ("attribute", true) => format!("#![{text}]"),
+            ("attribute", false) => format!("#[{text}]"),
+            (_, true) => format!("//! {text}"),
+            (_, false) => format!("/// {text}"),
+        };
+        let offset = match self.tag {
+            "file" => self
+                .syntax
+                .and_then(|root| root.named_child(0))
+                .filter(|first| first.kind() == "shebang")
+                .map_or_else(
+                    || {
+                        if source.starts_with(b"\xef\xbb\xbf") {
+                            3
+                        } else {
+                            0
+                        }
+                    },
+                    |line| line.end_byte(),
+                ),
+            "body" => self
+                .syntax
+                .and_then(|n| n.child(0))
+                .ok_or("missing opening brace")?
+                .end_byte(),
+            _ => self.start,
+        };
+        let annotation = if offset == source.len() && offset > 0 && source[offset - 1] != b'\n' {
+            format!("{}{annotation}", insertion::newline(source, offset))
         } else {
-            b"    "
-        });
+            annotation
+        };
+        insertion::prefix_line(source, offset, &annotation)
     }
-    bytes.extend_from_slice(format!("fn {name}() {{}}").as_bytes());
-    bytes.extend_from_slice(newline);
-    if !closing_on_own_line {
-        bytes.extend_from_slice(base_indent);
-    }
-    Ok(Insertion {
-        offset: u32::try_from(offset).map_err(|_| "source exceeds offset limit")?,
-        bytes,
-    })
 }
 
-fn is_indent(b: &u8) -> bool {
-    matches!(*b, b' ' | b'\t')
+fn can_accept_receiver(params: Node<'_>) -> bool {
+    let owner = params
+        .parent()
+        .and_then(|f| f.parent())
+        .and_then(|list| list.parent());
+    owner.is_some_and(|n| matches!(n.kind(), "impl_item" | "trait_item"))
+        && !params
+            .named_children(&mut params.walk())
+            .any(parameters::is_receiver)
 }
 
-fn line_prefix(source: &[u8], offset: usize) -> &[u8] {
-    source[..offset]
-        .rsplit(|b| *b == b'\n')
-        .next()
-        .unwrap_or_default()
-}
+#[cfg(test)]
+mod coverage;
+
+#[cfg(test)]
+const FUNCTION: &str = "rust.fn";
 
 #[cfg(test)]
 mod tests {
@@ -190,7 +332,11 @@ mod tests {
         let tags = Component::values(source.to_vec())?;
         let types: Vec<_> = tags.iter().map(|g| g.tag.as_str()).collect();
         assert_eq!(types, ["inherent-impl", "inherent-impl", "trait-impl"]);
-        assert!(Component::signatures(source.to_vec(), Some(2))?.is_empty());
+        assert!(
+            !Component::signatures(source.to_vec(), Some(2))?
+                .iter()
+                .any(|s| s.child_type == FUNCTION)
+        );
         let index = Some(1);
         assert_eq!(
             Component::signatures(source.to_vec(), index)?[0].arguments[0].name,

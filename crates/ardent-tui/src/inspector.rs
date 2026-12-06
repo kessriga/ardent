@@ -24,7 +24,7 @@ pub(crate) enum InspectionKind {
 
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
-    Action(&'a [folds::Field]),
+    Action(&'a str, &'a [folds::Field]),
     Property(&'a str, &'a [Property]),
     Tag(&'a str),
     Child(&'a str, &'a str),
@@ -38,6 +38,7 @@ pub(crate) enum ActionOwner {
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Argument(String),
     Action {
         label: String,
         owner: ActionOwner,
@@ -58,7 +59,9 @@ impl InspectionSubject {
         fields: &'a [folds::Field],
     ) -> InspectionRows<'a> {
         match self {
-            Self::Action { .. } => InspectionRows::Action(fields),
+            Self::Action { label, .. } | Self::Argument(label) => {
+                InspectionRows::Action(label, fields)
+            }
             Self::Property(key) => InspectionRows::Property(key, rows),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -67,16 +70,17 @@ impl InspectionSubject {
 
     pub(crate) fn title(&self) -> Cow<'_, str> {
         match self {
-            Self::Action { label: key, .. } | Self::Property(key) | Self::Tag(key) => {
-                Cow::Borrowed(key)
-            }
+            Self::Action { label: key, .. }
+            | Self::Argument(key)
+            | Self::Property(key)
+            | Self::Tag(key) => Cow::Borrowed(key),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Action { .. } | Self::Property(_) | Self::Child { .. } => {
+            Self::Action { .. } | Self::Argument(_) | Self::Property(_) | Self::Child { .. } => {
                 InspectionKind::Property
             }
             Self::Tag(_) => InspectionKind::Tag,
@@ -110,7 +114,7 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
-            InspectionSubject::Action { .. } => None,
+            InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -124,6 +128,14 @@ fn metadata(
     owner: &str,
     definitions: &TagDefinitions,
 ) -> Vec<Property> {
+    let allowed = definition.allowed_values.as_ref().map(|values| {
+        let kind = definition.kind();
+        values
+            .iter()
+            .filter_map(|value| kind?.display(value))
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
     let description = definition.description.or_else(|| {
         definitions
             .project_property_source(owner)
@@ -134,6 +146,8 @@ fn metadata(
         ("description", description),
         ("value-type", Some(definition.value_type)),
         ("inline", Some(definition.inline.to_string())),
+        ("required", Some(definition.required.to_string())),
+        ("allowed-values", allowed),
         (
             "show-when-empty",
             Some(
@@ -165,6 +179,8 @@ fn metadata_key(name: &str) -> Option<&'static str> {
         "name" => Some("root.name"),
         "value-type" => Some("property.value-type"),
         "inline" => Some("property.inline"),
+        "required" => Some("property.required"),
+        "allowed-values" => Some("property.allowed-values"),
         "show-when-empty" => Some("root.show-when-empty"),
         "description" => Some("root.description"),
         _ => None,
@@ -172,7 +188,7 @@ fn metadata_key(name: &str) -> Option<&'static str> {
 }
 
 impl Document {
-    fn definition(&self, key: &str) -> Option<PropertyDefinition> {
+    pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
         self.property_definitions
             .get(key)
             .cloned()
@@ -223,6 +239,10 @@ impl Page {
                     },
                     Vec::new(),
                 )
+            }
+            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => {
+                action_fields = properties.to_vec();
+                (InspectionSubject::Argument(name.to_owned()), Vec::new())
             }
             (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
                 self.document.tag_definitions.inspect_tag(id)?;
@@ -381,6 +401,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::io;
 
     use ardent_core::config::BrowserPreferences;
     use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
@@ -462,7 +483,7 @@ mod tests {
             press(&mut browser, key);
         }
         let values = screen(&browser);
-        assert!(!values.contains("allow-custom-children"), "{values}");
+        assert!(!values.contains("final:"), "{values}");
         press(&mut browser, Char('t'));
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('g'));
@@ -471,8 +492,7 @@ mod tests {
             "#rust.fn properties",
             "type: #tag",
             "tags: #rust.vis-item",
-            "allow-custom-children: false",
-            "allow-custom-properties: false",
+            "final: true",
             "children: generic-params, params, where, body",
             "properties:",
         ] {
@@ -717,14 +737,18 @@ mod tests {
         .expect("valid bindings");
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
+            doc.declarations.insert((1, 0), "root.description".into());
+            doc.declarations.insert((1, 1), "root.name".into());
             doc.declarations.insert((1, 2), "task.deadline".into());
             doc.property_definitions.insert(
                 "task.deadline".into(),
                 PropertyDefinition {
                     value_type: "String".into(),
+                    required: false,
                     inline: true,
                     show_when_empty: None,
                     description: Some("When the task is due.".into()),
+                    allowed_values: None,
                 },
             );
             Ok(doc)
@@ -764,14 +788,16 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            press(&mut browser, Down);
-            press(&mut browser, Down);
+            for _ in 0..4 {
+                press(&mut browser, Down);
+            }
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
-            press(&mut browser, Down);
-            press(&mut browser, Down);
+            for _ in 0..4 {
+                press(&mut browser, Down);
+            }
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);
@@ -827,6 +853,13 @@ mod tests {
         assert!(screen(&browser).0.join("\n").contains("root.description"));
         browser.key(Esc, 0, false, &load);
         assert_eq!(screen(&browser).0, last);
+        let wide = |browser: &Browser| snapshot(browser, 90, 8);
+        let (last_wide, page_wide) = wide(&browser);
+        assert!(last_wide.join("\n").contains("END"));
+        browser.handle_key(PageUp.into(), &page_wide, &load, |_, _, _| {
+            Err(io::Error::other("unexpected edit"))
+        });
+        assert!(!wide(&browser).0.join("\n").contains("END"));
         for _ in 0..20 {
             browser.key(PageUp, page.page_height, false, &load);
         }

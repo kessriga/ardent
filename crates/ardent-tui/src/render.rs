@@ -1,5 +1,8 @@
 //! Draw the directory explorer, the open outline and its source on a Ratatui frame.
 
+mod description;
+pub(super) mod dropdown;
+pub(crate) use description::{description_page, description_preview};
 mod formula;
 mod pane_hints;
 mod properties;
@@ -49,6 +52,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
+        && draft.value_choices().is_none()
     {
         if let Some(name) = draft.multiline_name() {
             paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
@@ -237,11 +241,15 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         }
         return Paging::default();
     };
+    let choices = browser
+        .property_cursor()
+        .filter(|cursor| cursor.list != PropertyList::Modal && cursor.inspections.is_empty())
+        .and_then(|cursor| cursor.draft.as_ref()?.value_choices());
     if area.height == 1 {
         if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
-        outline_rows(frame, area, open, &browser.theme.colors);
+        outline_rows(frame, area, open, &browser.theme.colors, choices);
         return Paging::default();
     }
     let minimized = browser.minimized;
@@ -268,7 +276,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         } else {
             body
         };
-        outline_rows(frame, body, open, &browser.theme.colors);
+        outline_rows(frame, body, open, &browser.theme.colors, choices);
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
@@ -317,7 +325,15 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
     )
 }
 
-fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) {
+pub(super) const PROPERTY_MARKER: char = '⚬';
+
+fn outline_rows(
+    frame: &mut Frame<'_>,
+    nodes: Rect,
+    open: &Page,
+    theme: &Theme,
+    property_choices: Option<(&[String], usize)>,
+) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
             std::iter::once((index, None)).chain(
@@ -337,6 +353,11 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
         let line = |(index, property)| outline_line(open, index, property, nodes.width, theme);
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
+        // Finite-choice rows keep the field label in their first span.
+        let column = draft_lines
+            .get(draft.focused_row())
+            .and_then(|line| line.spans.first())
+            .map_or(2, |label| 2 + label.width());
         let after = rows().skip(insertion).map(line);
         let visible = before
             .chain(
@@ -347,6 +368,18 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
             .chain(after)
             .take(height);
         selected_list(frame, nodes, visible, position - start);
+        if let Some((types, chosen)) = draft.type_choices() {
+            dropdown::draw(
+                frame,
+                nodes,
+                position - start,
+                column,
+                types.iter().map(|kind| printable(&kind.child_type)),
+                Some(chosen),
+            );
+        } else if let Some(choices) = draft.value_choices() {
+            dropdown::values(frame, nodes, position - start, column, choices);
+        }
         return;
     }
     let properties = open.property_rows(selected, PropertyList::Inline).count();
@@ -373,6 +406,36 @@ fn outline_rows(frame: &mut Frame<'_>, nodes: Rect, open: &Page, theme: &Theme) 
         .take(height)
         .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
     selected_list(frame, nodes, visible, position - start);
+    if let Some(values) = property_choices {
+        let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
+        let column = open
+            .cursor
+            .as_ref()
+            .filter(|cursor| cursor.list == PropertyList::Inline)
+            .and_then(|cursor| {
+                open.property_rows(selected, PropertyList::Inline)
+                    .nth(cursor.row)
+            })
+            .map_or(indent + 4, |(_, property)| {
+                let prefix = inline_property_prefix(indent, nodes.width.into());
+                2 + Line::from(property_text(&prefix, &property.name, "")).width()
+            });
+        dropdown::values(frame, nodes, position - start, column, values);
+    }
+}
+
+fn outline_indent(depth: usize, width: usize) -> usize {
+    depth
+        .saturating_mul(2)
+        .min(width / 2)
+        .min(width.saturating_sub(4))
+}
+
+fn inline_property_prefix(indent: usize, width: usize) -> String {
+    format!(
+        "{}{PROPERTY_MARKER} ",
+        " ".repeat((indent + 2).min(width.saturating_sub(3)))
+    )
 }
 
 fn outline_line(
@@ -384,14 +447,9 @@ fn outline_line(
 ) -> Line<'static> {
     let (depth, marker) = open.tree.row_prefix(index);
     let width = usize::from(width);
-    // The list reserves two cells for selection. Keep room for the property bullet.
-    let max_indent = width.saturating_sub(3);
-    let node_indent = depth
-        .saturating_mul(2)
-        .min(width / 2)
-        .min(max_indent.saturating_sub(1));
+    let node_indent = outline_indent(depth, width);
     if let Some((row, property)) = property {
-        let prefix = format!("{}⚬ ", " ".repeat((node_indent + 2).min(max_indent)));
+        let prefix = inline_property_prefix(node_indent, width);
         let cursor = open
             .cursor
             .as_ref()
@@ -415,6 +473,13 @@ fn outline_line(
                 .property_owner_color(key, &property.name)
         });
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, vec![]);
+        if declaration.is_some_and(|id| id == "root.description") && draft.is_none() {
+            return style.description_preview(
+                &format!("{prefix}{}", printable(&property.name)),
+                &property.value,
+                width.saturating_sub(2),
+            );
+        }
         return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];
@@ -426,7 +491,7 @@ fn outline_line(
         && let Some(draft) = cursor
             .draft
             .as_ref()
-            .filter(|draft| draft.multiline_name().is_none())
+            .filter(|draft| draft.multiline_name().is_none() && draft.value_choices().is_none())
     {
         return editable_line(
             format!("{indent}{marker} "),
@@ -468,6 +533,12 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
+        if let Some((values, chosen)) = draft.value_choices() {
+            let value = values
+                .get(chosen)
+                .map_or_else(String::new, |v| dropdown::label(v));
+            return style.line(label + &value, 0);
+        }
         return editable_line(
             label,
             &draft.text,
@@ -832,7 +903,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
         let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
-        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
@@ -1189,6 +1260,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,
@@ -1223,6 +1295,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,
@@ -1249,6 +1322,7 @@ mod tests {
                 Rect::new(0, 0, area.width, 2),
                 &open,
                 &Theme::default(),
+                None,
             );
             source::draw(
                 frame,

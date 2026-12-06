@@ -1,5 +1,10 @@
-use ardent_core::actions::CreateSignature;
+use crate::render;
+use crate::value_choices::ValueChoices;
+use ardent_core::actions::{DraftProperty, PropertyBinding};
+use ardent_core::tags::TagDefinitions;
 use crossterm::event::KeyCode;
+use ratatui::style::Modifier;
+use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct Arguments {
@@ -7,33 +12,92 @@ pub(crate) struct Arguments {
     pub focus: usize,
     pub caret: usize,
     pub selected: bool,
+    pub choices: Vec<Option<ValueChoices>>,
 }
 
 impl Arguments {
-    pub fn submit(&mut self, signature: &CreateSignature) -> Result<Vec<String>, String> {
-        if let Some((i, (field, _))) = signature
-            .arguments
+    pub fn resolve_choices(&mut self, properties: &[DraftProperty], tags: &TagDefinitions) {
+        self.choices = properties
             .iter()
             .zip(&self.values)
-            .enumerate()
-            .find(|(_, (field, value))| field.required && value.is_empty())
-        {
-            self.focus = i;
-            self.caret = 0;
-            return Err(format!("{} is required", field.name));
+            .map(|(property, value)| {
+                ValueChoices::new(
+                    property.value_type,
+                    property.allowed_values.as_deref(),
+                    property.required,
+                    tags,
+                    value,
+                )
+            })
+            .collect();
+    }
+
+    pub fn choose(&mut self) -> bool {
+        let Some(choice) = self.choices.get(self.focus).and_then(Option::as_ref) else {
+            return true;
+        };
+        let Some(value) = choice.value() else {
+            return false;
+        };
+        self.values[self.focus] = value.to_owned();
+        self.caret = value.len();
+        self.selected = false;
+        true
+    }
+
+    pub fn submit(
+        &mut self,
+        properties: &[DraftProperty],
+        include: impl Fn(&DraftProperty) -> bool,
+    ) -> Result<Vec<PropertyBinding>, String> {
+        let mut bindings = Vec::new();
+        for (index, (property, value)) in properties.iter().zip(&self.values).enumerate() {
+            if value.is_empty() || !include(property) {
+                continue;
+            }
+            if property
+                .value_type
+                .parse_allowed(value, property.allowed_values.as_deref())
+                .is_none()
+            {
+                self.focus = index;
+                self.caret = value.len();
+                self.selected = true;
+                return Err(format!(
+                    "{} expects a permitted {:?} value",
+                    property.label(),
+                    property.value_type
+                ));
+            }
+            bindings.push(PropertyBinding {
+                owner: property.owner.clone(),
+                declaration: property.declaration.clone(),
+                value: value.clone(),
+            });
         }
-        let end = self
-            .values
-            .iter()
-            .rposition(|v| !v.is_empty())
-            .map_or(0, |i| i + 1);
-        Ok(self.values[..end].to_vec())
+        if bindings.is_empty()
+            && let Some(index) = properties.iter().position(|p| p.required && include(p))
+        {
+            self.focus = index;
+            self.caret = 0;
+            self.selected = false;
+            return Err(format!("{} is required", properties[index].label()));
+        }
+        Ok(bindings)
     }
 
     /// Return whether text changed so the draft can clear its validation message.
     pub fn edit(&mut self, key: KeyCode) -> bool {
         if self.values.is_empty() {
             return false;
+        }
+        if let Some(Some(choices)) = self.choices.get_mut(self.focus) {
+            if choices.navigate(key) {
+                return self.choose();
+            }
+            if !matches!(key, KeyCode::Tab | KeyCode::BackTab) {
+                return false;
+            }
         }
         match key {
             KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up => {
@@ -58,6 +122,29 @@ impl Arguments {
         }
         self.selected = false;
         false
+    }
+
+    pub(super) fn focused_row(&self) -> usize {
+        let extra_lines = self
+            .values
+            .iter()
+            .take(self.focus + 1)
+            .enumerate()
+            .filter(|(i, _)| self.choices.get(*i).is_none_or(Option::is_none))
+            .map(|(i, value)| {
+                let text = if i == self.focus {
+                    &value[..self.caret]
+                } else {
+                    value
+                };
+                text.bytes().filter(|b| *b == b'\n').count()
+            })
+            .sum::<usize>();
+        self.focus + extra_lines
+    }
+
+    pub(super) fn insert_newline(&mut self) {
+        self.replace(KeyCode::Enter);
     }
 
     fn previous(&self) -> usize {
@@ -89,10 +176,46 @@ impl Arguments {
         let mut bytes = [0; 4];
         let text = match key {
             KeyCode::Char(c) if !c.is_control() => c.encode_utf8(&mut bytes),
+            KeyCode::Enter => "\n",
             _ => "",
         };
         self.values[self.focus].replace_range(selection, text);
         self.caret = start + text.len();
         self.selected = false;
     }
+}
+
+/// Render each logical line while keeping the editable byte offset on its own row.
+pub(super) fn value_lines(
+    label: String,
+    value: &str,
+    caret: Option<usize>,
+    selected: bool,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut start = 0;
+    let mut rows = Vec::new();
+    for (index, line) in value.split('\n').enumerate() {
+        let prefix = if index == 0 {
+            label.clone()
+        } else {
+            "    ".to_owned()
+        };
+        let end = start + line.len();
+        let row = if selected {
+            Line::from(vec![
+                Span::raw(prefix),
+                Span::styled(render::printable(line), Modifier::REVERSED),
+            ])
+        } else if let Some(caret) = caret.filter(|offset| (start..=end).contains(offset)) {
+            render::editable_line(prefix, line, caret - start, width, |text, _| {
+                Line::from(text)
+            })
+        } else {
+            Line::from(prefix + &render::printable(line))
+        };
+        rows.push(row);
+        start = end + 1;
+    }
+    rows
 }

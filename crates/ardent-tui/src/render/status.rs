@@ -5,9 +5,9 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::Block;
+use ratatui::widgets::{Block, Paragraph};
 
-use super::{Paging, page, wrapped};
+use super::{Paging, description_page, page, wrapped};
 use crate::editor::PropertyList;
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Screen};
@@ -27,7 +27,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             if draft.saving() {
                 "Saving…"
             } else {
-                draft.mode_label().unwrap_or("Editing")
+                draft
+                    .preview_status()
+                    .or_else(|| draft.mode_label())
+                    .unwrap_or("Editing")
             }
         })
     });
@@ -37,13 +40,15 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .as_deref()
         .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
     let startup = browser.startup.as_ref().map(|state| state.status());
-    let create_help = match browser.screen() {
-        Some(Screen::Outline(page)) => page
-            .create
-            .as_deref()
-            .and_then(|draft| draft.argument_help()),
-        _ => None,
-    };
+    if problem.is_none()
+        && activity.is_none()
+        && let Some(Screen::Outline(page)) = browser.screen()
+        && let Some(draft) = &page.create
+        && let Some(help) = draft.argument_help()
+    {
+        let (panes, paging) = creation_help(frame, screen, &help, draft.status_scroll);
+        return (panes, (browser.focus == Focus::Outline).then_some(paging));
+    }
     let ready = browser
         .dialog
         .iter()
@@ -57,7 +62,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
-        .or(create_help.as_deref())
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
         .or(ready.as_deref())
         .or(startup.as_deref())
@@ -97,6 +101,28 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     (panes, pages_here.then_some(paging))
 }
 
+fn creation_help(frame: &mut Frame<'_>, screen: Rect, help: &str, scroll: usize) -> (Rect, Paging) {
+    let width = usize::from(screen.width);
+    let limit = usize::from((screen.height / 3).max(1));
+    let (first, paging) = description_page(help, width, limit, 0);
+    let (lines, mut paging, height) = if paging.more {
+        let (lines, page) =
+            description_page(&format!("PgUp/PgDn help · {help}"), width, limit, scroll);
+        (lines, page, limit)
+    } else {
+        let height = first.len().max(1);
+        (first, paging, height)
+    };
+    paging.page_height = height;
+    let [panes, bar] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(height as u16)]).areas(screen);
+    frame.render_widget(
+        Paragraph::new(lines).style(Style::new().bg(Color::DarkGray).fg(Color::White)),
+        bar,
+    );
+    (panes, paging)
+}
+
 fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
     if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
         && let Some(cursor) = browser.property_cursor()
@@ -110,12 +136,12 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
         {
             return Some((
                 error.into(),
-                draft.error_scroll,
+                draft.status_scroll,
                 browser.focus == Focus::Outline,
             ));
         }
         if let Some(cursor) = &open.cursor
-            && cursor.list == PropertyList::Inline
+            && cursor.list != PropertyList::Modal
             && cursor.inspections.is_empty()
             && let Some(error) = cursor.row_error()
         {

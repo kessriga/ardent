@@ -1,6 +1,6 @@
 //! Visible rows of a property value tree. Paths keep folds on their owning declarations across refreshes.
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::actions::PrimaryAction;
 use ardent_core::outline;
@@ -36,6 +36,7 @@ pub(crate) struct Row<'a> {
 #[derive(Clone)]
 pub(crate) enum Contents {
     Action(ActionOwner, Vec<Field>),
+    Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
     ActionEnabled { key: String, node_path: String },
@@ -54,6 +55,7 @@ pub(crate) enum Contents {
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags(Option<usize>),
+    DeclaredTags(BTreeMap<String, bool>),
     Properties,
     Children(String),
 }
@@ -61,6 +63,21 @@ pub(crate) enum Items {
 impl Items {
     fn field(&self, id: &str) -> Field {
         let (name, declaration, contents) = match self {
+            Self::DeclaredTags(requirements) => {
+                let contents = match requirements.get(id) {
+                    Some(required) => Contents::AllowedType(
+                        id.into(),
+                        vec![(
+                            "required".into(),
+                            property("required", required.to_string()),
+                            None,
+                            Contents::Scalar,
+                        )],
+                    ),
+                    None => Contents::Tag(id.into(), None),
+                };
+                return (id.into(), property("", format!("#{id}")), None, contents);
+            }
             Self::Tags(owner) => {
                 return (
                     id.into(),
@@ -134,9 +151,28 @@ impl Row<'_> {
         }
     }
 
+    pub(crate) fn description(&self, doc: &Document) -> Option<Cow<'_, str>> {
+        let fields = match &self.contents {
+            Contents::Action(_, fields) | Contents::Argument(_, fields) => fields,
+            Contents::Declaration(key) => return doc.definition(key)?.description.map(Cow::Owned),
+            _ => return None,
+        };
+        fields.iter().find_map(|(_, property, key, _)| {
+            (key.as_deref() == Some("root.description"))
+                .then_some(Cow::Borrowed(property.value.as_str()))
+        })
+    }
+
     pub(super) fn action_fields(&self) -> Option<(&ActionOwner, &[Field])> {
         match &self.contents {
             Contents::Action(owner, fields) => Some((owner, fields)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn argument(&self) -> Option<(&str, &[Field])> {
+        match &self.contents {
+            Contents::Argument(name, fields) => Some((name, fields)),
             _ => None,
         }
     }
@@ -357,7 +393,7 @@ impl Page {
             rows: Vec::new(),
         };
         match inspection {
-            Some(InspectionRows::Action(fields)) => {
+            Some(InspectionRows::Action(_, fields)) => {
                 for (root, field) in fields.iter().enumerate() {
                     projection.field(root, &[], field.clone(), None, &mut Vec::new());
                 }
@@ -405,6 +441,16 @@ impl Page {
                     projection.rows.push(row);
                 }
             }
+        }
+        let entity = match inspection {
+            Some(InspectionRows::Action(label, _)) => Some(Cow::Borrowed(label)),
+            Some(InspectionRows::Tag(id)) => Some(Cow::Owned(format!("#{id}"))),
+            Some(InspectionRows::Property(key, _)) => Some(Cow::Borrowed(key)),
+            Some(InspectionRows::Child(_, child)) => Some(Cow::Borrowed(child)),
+            None => None,
+        };
+        if let Some(entity) = entity {
+            projection.group_inspection(&entity);
         }
         projection.rows
     }
@@ -531,17 +577,10 @@ struct Projection<'a, 'f> {
 }
 
 impl<'a> Projection<'a, '_> {
-    fn node(&mut self, node: usize, root: Option<usize>, path: &[String]) {
+    fn node(&mut self, node: usize, root: usize, path: &[String]) {
         let groups = NodeGroups::new(self.page, node);
         for (index, field) in self.page.properties(node).iter().enumerate() {
-            let row = Row::from_node(
-                &self.page.document,
-                root.unwrap_or(index),
-                node,
-                index,
-                field,
-                path,
-            );
+            let row = Row::from_node(&self.page.document, root, node, index, field, path);
             self.append(row, Some(&groups), &mut Vec::new());
         }
     }
@@ -646,7 +685,7 @@ impl<'a> Projection<'a, '_> {
                 }
                 self.rows.push(row);
                 if open {
-                    self.node(node, Some(root), &path);
+                    self.node(node, root, &path);
                 }
                 return;
             }
@@ -654,7 +693,7 @@ impl<'a> Projection<'a, '_> {
         }
         let mut new_ancestor = false;
         let fields = match &mut row.contents {
-            Contents::Action(_, fields) if open => fields.clone(),
+            Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::AllowedType(_, fields) | Contents::Fields(fields) if open => {
                 std::mem::take(fields)
             }
@@ -835,7 +874,16 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             .collect::<Vec<_>>()
             .join(" "),
         Some("root.tags"),
-        Contents::List(Items::Tags(None), meta.tags),
+        Contents::List(
+            Items::DeclaredTags(
+                definitions
+                    .tag_applications(owner)
+                    .into_iter()
+                    .map(|edge| (edge.tag.clone(), edge.required))
+                    .collect(),
+            ),
+            meta.tags,
+        ),
     );
     if let Some(color) = meta.color {
         add(
@@ -845,20 +893,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );
     }
-    for (name, key, enabled) in [
-        (
-            "allow-custom-children",
-            "tag.allow-custom-children",
-            meta.allow_custom_children,
-        ),
-        (
-            "allow-custom-properties",
-            "tag.allow-custom-properties",
-            meta.allow_custom_properties,
-        ),
-    ] {
-        add(name, enabled.to_string(), Some(key), Contents::Scalar);
-    }
+    add(
+        "final",
+        meta.is_final.to_string(),
+        Some("tag.final"),
+        Contents::Scalar,
+    );
     add(
         "show-when-empty",
         meta.show_when_empty.to_string(),
