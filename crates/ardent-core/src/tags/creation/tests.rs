@@ -66,6 +66,25 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 }
 
 #[test]
+fn creation_accepts_inherited_node_content_as_a_source_binding() -> Result<(), String> {
+    let defs = schema()?;
+    let mut draft = signature("demo.other");
+    draft.properties.push(field(".", "node.content"));
+    defs.resolve_creation(&mut draft)?;
+    assert_eq!(draft.properties.len(), 1);
+    assert!(!draft.properties[0].stored);
+    assert!(!draft.properties[0].required);
+    let mut supplied = signature("demo.other");
+    supplied.nodes[0].supplied.push("node.content".into());
+    defs.resolve_creation(&mut supplied)?;
+    assert!(supplied.properties.is_empty());
+    let mut non_node = signature("property");
+    non_node.properties.push(field(".", "node.content"));
+    assert!(defs.resolve_creation(&mut non_node).is_err());
+    Ok(())
+}
+
+#[test]
 fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(), String> {
     let defs = schema()?;
     let mut section = signature("demo.section");

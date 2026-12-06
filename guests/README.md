@@ -110,7 +110,9 @@ Export `source-creation-drafts` to bind the ordered inputs to properties. Its `d
 parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
 for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
 through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
-declares or inherits. Each owner and property pair can have only one value.
+declares or inherits. Each owner and property pair can have only one value. Bind a source text input to `node.content`
+when the format exposes that property. The bundled components name this input `content`. Earlier components can keep
+their existing input names and format-local text bindings.
 
 For example, a union's first two inputs both initialize `root.name`. The union owns the first value and its
 `first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
@@ -182,13 +184,21 @@ name as a namespace. A scanner reporting `item` under the name `markdown` suppli
 host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.
 
 Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
-format tags that contribute properties, children or actions. Use an empty list for a tag with no contributors. The host
-supplies `root` and `tag`. For example, Rust gives `fn` the tag `vis-item`, which declares `visibility` and grants
+format tags that contribute properties, children or actions. Include the literal `#node` for a structural type or `#tag`
+for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the type and removes it from the
+additional tags. Without a marker the host uses `#node`, including for declarations from existing components. The file
+type also has type `#node`. Rust gives `fn` the tag `vis-item`, a `#tag` mixin that declares `visibility` and grants
 `set-property visibility`. Each member has a local name, a value type and an inline display preference. Return per-node
 groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
 its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
 Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
+
+To supply the optional String `node.content`, emit a text field with owner `node` and name `content`. Use the qualified
+key `node.content` in creation bindings and property edit declarations. If an earlier component declares a local
+`node.content` member reachable from the value’s type, the host preserves its format-qualified identity. Choose another
+local member name when implementing the built-in content property. View plugins receive the short property name
+`content`. The host also supplies the old short name `text` on bundled types that previously declared it.
 
 List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
 then displays the tag’s own members in declaration order. The optional `source-tag-descriptions` world adds help text to

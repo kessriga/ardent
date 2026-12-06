@@ -141,7 +141,11 @@ pub(super) fn finish(
             .range((node, 0)..=(node, usize::MAX))
             .map(|(_, key)| key.clone())
             .collect();
-        for key in order.keys().filter(|key| !present.contains(*key)) {
+        // The inspector builds tag.actions from live offers for each contributor.
+        for key in order
+            .keys()
+            .filter(|key| key.as_str() != "tag.actions" && !present.contains(*key))
+        {
             let Some(definition) = schema
                 .property_definition(key)
                 .or_else(|| details.definitions.get(key).cloned())

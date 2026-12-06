@@ -112,8 +112,8 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         grants,
         [
             Some(("root.name", vec!["root"])),
-            Some(("subtree", vec!["root"])),
-            Some(("subtree", vec!["root"])),
+            Some(("subtree", vec!["node"])),
+            Some(("subtree", vec!["node"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),

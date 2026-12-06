@@ -52,7 +52,7 @@ fn sample(child: &str, name: &str) -> &'static str {
         "initializer" => "0",
         "receiver-form" => "&mut self",
         "meta" => "allow(unused)",
-        "text" => "Documentation.",
+        "content" => "Documentation.",
         "abi" => "C",
         _ => "",
     }
@@ -221,10 +221,17 @@ fn every_grant_produces_a_direct_child_and_preserves_existing_parentage() -> Res
                         )
                     })?
                     .fields;
-                assert!(fields.iter().any(|f|{
-                    let key=if f.owner=="root" {format!("root.{}",f.name)} else {format!("rust.{}.{}",f.owner,f.name)};
-                    key==binding.declaration && matches!(&f.data,ardent_format_guest::tags::Value::Text(written) if written==value)
-                }),"{tag} -> {child} {} {value} in {draft}",binding.declaration);
+                assert!(
+                    fields.iter().any(|field| {
+                        let key = if matches!(field.owner.as_str(), "root" | "node") {
+                            format!("{}.{}", field.owner, field.name)
+                        } else {
+                            format!("rust.{}.{}", field.owner, field.name)
+                        };
+                        key == binding.declaration && matches!(&field.data, ardent_format_guest::tags::Value::Text(written) if written == value)
+                    }),
+                    "{tag} -> {child} {} {value} in {draft}", binding.declaration
+                );
             }
             for old in &before.nodes {
                 // Repeated annotations acquire numeric path suffixes; their source still belongs to the declaration.

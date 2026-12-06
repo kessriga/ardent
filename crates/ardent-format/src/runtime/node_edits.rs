@@ -160,6 +160,11 @@ pub(super) fn install_primary_edit(
     let tag = tags.get_mut(owner).ok_or(RuntimeError::Invalid(
         "node edit declared on an unknown tag",
     ))?;
+    if !tag.is_node {
+        return Err(RuntimeError::Invalid(
+            "a format mixin cannot declare a primary node edit",
+        ));
+    }
     if tag.edit_action.is_some() {
         return Err(RuntimeError::Invalid("duplicate default node edit"));
     }

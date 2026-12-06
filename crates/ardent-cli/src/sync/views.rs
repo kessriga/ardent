@@ -33,7 +33,9 @@ pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 pub(crate) use edit::save_edit_with_result;
 mod files;
+mod source_inputs;
 mod tags;
+pub(crate) use source_inputs::SourceInputs;
 pub(crate) use tags::{TagRows, tag_properties};
 
 use context::Context;
@@ -398,11 +400,11 @@ pub(crate) fn properties(
     root: &Path,
     path: &str,
     structure: &Structure,
-    source: Arc<NodeProperties>,
+    source: &SourceInputs,
     mut stored: Option<&mut StoredInputs>,
     declarations: &mut BTreeMap<(usize, usize), String>,
 ) -> (Arc<NodeProperties>, EditTargets) {
-    let mut combined = Arc::clone(&source);
+    let mut combined = Arc::clone(&source.rows);
     let mut edits = EditTargets::new();
     for plugin in views {
         let file = match read_regular(root, &view_path(path, &plugin.name))
@@ -423,7 +425,7 @@ pub(crate) fn properties(
             let Some(index) = entry.anchor.target(&structure.outline) else {
                 continue;
             };
-            let props = source.get(&index).map(Vec::as_slice).unwrap_or_default();
+            let props = source.for_view(index, &structure.outline.nodes[index].type_tag);
             let checked = match plugin.check(&entry.fields) {
                 Ok(fields) => fields,
                 Err(error) => {
@@ -439,7 +441,8 @@ pub(crate) fn properties(
                     continue;
                 }
             };
-            let contribution = Contribution::load(plugin, &checked, &structure.stamp.format, props);
+            let contribution =
+                Contribution::load(plugin, &checked, &structure.stamp.format, &props);
             if let Some(inputs) = stored.as_deref_mut() {
                 inputs
                     .entries

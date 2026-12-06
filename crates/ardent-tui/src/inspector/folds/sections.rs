@@ -67,13 +67,13 @@ impl<'a> Projection<'a, '_> {
         let mut source = String::new();
         for row in self.rows.drain(start..) {
             if row.path.len() == path.len() + 1 {
-                source = if let Some(key) = &row.declaration {
-                    direct.source(key, &row.property.name, own)
-                } else if let Some(tag) = row.path.last().and_then(|id| {
+                source = if let Some(tag) = row.path.last().and_then(|id| {
                     id.strip_prefix("@children/")
                         .or_else(|| id.strip_prefix("@actions/"))
                 }) {
                     format!("#{tag}")
+                } else if let Some(key) = &row.declaration {
+                    direct.source(key, &row.property.name, own)
                 } else {
                     own.to_owned()
                 };
@@ -172,9 +172,12 @@ impl<'a> Projection<'a, '_> {
             }
             let is_type = tag == &item.type_tag;
             let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
-                actions
-                    .iter()
-                    .any(|a| is_type || a.granted_by.iter().any(|owner| owner != "root"))
+                actions.iter().any(|a| {
+                    is_type
+                        || a.granted_by
+                            .iter()
+                            .any(|owner| !matches!(owner.as_str(), "root" | "node"))
+                })
             });
             if let Some(field) = action_list(&item.path, tag, is_type, declared, &offers, schema) {
                 self.field(outer_root.unwrap_or(index), path, field, &mut Vec::new());
@@ -266,7 +269,7 @@ pub(super) fn action_list(
     Some((
         format!("@actions/{tag}"),
         property("actions", summary),
-        None,
+        Some("tag.actions".into()),
         contents,
     ))
 }

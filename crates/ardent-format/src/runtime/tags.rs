@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use crate::SourceRows;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
-use ardent_core::tags::FormatTag;
+use ardent_core::tags::{FormatTag, TagDefinitions};
 
 use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, node_edits};
 
@@ -21,10 +21,57 @@ pub(super) struct Tags {
     declarations: Vec<Declaration>,
     types: BTreeMap<usize, String>,
     rows: NodeProperties,
-    owners: BTreeMap<(usize, usize), String>,
+    owners: BTreeMap<(usize, usize), FieldOwner>,
+}
+
+#[derive(Debug, PartialEq)]
+enum FieldOwner {
+    Format(String),
+    Builtin(&'static str),
 }
 
 impl Tags {
+    fn qualify_rows(
+        &mut self,
+        format: &str,
+        members: &BTreeMap<usize, Vec<String>>,
+    ) -> Result<BTreeMap<(usize, usize), String>, RuntimeError> {
+        let mut declarations = BTreeMap::new();
+        for (&node, rows) in &mut self.rows {
+            let mut names = BTreeSet::from(["name"]);
+            let mut repeated = BTreeSet::new();
+            for key in members.get(&node).into_iter().flatten() {
+                // An absent built-in content value must not qualify a legacy format row.
+                if key != "node.content"
+                    && let Some((_, name)) = key.rsplit_once('.')
+                    && !names.insert(name)
+                {
+                    repeated.insert(name);
+                }
+            }
+            if rows
+                .iter()
+                .filter(|row| row.name == "content")
+                .nth(1)
+                .is_some()
+            {
+                repeated.insert("content");
+            }
+            for (index, row) in rows.iter_mut().enumerate() {
+                let key = match self.owners.get(&(node, index)) {
+                    Some(FieldOwner::Format(owner)) => format!("{format}.{owner}.{}", row.name),
+                    Some(FieldOwner::Builtin(key)) => (*key).to_owned(),
+                    None => return Err(RuntimeError::Invalid("source value missing owner")),
+                };
+                if repeated.contains(row.name.as_str()) {
+                    row.name.clone_from(&key);
+                }
+                declarations.insert((node, index), key);
+            }
+        }
+        Ok(declarations)
+    }
+
     fn check_revision(&self, format: &str, outline: &Outline) -> Result<(), RuntimeError> {
         for (index, node) in outline.nodes.iter().enumerate() {
             let tag = self.types.get(&index).map(String::as_str);
@@ -72,10 +119,26 @@ impl Runtime {
             if let Some(outline) = outline {
                 Tags::default().check_revision(format, outline)?;
             }
-            return Ok(SourceRows {
+            let mut rows = SourceRows {
                 properties: self.properties(source, count)?,
                 ..SourceRows::default()
-            });
+            };
+            if let Some(outline) = outline {
+                let registry = Registry::new(&[])?;
+                rows.members = registry.members_for_nodes(
+                    format,
+                    outline
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (i, n.kind.as_str())),
+                )?;
+                if let Some(content) = TagDefinitions::default().property_definition("node.content")
+                {
+                    rows.definitions.insert("node.content".into(), content);
+                }
+            }
+            return Ok(rows);
         };
         let registry = Registry::new(&tags.declarations)?;
         let members = match outline {
@@ -94,41 +157,22 @@ impl Runtime {
             None => registry
                 .members_for_nodes(format, tags.types.iter().map(|(&i, tag)| (i, tag.as_str())))?,
         };
-        for (&node, rows) in &mut tags.rows {
-            let mut names = BTreeSet::from(["name"]);
-            let mut repeated = BTreeSet::new();
-            for key in members.get(&node).into_iter().flatten() {
-                if let Some((_, name)) = key.rsplit_once('.')
-                    && !names.insert(name)
-                {
-                    repeated.insert(name);
-                }
-            }
-            for (index, row) in rows.iter_mut().enumerate() {
-                let owner = tags
-                    .owners
-                    .get_mut(&(node, index))
-                    .ok_or(RuntimeError::Invalid("source value missing owner"))?;
-                *owner = if owner == "root" {
-                    format!("root.{}", row.name)
-                } else {
-                    format!("{format}.{owner}.{}", row.name)
-                };
-                if repeated.contains(row.name.as_str()) {
-                    row.name.clone_from(owner);
-                }
-            }
-        }
         let definitions = if outline.is_some() {
-            self.descriptions(format, &registry)?
-                .properties(format, &tags.declarations)?
+            let mut definitions = self
+                .descriptions(format, &registry)?
+                .properties(format, &tags.declarations)?;
+            if let Some(content) = TagDefinitions::default().property_definition("node.content") {
+                definitions.insert("node.content".into(), content);
+            }
+            definitions
         } else {
             BTreeMap::new()
         };
+        let declarations = tags.qualify_rows(format, &members)?;
         Ok(SourceRows {
             definitions,
             properties: tags.rows,
-            declarations: tags.owners,
+            declarations,
             members,
         })
     }
@@ -166,23 +210,23 @@ impl Runtime {
                 ..FormatTag::default()
             },
         )]);
-        for decl in declarations {
+        for decl in &declarations {
             let properties = decl
                 .members
-                .into_iter()
+                .iter()
                 .map(|member| {
-                    let definition = descriptions.member_definition(&decl.name, &member);
-                    (member.name, definition)
+                    let definition = descriptions.member_definition(&decl.name, member);
+                    (member.name.clone(), definition)
                 })
                 .collect();
-            let tags = decl
-                .tags
-                .into_iter()
+            let tags = registry.contributors[decl.name.as_str()]
+                .iter()
                 .map(|tag| format!("{format}.{tag}").into())
                 .collect();
             types.insert(
                 format!("{format}.{}", decl.name),
                 FormatTag {
+                    is_node: !registry.mixins.contains(decl.name.as_str()),
                     tags,
                     properties,
                     description: descriptions.tag(&decl.name),
@@ -259,6 +303,7 @@ pub(super) struct Registry<'a> {
     members: BTreeMap<&'a str, Members<'a>>,
     contributors: BTreeMap<&'a str, Vec<&'a str>>,
     ordered_members: BTreeMap<&'a str, &'a [Member]>,
+    mixins: BTreeSet<&'a str>,
 }
 
 pub(super) fn segment(name: &str) -> bool {
@@ -274,6 +319,7 @@ impl<'a> Registry<'a> {
             members: BTreeMap::new(),
             contributors: BTreeMap::new(),
             ordered_members: BTreeMap::new(),
+            mixins: BTreeSet::new(),
         };
         let mut remaining = BTreeMap::new();
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
@@ -300,19 +346,40 @@ impl<'a> Registry<'a> {
                     ));
                 }
             }
-            let tags: BTreeSet<_> = decl.tags.iter().map(String::as_str).collect();
+            let mut tags: BTreeSet<_> = decl.tags.iter().map(String::as_str).collect();
             if tags.len() != decl.tags.len() {
                 return Err(RuntimeError::Invalid("duplicate contributing format tag"));
+            }
+            let node = tags.remove("#node");
+            if tags.remove("#tag") {
+                if node || name == "file" {
+                    return Err(RuntimeError::Invalid("incompatible format prototype"));
+                }
+                registry.mixins.insert(name);
             }
             for tag in &tags {
                 children.entry(*tag).or_default().push(name);
             }
             remaining.insert(name, tags.len());
             registry.members.insert(name, members);
-            registry
-                .contributors
-                .insert(name, decl.tags.iter().map(String::as_str).collect());
+            registry.contributors.insert(
+                name,
+                decl.tags
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|tag| tags.contains(tag))
+                    .collect(),
+            );
             registry.ordered_members.insert(name, &decl.members);
+        }
+        if registry.mixins.iter().any(|tag| {
+            registry.contributors[tag]
+                .iter()
+                .any(|parent| !registry.mixins.contains(parent))
+        }) {
+            return Err(RuntimeError::Invalid(
+                "a format mixin cannot inherit a structural node type",
+            ));
         }
         if let Entry::Vacant(slot) = registry.members.entry("file") {
             slot.insert(Members::new());
@@ -351,11 +418,11 @@ impl<'a> Registry<'a> {
         let Some(tag) = node_type
             .strip_prefix(format)
             .and_then(|s| s.strip_prefix('.'))
-            .filter(|s| self.members.contains_key(s))
+            .filter(|s| self.members.contains_key(s) && !self.mixins.contains(s))
         else {
             return Ok(None);
         };
-        if key == "root.name" {
+        if matches!(key, "root.name" | "node.content") {
             return Ok(Some(Core::String));
         }
         let Some((owner, name)) = key
@@ -389,6 +456,11 @@ impl<'a> Registry<'a> {
         let mut cache: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut budget = MAX_SOURCE_BYTES;
         for (index, tag) in nodes {
+            if self.mixins.contains(tag) {
+                return Err(RuntimeError::Invalid(
+                    "a source node cannot have a mixin as its type",
+                ));
+            }
             let keys = match cache.entry(tag) {
                 Entry::Vacant(slot) => slot.insert(self.member_keys(format, tag, &mut budget)?),
                 Entry::Occupied(slot) => slot.into_mut(),
@@ -410,6 +482,9 @@ impl<'a> Registry<'a> {
         budget: &mut usize,
     ) -> Result<Vec<String>, RuntimeError> {
         let mut keys = Vec::new();
+        if !self.mixins.contains(tag) {
+            keys.push("node.content".to_owned());
+        }
         self.visit_tags(tag, budget, |owner, budget| {
             for member in self
                 .ordered_members
@@ -504,7 +579,10 @@ fn validate(
             return Err(RuntimeError::Invalid("tag node outside outline"));
         }
         let index = index + 1;
-        if !registry.members.contains_key(group.tag.as_str()) || result.types.contains_key(&index) {
+        if !registry.members.contains_key(group.tag.as_str())
+            || registry.mixins.contains(group.tag.as_str())
+            || result.types.contains_key(&index)
+        {
             return Err(RuntimeError::Invalid(
                 "unknown type tag or duplicate tag group",
             ));
@@ -512,25 +590,29 @@ fn validate(
         let mut rows = Vec::new();
         let mut used = BTreeSet::new();
         for field in group.fields {
-            if !registry.includes(&group.tag, &field.owner, &mut work)? {
-                return Err(RuntimeError::Invalid(
-                    "source value belongs to an unrelated tag",
-                ));
-            }
-            let (kind, inline) = if field.owner == "root" && field.name == "name" {
-                (ValueType::Text, false)
-            } else {
-                registry
-                    .members
-                    .get(field.owner.as_str())
-                    .and_then(|members| members.get(field.name.as_str()))
-                    .copied()
-                    .ok_or(RuntimeError::Invalid("source value has no declaration"))?
+            let local = registry
+                .members
+                .get(field.owner.as_str())
+                .and_then(|m| m.get(field.name.as_str()));
+            let (owner, (kind, inline)) = match (field.owner.as_str(), field.name.as_str(), local) {
+                ("root", "name", _) => (FieldOwner::Builtin("root.name"), (ValueType::Text, false)),
+                (name, _, Some(member)) if registry.includes(&group.tag, name, &mut work)? => {
+                    (FieldOwner::Format(field.owner.clone()), *member)
+                }
+                ("node", "content", _) => (
+                    FieldOwner::Builtin("node.content"),
+                    (ValueType::Text, false),
+                ),
+                _ => {
+                    return Err(RuntimeError::Invalid(
+                        "source value has no applicable declaration",
+                    ));
+                }
             };
             if !used.insert((field.owner.clone(), field.name.clone())) {
                 return Err(RuntimeError::Invalid("duplicate source property value"));
             }
-            result.owners.insert((index, rows.len()), field.owner);
+            result.owners.insert((index, rows.len()), owner);
             rows.push(Property {
                 name: field.name,
                 value: display(field.data, kind)?,
@@ -620,6 +702,40 @@ mod tests {
     }
 
     #[test]
+    fn primary_edits_from_either_interface_require_a_structural_type() -> Result<(), RuntimeError> {
+        use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+
+        let declarations = [decl("mixin", &["#tag"], true)];
+        let registry = Registry::new(&declarations)?;
+        let key = "demo.mixin.priority";
+        let mixin = FormatTag {
+            is_node: false,
+            set_properties: vec![key.to_owned()],
+            ..FormatTag::default()
+        };
+        let mut tags = BTreeMap::from([("demo.mixin".into(), mixin)]);
+        let mut budget = MAX_SOURCE_BYTES;
+        let primary_property =
+            registry.primary_property("demo", "mixin", key.into(), &mut budget)?;
+        for primary in [
+            NodeEditDeclaration {
+                action: PrimaryAction::SetContents,
+                editor: ArgumentEditor::Multiline,
+            },
+            NodeEditDeclaration {
+                action: PrimaryAction::SetProperty("root.name".into()),
+                editor: ArgumentEditor::SingleLine,
+            },
+            primary_property,
+        ] {
+            assert!(node_edits::install_primary_edit(&mut tags, "demo.mixin", primary).is_err());
+        }
+        assert!(tags["demo.mixin"].edit_action.is_none());
+        assert_eq!(tags["demo.mixin"].set_properties, [key]);
+        Ok(())
+    }
+
+    #[test]
     fn validates_owner_value_type_and_node_index() -> Result<(), RuntimeError> {
         let declarations = [
             decl("issue", &[], true),
@@ -627,7 +743,7 @@ mod tests {
             decl("other", &[], true),
         ];
         let tags = validate(&declarations, vec![group(0, "issue", Value::Integer(3))], 2)?;
-        assert_eq!(tags.owners[&(1, 0)], "issue");
+        assert_eq!(tags.owners[&(1, 0)], FieldOwner::Format("issue".into()));
         assert_eq!(tags.rows[&1][0].value, "3");
         for bad in [
             group(1, "issue", Value::Integer(3)),
@@ -640,6 +756,164 @@ mod tests {
         assert!(Registry::new(&cycle).is_err());
         for invalid in [&["root"][..], &["tag"], &["missing"], &["file", "file"]] {
             assert!(Registry::new(&[decl("issue", invalid, false)]).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wire_prototypes_preserve_contributors_and_restrict_content_to_nodes()
+    -> Result<(), RuntimeError> {
+        let declarations = [
+            decl("scope", &["#tag"], true),
+            decl("concrete", &["#node", "scope"], false),
+            decl("legacy", &[], false),
+        ];
+        let registry = Registry::new(&declarations)?;
+        assert_eq!(registry.contributors["concrete"], ["scope"]);
+        assert!(registry.contributors["scope"].is_empty());
+        let mut budget = MAX_SOURCE_BYTES;
+        for tag in ["concrete", "file", "legacy"] {
+            assert!(
+                registry
+                    .member_keys("demo", tag, &mut budget)?
+                    .contains(&"node.content".into())
+            );
+            assert_eq!(
+                registry.draft_property(
+                    "demo",
+                    &format!("demo.{tag}"),
+                    "node.content",
+                    &mut budget
+                )?,
+                Some(CoreType::String)
+            );
+        }
+        assert!(
+            registry
+                .draft_property("demo", "demo.scope", "node.content", &mut budget)?
+                .is_none()
+        );
+        assert!(
+            registry
+                .primary_property("demo", "scope", "node.content".into(), &mut budget)
+                .is_err()
+        );
+        assert!(
+            registry
+                .primary_property("demo", "concrete", "node.content".into(), &mut budget)
+                .is_ok()
+        );
+        for invalid in [
+            vec![decl("x", &["#node", "#tag"], false)],
+            vec![decl("x", &["#node", "#node"], false)],
+            vec![decl("x", &["#tag", "#tag"], false)],
+            vec![decl("file", &["#tag"], false)],
+            vec![
+                decl("x", &["#tag", "n"], false),
+                decl("n", &["#node"], false),
+            ],
+            vec![decl("x", &["#node", "unknown"], false)],
+        ] {
+            assert!(Registry::new(&invalid).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn content_has_a_builtin_owner_and_preserves_a_reachable_legacy_local_owner()
+    -> Result<(), RuntimeError> {
+        let mut local = decl("node", &[], false);
+        local.members.push(Member {
+            name: "content".into(),
+            kind: ValueType::Integer,
+            inline: true,
+        });
+        let declarations = [
+            local,
+            decl("old", &["node"], false),
+            decl("new", &["#node"], false),
+            decl("scope", &["#tag"], false),
+        ];
+        let content = |tag: &str, data| Group {
+            node: 0,
+            tag: tag.into(),
+            fields: vec![Field {
+                owner: "node".into(),
+                name: "content".into(),
+                data,
+            }],
+        };
+        let builtin = validate(
+            &declarations,
+            vec![content("new", Value::Text("body".into()))],
+            2,
+        )?;
+        assert_eq!(builtin.owners[&(1, 0)], FieldOwner::Builtin("node.content"));
+        assert!(!builtin.rows[&1][0].inline);
+        let legacy = validate(&declarations, vec![content("old", Value::Integer(3))], 2)?;
+        assert_eq!(legacy.owners[&(1, 0)], FieldOwner::Format("node".into()));
+        assert!(legacy.rows[&1][0].inline);
+        for invalid in [
+            content("new", Value::Integer(1)),
+            content("scope", Value::Text("body".into())),
+        ] {
+            assert!(validate(&declarations, vec![invalid], 2).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_content_labels_change_only_when_the_builtin_value_collides()
+    -> Result<(), RuntimeError> {
+        let local = |name, tags: &[&str]| {
+            let mut item = decl(name, tags, false);
+            item.members.push(Member {
+                name: "content".into(),
+                kind: ValueType::Text,
+                inline: false,
+            });
+            item
+        };
+        let declarations = [local("note", &[]), local("nested", &["note"])];
+        let registry = Registry::new(&declarations)?;
+        for (tag, owners, expected) in [
+            ("note", vec!["note"], vec!["content"]),
+            ("note", vec!["node"], vec!["content"]),
+            (
+                "note",
+                vec!["note", "node"],
+                vec!["demo.note.content", "node.content"],
+            ),
+            ("nested", vec!["note"], vec!["demo.note.content"]),
+        ] {
+            let group = Group {
+                node: 0,
+                tag: tag.into(),
+                fields: owners
+                    .iter()
+                    .map(|&owner| Field {
+                        owner: owner.into(),
+                        name: "content".into(),
+                        data: Value::Text(owner.into()),
+                    })
+                    .collect(),
+            };
+            let mut tags = validate(&declarations, vec![group], 2)?;
+            let members = registry.members_for_nodes("demo", [(1, tag)].into_iter())?;
+            let keys = tags.qualify_rows("demo", &members)?;
+            let rows = &tags.rows[&1];
+            assert_eq!(
+                rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+            for (index, row) in rows.iter().enumerate() {
+                let key = if row.value == "node" {
+                    "node.content"
+                } else {
+                    "demo.note.content"
+                };
+                assert_eq!(keys[&(1, index)], key);
+            }
         }
         Ok(())
     }
@@ -666,6 +940,7 @@ mod tests {
         assert_eq!(
             rows[&2],
             [
+                "node.content",
                 "demo.shared.priority",
                 "demo.right.zulu",
                 "demo.right.priority",
@@ -705,10 +980,7 @@ mod tests {
         assert_eq!(rows[&3][0].value, "true");
         assert_eq!(rows[&4][0].value, "false");
         assert_eq!(rows[&6][0].value, "2");
-        assert_eq!(
-            members[&3],
-            ["markdown.checkbox.checked", "markdown.checkbox.text"]
-        );
+        assert_eq!(members[&3], ["node.content", "markdown.checkbox.checked"]);
         assert!(definitions["markdown.checkbox.checked"].required);
         assert_eq!(definitions["markdown.heading.level"].value_type, "Integer");
         assert!(!definitions["markdown.heading.level"].inline);
@@ -724,6 +996,9 @@ mod tests {
             Some("Whether the task marker is checked.")
         );
         assert_eq!(declarations[&(3, 0)], "markdown.checkbox.checked");
+        assert_eq!(declarations[&(3, 1)], "node.content");
+        assert_eq!(rows[&3][1].value, "Done");
+        assert_eq!(definitions["node.content"].value_type, "String");
         outline.nodes[3].type_tag = "markdown.item".into();
         assert!(
             runtime
@@ -749,7 +1024,11 @@ mod tests {
         let rows = runtime.source_rows("rust", source, outline.nodes.len(), Some(&outline))?;
         assert_eq!(
             rows.members[&1],
-            ["rust.vis-item.visibility", "rust.fn.return-type"]
+            [
+                "node.content",
+                "rust.vis-item.visibility",
+                "rust.fn.return-type"
+            ]
         );
         assert_eq!(rows.declarations, [((1, 0), "root.name".to_owned())].into());
         assert_eq!(rows.properties[&1][0].value, "private");
@@ -785,6 +1064,17 @@ mod tests {
             }
         );
         assert!(schema["rust.file"].tags.is_empty());
+        assert!(schema["rust.file"].is_node);
+        assert!(schema["rust.fn"].is_node);
+        let visibility = &schema["rust.vis-item"];
+        assert!(!visibility.is_node);
+        assert!(visibility.edit_action.is_none());
+        assert!(
+            visibility
+                .set_properties
+                .iter()
+                .any(|key| key == "rust.vis-item.visibility")
+        );
         assert_eq!(
             schema["rust.fn"].description.as_deref(),
             Some("A function definition or signature.")

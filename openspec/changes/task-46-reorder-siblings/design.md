@@ -148,3 +148,14 @@ fixed children declared by its type or tags. A source child that satisfies a dec
 Ship updated Markdown and Rust guest packages with the host. A missing optional export disables the action for that
 format. Existing source and view files need no migration. Finish or reconcile pending publication with the supporting
 host before switching to an older binary.
+
+## Structural types and format mixins
+
+Give structural format types, including the file type, the prototype `#node`. Keep shared declarations such as
+`rust.vis-item` on `#tag`. Both inherit `tag.actions`. A WIT `declaration.tags` marker distinguishes the two roles
+without changing the interface. Preserve the structural default for existing components and cached declarations.
+
+The `#root` prototype grants the name edit. The `#node` prototype selects it as the default primary edit and grants move
+and delete. A format can select a more specific primary edit. Bind existing Markdown text and Rust documentation text to
+the optional String `node.content`. A container can leave it unset. New creation signatures bind the `content` input to
+the same declaration. Continue to accept format-local text bindings from existing components.

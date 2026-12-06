@@ -32,8 +32,29 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
         let mut definitions = TagDefinitions::default();
         definitions.extend_format_metadata(tags.clone());
         for id in tags.keys() {
-            let actions = definitions.action_declarations(id, &[])?;
+            let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
+            let is_node = id != "rust.vis-item";
+            assert_eq!(
+                tag.type_tag.as_deref(),
+                Some(if is_node { "node" } else { "tag" }),
+                "{id}"
+            );
+            for key in ["node.content", "node.edit-action"] {
+                assert_eq!(
+                    tag.properties.iter().any(|k| k == key),
+                    is_node,
+                    "{id}: {key}"
+                );
+            }
+            assert!(tag.properties.iter().any(|k| k == "tag.actions"));
+            let actions = tag.actions;
             let mut expected = BTreeSet::from([("set-property", "root.name", "root")]);
+            if is_node {
+                expected.extend([
+                    ("move-node", "subtree", "node"),
+                    ("delete-node", "subtree", "node"),
+                ]);
+            }
             for (owner, tag) in &tags {
                 if definitions.is_format_type(id, owner) {
                     expected.extend(
@@ -52,6 +73,8 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
             for action in &actions {
                 let verb = match action.verb {
                     ActionVerb::CreateNode => "create-node",
+                    ActionVerb::MoveNode => "move-node",
+                    ActionVerb::DeleteNode => "delete-node",
                     ActionVerb::SetProperty => "set-property",
                     _ => continue,
                 };
@@ -715,7 +738,7 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
     let old = current
-        .replacen("schema: 7", "schema: 6", 1)
+        .replacen("schema: 8", "schema: 7", 1)
         .replace("final: true", "final: false");
     assert_ne!(old, current);
     project.write(cache, &old)?;

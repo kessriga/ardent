@@ -71,6 +71,9 @@
       folding or reopening, and Shift+Tab from mixed and fully folded states. Verify the first group stays visible and
       only fixed children appear under `children`.
 
+- [x] 5.6 Verify the `#node` hierarchy and grants, mixin compatibility, content values and creation bindings across
+      core, the format host, the browser and both bundled packages.
+
 ## Workflow follow-up
 
 - Archive the change and include the updated specs and completed TASK-46 record in the implementation PR.

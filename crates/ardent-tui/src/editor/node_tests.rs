@@ -341,7 +341,7 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         assert!(rows.contains(selected), "{rows}");
         browser.key(Char('p'), 6, false, &load);
         let rows = snapshot(&browser, 100, 40).0.join("\n");
-        assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");
+        assert!(rows.contains("⁘node.edit-action properties"), "{rows}");
     }
 }
 

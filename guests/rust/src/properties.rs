@@ -189,7 +189,11 @@ pub(super) fn initialization_fields(
                 .find(|n| n.kind() == "attribute")
                 .and_then(|n| n.utf8_text(source).ok()),
         ),
-        "doc-comment" => add(kind, "text", Some(field("doc").unwrap_or_default().trim())),
+        "doc-comment" => add(
+            "node",
+            "content",
+            Some(field("doc").unwrap_or_default().trim()),
+        ),
         _ => {}
     }
     fields

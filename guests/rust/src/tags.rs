@@ -17,7 +17,7 @@ impl Guest for Component {
         let ty = ("declared-type", ValueType::Text, true);
         let bound = ("bound", ValueType::Text, true);
         let initializer = ("initializer", ValueType::Text, false);
-        let mut declarations = vec![tags::declaration("vis-item", &[visibility])];
+        let mut declarations = vec![tags::mixin("vis-item", &[visibility])];
         for (kind, members) in [
             ("fn", &[("return-type", ValueType::Text, true)][..]),
             ("mod", &[]),
@@ -31,7 +31,7 @@ impl Guest for Component {
             ("type", &[ty]),
         ] {
             let mut item = tags::declaration(kind, members);
-            item.tags = vec!["vis-item".into()];
+            item.tags.push("vis-item".into());
             declarations.push(item);
         }
         for kind in [
@@ -52,22 +52,18 @@ impl Guest for Component {
                 "extern" => Some("abi"),
                 "where-predicate" => Some("declaration"),
                 "attribute" => Some("meta"),
-                "doc-comment" => Some("text"),
                 _ => None,
             };
             let members = member.map(|name| (name, ValueType::Text, false));
             declarations.push(tags::declaration(kind, members.as_slice()));
         }
-        for name in ["inherent-impl", "trait-impl"] {
-            declarations.push(Declaration {
-                name: name.into(),
-                tags: vec!["impl".into()],
-                members: if name == "trait-impl" {
-                    tags::declaration(name, &[("trait", ValueType::Text, false)]).members
-                } else {
-                    Vec::new()
-                },
-            });
+        for (name, members) in [
+            ("inherent-impl", &[][..]),
+            ("trait-impl", &[("trait", ValueType::Text, false)][..]),
+        ] {
+            let mut item = tags::declaration(name, members);
+            item.tags.push("impl".into());
+            declarations.push(item);
         }
         declarations.extend([
             tags::declaration(
@@ -200,7 +196,6 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
                     "abi" => "The calling convention of the extern block.",
                     "declaration" => "The written declaration, including its bounds.",
                     "meta" => "The contents of the attribute brackets.",
-                    "text" => "The text of the documentation comment.",
                     "bound" => "The bounds written on the generic parameter.",
                     _ => continue,
                 };
@@ -208,5 +203,55 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
             }
         }
         descriptions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_format_guest::scanner::Guest as Scanner;
+
+    #[test]
+    fn prototypes_cover_implicit_parts_and_preserve_local_contributors() -> Result<(), String> {
+        let declarations = Component::declarations();
+        let scanned = <Component as Scanner>::scan(b"impl S { fn run(&self) {} }".to_vec())
+            .map_err(|error| format!("{error:?}"))?;
+        for node in scanned {
+            assert!(
+                declarations
+                    .iter()
+                    .any(|d| d.name == node.kind && d.tags.iter().any(|t| t == "#node")),
+                "{}",
+                node.kind
+            );
+        }
+        for d in &declarations {
+            let prototype = if d.name == "vis-item" {
+                "#tag"
+            } else {
+                "#node"
+            };
+            assert_eq!(
+                d.tags
+                    .iter()
+                    .filter(|t| t.starts_with('#'))
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [prototype]
+            );
+        }
+        for (name, contributor) in [
+            ("fn", "vis-item"),
+            ("receiver", "parameter"),
+            ("inherent-impl", "impl"),
+            ("trait-impl", "impl"),
+        ] {
+            assert!(
+                declarations
+                    .iter()
+                    .any(|d| d.name == name && d.tags.iter().any(|t| t == contributor))
+            );
+        }
+        Ok(())
     }
 }

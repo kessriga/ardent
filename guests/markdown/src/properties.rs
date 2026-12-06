@@ -146,7 +146,7 @@ fn paragraph_text(
 
 pub(super) fn written(tag: &str, node: Node<'_>, source: &[u8]) -> Option<(&'static str, String)> {
     match tag {
-        "paragraph" => Some(("text", paragraph_text(node, source, None)?)),
+        "paragraph" => Some(("content", paragraph_text(node, source, None)?)),
         "item" | "checkbox" | "quote" => {
             let marker = if tag == "checkbox" {
                 marker("item", node, source).map(|(_, range)| range)
@@ -161,7 +161,7 @@ pub(super) fn written(tag: &str, node: Node<'_>, source: &[u8]) -> Option<(&'sta
             if paragraphs.is_empty() {
                 return None;
             }
-            Some(("text", paragraphs.join("\n\n")))
+            Some(("content", paragraphs.join("\n\n")))
         }
         "table" => {
             let header = named(node, "pipe_table_header")?;
@@ -181,7 +181,7 @@ pub(super) fn written(tag: &str, node: Node<'_>, source: &[u8]) -> Option<(&'sta
                 .trim_end_matches(['\r', '\n'])
                 .rsplit_once('\n')
                 .unwrap_or(("", ""));
-            Some(("text", text.trim_end_matches('\r').replace("\r\n", "\n")))
+            Some(("content", text.trim_end_matches('\r').replace("\r\n", "\n")))
         }
         "code" => Some(("code", code(node, source)?)),
         _ => None,
@@ -196,13 +196,13 @@ mod written_tests {
         use crate::Component;
         use ardent_format_guest::tags::Guest;
         for (source, tag, name, expected) in [
-            ("- [ ] Hello\n", "checkbox", "text", "Hello"),
-            ("- Hello\n", "item", "text", "Hello"),
-            ("> Line\n> second\n", "quote", "text", "Line\nsecond"),
-            ("> One\n>\n> Two\n", "quote", "text", "One\n\nTwo"),
-            ("- [x]\n  later\n", "checkbox", "text", "later"),
-            ("> Hello\n", "quote", "text", "Hello"),
-            ("Hello\n", "paragraph", "text", "Hello"),
+            ("- [ ] Hello\n", "checkbox", "content", "Hello"),
+            ("- Hello\n", "item", "content", "Hello"),
+            ("> Line\n> second\n", "quote", "content", "Line\nsecond"),
+            ("> One\n>\n> Two\n", "quote", "content", "One\n\nTwo"),
+            ("- [x]\n  later\n", "checkbox", "content", "later"),
+            ("> Hello\n", "quote", "content", "Hello"),
+            ("Hello\n", "paragraph", "content", "Hello"),
             ("| Hello |\n| --- |\n", "table", "header", "Hello"),
             (
                 "> ```\r\n> if ok {\r\n>     return;\r\n> }\r\n> ```\r\n",
@@ -213,7 +213,7 @@ mod written_tests {
             (
                 "---\nx: y\nz: v\n---\n",
                 "front_matter",
-                "text",
+                "content",
                 "x: y\nz: v",
             ),
         ] {
@@ -221,7 +221,14 @@ mod written_tests {
             parser.set_language(&tree_sitter_md::LANGUAGE.into())?;
             let tree = parser.parse(source, None).ok_or("no tree")?;
             let groups = Component::values(source.as_bytes().to_owned())?;
-            assert!(groups.iter().any(|g|g.tag==tag && g.fields.iter().any(|f|f.name==name && matches!(&f.data,ardent_format_guest::tags::Value::Text(t) if t==expected))),"{source:?} {groups:?} {}", tree.root_node().to_sexp());
+            let owner = if name == "content" { "node" } else { tag };
+            assert!(
+                groups.iter().filter(|g| g.tag == tag).flat_map(|g| &g.fields).any(|f| {
+                    f.owner == owner && f.name == name
+                        && matches!(&f.data, ardent_format_guest::tags::Value::Text(text) if text == expected)
+                }),
+                "{source:?} {groups:?} {}", tree.root_node().to_sexp()
+            );
         }
         Ok(())
     }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use super::{
-    ChildDefaults, Members, TagDefinitions, builtins, format_segment, is_format_reference,
+    ChildDefaults, Members, NODE, TagDefinitions, builtins, format_segment, is_format_reference,
     visibility_default,
 };
 use crate::config::valid_property_name;
@@ -104,8 +104,18 @@ impl TagDefinitions {
                 }
             }
             if !extension.property_overrides.is_empty() {
-                if !is_format_reference(id, formats) {
-                    return Err(format!("{id}: property-overrides requires a format tag"));
+                if id == NODE {
+                    if extension
+                        .property_overrides
+                        .keys()
+                        .any(|name| name != "content")
+                    {
+                        return Err("node: only content supports property-overrides".into());
+                    }
+                } else if !is_format_reference(id, formats) {
+                    return Err(format!(
+                        "{id}: property-overrides requires a format tag or node.content"
+                    ));
                 }
                 if let Some(name) = extension
                     .property_overrides

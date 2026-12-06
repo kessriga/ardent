@@ -1,5 +1,5 @@
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
@@ -28,6 +28,7 @@ pub(super) fn description(id: &str) -> Option<&'static str> {
     Some(match id {
         ROOT => "The common prototype for all nodes.",
         TAG => "Describes a tag definition.",
+        NODE => "Describes an outline node.",
         ARGUMENT => "Describes one input to an action.",
         ACTION => "Describes an action on a node.",
         PROPERTY => "Describes a property declaration.",
@@ -63,14 +64,26 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         TAG => &[
             ("tag.color", "Color", "The color of the custom tag's label."),
             (
-                "tag.edit-action",
-                "Action",
-                "The primary source action for nodes with this type.",
+                "tag.actions",
+                "List<Action>",
+                "The actions declared by this tag and its prototypes.",
             ),
             (
                 "tag.final",
                 "Boolean",
                 "Whether this definition is closed to new property and child declarations.",
+            ),
+        ],
+        NODE => &[
+            (
+                "node.content",
+                "String",
+                "The source content supplied for this node.",
+            ),
+            (
+                "node.edit-action",
+                "Action",
+                "The primary source action for nodes with this type.",
             ),
         ],
         ACTION => &[

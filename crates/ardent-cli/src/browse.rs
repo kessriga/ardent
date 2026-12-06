@@ -194,6 +194,11 @@ fn load(
     if source_count != structure.outline.nodes.len() {
         details.remap(&structure.outline);
     }
+    let source_inputs = sync::views::SourceInputs {
+        rows: details.properties.clone(),
+        declarations: details.declarations.clone(),
+        members: details.members.clone(),
+    };
     let mut stored = sync::views::StoredInputs::default();
     let mut declarations = BTreeMap::new();
     let (mut properties, mut edits) = sync::views::properties(
@@ -201,7 +206,7 @@ fn load(
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        details.properties.clone(),
+        &source_inputs,
         plugins
             .computed
             .matches(&structure.stamp.format)
@@ -209,7 +214,7 @@ fn load(
         &mut declarations,
     );
     let inputs = computed::Inputs {
-        properties: &details.properties,
+        properties: &source_inputs,
         source_error: details.property_error.as_deref(),
         stored: &stored,
     };

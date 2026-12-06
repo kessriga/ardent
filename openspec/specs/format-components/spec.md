@@ -104,6 +104,12 @@ SHALL be able to refine a node's type independently of its structural kind. For 
 the host SHALL interpret its emitted kinds as type declarations named `<format>.<kind>`. The host-created file root
 SHALL use `<format>.file`. Type alone SHALL add no inline row.
 
+#### Scenario: Read a mixin alongside a structural type
+
+- **WHEN** a component declares `vis-item` with `[#tag]` and `fn` with `[#node, vis-item]`
+- **THEN** the host resolves their types as `#tag` and `#node` and lists only `vis-item` as an additional tag on `fn`
+- **AND** the host uses `#node` for the file type and for declarations that omit a marker
+
 #### Scenario: An existing scanner supplies only kinds
 
 - **WHEN** a scanner named `demo` reports a child with kind `section`
@@ -252,7 +258,13 @@ file.
 For each supported parent, child type and revision, the format SHALL identify the proposed node and any required
 descendants, their applicable declarations, source constraints and values it can supply. The host SHALL resolve missing
 values against qualified properties on their draft owners. It SHALL reject ambiguous or malformed descriptions before
-offering an executable creation.
+offering an executable creation. A creation signature MAY bind a String input to the inherited `node.content` property.
+
+#### Scenario: Resolve a source content input
+
+- **WHEN** a bundled format offers an input for written text previously exposed as a local `text` property
+- **THEN** the input is named `content` and binds to `node.content` on its draft owner
+- **AND** an earlier component with a declared format-local `text` binding keeps its own input name and declaration
 
 #### Scenario: Create the same field tag in two source forms
 

@@ -6,9 +6,7 @@ impl Guest for Component {
         [
             "markdown.heading.level",
             "markdown.checkbox.checked",
-            "markdown.paragraph.text",
             "markdown.code.code",
-            "markdown.front_matter.text",
         ]
         .into_iter()
         .map(String::from)
@@ -34,9 +32,10 @@ impl Guest for Component {
         let (owner, declaration) = match child_type.as_str() {
             "markdown.list" => {
                 nodes.push(Node::new("first-item", "markdown.item", &["root.name"]));
-                ("first-item", "markdown.item.text".into())
+                ("first-item", "node.content".into())
             }
             "markdown.heading" => (".", "root.name".into()),
+            _ if input == "content" => (".", "node.content".into()),
             _ => (".", format!("{child_type}.{input}")),
         };
         Ok(Structure {

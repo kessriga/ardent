@@ -143,8 +143,8 @@ tag-definitions:
 }
 
 #[test]
-fn root_grants_name_and_deletion_once_through_cached_and_project_tags() -> Result<(), Box<dyn Error>>
-{
+fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
+-> Result<(), Box<dyn Error>> {
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
@@ -171,7 +171,8 @@ fn root_grants_name_and_deletion_once_through_cached_and_project_tags() -> Resul
     assert_eq!(inherited.actions[2].verb, ActionVerb::MoveNode);
     assert!(defs.grants_delete("demo.item")?);
     assert_eq!(inherited.actions[1].verb, ActionVerb::DeleteNode);
-    assert_eq!(inherited.actions[1].granted_by, ["root"]);
+    assert_eq!(inherited.actions[1].granted_by, ["node"]);
+    assert_eq!(inherited.actions[2].granted_by, ["node"]);
     assert_eq!(inherited.actions[0].target, "root.name");
     assert_eq!(inherited.actions[0].granted_by, ["root"]);
     assert!(defs.grants_property("demo.item", &[], "root.name")?);
@@ -195,7 +196,69 @@ fn root_grants_name_and_deletion_once_through_cached_and_project_tags() -> Resul
                 && a.target == "root.name"
                 && a.granted_by == ["root", "demo.item"])
     );
-    assert_eq!(defs.edit_action_source("root"), Some(("root", edit)));
+    assert_eq!(defs.edit_action_source("demo.item"), Some(("node", edit)));
+    assert_eq!(defs.edit_action_source("root"), None);
+    Ok(())
+}
+
+#[test]
+fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<(), Box<dyn Error>>
+{
+    let mut defs = Config::from_yaml(
+        "schema: 1\nformats: {demo: {}}\ntag-definitions: {review: {color: '#123456', actions: [[set-property, node.content]]}}",
+    )?.tag_definitions;
+    let mixin = FormatTag {
+        is_node: false,
+        ..Default::default()
+    };
+    let legacy = yaml::to_string(&FormatTag::default())?;
+    assert!(!legacy.contains("is-node"));
+    defs.resolve_formats(
+        BTreeMap::from([
+            (
+                "demo.scope".into(),
+                serde_saphyr::from_str(&yaml::to_string(&mixin)?)?,
+            ),
+            ("demo.item".into(), serde_saphyr::from_str(&legacy)?),
+        ]),
+        BTreeSet::new(),
+    )?;
+    assert!(defs.tag_names().any(|id| id == "node"));
+    assert_eq!(defs.prototype_type("node"), Some("tag"));
+    assert_eq!(defs.prototype_type("demo.item"), Some("node"));
+    for id in ["demo.scope", "review", "action", "argument", "property"] {
+        assert_eq!(defs.prototype_type(id), Some("tag"));
+        let keys = defs.property_keys(id, &[])?;
+        assert!(keys.iter().any(|key| key == "tag.actions"));
+        assert!(!keys.iter().any(|key| key.starts_with("node.")));
+        assert!(defs.edit_action(id).is_none());
+        assert!(!defs.grants_delete(id)?);
+        assert!(!defs.grants_move(id)?);
+    }
+    for id in ["node", "demo.item"] {
+        assert!(defs.is_format_type(id, "node"));
+        let keys = defs.property_keys(id, &[])?;
+        for key in ["node.content", "node.edit-action", "tag.actions"] {
+            assert!(keys.iter().any(|k| k == key), "{id}: {key}");
+        }
+        assert!(defs.is_format_member(id, "node.content"));
+    }
+    assert_eq!(
+        defs.property_definition("tag.actions")
+            .ok_or("tag.actions")?
+            .value_type,
+        "List<Action>"
+    );
+    assert!(defs.property_definition("tag.edit-action").is_none());
+    assert!(!defs.is_format_member("demo.scope", "node.content"));
+    assert!(!defs.grants_property("demo.item", &[], "node.content")?);
+    assert!(defs.grants_property("demo.item", &["review".into()], "node.content")?);
+    let definition = defs
+        .property_definition("node.content")
+        .ok_or("node.content")?;
+    assert_eq!(definition.kind(), Some(ValueType::String));
+    assert!(!definition.required);
+    assert!(!definition.inline);
     Ok(())
 }
 
@@ -235,16 +298,6 @@ tag-definitions:
                 granted_by: vec!["root".into()],
             },
             ActionDeclaration {
-                verb: ActionVerb::DeleteNode,
-                target: "subtree".into(),
-                granted_by: vec!["root".into()],
-            },
-            ActionDeclaration {
-                verb: ActionVerb::MoveNode,
-                target: "subtree".into(),
-                granted_by: vec!["root".into()],
-            },
-            ActionDeclaration {
                 verb: ActionVerb::SetProperty,
                 target: "example.item.name".into(),
                 granted_by: vec!["edit".into(), "review".into()]
@@ -257,8 +310,19 @@ tag-definitions:
         ]
     );
     let assigned = ["review".into()];
+    let grants = defs.action_declarations("example.section", &assigned)?;
+    for verb in [ActionVerb::DeleteNode, ActionVerb::MoveNode] {
+        let grant = grants
+            .iter()
+            .find(|action| action.verb == verb)
+            .ok_or("missing node grant")?;
+        assert_eq!(grant.granted_by, ["node"]);
+    }
     assert_eq!(
-        defs.action_declarations("example.section", &assigned)?,
+        grants
+            .into_iter()
+            .filter(|action| !matches!(action.verb, ActionVerb::DeleteNode | ActionVerb::MoveNode))
+            .collect::<Vec<_>>(),
         inspected.actions
     );
     assert!(defs.grants_property("example.section", &assigned, "example.item.name")?);
@@ -430,7 +494,7 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
     let checkbox = defs
         .inspect_tag("markdown.checkbox")
         .ok_or("missing checkbox")?;
-    assert_eq!(checkbox.type_tag.as_deref(), Some("tag"));
+    assert_eq!(checkbox.type_tag.as_deref(), Some("node"));
     assert_eq!(checkbox.tags, ["markdown.item"]);
     assert!(defs.is_format_type("markdown.checkbox", "root"));
     assert!(defs.is_format_member("markdown.checkbox", "markdown.item.done"));
@@ -451,6 +515,7 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
         CONFIG.replace("#888888", "gray"),
         with_issue_priority("{value-type: integer, visble: true}"),
         CONFIG.replace("  urgent:", "  root:"),
+        CONFIG.replace("  urgent:", "  node:"),
         CONFIG.replace("  urgent:", "  tag:"),
         CONFIG.replace("  urgent:", "  property:"),
         CONFIG.replace("  urgent:", "  markdown.checkbox:"),
@@ -827,6 +892,76 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
 }
 
 #[test]
+fn shared_content_visibility_preserves_an_older_local_text_setting() -> Result<(), Box<dyn Error>> {
+    use crate::properties::DeclarationField::PropertyShowWhenEmpty;
+
+    let source = "schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  node: {property-overrides: {content: {show-when-empty: true}}}
+  markdown.paragraph: {property-overrides: {text: {show-when-empty: false}}}
+";
+    let mut defs = Config::from_yaml(source)?.tag_definitions;
+    let formats = |tag| BTreeMap::from([("markdown.paragraph".into(), tag)]);
+    defs.resolve_formats(formats(FormatTag::default()), BTreeSet::new())?;
+    assert_eq!(
+        defs.legacy_content_key("markdown.paragraph"),
+        Some("markdown.paragraph.text")
+    );
+    assert_eq!(
+        defs.content_visibility_for("markdown.paragraph"),
+        Some(false)
+    );
+    assert_eq!(
+        defs.property_definition("node.content")
+            .ok_or("shared declaration")?
+            .show_when_empty,
+        Some(true)
+    );
+    let edit = defs
+        .declaration_edit("node.content", PropertyShowWhenEmpty)
+        .ok_or("shared setting")?;
+    assert_eq!(edit.section, "property-overrides");
+    assert_eq!(edit.local.as_deref(), Some("true"));
+    defs.set_declaration_field(edit.section, "node.content", PropertyShowWhenEmpty, "false")?;
+    assert_eq!(
+        defs.property_definition("node.content")
+            .ok_or("shared declaration")?
+            .show_when_empty,
+        Some(false)
+    );
+
+    let old = FormatTag {
+        properties: [("text".into(), MemberDefinition::Type(ValueType::String))]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    defs.resolve_formats(formats(old), BTreeSet::new())?;
+    assert!(defs.legacy_content_key("markdown.paragraph").is_none());
+    assert!(defs.content_visibility_for("markdown.paragraph").is_none());
+    assert_eq!(
+        defs.property_definition("markdown.paragraph.text")
+            .ok_or("old declaration")?
+            .show_when_empty,
+        Some(false)
+    );
+
+    let invalid = source.replace("markdown.paragraph", "markdown.list");
+    assert!(
+        Config::from_yaml(&invalid)?
+            .tag_definitions
+            .resolve_formats(
+                BTreeMap::from([("markdown.list".into(), FormatTag::default())]),
+                BTreeSet::new()
+            )
+            .is_err()
+    );
+    assert!(Config::from_yaml(&source.replace("content: {show", "edit-action: {show")).is_err());
+    Ok(())
+}
+
+#[test]
 fn extending_a_derived_tag_leaves_its_inherited_declaration_owned_by_the_base()
 -> Result<(), Box<dyn Error>> {
     let yaml = r##"schema: 1
@@ -1183,6 +1318,7 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
         (
             "rust.vis-item".into(),
             FormatTag {
+                is_node: false,
                 set_properties: vec!["rust.vis-item.visibility".into()],
                 ..Default::default()
             },
@@ -1211,12 +1347,12 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
             ActionDeclaration {
                 verb: ActionVerb::DeleteNode,
                 target: "subtree".into(),
-                granted_by: vec!["root".into()],
+                granted_by: vec!["node".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::MoveNode,
                 target: "subtree".into(),
-                granted_by: vec!["root".into()],
+                granted_by: vec!["node".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,

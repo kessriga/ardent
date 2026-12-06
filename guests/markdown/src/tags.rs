@@ -4,15 +4,14 @@ use super::{Component, ENGINE, properties};
 
 impl Guest for Component {
     fn declarations() -> Vec<Declaration> {
-        let text = ("text", ValueType::Text, false);
         vec![
             tags::declaration("heading", &[("level", ValueType::Integer, false)]),
-            tags::declaration("checkbox", &[("checked", ValueType::Boolean, true), text]),
+            tags::declaration("checkbox", &[("checked", ValueType::Boolean, true)]),
             tags::declaration("list", &[]),
-            tags::declaration("paragraph", &[text]),
-            tags::declaration("item", &[text]),
-            tags::declaration("quote", &[text]),
-            tags::declaration("front_matter", &[text]),
+            tags::declaration("paragraph", &[]),
+            tags::declaration("item", &[]),
+            tags::declaration("quote", &[]),
+            tags::declaration("front_matter", &[]),
             tags::declaration("table", &[("header", ValueType::Text, false)]),
             tags::declaration("code", &[("code", ValueType::Text, false)]),
         ]
@@ -33,7 +32,8 @@ impl Guest for Component {
                         fields.push(tags::field(tag, "level", Value::Integer(level.into())));
                     }
                     if let Some((key, text)) = properties::written(tag, syntax, &source) {
-                        fields.push(tags::field(tag, key, Value::Text(text)));
+                        let owner = if key == "content" { "node" } else { tag };
+                        fields.push(tags::field(owner, key, Value::Text(text)));
                     }
                     if fields.is_empty() {
                         return None;
@@ -72,16 +72,7 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
                 "Whether the task marker is checked.",
             ),
             ("paragraph", None, "A paragraph of Markdown text."),
-            ("paragraph", Some("text"), "The paragraph text."),
-            ("item", Some("text"), "The text of the list item."),
-            ("checkbox", Some("text"), "The text after the task marker."),
-            ("quote", Some("text"), "The text of the quotation."),
             ("code", Some("code"), "The contents of the code block."),
-            (
-                "front_matter",
-                Some("text"),
-                "The contents of the front matter.",
-            ),
             ("table", Some("header"), "The header of the first column."),
             ("list", None, "An ordered or unordered list."),
             ("item", None, "An item in a Markdown list."),
@@ -97,5 +88,17 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         .into_iter()
         .map(|(tag, member, text)| description(tag, member, text))
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_markdown_declaration_is_a_structural_type() {
+        let declarations = Component::declarations();
+        assert!(declarations.iter().all(|d| d.tags == ["#node"]));
+        assert!(declarations.iter().any(|d| d.name == "checkbox"));
     }
 }

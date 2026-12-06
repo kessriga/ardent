@@ -33,7 +33,9 @@ impl TagDefinitions {
                         (section, member.property_definition().show_when_empty)
                     } else {
                         let (owner, name) = key.rsplit_once('.')?;
-                        self.formats.get(owner)?.properties.get(name)?;
+                        if key != "node.content" {
+                            self.formats.get(owner)?.properties.get(name)?;
+                        }
                         let setting = self
                             .extensions
                             .get(owner)

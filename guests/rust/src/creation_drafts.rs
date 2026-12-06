@@ -13,7 +13,6 @@ impl Guest for Component {
             "rust.generic.declaration",
             "rust.where-predicate.declaration",
             "rust.attribute.meta",
-            "rust.doc-comment.text",
             "rust.extern.abi",
         ]
         .into_iter()
@@ -46,6 +45,7 @@ impl Guest for Component {
         let mut properties = Vec::new();
         for input in inputs {
             let (owner, declaration) = match (child, input.as_str()) {
+                ("doc-comment", "content") => (".", "node.content".into()),
                 (_, "name") => (".", "root.name".into()),
                 ("union", "field-name") => ("first-field", "root.name".into()),
                 ("union", "declared-type") => ("first-field", "rust.field.declared-type".into()),

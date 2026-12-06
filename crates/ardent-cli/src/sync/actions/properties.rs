@@ -124,7 +124,7 @@ pub(crate) fn owner_grants<'a>(
     for edit in edits {
         let key = edit.key();
         let mut matched = candidates.clone().filter(|(_, node)| {
-            (key != "root.name" || definitions.is_format_type(&node.type_tag, &edit.target_type))
+            definitions.is_format_type(&node.type_tag, &edit.target_type)
                 && definitions.is_format_member(&node.type_tag, &key)
                 && node.range.start <= edit.range.start
                 && edit.range.end <= node.range.end

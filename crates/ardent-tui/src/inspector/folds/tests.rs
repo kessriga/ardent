@@ -31,7 +31,10 @@ tag-extensions:
         tag.iter()
             .any(|f| f.0 == "audit.actions" && f.1.name == "audit.actions")
     );
-    assert!(tag.iter().any(|f| f.0 == "actions" && f.2.is_none()));
+    assert!(
+        tag.iter()
+            .any(|f| f.0 == "tag.actions" && f.2.as_deref() == Some("tag.actions"))
+    );
     let tag_type = tag_fields("tag", schema.inspect_tag("tag").expect("tag"), &schema);
     assert!(tag_type.iter().any(|f| f.2.as_deref() == Some("tag.final")));
     let actions = actions::declarations(
@@ -273,7 +276,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
     let fields = tag_fields("sample.param", metadata, &definitions);
     let (_, edit, _, _) = fields
         .iter()
-        .find(|(id, ..)| id == "tag.edit-action")
+        .find(|(id, ..)| id == "node.edit-action")
         .expect("primary edit");
     assert_eq!(edit.value, "@set-property param.name");
 }
@@ -285,7 +288,10 @@ fn format_catalog_exposes_empty_allowed_types_without_granting_a_choice() {
         definitions.extend_format_metadata([(id.into(), FormatTag::default())].into());
         let tag = definitions.inspect_tag(id).expect("format tag");
         let fields = tag_fields(id, tag, &definitions);
-        let actions = fields.iter().find(|f| f.0 == "actions").expect("actions");
+        let actions = fields
+            .iter()
+            .find(|f| f.0 == "tag.actions")
+            .expect("actions");
         let Contents::Fields(groups) = &actions.3 else {
             unreachable!()
         };
@@ -533,8 +539,16 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
 fn navigation_selects_empty_and_adjacent_direct_tag_headings_in_both_directions() -> io::Result<()>
 {
     let mut doc = function_document(false);
-    doc.tag_definitions
-        .extend_format_metadata([("empty".into(), FormatTag::default())].into());
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            "empty".into(),
+            FormatTag {
+                is_node: false,
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
     doc.tags
         .get_mut(&1)
         .expect("assigned tags")
@@ -621,7 +635,11 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
         ),
     ] {
         for mut path in [prefix, vec![]] {
-            path.push(if path.is_empty() { section } else { "actions" });
+            path.push(if path.is_empty() {
+                section
+            } else {
+                "tag.actions"
+            });
             let mut item_path = path.clone();
             item_path.push(action);
             assert!(!rows(subject).iter().any(|row| row.path == item_path));
@@ -954,7 +972,11 @@ fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group()
     unfold(&mut page, &["root.type", "root.type"]);
     focus(&mut page, &["root.type", "tag.final"]);
     let visible = rows(&page);
-    assert!(visible.iter().any(|r| r.path == ["root.type", "root.type", "root.name"] && r.property.value == "tag"));
+    assert!(
+        visible.iter().any(
+            |r| r.path == ["root.type", "root.type", "root.name"] && r.property.value == "node"
+        )
+    );
     assert!(
         visible
             .iter()
@@ -997,7 +1019,7 @@ fn a_recursive_create_choice_keeps_reference_details_without_an_expansion_arrow(
     let page = Page::new(doc)?;
     let inspection = InspectionRows::Tag("rust.mod");
     let path: Vec<String> = [
-        "actions",
+        "tag.actions",
         "create-node",
         "action.arguments",
         "child-type",
@@ -1308,9 +1330,9 @@ fn action_tag_groups_top_level_fields_and_keeps_unfolded_declarations_together()
             section = label;
         }
         match row.property.name.as_str() {
-            "final" => assert_eq!(section, "#tag"),
+            "final" | "actions" => assert_eq!(section, "#tag"),
             "name" | "show-when-empty" => assert_eq!(section, "#root"),
-            "properties" | "actions" => assert_eq!(section, "#action"),
+            "properties" => assert_eq!(section, "#action"),
             _ => {}
         }
     }
@@ -1366,6 +1388,19 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
             .any(|row| matches!(row.section.as_deref(), Some("#tag" | "#root")))
     );
     assert!(rows.iter().all(|r| r.property.name != "offered"));
+    let inherited = rows
+        .iter()
+        .find(|r| r.path == ["tag.actions"])
+        .expect("action catalog");
+    assert!(inherited.property.value.contains("@set-property"));
+    let mut expanded = Folds::default();
+    expanded.opened.insert(inherited.path.clone());
+    let nested = page.fold_rows(PropertyList::Modal, Some(inspected), &expanded);
+    assert!(
+        nested
+            .iter()
+            .any(|r| r.path == ["tag.actions", "set-property"])
+    );
     let row = rows
         .iter()
         .find(|row| row.property.name == "enabled")

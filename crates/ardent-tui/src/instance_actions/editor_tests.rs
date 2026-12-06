@@ -219,7 +219,8 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
         prototype.contains("│> ┄ #tag... ") && !prototype.contains("final: true"),
         "{prototype}"
     );
-    browser.select_inspector_path(&["actions"], &document);
+    press(&mut browser, &[KeyCode::Tab]);
+    browser.select_inspector_path(&["tag.actions"], &document);
     press(&mut browser, &[Char('l')]);
     select(&mut browser, "@set-property");
     let catalog = screen(&browser);

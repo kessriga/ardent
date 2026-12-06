@@ -379,20 +379,20 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         ardent.join(layout::structure_path("notes.md")),
     )?)?;
     let source =
-        report.browse_formats[0].properties(NOTES.as_bytes(), structure.outline.nodes.len())?;
+        report.browse_formats[0].source_properties(NOTES.as_bytes(), &structure.outline)?;
     let node = structure
         .outline
         .nodes
         .iter()
         .position(|node| node.path == "notes.md#list.1/item.2")
         .ok_or("missing checkbox")?;
-    let source_rows = source[&node].len();
+    let source_rows = source.properties[&node].len();
     let (rows, edits) = views::properties(
         &mut report.views,
         &ardent,
         "notes.md",
         &structure,
-        Arc::new(source),
+        &views::SourceInputs::from(source),
         None,
         &mut Default::default(),
     );

@@ -159,11 +159,15 @@ impl<'a> ScannedCreation<'a> {
         expected: &str,
     ) -> io::Result<()> {
         let written = self.read(actual, &field.declaration);
+        let normalizes_newlines = field.declaration == "markdown.code.code"
+            || (actual.type_tag == "markdown.front_matter"
+                && matches!(
+                    field.declaration.as_str(),
+                    "node.content" | "markdown.front_matter.text"
+                ));
         if written == Some(expected)
-            || matches!(
-                field.declaration.as_str(),
-                "markdown.code.code" | "markdown.front_matter.text"
-            ) && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))
+            || normalizes_newlines
+                && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))
         {
             return Ok(());
         }

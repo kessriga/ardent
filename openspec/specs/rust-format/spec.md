@@ -511,3 +511,14 @@ Qualification SHALL use the tag that declares the property.
   node path and revision
 - **THEN** sync shows the requested value on that field and preserves adjacent fields, attributes and comments
 - **AND** direct submission of an invalid or disabled type edit preserves the file byte for byte
+
+### Requirement: Expose Rust documentation text as node content
+
+The Rust component SHALL supply a documentation comment’s text as `node.content`. It SHALL expose types such as
+`rust.fn` and `rust.file` as structural types and `rust.vis-item` as a mixin.
+
+#### Scenario: Read a documented function
+
+- **WHEN** a function starts with `/// Reads the gauge.`
+- **THEN** its documentation comment supplies `Reads the gauge.` as `node.content` and the function leaves its own
+  `node.content` unset

@@ -172,7 +172,10 @@ fn evaluate_document(
         if let Some(raw) = &rule.definitions.name {
             display.add("name", raw, raw.clone(), EditKind::String);
         }
-        display.interpolate(template_start);
+        display.interpolate(
+            template_start,
+            inputs.properties.legacy_text(index, &node.type_tag),
+        );
         if rule.definitions.name.is_some()
             && !display.failed.contains("name")
             && let Some(name) = display.properties.last()
@@ -225,7 +228,7 @@ impl NodeRows<'_> {
         });
     }
 
-    fn interpolate(&mut self, template_start: usize) {
+    fn interpolate(&mut self, template_start: usize, legacy_text: Option<&str>) {
         if template_start == self.properties.len() {
             return;
         }
@@ -233,6 +236,7 @@ impl NodeRows<'_> {
             &self.node.label,
             self.properties,
             template_start,
+            legacy_text,
             &self.failed,
         ) {
             let field = self.properties[index].name.clone();
@@ -251,8 +255,74 @@ pub(super) struct Presentation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::views::StoredInputs;
+    use crate::sync::views::{SourceInputs, StoredInputs};
     use ardent_core::outline::ScannedNode;
+
+    #[test]
+    fn former_text_and_current_content_are_available_to_cel_and_templates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let outline = Outline::build(
+            "markdown",
+            "notes.md",
+            b"Hi",
+            &[ScannedNode {
+                kind: "paragraph".into(),
+                label: "paragraph".into(),
+                declared_name: false,
+                range: 0..2,
+                label_ranges: vec![],
+                children: vec![],
+            }],
+        );
+        let mut source = SourceInputs::default();
+        Arc::make_mut(&mut source.rows).insert(
+            1,
+            vec![Property {
+                name: "content".into(),
+                value: "Hi".into(),
+                inline: false,
+            }],
+        );
+        Arc::make_mut(&mut source.declarations).insert((1, 0), "node.content".into());
+        let engine = Ok(CelEngine::new(None)?);
+        let mut settings = ComputedRule {
+            properties: BTreeMap::from([(
+                "check".into(),
+                "node.properties.text == node.properties.content".into(),
+            )]),
+            strings: BTreeMap::new(),
+            name: Some("$text $content $check".into()),
+        };
+        for (explicit_text, expected) in [(None, "Hi Hi true"), (Some("own"), "own Hi true")] {
+            if let Some(value) = explicit_text {
+                settings.strings.insert("text".into(), value.into());
+            }
+            let mut rules = BTreeMap::from([(
+                outline.nodes[1].path.clone(),
+                Rule::compile(&settings, &engine),
+            )]);
+            let mut display = source.rows.clone();
+            let result = evaluate_document(
+                Some(&mut rules),
+                "markdown",
+                &outline,
+                Inputs {
+                    properties: &source,
+                    stored: &StoredInputs::default(),
+                    source_error: None,
+                },
+                &mut display,
+                DOCUMENT_FUEL,
+            );
+            assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+            assert_eq!(result.names[&1], expected);
+            assert_eq!(
+                display[&1].iter().filter(|row| row.name == "text").count(),
+                usize::from(explicit_text.is_some())
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn document_limit_preserves_independent_names_and_resets_on_refresh()
@@ -292,7 +362,7 @@ mod tests {
             .map(|n| (n.path.clone(), Rule::compile(&settings, &engine)))
             .collect();
         let stored = StoredInputs::default();
-        let source = NodeProperties::new();
+        let source = SourceInputs::default();
         let evaluate = |kinds: &mut BTreeMap<String, Rule>, budget| {
             let mut rows = Arc::new(NodeProperties::new());
             let result = evaluate_document(

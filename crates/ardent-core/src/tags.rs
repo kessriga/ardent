@@ -59,6 +59,7 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
 }
 const ROOT: &str = "root";
 const TAG: &str = "tag";
+const NODE: &str = "node";
 const PROPERTY: &str = "property";
 const ARGUMENT: &str = "argument";
 const ACTION: &str = "action";
@@ -89,6 +90,13 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Structural types describe outline nodes. Mixins contribute declarations to other types.
+    #[serde(
+        rename = "is-node",
+        default = "default_is_node",
+        skip_serializing_if = "is_true"
+    )]
+    pub is_node: bool,
     /// Property grants for inspection. Writers separately match the live component's offers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub set_properties: Vec<String>,
@@ -122,9 +130,42 @@ pub struct FormatTag {
     pub description: Option<String>,
 }
 
+impl FormatTag {
+    fn legacy_content_key(&self, id: &str) -> Option<&'static str> {
+        if !self.is_node || self.properties.contains_key("text") {
+            return None;
+        }
+        former_text_property(id)
+    }
+}
+
+/// The format-local declaration that supplied content in earlier versions of the bundled packages.
+/// When a catalog is available, use [`TagDefinitions::legacy_content_key`] to check the loaded declaration.
+pub fn former_text_property(type_tag: &str) -> Option<&'static str> {
+    [
+        "markdown.paragraph.text",
+        "markdown.item.text",
+        "markdown.checkbox.text",
+        "markdown.quote.text",
+        "markdown.front_matter.text",
+        "rust.doc-comment.text",
+    ]
+    .into_iter()
+    .find(|key| key.strip_suffix(".text") == Some(type_tag))
+}
+
+fn default_is_node() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            is_node: true,
             is_final: true,
             set_properties: Vec::new(),
             boolean_markers: BTreeMap::new(),
@@ -339,6 +380,15 @@ impl std::fmt::Display for AssignmentError {
 
 impl std::error::Error for AssignmentError {}
 
+fn declaration_type(id: &str, format: Option<&FormatTag>) -> Option<&'static str> {
+    match id {
+        ROOT => None,
+        TAG => Some(ROOT),
+        _ if format.is_some_and(|tag| tag.is_node) => Some(NODE),
+        _ => Some(TAG),
+    }
+}
+
 fn format_ancestors<'a>(
     formats: &'a BTreeMap<String, FormatTag>,
     type_tag: &'a str,
@@ -348,8 +398,11 @@ fn format_ancestors<'a>(
     std::iter::from_fn(move || {
         while let Some(id) = pending.pop() {
             if seen.insert(id) {
-                if let Some(tag) = formats.get(id) {
-                    pending.push(ROOT);
+                let format = formats.get(id);
+                if format.is_some() || builtins::description(id).is_some() {
+                    pending.extend(declaration_type(id, format));
+                }
+                if let Some(tag) = format {
                     pending.extend(
                         tag.tags
                             .iter()
@@ -416,11 +469,10 @@ impl TagDefinitions {
         }
         for (id, tag) in &formats {
             if let Some(extension) = self.extensions.get(id) {
-                if let Some(name) = extension
-                    .property_overrides
-                    .keys()
-                    .find(|n| !tag.properties.contains_key(*n))
-                {
+                if let Some(name) = extension.property_overrides.keys().find(|name| {
+                    !(tag.properties.contains_key(*name)
+                        || name.as_str() == "text" && tag.legacy_content_key(id).is_some())
+                }) {
                     if let Some(owner) = format_ancestors(&formats, id).find(|owner| {
                         formats
                             .get(*owner)
@@ -452,6 +504,23 @@ impl TagDefinitions {
         Ok(())
     }
 
+    /// The former format-owned text declaration whose value is now supplied as `node.content`.
+    pub fn legacy_content_key(&self, type_tag: &str) -> Option<&'static str> {
+        self.formats.get(type_tag)?.legacy_content_key(type_tag)
+    }
+
+    /// The old per-type text visibility setting, which takes precedence over the shared content setting.
+    pub fn content_visibility_for(&self, type_tag: &str) -> Option<bool> {
+        self.legacy_content_key(type_tag)?;
+        Some(
+            self.extensions
+                .get(type_tag)?
+                .property_overrides
+                .get("text")?
+                .show_when_empty,
+        )
+    }
+
     pub fn boolean_marker(&self, key: &str) -> Option<&str> {
         let (owner, property) = key.rsplit_once('.')?;
         self.formats
@@ -464,6 +533,9 @@ impl TagDefinitions {
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
         if matches!(key, "root.type" | "root.tags" | "root.name") {
             return true;
+        }
+        if key == "node.content" {
+            return self.is_format_type(type_tag, NODE);
         }
         let Some((owner, name)) = key.rsplit_once('.') else {
             return false;
@@ -490,7 +562,7 @@ impl TagDefinitions {
 
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        [ROOT, TAG, PROPERTY, ARGUMENT, ACTION]
+        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION]
             .into_iter()
             .chain(
                 self.custom
@@ -509,11 +581,10 @@ impl TagDefinitions {
     }
 
     fn prototype_type(&self, id: &str) -> Option<&'static str> {
-        match id {
-            ROOT => None,
-            TAG => Some(ROOT),
-            _ if self.contains_tag(id) => Some(TAG),
-            _ => None,
+        if self.contains_tag(id) {
+            declaration_type(id, self.formats.get(id))
+        } else {
+            None
         }
     }
 
@@ -562,16 +633,14 @@ impl TagDefinitions {
     }
 
     fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
-        if let Some(property) = builtins::property(key) {
-            return Some(property);
-        }
         let (owner, name) = key.rsplit_once('.')?;
         let extension = self.extensions.get(owner);
-        let mut definition = self
-            .declaration(owner)
-            .and_then(|(_, members)| members.get(name))
-            .or_else(|| extension?.properties.get(name))?
-            .property_definition();
+        let mut definition = builtins::property(key).or_else(|| {
+            self.declaration(owner)
+                .and_then(|(_, members)| members.get(name))
+                .or_else(|| extension?.properties.get(name))
+                .map(MemberDefinition::property_definition)
+        })?;
         if let Some(setting) = extension.and_then(|e| e.property_overrides.get(name)) {
             definition.show_when_empty = Some(setting.show_when_empty);
         }
@@ -613,7 +682,7 @@ impl TagDefinitions {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::SetProperty
-                        if target != "root.name"
+                        if !matches!(target.as_str(), "root.name" | "node.content")
                             && !target.rsplit_once('.').is_some_and(|(owner, property)| {
                                 is_format_reference(owner, &formats) && format_segment(property)
                             }) =>
@@ -699,6 +768,7 @@ impl TagDefinitions {
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
             visit(ActionVerb::SetProperty, "root.name");
+        } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");
         } else if let Some(tag) = self.custom.get(owner) {
@@ -758,7 +828,7 @@ impl TagDefinitions {
         })
     }
 
-    /// The root grant covers the selected source node and its descendants.
+    /// The node prototype grants deletion of the selected source subtree.
     pub fn grants_delete(&self, type_tag: &str) -> Result<bool, AssignmentError> {
         self.grants_action(type_tag, &[], |verb, _| verb == ActionVerb::DeleteNode)
     }

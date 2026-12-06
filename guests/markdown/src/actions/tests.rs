@@ -140,16 +140,16 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
             "paragraph",
             "Just text",
             "paragraph",
-            "markdown.paragraph.text",
+            "node.content",
         ),
-        ("", None, "list", "First item", "item", "markdown.item.text"),
+        ("", None, "list", "First item", "item", "node.content"),
         (
             "- Previous\n",
             Some(0),
             "checkbox",
             "Do this",
             "checkbox",
-            "markdown.checkbox.text",
+            "node.content",
         ),
         (
             "",
@@ -157,7 +157,7 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
             "quote",
             "Inside quotation",
             "quote",
-            "markdown.quote.text",
+            "node.content",
         ),
         (
             "> Intro\r\n",
@@ -174,7 +174,7 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
             "front_matter",
             "title: Notes\n",
             "front_matter",
-            "markdown.front_matter.text",
+            "node.content",
         ),
     ] {
         let ty = format!("markdown.{child}");
@@ -202,8 +202,8 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
                 .filter(|g| g.tag == owner_tag)
                 .flat_map(|g| &g.fields)
                 .any(|f| {
-                    let key = if f.owner == "root" {
-                        format!("root.{}", f.name)
+                    let key = if matches!(f.owner.as_str(), "root" | "node") {
+                        format!("{}.{}", f.owner, f.name)
                     } else {
                         format!("markdown.{}.{}", f.owner, f.name)
                     };

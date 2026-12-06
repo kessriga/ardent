@@ -314,8 +314,15 @@ priority preserves the issue priority. The other checkbox has its own properties
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
 has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
 `issue.priority`. The `review` tag declares a second integer called `priority`. In the property viewer, follow a tag’s
-`type` to `#tag`, then to `#root`, where the chain ends. Ardent follows both `type` and every entry in `tags` at each
-step. A property reached by two paths appears once.
+`type` to see its prototype. A structural type such as `#rust.fn` has type `#node`. A mixin such as `#rust.vis-item` has
+type `#tag`. The type of `#node` is `#tag`, whose type is `#root`. Ardent follows both `type` and every entry in `tags`
+at each step. A property reached by two paths appears once.
+
+Inspect `actions` on a tag to see the actions it grants or inherits. Structural nodes also inherit an optional String
+property, `node.content`. For example, a Markdown paragraph and a Rust documentation comment both expose their written
+text as `content`. A Rust function or Markdown list leaves `content` unset. Inspecting the declaration with `p` shows
+the shared `node.content` setting. An existing `show-when-empty` override on a former format-local `text` property still
+applies on that type. To set the shared default, use `tag-extensions.node.property-overrides.content`.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -610,10 +617,10 @@ To delete a Rust item or Markdown section, select it in the outline and press `d
 key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
 several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
 Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. If its
-visibility setting hides empty nodes, it disappears when you move to another node. Every node type inherits
-`delete-node` from `#root`. The picker offers it when the format can remove the subtree atomically and deletion is
-enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with all its
-descendants.
+visibility setting hides empty nodes, it disappears when you move to another node. Structural types inherit
+`delete-node` and `move-node` from `#node`. The picker offers it when the format can remove the subtree atomically and
+deletion is enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with all
+its descendants.
 
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the
@@ -626,9 +633,10 @@ property viewer and press `e` to change the modifier. To turn it off for the sel
 choices. All callers enforce the setting when an edit starts. If sync finds several possible destinations for a moved
 node, its restrictions apply to the original candidates until you confirm the anchor.
 
-The `set-property name` action comes from `#root`. Select a named Rust declaration such as `fn observe` and press `e` to
-change its written identifier. The trait declaration, callers and other references keep their spelling. Fixed children
-such as `params` and `body` have no writable name.
+The `#root` prototype grants `set-property root.name`. The `edit-action` property on `#node` selects that action as the
+default single-line edit. Select a named Rust declaration such as `fn observe` and press `e` to change its written
+identifier. The trait declaration, callers and other references keep their spelling. Fixed children such as `params` and
+`body` have no writable name.
 
 For `fn reset(mut count: u32) {}`, expand `params`, select `count` and press `e`. The single-line editor contains the
 source name. You can also press `p` on the parameter and edit its `name` property. Both use `set-property name` to
@@ -693,6 +701,10 @@ Each value in `properties` is a Common Expression Language (CEL) formula that re
 ordinary `label`, source `properties`, and a `views` map from plugin names to lists of stored field maps. Test
 `n.in_section` to skip nested nodes of the selected kind and everything beneath them. On a heading this counts
 checkboxes in its lists and stops at subheadings. Plain list items have no `checked` property.
+
+Read source content with `node.properties.content` in a formula or `$content` in a template. Existing formulas using
+`node.properties.text` and templates using `$text` still read the same value on the bundled Markdown and Rust types that
+previously exposed `text`.
 
 Use `strings` beside `properties` to define other string properties, for example
 `strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.

@@ -4,9 +4,18 @@ pub use exports::ardent::format::node_tags::{
 };
 
 pub fn declaration(name: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
+    declare(name, "#node", members)
+}
+
+/// Declare a reusable tag that contributes members without representing a source node.
+pub fn mixin(name: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
+    declare(name, "#tag", members)
+}
+
+fn declare(name: &str, prototype: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
     Declaration {
         name: name.into(),
-        tags: Vec::new(),
+        tags: vec![prototype.into()],
         members: members
             .iter()
             .map(|(name, kind, inline)| Member {

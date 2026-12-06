@@ -583,17 +583,24 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.highlight(source))
     }
 
+    /// Read populated source values and their declaration keys without loading the complete property schema.
+    /// The matching outline length includes the file node.
+    pub fn source_values(
+        &mut self,
+        source: &[u8],
+        outline_len: usize,
+    ) -> Result<SourceRows, RuntimeError> {
+        self.with_runtime(|runtime| runtime.source_rows(&self.name, source, outline_len, None))
+    }
+
     /// Gets properties for the matching outline, whose length includes the file node.
     pub fn properties(
         &mut self,
         source: &[u8],
         outline_len: usize,
     ) -> Result<NodeProperties, RuntimeError> {
-        self.with_runtime(|runtime| {
-            runtime
-                .source_rows(&self.name, source, outline_len, None)
-                .map(|rows| rows.properties)
-        })
+        self.source_values(source, outline_len)
+            .map(|rows| rows.properties)
     }
 
     fn with_runtime<T>(

@@ -10,7 +10,9 @@ use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
-use super::{Context, Contribution, context, files, read_regular, resolve, tags, view_path};
+use super::{
+    Context, Contribution, SourceInputs, context, files, read_regular, resolve, tags, view_path,
+};
 use crate::sync::{self, CacheNames, Report, Run};
 
 #[cfg(test)]
@@ -140,16 +142,19 @@ pub(in crate::sync) fn commit(
             .find(|plugin| plugin.name == target.plugin)
             .ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
-        let properties =
-            if let Some(i) = source_nodes().position(|n| n.path == outline.nodes[node].path) {
+        let source_index = source_nodes().position(|n| n.path == outline.nodes[node].path);
+        let source = if source_index.is_some() {
+            SourceInputs::from(
                 format
-                    .properties(&bytes, source_nodes().count())
-                    .map_err(io::Error::other)?
-                    .remove(&i)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+                    .source_values(&bytes, source_nodes().count())
+                    .map_err(io::Error::other)?,
+            )
+        } else {
+            SourceInputs::default()
+        };
+        let properties = source_index
+            .map(|i| source.for_view(i, &outline.nodes[node].type_tag))
+            .unwrap_or_default();
         let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
         let contribution = Contribution::load(plugin, &checked, &format.name, &properties)
             .map_err(io::Error::other)?;

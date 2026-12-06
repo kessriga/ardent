@@ -40,3 +40,14 @@ generics, where predicates and sibling annotations.
 - **WHEN** two local declarations appear as siblings in the outline but their source belongs to different lexical blocks
 - **THEN** a placement that would move either declaration into the other's block is unavailable, and direct submission
   preserves the source
+
+### Requirement: Expose Rust documentation text as node content
+
+The Rust component SHALL supply a documentation comment’s text as `node.content`. It SHALL expose types such as
+`rust.fn` and `rust.file` as structural types and `rust.vis-item` as a mixin.
+
+#### Scenario: Read a documented function
+
+- **WHEN** a function starts with `/// Reads the gauge.`
+- **THEN** its documentation comment supplies `Reads the gauge.` as `node.content` and the function leaves its own
+  `node.content` unset

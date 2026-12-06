@@ -74,7 +74,7 @@ impl Runtime {
                     .ok_or(RuntimeError::Invalid("invalid editable property node"))?;
                 let mut keys = BTreeSet::new();
                 if !entry.properties.iter().all(|key| {
-                    (key == "root.name"
+                    (matches!(key.as_str(), "root.name" | "node.content")
                         || (key.split('.').count() == 3 && key.split('.').all(tags::segment)))
                         && keys.insert(key)
                 }) || rows.insert(index, entry.properties).is_some()
@@ -106,12 +106,14 @@ impl Runtime {
             let tag = tags
                 .get_mut(&owner)
                 .ok_or(RuntimeError::Invalid("unknown tag in set-property grant"))?;
-            if grant.property != "root.name" && !tag.properties.contains_key(&grant.property) {
+            let builtin =
+                grant.property == "root.name" || (tag.is_node && grant.property == "node.content");
+            if !builtin && !tag.properties.contains_key(&grant.property) {
                 return Err(RuntimeError::Invalid(
                     "set-property grant names an undeclared source property",
                 ));
             }
-            let key = if grant.property == "root.name" {
+            let key = if builtin {
                 grant.property
             } else {
                 format!("{owner}.{}", grant.property)
@@ -166,7 +168,8 @@ impl Runtime {
                 .strip_prefix(format)
                 .and_then(|suffix| suffix.strip_prefix('.'))
                 .is_some_and(tags::segment)
-                || !(edit.property == "root.name" || tags::segment(&edit.property))
+                || !(matches!(edit.property.as_str(), "root.name" | "node.content")
+                    || tags::segment(&edit.property))
                 || !names.insert(edit.property.clone())
                 || edit.constraint.is_empty()
             {

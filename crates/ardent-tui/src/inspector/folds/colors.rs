@@ -82,6 +82,7 @@ impl Row<'_> {
             | Contents::Action(..)
             | Contents::Argument(..)
             | Contents::Fields(_)
+            | Contents::InheritedActions(_)
             | Contents::ActionEnabled { .. }
             | Contents::NodePath
             | Contents::Scalar => None,

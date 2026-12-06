@@ -23,7 +23,7 @@ pub(super) fn inputs(child: &str, form: Form) -> &'static [&'static str] {
         ("generic" | "where-predicate", _) => &["declaration"],
         ("extern", _) => &["abi"],
         ("attribute", _) => &["meta"],
-        ("doc-comment", _) => &["text"],
+        ("doc-comment", _) => &["content"],
         _ => &["name"],
     }
 }
@@ -40,7 +40,7 @@ pub(super) fn constraint(child: &str, argument: &str) -> Option<&'static str> {
         ("rust.where-predicate", "declaration") => "One Rust where predicate",
         (_, "abi") => "An ABI name without quotes, such as C",
         (_, "meta") => "The contents of a single Rust attribute",
-        (_, "text") => "One line of documentation",
+        (_, "content") => "One line of documentation",
         _ => return None,
     })
 }
@@ -64,7 +64,7 @@ pub(super) fn render(child: &str, form: Form, args: &[String]) -> Result<String,
             "abi" => value
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-            "text" => !value.contains(['\r', '\n']),
+            "content" => !value.contains(['\r', '\n']),
             _ => false,
         };
         if !valid || value.is_empty() || value.trim() != value {
@@ -127,7 +127,7 @@ impl ardent_format_guest::creation_arguments::Guest for super::Component {
             "declaration" if child == "generic" => "The generic parameter declaration".into(),
             "declaration" => "The predicate to add to the where clause".into(),
             "meta" => "The contents of the attribute brackets".into(),
-            "text" => "The text of the documentation comment".into(),
+            "content" => "The text of the documentation comment".into(),
             "receiver-form" => "The self parameter as written in the method signature".into(),
             "initializer" => "The expression that supplies the initial value".into(),
             _ => return None,

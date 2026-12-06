@@ -66,7 +66,7 @@ impl Runtime {
         })?;
         let mut seen = BTreeSet::new();
         for grant in grants {
-            if !types.contains_key(&grant.child_type) {
+            if !types.get(&grant.child_type).is_some_and(|tag| tag.is_node) {
                 return Err(RuntimeError::Invalid(
                     "unknown child type in create declaration",
                 ));

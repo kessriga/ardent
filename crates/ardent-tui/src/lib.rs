@@ -168,6 +168,14 @@ impl Page {
         let Some(key) = self.document.declarations.get(&(node, row)) else {
             return true;
         };
+        if key == "node.content"
+            && let Some(show) = self
+                .document
+                .tag_definitions
+                .content_visibility_for(&self.document.outline.nodes[node].type_tag)
+        {
+            return show;
+        }
         self.document
             .property_definitions
             .get(key)

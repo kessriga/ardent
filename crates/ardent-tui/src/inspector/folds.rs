@@ -43,6 +43,7 @@ pub(crate) enum Contents {
     NodePath,
     ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
+    InheritedActions(String),
     Definition(String, DeclarationField),
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
@@ -692,6 +693,14 @@ impl<'a> Projection<'a, '_> {
             return;
         }
 
+        // An action can itself inherit actions. Resolve that list only when its property row is visible.
+        if let Contents::InheritedActions(owner) = &row.contents {
+            let schema = &doc.tag_definitions;
+            let grants = schema.action_declarations(owner, &[]).unwrap_or_default();
+            let (summary, contents) = declared_actions(owner, &grants, schema);
+            row.property.to_mut().value = summary;
+            row.contents = contents;
+        }
         let fields = match &mut row.contents {
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::Fields(fields) if open => std::mem::take(fields),
@@ -925,6 +934,9 @@ fn entity_fields(
                     .join(" "),
                 Contents::List(Items::Tags(None), tags.to_vec()),
             ),
+            "tag.actions" if let Some(owner) = type_tag => {
+                (String::new(), Contents::InheritedActions(owner.to_owned()))
+            }
             _ => (
                 type_tag
                     .and_then(|id| definitions.prototype_value(id, key))
@@ -941,6 +953,25 @@ fn entity_fields(
     }
     fields.extend(supplemental);
     fields
+}
+
+fn declared_actions(
+    owner: &str,
+    grants: &[tags::ActionDeclaration],
+    definitions: &TagDefinitions,
+) -> (String, Contents) {
+    let actions = actions::declarations(ActionOwner::Tag(owner.into()), grants, definitions);
+    let summary = actions
+        .iter()
+        .map(|(_, p, _, _)| p.value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let contents = if actions.is_empty() {
+        Contents::Scalar
+    } else {
+        Contents::Fields(actions)
+    };
+    (summary, contents)
 }
 
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
@@ -1030,22 +1061,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         None,
         Contents::List(Items::Properties, keys.clone()),
     );
-    let actions = actions::declarations(ActionOwner::Tag(owner.into()), &meta.actions, definitions);
-    let summary = actions
-        .iter()
-        .map(|(_, p, _, _)| p.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let contents = if actions.is_empty() {
-        Contents::Scalar
-    } else {
-        Contents::Fields(actions)
-    };
-    add("actions", summary, None, contents);
+    let (summary, contents) = declared_actions(owner, &meta.actions, definitions);
+    add("actions", summary, Some("tag.actions"), contents);
     add(
         "edit-action",
         edit_label,
-        Some("tag.edit-action"),
+        Some("node.edit-action"),
         Contents::Scalar,
     );
     add(

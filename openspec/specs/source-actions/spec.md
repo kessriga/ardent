@@ -129,11 +129,10 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 
 ### Requirement: Edit a source node’s name or contents
 
-The default primary edit SHALL be the single-line `set-property name` action inherited from `#root`. A format MAY choose
-a granted source property as its primary edit, or choose `set-contents` with a single-line or multiline editor.
-Discovery SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the
-requested text at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node
-path.
+The `node.edit-action` default SHALL select the single-line `@set-property root.name` grant from `#root`. A format MAY
+select a granted source property or `set-contents` with a single-line or multiline editor. Discovery SHALL require an
+effective grant and a concrete edit offer. The host SHALL apply the requested text only at the granted range in the
+reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a Rust parameter name or type
 

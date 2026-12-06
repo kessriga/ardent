@@ -447,7 +447,7 @@ mod tests {
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
-            "type: #tag",
+            "type: #node",
             "tags: #rust.vis-item",
             "final: true",
             "children: generic-params, params, where, body",
@@ -456,6 +456,12 @@ mod tests {
             assert!(definition.contains(text), "{definition}");
         }
         // Following type references terminates at the root.
+        press(&mut browser, Char('g'));
+        let node = screen(&browser);
+        assert!(
+            node.contains("#node properties") && node.contains("type: #tag"),
+            "{node}"
+        );
         press(&mut browser, Char('g'));
         let tag = screen(&browser);
         assert!(
@@ -470,6 +476,8 @@ mod tests {
         assert_eq!(screen(&browser), root);
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), tag);
+        press(&mut browser, Esc);
+        assert_eq!(screen(&browser), node);
         press(&mut browser, Esc);
         press(&mut browser, Char('p'));
         assert!(screen(&browser).contains("┌─⁘root.type properties─"));
@@ -565,7 +573,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: #rust.fn") && open.contains("type: #tag"),
+            open.contains("> ▾ type: #rust.fn") && open.contains("type: #node"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);

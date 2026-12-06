@@ -63,7 +63,7 @@ pub struct PropertyEdit {
 impl PropertyEdit {
     /// The declaration key used to resolve grants and bind the display row.
     pub fn key(&self) -> String {
-        if self.property == "root.name" {
+        if matches!(self.property.as_str(), "root.name" | "node.content") {
             return self.property.clone();
         }
         format!("{}.{}", self.target_type, self.property)

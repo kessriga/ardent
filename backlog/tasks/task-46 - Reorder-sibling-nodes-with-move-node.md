@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 20:49'
+updated_date: '2026-12-06 21:27'
 labels: []
 milestone: m-4
 dependencies: []
@@ -103,6 +103,10 @@ children. Verify group navigation, edits and refresh.
 
 Make top-level group separators selectable and return focus there on collapse. Keep inline property expansions free of
 separators. Verify keyboard navigation, rendering and selection across refresh.
+
+Introduce the node prototype and distinguish structural format types from mixins. Move node edit and structural grants
+to their prototype, bind existing source text values to node.content, and verify inspection, plugin discovery and
+creation with the bundled packages.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -155,4 +159,10 @@ Top-level group separators now accept the cursor. Tab folds the containing group
 the group in place. Inline expansions retain the standalone property order and omit separators at every depth.
 Regression tests cover the expanded Rust module type, nested fixed children, empty groups, and cursor placement after
 Tab and Shift+Tab.
+
+Structural Markdown and Rust types now inherit node.content and node.edit-action through #node. The default move and
+delete grants come from #node. Mixins still grant actions through #tag. The packaged terminal showed the paragraph and
+Rust visibility hierarchies, and the CLI created a paragraph using node.content. Legacy CEL and template reads resolved
+the same value without adding a text row to the inspector. The fast gate passed all 370 tests and the guest workspace
+passed 155 tests.
 <!-- SECTION:NOTES:END -->

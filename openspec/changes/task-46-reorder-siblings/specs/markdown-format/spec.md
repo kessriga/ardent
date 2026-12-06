@@ -32,3 +32,14 @@ their markers and nested contents.
 - **WHEN** a placement would displace YAML or TOML front matter from the file start, merge distinct blocks, or nest a
   formerly sibling heading under its neighbor
 - **THEN** Ardent rejects the placement and the Markdown source stays byte-for-byte identical
+
+### Requirement: Expose written Markdown text as node content
+
+The Markdown component SHALL supply its written text values as `node.content` on paragraphs, list items, checkboxes,
+quotes and front matter. It SHALL preserve the text extraction for each kind and leave the property unset on nodes
+without their own text value.
+
+#### Scenario: Read a checkbox's content
+
+- **WHEN** the scanner reads `- [x] Calibration complete`
+- **THEN** the checkbox supplies `Calibration complete` as `node.content` and `true` as `markdown.checkbox.checked`

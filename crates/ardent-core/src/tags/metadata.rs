@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ActionVerb, AssignmentError, FormatTag, ROOT, TagDefinitions};
+use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TagDefinitions};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -55,7 +55,7 @@ impl TagDefinitions {
     pub fn prototype_value(&self, type_tag: &str, key: &str) -> Option<String> {
         match key {
             "tag.final" => Some(self.is_final(type_tag).to_string()),
-            "tag.edit-action" => self.edit_action(type_tag).map(|edit| match edit.action {
+            "node.edit-action" => self.edit_action(type_tag).map(|edit| match edit.action {
                 PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
                 PrimaryAction::SetContents => "@set-contents".into(),
             }),
@@ -145,9 +145,9 @@ impl TagDefinitions {
     pub fn edit_action_source(&self, type_tag: &str) -> Option<(&str, NodeEditDeclaration)> {
         let mut action = None;
         self.visit_prototypes(std::iter::once(type_tag), |id| {
-            if id == ROOT {
+            if id == NODE {
                 action = Some((
-                    ROOT,
+                    NODE,
                     NodeEditDeclaration {
                         action: PrimaryAction::SetProperty("root.name".into()),
                         editor: ArgumentEditor::SingleLine,

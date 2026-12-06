@@ -99,12 +99,13 @@ interface node-tags {
 
     record declaration {
         name: string,
-        /// Additional local tags whose declarations this tag inherits, in display order.
+        /// Include #node for a structural type or #tag for a mixin, plus local contributor names in display order.
         tags: list<string>,
         members: list<member>,
     }
 
     record field {
+        /// The declaring local tag, or root for root.name and node for node.content.
         owner: string,
         name: string,
         data: value,

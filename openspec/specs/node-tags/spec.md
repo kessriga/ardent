@@ -22,9 +22,10 @@ fingerprint.
 
 ### Requirement: Built-in tag hierarchy
 
-Every tag SHALL have a base list. The sole root, `#root`, SHALL have an empty list. Every inheritance path SHALL end
-there. The predefined `#tag` SHALL extend `#root` and declare the color of a custom tag. Every custom tag SHALL descend
-from `#tag` and supply its own color. Built-in and plugin type tags SHALL have no color value.
+The type of `#node` SHALL be `#tag`, whose type is `#root`. The root SHALL have no type. Structural format types,
+including file types, SHALL have type `#node`. Format mixins, custom tags, `#action`, `#argument` and `#property` SHALL
+have type `#tag`. Each declaration MAY list other prototypes in `tags`. Every inheritance path SHALL end at `#root`. The
+`#tag` prototype SHALL declare `tag.color` and `tag.actions`. Each custom tag SHALL supply its own color.
 
 #### Scenario: Validate a project tag declaration
 
@@ -183,24 +184,26 @@ members.
 
 Nodes, tags and property declarations SHALL expose `root.name` as a string. A format MAY supply the intrinsic source
 name. The fallback name SHALL omit any sibling position added by the outline. A computed display name SHALL remain
-independently addressable.
+independently addressable. The `#root` prototype SHALL grant `set-property root.name`. A node SHALL inherit this grant
+even when its plugin supplies no writable name range.
 
 #### Scenario: Inspect the name of a method and a declaration
 
 - **WHEN** the reader inspects the Rust method displayed as `fn observe`
 - **THEN** its name is `observe`
-- **AND** inspecting the `rust.fn.visibility` property declaration shows its name as `visibility`
+- **AND** inspecting the `rust.vis-item.visibility` property declaration shows its name as `visibility`
 
-### Requirement: Inherit deletion from the root tag
+### Requirement: Inherit structural actions from the node prototype
 
-`#root` SHALL grant `delete-node` on the selected node and its descendants as one unit. Every node type SHALL inherit
-that declaration. Discovery SHALL offer it once when the owning format supports deletion on the selected node and the
-action is enabled there. Disabling it on a node SHALL restrict direct deletion of that node.
+The `#node` prototype SHALL grant `delete-node` and `move-node` on a selected source subtree. Each structural format
+type SHALL inherit both grants. Deletion SHALL remove the node and its descendants as one unit. Discovery SHALL offer it
+once when the owning format supports deletion on the selected node and the action is enabled there. Disabling it on a
+node SHALL restrict direct deletion of that node.
 
 #### Scenario: Inspect an inherited grant
 
 - **WHEN** a reader inspects the actions of a Rust impl or a Markdown heading that supports deletion
-- **THEN** the inspector identifies `#root` as the declaring tag for `delete-node` and shows its subtree scope without a
+- **THEN** the inspector identifies `#node` as the declaring tag for `delete-node` and shows its subtree scope without a
   project tag assignment
 
 #### Scenario: Disable a method while its impl remains eligible
@@ -246,7 +249,7 @@ SHALL take one qualified property declaration reference. Each selector SHALL exp
 
 ### Requirement: Describe an argument with its own type
 
-Each argument SHALL have type `#argument`, which extends `#root`. It SHALL inherit `name` and `description`, declare a
+Each argument SHALL have type `#argument`, whose type is `#tag`. It SHALL inherit `name` and `description`, declare a
 Boolean `required` flag and a `value-type`, and expose any applicable allowed values. The action SHALL own its
 arguments.
 
@@ -298,3 +301,36 @@ impose no membership restriction. An empty result SHALL allow no selection.
 
 - **WHEN** a String property has allowed values `todo` and `done`
 - **THEN** selecting `done` yields the string and submitting a string outside the set fails validation
+
+### Requirement: Inspect structural node properties
+
+The `#node` prototype SHALL declare `node.content` as an optional String and `node.edit-action` as the primary source
+action for its instances. A format MAY supply a content value for a node or choose a more specific primary edit. The
+default primary edit SHALL be the single-line `@set-property root.name` action.
+
+#### Scenario: Inspect a structural type and a mixin
+
+- **WHEN** a reader inspects `#rust.fn` and then its contributing mixin `#rust.vis-item`
+- **THEN** their types are `#node` and `#tag`, respectively
+- **AND** both expose `tag.actions` and identify the mixin as the grantor of its visibility edit
+
+#### Scenario: Keep a type's existing content visibility setting
+
+- **WHEN** a project overrides `show-when-empty` on `markdown.paragraph.text` and installs the bundled component that
+  supplies `node.content`
+- **THEN** the paragraph keeps that visibility setting and other types use the shared default
+- **AND** inspecting `node.content` opens its shared declaration and edits the `content` override on `#node`
+
+#### Scenario: Read a source text value through an existing formula or template
+
+- **WHEN** a formula, template or view plugin reads the former short name `text` on a bundled type that now supplies
+  `node.content`
+- **THEN** both `text` and `content` resolve to the original source value
+- **AND** an earlier component that still declares its own local `text` property keeps that declaration
+
+#### Scenario: Inspect content on a leaf and a container
+
+- **WHEN** a reader inspects a Markdown paragraph followed by a list
+- **THEN** the paragraph shows its written text in `node.content` and the list leaves that property unset
+- **AND** an action instance with type `#action` inherits `tag.actions` without inheriting the structural content or
+  primary edit properties

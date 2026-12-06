@@ -314,8 +314,11 @@ fn inherited_grants(
             let identity = (grant.verb, grant.target.clone());
             if let Some(index) = indices.get(&identity) {
                 let (contributors, _, existing) = &mut rows[*index];
-                // Every type already contributes root's universal grants.
-                if grant.granted_by.iter().any(|owner| owner != "root")
+                // The primary type already contributes the built-in grants.
+                if grant
+                    .granted_by
+                    .iter()
+                    .any(|owner| !matches!(owner.as_str(), "root" | "node"))
                     && !contributors.contains(tag)
                 {
                     contributors.push(tag.to_owned());
