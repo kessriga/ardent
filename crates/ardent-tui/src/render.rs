@@ -73,24 +73,22 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    let diagnostic = browser
-        .list
-        .update_notice
-        .as_deref()
-        .filter(|notice| notice.len() > usize::from(area.width) || area.height < 7);
     if area.width < 60 {
         return match browser.focus {
-            Focus::Explorer => explorer(frame, area, browser, diagnostic),
+            Focus::Explorer => {
+                explorer(frame, area, browser);
+                Paging::default()
+            }
             Focus::Outline | Focus::Source => document(frame, area, browser),
         };
     }
     let sidebar_width = (area.width / 3).min(36);
     let [sidebar, reader] =
         Layout::horizontal([Constraint::Length(sidebar_width), Constraint::Min(1)]).areas(area);
-    let messages = explorer(frame, sidebar, browser, diagnostic);
+    explorer(frame, sidebar, browser);
     let reading = document(frame, reader, browser);
     match browser.focus {
-        Focus::Explorer => messages,
+        Focus::Explorer => Paging::default(),
         Focus::Outline | Focus::Source => reading,
     }
 }
@@ -128,18 +126,10 @@ fn pane_with_border(frame: &mut Frame<'_>, area: Rect, title: Line<'_>, style: S
     body
 }
 
-fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option<&str>) -> Paging {
-    let area = pane(frame, area, "Explorer", browser.focus == Focus::Explorer);
+fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
+    let files = pane(frame, area, "Explorer", browser.focus == Focus::Explorer);
     let entries = browser.explorer.rows();
-    let list_height = entries.len().max(1).min(usize::from(area.height));
-    let list_height = if browser.messages().next().is_none() && notice.is_none() {
-        list_height
-    } else {
-        // Keep at least one row for messages, even when the explorer fills the pane.
-        list_height.min(usize::from(area.height.saturating_sub(1)))
-    };
-    let [files, messages] =
-        Layout::vertical([Constraint::Length(list_height as u16), Constraint::Min(0)]).areas(area);
+    let list_height = usize::from(files.height);
     let selected = browser.explorer.selected();
     let start = (selected + 1).saturating_sub(list_height);
     if entries.is_empty() {
@@ -186,15 +176,6 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser, notice: Option
             });
         selected_list(frame, files, items, selected.saturating_sub(start));
     }
-    let diagnostics = notice
-        .into_iter()
-        .chain(browser.messages())
-        .flat_map(|msg| wrapped(msg, messages.width.into()));
-    page(
-        frame,
-        messages,
-        diagnostics.skip(browser.diagnostic_scroll).map(Line::from),
-    )
 }
 
 fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
@@ -213,22 +194,9 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     );
     let Some(Screen::Outline(open)) = browser.screen() else {
         let body = pane(frame, area, title.as_str(), browser.focus == Focus::Outline);
-        if let Some(Screen::Unavailable {
-            message, scroll, ..
-        }) = browser.screen()
-        {
-            let body = if browser.focus == Focus::Outline {
-                pane_hints::draw(frame, body, browser)
-            } else {
-                body
-            };
-            return page(
-                frame,
-                body,
-                wrapped(message, body.width.into())
-                    .skip(*scroll)
-                    .map(Line::from),
-            );
+        if matches!(browser.screen(), Some(Screen::Unavailable { .. })) {
+            frame.render_widget("Outline unavailable", body);
+            return Paging::default();
         }
         if !browser.list.files.is_empty() {
             let keys = browser.keymap.keys(Context::Explorer, Action::Open);

@@ -424,6 +424,45 @@ fn delete_requires_confirmation_of_the_reviewed_subtree_and_selects_its_parent()
 }
 
 #[test]
+fn a_move_picker_reports_when_its_file_disappears_before_submission() {
+    use ardent_core::actions::{AvailableActions, MoveDirection, SiblingPlacement};
+
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
+    browser.enter(&load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('a'));
+    finish(&mut browser);
+    let dialog = browser.dialog.as_mut().expect("action picker");
+    let mut choices = ActionList::from_offers(
+        &dialog.request.node_path,
+        AvailableActions {
+            moves: vec![SiblingPlacement {
+                direction: MoveDirection::Before,
+                sibling: "notes.md#other".into(),
+            }],
+            ..Default::default()
+        },
+    );
+    choices.navigate(Action::Unfold);
+    choices.navigate(Action::Next);
+    dialog.stage = Stage::Available(choices);
+    let mut updated = files(None);
+    updated.files.clear();
+    browser.refresh(updated, &load);
+    press(&mut browser, Enter);
+    let dialog = browser.dialog.as_ref().expect("stale picker");
+    assert!(matches!(dialog.stage, Stage::Done));
+    assert!(
+        dialog
+            .log
+            .iter()
+            .any(|message| message.contains("Reopen the action list"))
+    );
+    assert!(browser.pending_action.is_none());
+}
+
+#[test]
 fn delete_shortcut_restores_pending_work_then_targets_the_current_selection() -> io::Result<()> {
     let doc = load("notes.md")?;
     let target = doc.outline.nodes[1].path.clone();

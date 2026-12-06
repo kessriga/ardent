@@ -46,7 +46,7 @@ pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
     pub files: Vec<(String, Option<String>)>,
-    /// Project-wide errors and warnings to display alongside the file list.
+    /// Project-wide errors and warnings for the message bar.
     pub messages: Vec<String>,
     /// Available release plugin updates and the command to install them.
     pub update_notice: Option<String>,
@@ -263,7 +263,7 @@ impl Screen {
     fn diagnostics(&self) -> &[String] {
         match self {
             Self::Outline(page) => &page.document.diagnostics,
-            Self::Unavailable { .. } => &[],
+            Self::Unavailable { message, .. } => std::slice::from_ref(message),
         }
     }
 
@@ -1481,13 +1481,27 @@ mod tests {
         ];
         let (first_rows, first) = snapshot(&browser, 30, 7);
         assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
-        assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
+        assert!(first_rows.iter().take(5).all(|row| !row.contains("aaa")));
+        assert!(first_rows[5].contains(&"a".repeat(30)));
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let (last_rows, last) = snapshot(&browser, 30, 7);
-        assert!(!last.more);
-        assert!(last_rows.iter().any(|row| row.contains("second warning")));
-        assert!(last_rows.iter().any(|row| row.contains("last warning")));
+        assert!(last.more);
+        assert!(
+            last_rows
+                .last()
+                .is_some_and(|row| row.contains("second warning"))
+        );
+        browser.key(KeyCode::PageDown, last.page_height, last.more, &document);
+        let (end_rows, end) = snapshot(&browser, 30, 7);
+        assert!(!end.more);
+        assert!(
+            end_rows
+                .iter()
+                .skip(5)
+                .any(|row| row.contains("last warning"))
+        );
+        browser.key(KeyCode::PageUp, end.page_height, end.more, &document);
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
         assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
 
@@ -1500,6 +1514,20 @@ mod tests {
                 .0
                 .iter()
                 .any(|row| row.contains("new warning"))
+        );
+    }
+
+    #[test]
+    fn move_rejections_appear_only_in_the_message_bar() {
+        let mut browser = reading_passage();
+        let rejection = "The selected subtree cannot move to this sibling position.";
+        browser.closed_draft_message = Some(rejection.into());
+        let (rows, _) = snapshot(&browser, 100, 14);
+        assert!(rows.last().is_some_and(|row| row.contains(rejection)));
+        assert!(
+            rows[..rows.len() - 1]
+                .iter()
+                .all(|row| !row.contains("subtree"))
         );
     }
 

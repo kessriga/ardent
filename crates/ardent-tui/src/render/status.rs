@@ -34,11 +34,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             }
         })
     });
-    let notice = browser
-        .list
-        .update_notice
-        .as_deref()
-        .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
     let startup = browser.startup.as_ref().map(|state| state.status());
     if problem.is_none()
         && activity.is_none()
@@ -64,25 +59,34 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .or(activity)
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
         .or(ready.as_deref())
-        .or(startup.as_deref())
-        .or(notice)
-        .unwrap_or_default();
+        .or(startup.as_deref());
+    let diagnostics = || {
+        browser
+            .messages()
+            .chain(browser.list.update_notice.as_deref())
+    };
+    let showing_diagnostics = text.is_none() && diagnostics().next().is_some();
     let mode = editor
         .and_then(|draft| draft.mode_label())
         .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
     let mode_width = mode.map_or(0, |mode| mode.len() as u16 + 1);
     let width = usize::from(screen.width - mode_width);
     let limit = usize::from((screen.height / 3).max(1));
-    let height = wrapped(text, width).take(limit).count().max(1) as u16;
+    let rows = || {
+        text.into_iter()
+            .chain(diagnostics().take_while(|_| text.is_none()))
+            .flat_map(|message| wrapped(message, width))
+    };
+    let height = rows().take(limit).count().max(1) as u16;
     let [panes, bar] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(height)]).areas(screen);
-    let style = Style::default()
-        .bg(Color::DarkGray)
-        .fg(if problem.is_some() {
+    let style = Style::default().bg(Color::DarkGray).fg(
+        if problem.is_some() || (showing_diagnostics && browser.messages().next().is_some()) {
             Color::LightRed
         } else {
             Color::White
-        });
+        },
+    );
     frame.render_widget(Block::default().style(style), bar);
     let mut message = bar;
     message.width -= mode_width;
@@ -90,14 +94,14 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         let label = Rect::new(message.right() + 1, bar.y, mode_width - 1, 1);
         frame.render_widget(Line::styled(mode, Color::White), label);
     }
-    let (scroll, pages_here) = problem
-        .as_ref()
-        .map_or((0, false), |(_, scroll, pages)| (*scroll, *pages));
-    let paging = page(
-        frame,
-        message,
-        wrapped(text, width).skip(scroll).map(Line::from),
-    );
+    let (scroll, pages_here) = match &problem {
+        Some((_, scroll, pages)) => (*scroll, *pages),
+        None if showing_diagnostics => {
+            (browser.diagnostic_scroll, browser.focus == Focus::Explorer)
+        }
+        None => (0, false),
+    };
+    let paging = page(frame, message, rows().skip(scroll).map(Line::from));
     (panes, pages_here.then_some(paging))
 }
 
@@ -172,9 +176,17 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
             browser.focus == Focus::Outline && browser.property_cursor().is_none(),
         ));
     }
+    if let Some(Screen::Unavailable {
+        message, scroll, ..
+    }) = browser.screen()
+        && browser.focus != Focus::Explorer
+    {
+        return Some((message.as_str().into(), *scroll, true));
+    }
     browser
         .closed_draft_message
         .as_deref()
+        .filter(|_| browser.focus != Focus::Explorer)
         .map(|text| (text.into(), 0, false))
 }
 

@@ -164,6 +164,13 @@ impl Dialog {
         }
     }
 
+    fn unavailable_action(&mut self) {
+        self.log =
+            vec!["The selected action is no longer available. Reopen the action list.".into()];
+        self.stage = Stage::Done;
+        self.scroll = 0;
+    }
+
     fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
         let file = opened.filter(|file| file.path == self.request.file)?;
         let Screen::Outline(page) = &file.screen else {
@@ -483,6 +490,12 @@ impl Browser {
                         return true;
                     }
                     Invocation::Move(placement) => {
+                        if dialog.target_revision(self.opened.as_ref())
+                            != Some(&dialog.request.revision)
+                        {
+                            dialog.unavailable_action();
+                            return true;
+                        }
                         let node = dialog.request.node_path.clone();
                         let revision = dialog.request.revision.clone();
                         self.dialog = self.background_dialog.take();
@@ -521,12 +534,7 @@ impl Browser {
                     self.set_focus(crate::Focus::Outline);
                     self.start_picked_action(node, revision, choice);
                 } else {
-                    dialog.log = vec![
-                        "The selected action is no longer available. Reopen the action list."
-                            .into(),
-                    ];
-                    dialog.stage = Stage::Done;
-                    dialog.scroll = 0;
+                    dialog.unavailable_action();
                 }
             }
             (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))

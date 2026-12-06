@@ -442,13 +442,14 @@ Explorer keeps the open document on screen. Focus shortcuts preserve your readin
 
 When you save a tracked file, change your user configuration, or install, repair, or remove a user plugin, the browser
 runs sync in the background. You can navigate or quit while it waits for the project lock. If the watcher cannot read a
-path, the file list shows a warning and other files stay available. Changes to Git ignore rules also update the file
+path, the message bar shows a warning and other files stay available. Changes to Git ignore rules also update the file
 list. If the project loses its `.ardent/` directory, the browser exits and reports the missing project file.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
-read the full message. The browser shows the diagnostic until the file parses again, then returns to the previous node
-if it still exists.
+read the full message in the bar below the panes. Focus Explorer and use Page Up or Page Down to read longer project
+diagnostics. The browser shows the file error until the file parses again, then returns to the previous node if it still
+exists.
 
 ### Create a Rust function
 
@@ -739,7 +740,7 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | `properties` | `previous`, `next`, `fold`, `unfold`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
-You can reuse a key in different panes. A conflict within one input context produces a diagnostic in Explorer and
+You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and
 `focus.explorer` makes the destination ambiguous in Outline.
 
@@ -781,7 +782,7 @@ entries use the built-in foreground. Theme files can contain up to 1 MiB.
 Add `theme: catppuccin` alongside `schema: 1` in your user `config.yaml` to select it everywhere. Set `theme` in
 `.ardent/config.yaml` to select a different installed theme for one project. To switch while reading, change that name
 to another theme's filename stem. You can switch themes or edit the active theme even while a project sync is waiting
-for its lock. If you save an invalid selector or palette while reading, the explorer shows the error and the browser
+for its lock. If you save an invalid selector or palette while reading, the message bar shows the error and the browser
 keeps your place and its last usable colors. Correct the setting or theme file to clear the error. A missing theme also
 leaves the last usable colors on screen.
 
