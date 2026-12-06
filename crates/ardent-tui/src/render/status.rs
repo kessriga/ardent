@@ -35,7 +35,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         })
     });
     let startup = browser.startup.as_ref().map(|state| state.status());
-    if problem.is_none()
+    let explorer = browser.focus == Focus::Explorer;
+    if !explorer
+        && problem.is_none()
         && activity.is_none()
         && let Some(Screen::Outline(page)) = browser.screen()
         && let Some(draft) = &page.create
@@ -65,7 +67,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             .messages()
             .chain(browser.list.update_notice.as_deref())
     };
-    let showing_diagnostics = text.is_none() && diagnostics().next().is_some();
+    let include_diagnostics = explorer || text.is_none();
     let mode = editor
         .and_then(|draft| draft.mode_label())
         .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
@@ -74,14 +76,14 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     let limit = usize::from((screen.height / 3).max(1));
     let rows = || {
         text.into_iter()
-            .chain(diagnostics().take_while(|_| text.is_none()))
+            .chain(diagnostics().take_while(|_| include_diagnostics))
             .flat_map(|message| wrapped(message, width))
     };
     let height = rows().take(limit).count().max(1) as u16;
     let [panes, bar] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(height)]).areas(screen);
     let style = Style::default().bg(Color::DarkGray).fg(
-        if problem.is_some() || (showing_diagnostics && browser.messages().next().is_some()) {
+        if problem.is_some() || (text.is_none() && browser.messages().next().is_some()) {
             Color::LightRed
         } else {
             Color::White
@@ -95,13 +97,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         frame.render_widget(Line::styled(mode, Color::White), label);
     }
     let (scroll, pages_here) = match &problem {
+        _ if explorer => (browser.diagnostic_scroll, true),
         Some((_, scroll, pages)) => (*scroll, *pages),
-        None if showing_diagnostics => {
-            (browser.diagnostic_scroll, browser.focus == Focus::Explorer)
-        }
         None => (0, false),
     };
-    let paging = page(frame, message, rows().skip(scroll).map(Line::from));
+    let mut visible = rows().skip(scroll).peekable();
+    let paging = if explorer && scroll > 0 && visible.peek().is_none() {
+        let last = rows().count().saturating_sub(usize::from(height));
+        let mut paging = page(frame, message, rows().skip(last).map(Line::from));
+        paging.first_row = Some(last);
+        paging
+    } else {
+        page(frame, message, visible.map(Line::from))
+    };
     (panes, pages_here.then_some(paging))
 }
 
@@ -160,16 +168,27 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
         .open_path()
         .and_then(|path| browser.refresh_failures.get(path))
     {
-        let (message, action) = if failure.verb == ardent_core::tags::ActionVerb::MoveNode {
-            ("Subtree moved.", Action::MoveSiblingDown)
+        use Action::{CreateChild, MoveSiblingDown, MoveSiblingUp};
+        let (message, commands) = if failure.verb == ardent_core::tags::ActionVerb::MoveNode {
+            (
+                "Subtree moved.",
+                [MoveSiblingDown, MoveSiblingUp, CreateChild],
+            )
         } else {
-            ("Child created.", Action::CreateChild)
+            (
+                "Child created.",
+                [CreateChild, MoveSiblingDown, MoveSiblingUp],
+            )
         };
-        let keys = browser.keymap.keys(Context::Outline, action);
-        let text = format!(
-            "{message} Press {keys} in Outline to retry refresh.\n{}",
-            failure.error
-        );
+        let retry = commands
+            .into_iter()
+            .map(|action| browser.keymap.keys(Context::Outline, action))
+            .find(|keys| !keys.is_empty())
+            .map_or_else(
+                || "Run ardent sync and reopen the browser.".to_owned(),
+                |keys| format!("Press {keys} in Outline to retry refresh."),
+            );
+        let text = format!("{message} {retry}\n{}", failure.error);
         return Some((
             text.into(),
             failure.scroll,

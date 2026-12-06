@@ -49,6 +49,9 @@ impl SourceActions for Fixture {
     fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
         if request.verb == ActionVerb::MoveNode {
             let placement = SiblingPlacement::parse(&request.arguments)?;
+            if placement.sibling.ends_with("#protected") {
+                return Err(io::Error::other("unavailable sibling placement"));
+            }
             return Ok(ActionPreview::Complete {
                 node_path: placement.sibling,
                 digest: "candidate".into(),
@@ -980,4 +983,83 @@ fn repeated_shortcuts_move_the_same_expanded_subtree_and_stop_at_the_boundary() 
     assert_eq!(calls[1], ["notes.md#item.2", "after", "notes.md#item.3"]);
     assert_eq!(calls[2], ["notes.md#item.3", "before", "notes.md#item.2"]);
     assert_expanded(&browser, "notes.md#item.2");
+}
+
+#[test]
+fn rejected_move_replays_input_only_for_the_same_selected_revision() {
+    let up = KeyEvent::new(Char('k'), KeyModifiers::ALT);
+    let load = |_: &str| Ok(document(Some("selected")));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: Vec::new(),
+        submissions: Arc::default(),
+    })));
+    for (selected, revision, replay) in [
+        ("notes.md#selected", "fixture:rust:after", true),
+        ("notes.md#removed", "fixture:rust:after", false),
+        ("notes.md#selected", "earlier", false),
+    ] {
+        browser.enter(&load);
+        browser.key(Down, 1, false, &load);
+        browser.start_move(
+            selected.into(),
+            revision.into(),
+            SiblingPlacement {
+                direction: MoveDirection::After,
+                sibling: "notes.md#protected".into(),
+            },
+        );
+        assert!(browser.create_key(up, &render::Paging::default()));
+        let queued = browser.finish_action(&load);
+        assert_eq!(queued, if replay { vec![up] } else { Vec::new() });
+        assert_eq!(
+            browser.closed_draft_message.as_deref(),
+            Some("unavailable sibling placement")
+        );
+    }
+}
+
+#[test]
+fn explorer_pages_through_sync_failure_and_diagnostics_with_unbound_retry_keys() {
+    let load = |_: &str| Ok(document(None));
+    let mut listing = files(None);
+    listing.messages.push("project warning".into());
+    listing.update_notice = Some("update notice".into());
+    let mut browser = Browser::new(listing);
+    browser.enter(&load);
+    browser.refresh_failures.insert(
+        "notes.md".into(),
+        RefreshFailure {
+            open: None,
+            verb: ActionVerb::MoveNode,
+            scroll: 0,
+            node_path: "notes.md#selected".into(),
+            error: "refresh failed".into(),
+        },
+    );
+    let prefs = crate::BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {move_sibling_down: []}}}",
+    )
+    .expect("preferences");
+    browser.keymap = crate::Keymap::new(&prefs).expect("keymap");
+    assert!(
+        snapshot(&browser, 100, 8)
+            .0
+            .join("\n")
+            .contains("Press Alt+k")
+    );
+    let prefs = crate::BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {move_sibling_down: [], move_sibling_up: [], create_child: []}}}"
+    ).expect("preferences");
+    browser.keymap = crate::Keymap::new(&prefs).expect("keymap");
+    browser.set_focus(crate::Focus::Explorer);
+    let (screen, paging) = snapshot(&browser, 100, 6);
+    assert!(screen.join("\n").contains("Run ardent sync"));
+    assert!(screen.join("\n").contains("refresh failed"));
+    assert!(paging.more);
+    browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
+    let (screen, paging) = snapshot(&browser, 100, 6);
+    assert!(screen.join("\n").contains("project warning"));
+    assert!(screen.join("\n").contains("update notice"));
+    assert!(!paging.more);
 }

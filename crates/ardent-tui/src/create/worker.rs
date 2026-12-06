@@ -183,7 +183,7 @@ impl Pending {
     }
 
     pub(super) fn replays_unavailable_input(&self) -> bool {
-        self.activity == Activity::List
+        matches!(self.activity, Activity::List | Activity::Move)
     }
     pub(super) fn previewing(&self) -> bool {
         self.activity == Activity::Preview

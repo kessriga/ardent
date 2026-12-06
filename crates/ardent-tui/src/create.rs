@@ -606,11 +606,10 @@ impl Browser {
                     Screen::Unavailable { previous, .. } => previous.as_mut(),
                 });
         let same_target = showing_outline
-            && pending.listing()
             && self.focus == crate::Focus::Outline
             && page.as_ref().is_some_and(|page| {
                 page.document.outline.nodes[page.tree.selected].path == pending.parent
-                    && page.document.action_revision.clone() == pending.revision
+                    && page.document.action_revision == pending.revision
             });
         match outcome {
             Ok(Response::Types(types, preview)) => {
