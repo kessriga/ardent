@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, PrimaryAction};
+use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
 #[test]
@@ -20,7 +21,7 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     assert_eq!(outline.nodes[3].type_tag, "rust.trait-impl");
     let definitions = rust.tag_definitions()?;
     let ty = &definitions[&parent.type_tag];
-    assert_eq!(ty.tags, ["rust.impl"]);
+    assert_eq!(ty.tags, [TagReference::from("rust.impl")]);
     assert!(ty.actions.iter().any(|a| a.child_type() == "rust.fn"));
     let signature = rust
         .create_signatures(source, 2)?
@@ -101,7 +102,7 @@ fn property_edits_match_the_selected_function() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
     let mut source = b"impl A { fn reset() {} }".to_vec();
     let tags = rust.tag_definitions()?;
-    assert_eq!(tags["rust.fn"].tags, ["rust.vis-item"]);
+    assert_eq!(tags["rust.fn"].tags, [TagReference::from("rust.vis-item")]);
     assert_eq!(tags["rust.fn"].set_properties, ["rust.fn.return-type"]);
     assert_eq!(
         tags["rust.vis-item"].set_properties,
@@ -135,7 +136,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     let tags = rust.tag_definitions()?;
     assert!(tags["rust.parameter"].edit_action.is_none());
     let receiver = &tags["rust.receiver"];
-    assert_eq!(receiver.tags, ["rust.parameter"]);
+    assert_eq!(receiver.tags, [TagReference::from("rust.parameter")]);
     assert_eq!(receiver.set_properties, ["rust.receiver.receiver-form"]);
     assert_eq!(
         receiver.edit_action,

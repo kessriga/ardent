@@ -374,8 +374,10 @@ fn tag_applications_accept_only_assignable_custom_tags() {
 #[test]
 fn oversized_required_layouts_fail_without_mutating_the_proposal() {
     let mut defs = TagDefinitions::default();
-    let mut tag = FormatTag::default();
-    tag.children = (0..MAX_DRAFT_NODES).map(|i| format!("child-{i}")).collect();
+    let tag = FormatTag {
+        children: (0..MAX_DRAFT_NODES).map(|i| format!("child-{i}")).collect(),
+        ..Default::default()
+    };
     defs.extend_format_metadata(BTreeMap::from([("demo.wide".into(), tag)]));
     let mut draft = signature("demo.wide");
     let original = draft.clone();

@@ -33,6 +33,7 @@ mod startup;
 pub(crate) mod tag_definitions;
 pub(crate) mod views;
 use cache_names::CacheNames;
+pub(crate) use views::creation_store;
 
 use crate::project_root;
 use crate::tracked::{self, Patterns, TrackedFile};
@@ -906,5 +907,3 @@ mod tests {
         Ok(())
     }
 }
-
-pub(crate) use views::creation_store;
