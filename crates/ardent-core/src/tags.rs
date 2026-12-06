@@ -225,6 +225,8 @@ pub enum ValueType {
     Tag,
     #[serde(skip)]
     Property,
+    #[serde(skip)]
+    NodePath,
 }
 
 impl ValueType {
@@ -236,6 +238,7 @@ impl ValueType {
         "ValueType",
         "Tag",
         "Property",
+        "NodePath",
         "List<Value>",
         "List<Argument>",
         "List<Action>",
@@ -246,9 +249,10 @@ impl ValueType {
 
     pub fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
-            (Self::TypeReference | Self::Tag | Self::Property, FieldValue::Text(v)) => {
-                self.parse(v).map(|_| v.clone())
-            }
+            (
+                Self::TypeReference | Self::Tag | Self::Property | Self::NodePath,
+                FieldValue::Text(v),
+            ) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
@@ -273,9 +277,11 @@ impl ValueType {
 
     pub fn parse(self, draft: &str) -> Option<FieldValue> {
         match self {
-            Self::Tag | Self::Property if draft.is_empty() => None,
+            Self::Tag | Self::Property | Self::NodePath if draft.is_empty() => None,
             Self::Property if !draft.contains('.') => None,
-            Self::Tag | Self::Property | Self::String => Some(FieldValue::Text(draft.to_owned())),
+            Self::Tag | Self::Property | Self::NodePath | Self::String => {
+                Some(FieldValue::Text(draft.to_owned()))
+            }
             Self::Boolean => draft.parse().ok().map(FieldValue::Flag),
             Self::Integer => draft
                 .parse()

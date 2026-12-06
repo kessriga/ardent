@@ -33,6 +33,7 @@ pub(crate) struct InspectorAction {
 pub(crate) struct Signature {
     pub(crate) arguments: Vec<ActionParameter>,
     pub(crate) editor: Option<ArgumentEditor>,
+    pub(crate) placements: Vec<SiblingPlacement>,
 }
 
 impl InspectorAction {
@@ -70,6 +71,7 @@ impl InspectorAction {
                 Signature {
                     arguments: vec![ActionParameter::required("value", None)],
                     editor: Some(action.editor),
+                    ..Signature::default()
                 },
             ));
         }
@@ -79,8 +81,8 @@ impl InspectorAction {
                 target,
                 "move-node".into(),
                 Signature {
-                    arguments: SiblingPlacement::parameters(&actions.moves).into(),
-                    editor: None,
+                    placements: actions.moves,
+                    ..Signature::default()
                 },
             ));
         }

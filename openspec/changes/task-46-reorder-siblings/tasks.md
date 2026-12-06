@@ -47,6 +47,8 @@
       steps. Test dismissal, approval, a substituted destination, an external edit and a later step whose old path now
       names another node. Document a reviewed move.
 
+- [x] 4.3 Declare the move arguments once and expose eligible direction-and-sibling pairs in discovery and inspection.
+
 ## 5. Verify the integrated change
 
 - [x] 5.1 Exercise the same move through both interfaces. Swap two checkboxes with distinct deadlines and confirm

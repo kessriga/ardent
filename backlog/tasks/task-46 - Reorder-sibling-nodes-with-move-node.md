@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 12:33'
+updated_date: '2026-12-06 12:54'
 labels: []
 milestone: m-4
 dependencies: []
@@ -85,6 +85,9 @@ Second review: enforce Rust lexical owners, accept Markdown scanner indentation 
 stored creation with the same metadata rules used to publish, and identify missing reorder sources. Preserve queued
 shortcuts and pageable diagnostics, fix unbound retry hints, and avoid reparsing unrelated views when binding action
 revisions. Verify all reported cases and rerun the fast gate.
+
+Keep move argument metadata independent of the current outline. Describe direction and the required sibling node path
+once, offer legal pairs to the picker and agent, and verify asymmetric placements and rejection of an unoffered move.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -109,4 +112,9 @@ an unsupported macOS sidecar flag before changing source. The terminal retained 
 project warnings alongside a refresh error, and showed the configured retry key. With 15,000 unrelated saved entries,
 listing actions took a median of 0.54 seconds over five runs (0.33 seconds with those entries removed, 2.7 seconds
 before the fix). Changing an incoming reference in a different view still changes the action revision.
+
+The move signature now declares before and after plus a required NodePath. The inspector, action picker and hosted agent
+use the computed direction-and-sibling pairs. With Markdown headings at different levels, the packaged CLI offered and
+accepted before Install, rejected after Install at the same revision, and preserved the file on rejection. All 356 tests
+in just check-fast and all 16 items in strict OpenSpec validation passed.
 <!-- SECTION:NOTES:END -->

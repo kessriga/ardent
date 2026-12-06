@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use ardent_core::actions::ActionParameter;
+use ardent_core::actions::{ActionParameter, SiblingPlacement};
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{ActionOwner, Contents, Field, Items, property};
@@ -240,24 +240,12 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     };
     let mut fields = root_fields(name, grant.verb.description(), definitions);
     fields.extend(grant.details());
-    let inputs = match (grant.verb, grant.instance) {
-        (ActionVerb::MoveNode, Some(action)) if action.supported => action
-            .signature
-            .arguments
+    let inputs = match grant.verb {
+        ActionVerb::MoveNode => SiblingPlacement::parameters()
             .iter()
             .map(|parameter| argument(parameter, None))
             .collect(),
-        (ActionVerb::MoveNode, _) => vec![
-            argument(
-                &ActionParameter::required("direction", Some("before or after".into())),
-                None,
-            ),
-            argument(
-                &ActionParameter::required("sibling", Some("Eligible sibling node path".into())),
-                None,
-            ),
-        ],
-        (ActionVerb::SetContents, _) => {
+        ActionVerb::SetContents => {
             vec![argument(&ActionParameter::required("value", None), None)]
         }
         _ => Vec::new(),
@@ -278,18 +266,24 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             fields.push(scalar("editor", editor.as_str(), None));
         }
     }
-    let offers = grant
-        .instance
-        .iter()
-        .map(|action| {
-            (
-                action.node_path.clone(),
-                property("", action.label.clone()),
-                None,
-                Contents::Fields(grant.details()),
-            )
-        })
-        .collect();
+    let offers = match grant.instance {
+        Some(action) if grant.verb == ActionVerb::MoveNode => action
+            .signature
+            .placements
+            .iter()
+            .map(|placement| {
+                let label = format!("{} {}", placement.direction.as_str(), placement.sibling);
+                (label.clone(), property("", label), None, Contents::Scalar)
+            })
+            .collect(),
+        Some(action) => vec![(
+            action.node_path.clone(),
+            property("", action.label.clone()),
+            None,
+            Contents::Fields(grant.details()),
+        )],
+        None => Vec::new(),
+    };
     fields.push(list("offered", Some("action.offered"), offers));
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = format!("{name} {}", grant.target);

@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
 use std::io;
 
 use serde::Serialize;
 
 use super::ActionParameter;
+use crate::tags::ValueType;
 use crate::view::FieldValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -29,25 +29,20 @@ pub struct SiblingPlacement {
 }
 
 impl SiblingPlacement {
-    pub fn parameters(placements: &[Self]) -> [ActionParameter; 2] {
-        let parameter = |name: &str, values: BTreeSet<&str>| ActionParameter {
-            allowed_values: Some(
-                values
-                    .into_iter()
-                    .map(|value| FieldValue::Text(value.into()))
-                    .collect(),
-            ),
-            ..ActionParameter::required(name, None)
-        };
+    pub fn parameters() -> [ActionParameter; 2] {
         [
-            parameter(
-                "direction",
-                placements.iter().map(|p| p.direction.as_str()).collect(),
-            ),
-            parameter(
-                "sibling",
-                placements.iter().map(|p| p.sibling.as_str()).collect(),
-            ),
+            ActionParameter {
+                allowed_values: Some(
+                    [MoveDirection::Before, MoveDirection::After]
+                        .map(|direction| FieldValue::Text(direction.as_str().into()))
+                        .into(),
+                ),
+                ..ActionParameter::required("direction", None)
+            },
+            ActionParameter {
+                value_type: ValueType::NodePath,
+                ..ActionParameter::required("sibling", None)
+            },
         ]
     }
 

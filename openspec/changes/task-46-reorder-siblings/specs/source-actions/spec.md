@@ -9,6 +9,13 @@ order. Discovery SHALL identify the selected subtree, its revision, and eligible
 path. Execution SHALL accept the ordered arguments `before|after` and a distinct sibling node path, and recheck both
 targets and the source grant before writing.
 
+#### Scenario: Inspect a move with only one legal direction for a sibling
+
+- **WHEN** a node can move before a particular sibling but cannot move after it
+- **THEN** the argument signature declares the directions `before` and `after` and a required sibling node path
+- **AND** the sibling argument has no `allowed-values`. The inspector, action picker and hosted agent list only the
+  eligible pairs, and submitting the unoffered pair fails.
+
 #### Scenario: Move a section directly to the first or last position
 
 - **WHEN** a caller runs

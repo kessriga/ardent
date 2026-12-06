@@ -9,6 +9,62 @@ use super::*;
 use crate::tests::scanned_document;
 
 #[test]
+fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
+    use crate::instance_actions::InspectorAction;
+    use ardent_core::actions::{AvailableActions, MoveDirection, SiblingPlacement};
+
+    let target = "guide.md#Guide/Details";
+    let offered = InspectorAction::explain(
+        target,
+        AvailableActions {
+            moves: vec![SiblingPlacement {
+                direction: MoveDirection::Before,
+                sibling: "guide.md#Guide/Install".into(),
+            }],
+            ..Default::default()
+        },
+    );
+    let rows = actions::instances(
+        ActionOwner::Instance {
+            node: target.into(),
+            tag: "root".into(),
+        },
+        offered.iter(),
+        &TagDefinitions::default(),
+    );
+    let Contents::Action(_, fields) = &rows[0].3 else {
+        unreachable!()
+    };
+    let field = |key| fields.iter().find(|f| f.0 == key).expect("action field");
+    assert_eq!(field("offered").1.value, "before guide.md#Guide/Install");
+    let Contents::Fields(inputs) = &field("arguments").3 else {
+        unreachable!()
+    };
+    let Contents::Argument(_, direction) = &inputs[0].3 else {
+        unreachable!()
+    };
+    assert!(
+        direction
+            .iter()
+            .any(|f| f.0 == "allowed-values" && f.1.value == "before, after")
+    );
+    let Contents::Argument(_, sibling) = &inputs[1].3 else {
+        unreachable!()
+    };
+    assert!(
+        sibling
+            .iter()
+            .any(|f| f.0 == "value-type" && f.1.value == "NodePath")
+    );
+    assert!(
+        sibling
+            .iter()
+            .any(|f| f.0 == "required" && f.1.value == "true")
+    );
+    assert!(!sibling.iter().any(|f| f.0 == "allowed-values"));
+}
+
+#[test]
 fn delete_properties_explain_the_subtree_once() {
     use crate::instance_actions::InspectorAction;
     use ardent_core::actions::AvailableActions;

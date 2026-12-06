@@ -1047,11 +1047,11 @@ fn hosted_discovery_and_approval_preserve_the_restricted_tuple_field() -> io::Re
     let permitted = offer(second)?.expect("middle tuple field offers movement");
     assert_eq!(
         permitted["parameters"][0]["allowed-values"],
-        json!(["after", "before"])
+        json!(["before", "after"])
     );
     assert_eq!(
-        permitted["parameters"][1]["allowed-values"],
-        json!([first, third])
+        permitted["parameters"][1],
+        json!({"name":"sibling", "type":"NodePath", "required":true})
     );
     let placements = permitted["placements"]
         .as_array()

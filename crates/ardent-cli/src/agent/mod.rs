@@ -146,7 +146,7 @@ fn action_signatures(
     if !available.moves.is_empty() {
         actions.push(json!({"verb":"move-node","node_path":node,
             "description":ActionVerb::MoveNode.description(),
-            "parameters":SiblingPlacement::parameters(&available.moves).each_ref().map(parameter),
+            "parameters":SiblingPlacement::parameters().each_ref().map(parameter),
             "placements":available.moves}));
     }
     if let Some(target) = available.delete {
