@@ -525,6 +525,55 @@ tag-definitions:
     }
 
     #[test]
+    fn preview_and_save_detach_format_types_and_nodes_reached_through_node()
+    -> Result<(), Box<dyn Error>> {
+        use crate::sync::{self, Project, Run, views};
+
+        let temp = tempfile::tempdir()?;
+        let project = Project::new(temp.path());
+        let dir = temp.path().join(layout::ARDENT_DIR);
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        for name in ["markdown", "rust"] {
+            let installed = dir.join("plugins").join(name);
+            fs::create_dir_all(&installed)?;
+            for file in ["plugin.yaml", "format.wasm"] {
+                fs::copy(release.join(name).join(file), installed.join(file))?;
+            }
+        }
+        let config = format!(
+            "{CONFIG}formats: {{markdown: {{}}, rust: {{}}}}\ntag-extensions: {{node: {{tags: [review]}}}}\n"
+        );
+        fs::write(dir.join(config::FILE_NAME), config)?;
+        fs::write(temp.path().join("notes.md"), "# Heading\n")?;
+        fs::write(temp.path().join("lib.rs"), "fn example() {}\n")?;
+        let report =
+            sync::run_at(&project, Run::Browse { verify: None }).map_err(|why| why.to_string())?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let edit = review(&dir, &report)?;
+        let EditKind::ChangeInheritance { effects, .. } = &edit.kind else {
+            return Err(stale().into());
+        };
+        for entity in ["#markdown.file", "#rust.file", "notes.md", "lib.rs"] {
+            assert!(
+                effects.entities.iter().any(|e| e == entity),
+                "{entity} missing from {:?}",
+                effects.entities
+            );
+        }
+        views::save_edit(&project, &edit, "false", &|| true)?;
+        for source in ["notes.md", "lib.rs"] {
+            let saved =
+                ViewFile::from_yaml(&fs::read_to_string(dir.join(view_path(source, TAG_VIEW)))?)?;
+            assert!(
+                saved.entries.iter().any(
+                    |entry| entry.anchor.link.path == source && entry.owned_empty.contains(KEY)
+                )
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn off_on_detaches_only_unowned_entities_and_preserves_a_node_born_while_off()
     -> Result<(), Box<dyn Error>> {
         let project = tempfile::tempdir()?;

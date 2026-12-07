@@ -284,8 +284,15 @@ impl TagDefinitions {
                 })
     }
 
-    /// Browsing tag IDs and filtering node references by inherited tags can reach any enabled format.
+    /// Tag pickers, filtered references and inheritance through `#node` can reach every enabled format.
     pub fn needs_tag_catalog(&self) -> bool {
+        if self
+            .extensions
+            .get(super::NODE)
+            .is_some_and(|node| node.tags.iter().any(super::TagReference::contributes))
+        {
+            return true;
+        }
         self.project_members().any(|(_, members)| {
             members.values().any(|member| {
                 matches!(
