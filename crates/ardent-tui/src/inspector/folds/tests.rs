@@ -184,6 +184,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
         .expect("property viewer")
         .inspections
         .push(Inspection {
+            title: "@delete-node".into(),
             subject: InspectionSubject::Action {
                 label: "@delete-node".into(),
                 key: "delete-node".into(),
@@ -569,7 +570,7 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
                 &cursor.folds,
             )
             .expect("tag inspection");
-        assert_eq!(target.subject.title(&page.document), id);
+        assert_eq!(target.title, id);
         let direct: Vec<_> = page
             .fold_rows(
                 PropertyList::Modal,
@@ -823,12 +824,7 @@ fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result
     page.show_tag();
     let cursor = page.cursor.as_mut().expect("viewer");
     assert_eq!(
-        cursor
-            .inspections
-            .pop()
-            .expect("child type")
-            .subject
-            .title(&page.document),
+        cursor.inspections.pop().expect("child type").title,
         "rust.where"
     );
 
@@ -861,7 +857,7 @@ fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result
                 &folds,
             )
             .expect("tag inspection");
-        assert_eq!(inspected.subject.title(&page.document), expected);
+        assert_eq!(inspected.title, expected);
     }
     Ok(())
 }
@@ -895,8 +891,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.subject.title(&refreshed.document))
-            .as_deref(),
+            .map(|e| e.title.as_str()),
         Some("root.show-when-empty")
     );
     refreshed.cursor.as_mut().expect("cursor").inspections.pop();
@@ -910,8 +905,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.subject.title(&refreshed.document))
-            .as_deref(),
+            .map(|e| e.title.as_str()),
         Some("legacy.owner")
     );
     Ok(())
@@ -1579,7 +1573,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
             &folds,
         )
         .expect("declaration viewer");
-    assert_eq!(info.subject.title(&page.document), "action.enabled");
+    assert_eq!(info.title, "action.enabled");
     let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
     assert!(
         metadata

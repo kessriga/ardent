@@ -681,6 +681,42 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
+    let owner = Cell::new("parse");
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_entries.insert(1, "abc".into());
+        let rows = Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("fields");
+        for (key, name, value) in [
+            ("root.name", "name", owner.get()),
+            ("@self:abc.review-note", "review-note", ""),
+        ] {
+            doc.declarations.insert((1, rows.len()), key.into());
+            rows.push(Property {
+                name: name.into(),
+                value: value.into(),
+                inline: false,
+            });
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Down, 5, false, &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["@self:abc.review-note"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    let screen = |browser: &Browser| snapshot(browser, 90, 32).0.join("\n");
+    assert!(screen(&browser).contains("⁘parse.review-note properties"));
+    owner.set("parse_input");
+    browser.refresh(files(None), &load);
+    assert!(screen(&browser).contains("⁘parse_input.review-note properties"));
+    Ok(())
+}
+
+#[test]
 fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_owner() {
     let saved = Cell::new(false);
     let load = |_: &str| {

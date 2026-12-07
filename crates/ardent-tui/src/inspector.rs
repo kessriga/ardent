@@ -1,6 +1,5 @@
 //! Inspect a property declaration while retaining the cursor in its enclosing list.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use ardent_core::properties::EditKind;
@@ -68,21 +67,30 @@ impl InspectionSubject {
         }
     }
 
-    pub(crate) fn title<'a>(&'a self, doc: &'a Document) -> Cow<'a, str> {
+    fn title(&self, doc: &Document, row: &folds::Row<'_>) -> String {
         match self {
+            Self::Property(key)
+                if let Some(local) = key
+                    .strip_prefix("@self:")
+                    .and_then(|s| s.split_once('.').map(|(_, name)| name))
+                    .or_else(|| key.strip_prefix("@self.")) =>
+            {
+                row.node_property
+                    .and_then(|(node, _)| doc.property_owner_name(node))
+                    .map_or_else(|| local.to_owned(), |owner| format!("{owner}.{local}"))
+            }
             Self::Action { label: key, .. }
             | Self::Argument(key)
             | Self::Property(key)
-            | Self::Tag(key) => Cow::Borrowed(key),
-            Self::Node(path) => Cow::Borrowed(
-                doc.outline
-                    .nodes
-                    .iter()
-                    .position(|node| node.path == *path)
-                    .map_or("", |index| doc.node_label(index)),
-            ),
-            Self::Reference(key) => Cow::Owned(format!("#{key} reference")),
-            Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
+            | Self::Tag(key) => key.clone(),
+            Self::Node(path) => doc
+                .outline
+                .nodes
+                .iter()
+                .position(|node| node.path == *path)
+                .map_or_else(String::new, |index| doc.node_label(index).to_owned()),
+            Self::Reference(key) => format!("#{key} reference"),
+            Self::Child { owner, child } => format!("{owner} → {child}"),
         }
     }
 
@@ -106,6 +114,7 @@ enum InspectionOrigin {
 }
 
 pub(super) struct Inspection {
+    pub title: String,
     pub subject: InspectionSubject,
     origin: InspectionOrigin,
     pub folds: Folds,
@@ -144,6 +153,17 @@ impl Inspection {
 }
 
 impl Document {
+    fn property_owner_name(&self, node: usize) -> Option<&str> {
+        let name = self
+            .declarations
+            .range((node, 0)..=(node, usize::MAX))
+            .find(|(_, key)| self.declaration_for_row(key) == "root.name")
+            .and_then(|(&(_, row), _)| self.properties.get(&node)?.get(row))
+            .map(|property| property.value.as_str())
+            .filter(|name| !name.is_empty());
+        name.or_else(|| self.outline.nodes.get(node).map(|item| item.label.as_str()))
+    }
+
     pub(super) fn declaration_for_row<'a>(&'a self, key: &'a str) -> &'a str {
         self.view_declarations.get(key).map_or(key, String::as_str)
     }
@@ -243,6 +263,7 @@ impl Page {
             _ => InspectionOrigin::Fold(row.path.clone()),
         };
         Some(Inspection {
+            title: subject.title(&self.document, row),
             subject,
             origin,
             folds: Folds::default(),
@@ -316,6 +337,7 @@ impl Page {
             if current.subject != inspection.subject || current.origin != inspection.origin {
                 break;
             }
+            inspection.title = current.title;
             inspection.fields = current.fields;
             let metadata = inspection.subject.source(&inspection.fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);

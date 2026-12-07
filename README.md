@@ -385,9 +385,10 @@ For projects using the earlier extension flags, either flag set to false makes t
 
 To declare a property on one node, select it in the outline and press `p`, then `o`. For example, on the function
 `parse`, enter `review-note` for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`.
-The empty property appears at the bottom of the function's group. Press `e` to give it a value. Other functions keep
-their own declarations. To add a property to a tag shared by several nodes, first inspect the tag with `t`, then press
-`o`. The current viewer determines which entity receives the declaration.
+The empty property appears at the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`,
+or press `e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by
+several nodes, first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the
+declaration.
 
 A declaration controls whether its value passes through the prototype chain. Project members default to
 `inherit-value: true`. The declarations for `tag.final` and `root.description` set it to false. A fresh `parse` starts

@@ -1,6 +1,5 @@
 //! Display every property of the selected node in its document order.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 
 use ardent_core::properties::{DeclarationField, EditKind, Property};
@@ -44,14 +43,9 @@ pub(super) fn draw(
     let node = open.tree.selected;
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (
-            entry.subject.title(&open.document),
-            entry.row,
-            &entry.value,
-            &entry.folds,
-        ),
+        Some(entry) => (entry.title.as_str(), entry.row, &entry.value, &entry.folds),
         None => (
-            Cow::Borrowed(open.document.node_label(node)),
+            open.document.node_label(node),
             cursor.row,
             &cursor.value,
             &cursor.folds,
