@@ -6,18 +6,18 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{NODE, TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Fields, ParentMoves, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, ParentMoves, ViewEntry, ViewFile};
 
 use super::{Context, Files, blocked, parse, read_regular, resolve, tags, view_path};
 
 #[derive(Default)]
-struct Assignments<'a>(BTreeMap<String, Option<&'a Fields>>);
+struct Assignments<'a>(BTreeMap<String, Option<&'a ViewEntry>>);
 
 impl<'a> Assignments<'a> {
     fn insert(&mut self, path: String, entry: &'a ViewEntry) {
         match self.0.entry(path) {
             Entry::Vacant(slot) => {
-                slot.insert(Some(&entry.fields));
+                slot.insert(Some(entry));
             }
             Entry::Occupied(mut slot) => {
                 slot.insert(None);

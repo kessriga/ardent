@@ -77,7 +77,7 @@ impl TagDefinitions {
     fn child_default_kind(&self, key: &str) -> Option<ValueType> {
         match key {
             "root.description" => Some(ValueType::String),
-            "root.show-when-empty" => Some(ValueType::Boolean),
+            "root.show-when-empty" | "tag.final" => Some(ValueType::Boolean),
             _ => self
                 .project_property_source(key)
                 .map(|(_, m)| m.settings().0),

@@ -10,7 +10,7 @@ use ardent_core::theme::Rgb;
 #[cfg(test)]
 mod declaration_edit_tests;
 mod folds;
-pub(crate) use folds::Folds;
+pub(crate) use folds::{Folds, append_declaration_rows};
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
@@ -758,6 +758,8 @@ mod tests {
                 "task.deadline".into(),
                 PropertyDefinition {
                     value_type: "String".into(),
+                    inherit_value: true,
+                    target_tag: None,
                     required: false,
                     inline: true,
                     show_when_empty: None,
@@ -800,7 +802,7 @@ mod tests {
                 "task.deadline",
                 "type: #property",
                 "When the task is due.",
-                "final: true",
+                "final: false",
                 "value-type: String",
                 "inline: true",
             ] {

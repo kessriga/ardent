@@ -28,6 +28,7 @@ mod properties;
 pub(crate) use properties::{owner_grants, unambiguous};
 
 use super::creation_store::StoredInitialization;
+use super::views::reference_choices::CreationChoices;
 use super::{Project, Report, Run, source, source_insertion, views};
 
 pub(crate) struct Selection {
@@ -41,6 +42,7 @@ pub(crate) struct Selection {
     index: Option<usize>,
     plugin: FormatPlugin,
     creations: CreationOffers,
+    reference_choices: CreationChoices,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
 }
@@ -130,7 +132,7 @@ fn bundled_declaration(plugin: &FormatPlugin, id: &str, package: &str, local: &s
         && id.split_once('.') == Some((plugin.namespace.as_str(), local))
 }
 
-fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
+pub(super) fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
     structure::namespaced_action_revision(
         hash,
         &plugin.name,
@@ -202,6 +204,7 @@ fn permitted_signatures(
     index: usize,
     type_tag: &str,
     definitions: &TagDefinitions,
+    references: &CreationChoices,
     assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
 ) -> io::Result<CreationOffers> {
     let CreationOffers {
@@ -238,7 +241,10 @@ fn permitted_signatures(
     signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
     rejected.retain(|child, _| grants.contains(child.as_str()));
     signatures.retain_mut(|signature| {
-        if let Err(error) = definitions.resolve_creation(signature) {
+        if let Err(error) = definitions
+            .resolve_creation(signature)
+            .and_then(|()| references.apply(&mut signature.properties))
+        {
             rejected.insert(signature.child_type.clone(), error);
             false
         } else {
@@ -281,7 +287,7 @@ impl Project {
         bytes: &[u8],
         active: &dyn Fn() -> bool,
     ) -> io::Result<(Outline, String)> {
-        let (mut plugin, mut definitions) = discovery::format(self, file, Some(active))?;
+        let (mut plugin, mut definitions, _) = discovery::format(self, file, Some(active))?;
         let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
@@ -407,7 +413,8 @@ impl Project {
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
-        let (mut plugin, mut definitions) = discovery::format(self, &file, hosted)?;
+        let (mut plugin, mut definitions, reference_choices) =
+            discovery::format(self, &file, hosted)?;
         let bytes = match hosted {
             Some(active) => self.outline_source(&file, active)?,
             None => source::read_relative(&self.root, Path::new(&file))?,
@@ -449,6 +456,7 @@ impl Project {
                     index,
                     &node.type_tag,
                     &definitions,
+                    &reference_choices,
                     |definitions| {
                         tags.lookup(&file, anchors)
                             .assigned(node, &bytes, definitions)
@@ -471,6 +479,7 @@ impl Project {
                 index,
                 plugin,
                 creations,
+                reference_choices,
                 definitions,
             },
             disk_revision,

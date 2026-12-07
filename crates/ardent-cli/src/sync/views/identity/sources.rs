@@ -8,7 +8,7 @@ use ardent_format::MAX_SOURCE_BYTES;
 
 use super::super::{
     files::{self, Files},
-    parse, read_regular,
+    parse_view, read_regular,
 };
 use super::numbered;
 use crate::sync::actions;
@@ -78,7 +78,7 @@ pub(super) fn for_source(root: &Path, target: &str) -> io::Result<Files> {
             // Without escapes or explicit YAML tags, a path containing this filename spells it literally.
             return Ok(());
         }
-        let view = parse(&bytes)?;
+        let view = parse_view(path, &bytes)?;
         views.insert(path.to_owned(), files::Stored { view, digest: None });
         Ok(())
     })?;

@@ -45,6 +45,7 @@ pub(crate) enum Contents {
     Fields(Vec<Field>),
     InheritedActions(String),
     Definition(String, DeclarationField),
+    TagField(String, tags::ValueType),
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
     Children(Vec<usize>),
@@ -129,10 +130,37 @@ impl<'a> Row<'a> {
     }
 }
 
+pub(crate) fn append_declaration_rows(
+    rows: &mut Vec<Row<'_>>,
+    heading: String,
+    label: String,
+    fields: Vec<(&str, String)>,
+) {
+    let make = |name, value, path, section| Row {
+        root: usize::MAX,
+        path: vec![path],
+        section,
+        property: Cow::Owned(property(name, value)),
+        declaration: None,
+        contents: Contents::Scalar,
+        node_property: None,
+        tag_leaf: false,
+    };
+    if !rows.iter().any(|row| row.path == [heading.as_str()]) {
+        rows.push(make("", String::new(), heading, Some(label)));
+    }
+    for (name, value) in fields {
+        rows.push(make(name, value, format!("@new/{name}"), None));
+    }
+}
+
 impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
+            Contents::TagField(_, tags::ValueType::Tag) if !self.property.value.is_empty() => {
+                Some(&self.property.value)
+            }
             Contents::ChildDefault(_, _, field) if field.kind == tags::ValueType::Tag => {
                 field.value.as_deref()
             }
@@ -260,6 +288,19 @@ impl Row<'_> {
                     edit.value,
                 )
             }
+            Contents::TagField(owner, _) => {
+                let key = self.declaration.as_ref()?;
+                (
+                    EditKind::TagField {
+                        owner: owner.clone(),
+                        local: doc.tag_definitions.local_tag_field(owner, key),
+                    },
+                    "tag-definitions",
+                    key,
+                    key.as_str(),
+                    self.property.value.clone(),
+                )
+            }
             Contents::ChildDefault(owner, child, field) => (
                 EditKind::ChildDefault {
                     owner: owner.clone(),
@@ -274,11 +315,16 @@ impl Row<'_> {
             ),
             _ => return None,
         };
+        let plugin = if matches!(kind, EditKind::TagField { .. }) {
+            tags::TAG_VIEW.into()
+        } else {
+            String::new()
+        };
         Some(EditTarget {
             kind,
             file: doc.outline.nodes.first()?.label.clone(),
             node: doc.outline.nodes.get(selected)?.path.clone(),
-            plugin: String::new(),
+            plugin,
             entry: section.into(),
             field: key.clone(),
             row_name: row_name.into(),
@@ -296,6 +342,7 @@ impl Row<'_> {
                 | Contents::ActionEnabled { .. }
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
+                | Contents::TagField(..)
         )
     }
 
@@ -380,7 +427,7 @@ impl Folds {
         self.groups_folded ^ self.group_exceptions.contains(path)
     }
 
-    fn set_group_folded(&mut self, path: &[String], folded: bool) {
+    pub(crate) fn set_group_folded(&mut self, path: &[String], folded: bool) {
         if folded == self.groups_folded {
             self.group_exceptions.remove(path);
         } else {
@@ -806,7 +853,12 @@ pub(super) fn property_fields(
         ("root.description", description),
         ("property.value-type", Some(definition.value_type)),
         ("property.inline", Some(definition.inline.to_string())),
+        (
+            "property.inherit-value",
+            Some(definition.inherit_value.to_string()),
+        ),
         ("property.required", Some(definition.required.to_string())),
+        ("property.target-tag", definition.target_tag),
         (
             "property.allowed-values",
             allowed.as_ref().map(|values| values.join(", ")),
@@ -841,7 +893,7 @@ pub(super) fn property_fields(
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
-        Some("root.type") => Contents::Tag(field.value.clone()),
+        Some("root.type" | "property.target-tag") => Contents::Tag(field.value.clone()),
         Some("root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
         }
@@ -897,15 +949,20 @@ fn instance_fields(
     let keys = definitions
         .property_keys(type_tag, &tags)
         .unwrap_or_default();
-    entity_fields(definitions, Some(type_tag), &tags, &keys, bindings)
+    entity_fields(Some(type_tag), &tags, &keys, bindings, |key| {
+        (
+            definitions.prototype_value(type_tag, &tags, key),
+            Contents::Scalar,
+        )
+    })
 }
 
 fn entity_fields(
-    definitions: &TagDefinitions,
     type_tag: Option<&str>,
     tags: &[String],
     keys: &[String],
     bindings: Vec<Field>,
+    value_for: impl Fn(&str) -> (Option<String>, Contents),
 ) -> Vec<Field> {
     let mut fields = Vec::new();
     let mut values = BTreeMap::new();
@@ -935,7 +992,10 @@ fn entity_fields(
             continue;
         }
         // An absent allowed-values constraint permits any value of the argument's type.
-        if key == "argument.allowed-values" || key == "property.allowed-values" {
+        if matches!(
+            key.as_str(),
+            "argument.allowed-values" | "property.allowed-values" | "property.target-tag"
+        ) {
             continue;
         }
         let (value, contents) = match key.as_str() {
@@ -953,12 +1013,10 @@ fn entity_fields(
             "tag.actions" if let Some(owner) = type_tag => {
                 (String::new(), Contents::InheritedActions(owner.to_owned()))
             }
-            _ => (
-                type_tag
-                    .and_then(|id| definitions.prototype_value(id, key))
-                    .unwrap_or_default(),
-                Contents::Scalar,
-            ),
+            _ => {
+                let (value, contents) = value_for(key);
+                (value.unwrap_or_default(), contents)
+            }
         };
         fields.push((
             key.clone(),
@@ -1085,7 +1143,15 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("root.name"),
         Contents::Scalar,
     );
-    entity_fields(definitions, type_tag.as_deref(), &tag_ids, &keys, fields)
+    entity_fields(type_tag.as_deref(), &tag_ids, &keys, fields, |key| {
+        let value = definitions.tag_property_value(owner, key);
+        let contents = definitions
+            .tag_field_kind(owner, key)
+            .map_or(Contents::Scalar, |kind| {
+                Contents::TagField(owner.into(), kind)
+            });
+        (value, contents)
+    })
 }
 
 #[cfg(test)]

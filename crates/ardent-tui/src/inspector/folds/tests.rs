@@ -49,7 +49,7 @@ tag-extensions:
         unreachable!()
     };
     let assert_fields = |fields: &[Field]| {
-        for (key, value) in [("tag.final", "true"), ("audit.note", "")] {
+        for (key, value) in [("tag.final", "false"), ("audit.note", "")] {
             assert!(
                 fields
                     .iter()
@@ -363,10 +363,11 @@ fn action_catalogs_follow_tag_and_node_while_root_only_supplies_a_name_grant() -
     );
     for (tag, expected) in [
         ("root", &[][..]),
-        ("tag", &["@set-property"][..]),
+        ("tag", &["@add-property", "@set-property"][..]),
         (
             "node",
             &[
+                "@add-property",
                 "@create-node",
                 "@delete-node",
                 "@move-node",

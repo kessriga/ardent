@@ -383,6 +383,38 @@ are final. A project can still set their declared properties, including `tags`, 
 store `review.decision` in its tag entry. The child and value belong to the outline and leave the Rust file untouched.
 For projects using the earlier extension flags, either flag set to false makes the definition final.
 
+To declare a property on one node, select it in the outline and press `p`, then `o`. For example, on the function
+`parse`, enter `review-note` for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`.
+The empty property appears at the bottom of the function's group. Press `e` to give it a value. Other functions keep
+their own declarations. To add a property to a tag shared by several nodes, first inspect the tag with `t`, then press
+`o`. The current viewer determines which entity receives the declaration.
+
+A declaration controls whether its value passes through the prototype chain. Project members default to
+`inherit-value: true`. The declarations for `tag.final` and `root.description` set it to false. A fresh `parse` starts
+with `final: false`, even though `rust.fn` is final. Declared writable properties on a final entity still accept edits,
+including new items in a list. A default supplied explicitly for a particular named child still applies to that child.
+
+A project tag can supply a value under `fields`, keyed by the qualified property name. Here `urgent` inherits both
+declarations from `review` and supplies its own priority:
+
+```yaml
+tag-definitions:
+  review:
+    color: "#999999"
+    properties:
+      priority: integer
+      note: {value-type: string, inherit-value: false}
+    fields: {review.priority: 1, review.note: "Check with the reviewer"}
+  urgent:
+    color: "#aa0000"
+    tags: [review]
+    fields: {review.priority: 3}
+```
+
+A node tagged `urgent` shows priority 3 and an empty note until it supplies its own values. Inspect `review` itself to
+read its note. In a project tag's viewer, press `e` on a project property to set its value for that tag. Clear the field
+to remove the override.
+
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
 declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin determines
@@ -396,12 +428,32 @@ issue.priority: 3
 review.priority: 1
 ```
 
+A concrete node stores its own declarations under `properties` on that same anchored entry. It can declare `priority`
+even if its tag already declares that name. The two values have different keys:
+
+```yaml
+properties:
+  review-note: string
+  priority: integer
+fields:
+  tags: [review]
+  review.priority: 1
+  "@self.priority": 3
+```
+
+Here `review-note` survives reopening with no value. The declarations and values follow the entry when sync reattaches
+it after a rename or move. If the node disappears, its orphaned entry retains both for recovery.
+
+Use `allowed-values` for fixed choices on either owner. A declaration such as
+`reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
+including nodes that inherit it through another tag. A selected reference is stored as `@[node path]`.
+
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
 `fields`. Each description belongs to that entity. Every property declaration has type `#property`, which inherits from
 `#tag` and declares `value-type` and `inline`. Its inherited `show-when-empty` setting defaults to true. Ardent also
 reads the earlier member keys `type` and `visible`. Actions use the same lookup. For example, `@set-property` has type
-`#action` and inherits `final` from `#tag`.
+`#action` and inherits the declaration for `final` from `#tag`.
 
 Plugin tag IDs take the form `namespace.local-name`. Packages can share a namespace. For example, the `markdown` and
 `markdown-task` packages declare different tags in the `markdown` namespace. Set `namespace` in the package’s
@@ -452,6 +504,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
+| Property viewer for a node or tag | `o` | Declare a property on the inspected entity. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Property viewer | Tab / Shift+Tab | Toggle the selected group or the group containing the selected property / toggle all groups with separators. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |

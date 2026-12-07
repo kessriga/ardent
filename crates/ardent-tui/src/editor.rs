@@ -1,5 +1,6 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
+mod add_property;
 #[cfg(test)]
 mod node_tests;
 mod preview;
@@ -120,6 +121,7 @@ pub(super) struct Draft {
     pub caret: usize,
     mode: Mode,
     target: EditTarget,
+    add_property: Option<add_property::DeclarationForm>,
     body: Option<BodyText>,
     editor: ArgumentEditor,
     lifetime: Arc<()>,
@@ -150,6 +152,7 @@ impl Draft {
                 _ => ArgumentEditor::SingleLine,
             },
             lifetime: Arc::new(()),
+            add_property: None,
             picker: None,
             choices: None,
             pending: None,
@@ -225,6 +228,9 @@ impl Draft {
     pub(super) fn edit_status(&self, width: usize) -> String {
         if self.saving() {
             return String::new();
+        }
+        if let Some(hint) = self.declaration_hint() {
+            return hint.into();
         }
         let hints: &[&str] = match self.mode {
             _ if self.value_choices().is_some() => {
@@ -412,10 +418,8 @@ impl Page {
 
     fn edit_choices(&self, target: &EditTarget) -> Option<ValueChoices> {
         let doc = &self.document;
-        let (definition, fallback) = match &target.kind {
-            EditKind::ActionEnabled { .. } => {
-                (doc.definition("action.enabled"), Some(ValueType::Boolean))
-            }
+        let (key, fallback): (Cow<'_, str>, _) = match &target.kind {
+            EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
             EditKind::Declaration { field, .. } => {
                 let key = match field {
                     DeclarationField::PropertyInline => "property.inline",
@@ -423,12 +427,17 @@ impl Page {
                     | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
                     _ => return None,
                 };
-                (doc.definition(key), Some(ValueType::Boolean))
+                (key.into(), Some(ValueType::Boolean))
             }
+            EditKind::TagField { .. } => (target.field.as_str().into(), None),
             EditKind::ChildDefault { declaration, .. }
             | EditKind::Tag { declaration, .. }
             | EditKind::UnsetTag { declaration, .. } => {
-                (doc.definition(&target.field), Some(*declaration))
+                let key = match target.field.strip_prefix("@self.") {
+                    Some(name) => Cow::Owned(format!("@self:{}.{}", target.entry, name)),
+                    None => Cow::Borrowed(target.field.as_str()),
+                };
+                (key, Some(*declaration))
             }
             EditKind::Source { .. }
             | EditKind::Stored
@@ -447,14 +456,25 @@ impl Page {
                     .edits
                     .range((node, 0)..=(node, usize::MAX))
                     .find(|(_, candidate)| same_field(target, candidate))?;
-                (doc.definition(doc.declarations.get(position)?), None)
+                (doc.declarations.get(position)?.as_str().into(), None)
             }
             _ => return None,
         };
+        let key = doc.declaration_for_row(&key);
+        let definition = doc.definition(key);
         let kind = definition.as_ref().and_then(|d| d.kind()).or(fallback)?;
-        let allowed = definition
-            .as_ref()
-            .and_then(|d| d.allowed_values.as_deref());
+        let allowed = if kind == ValueType::Reference {
+            Some(
+                doc.reference_choices
+                    .get(key)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            )
+        } else {
+            definition
+                .as_ref()
+                .and_then(|d| d.allowed_values.as_deref())
+        };
         let required = definition.as_ref().is_some_and(|d| d.required);
         let mut choices = ValueChoices::new(
             kind,
@@ -463,7 +483,18 @@ impl Page {
             &doc.tag_definitions,
             &target.original,
         )?;
-        if matches!(target.kind, EditKind::ChildDefault { .. }) {
+        if matches!(
+            target.kind,
+            EditKind::TagField { local: Some(_), .. }
+                | EditKind::ChildDefault { local: Some(_), .. }
+        ) && choices.options().0.is_empty()
+        {
+            return Some(ValueChoices::from_values(vec![String::new()], ""));
+        }
+        if matches!(
+            target.kind,
+            EditKind::ChildDefault { .. } | EditKind::TagField { .. }
+        ) {
             choices.allow_clear(&target.original);
         }
         Some(choices)
@@ -576,6 +607,15 @@ impl Page {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
+        if cursor
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.add_property.is_some())
+        {
+            self.restore_declaration_draft(&mut cursor);
+            self.cursor = Some(cursor);
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref()
             && !draft.saving()
             && draft.target.kind != EditKind::RefreshSource
@@ -692,13 +732,19 @@ impl Page {
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.target.kind,
-                EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+                EditKind::Declaration { .. }
+                    | EditKind::ChildDefault { .. }
+                    | EditKind::TagField { .. }
             )
             && !self.row_target(cursor).is_some_and(|target| {
                 let same_subject = match (&target.kind, &draft.target.kind) {
                     (
                         EditKind::Declaration { field: new, .. },
                         EditKind::Declaration { field: old, .. },
+                    ) => new == old,
+                    (
+                        EditKind::TagField { owner: new, .. },
+                        EditKind::TagField { owner: old, .. },
                     ) => new == old,
                     (
                         EditKind::ChildDefault {
@@ -753,7 +799,11 @@ impl Page {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };
-        if cursor.list == PropertyList::Modal
+        if cursor
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.add_property.is_none())
+            && cursor.list == PropertyList::Modal
             && cursor
                 .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
                 .is_some()
@@ -939,6 +989,7 @@ impl Browser {
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
+            let added = draft.add_property.as_ref().map(|_| draft.target.clone());
             let saved = result.ok().flatten().map(|node| super::SavedSelection {
                 node,
                 property: (cursor.list != PropertyList::Node)
@@ -952,6 +1003,12 @@ impl Browser {
             }
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);
+            }
+            if let Some(target) = added
+                && let Some(Screen::Outline(page)) =
+                    self.opened.as_mut().map(|file| &mut file.screen)
+            {
+                page.select_added_declaration(&target);
             }
         }
         true
@@ -1029,6 +1086,15 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
+                    match draft.advance_declaration() {
+                        Ok(true) => {}
+                        result => {
+                            cursor.error = result.err();
+                            cursor.error_scroll = 0;
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
+                    }
                     let mut target = draft.target.clone();
                     match (&draft.picker, &target.kind) {
                         (Some(PickerPreview::Editing), EditKind::Source { .. }) => {
@@ -1085,6 +1151,7 @@ impl Browser {
                 }
                 KeyCode::Esc
                     if draft.target.kind == EditKind::RefreshSource
+                        || draft.add_property.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {

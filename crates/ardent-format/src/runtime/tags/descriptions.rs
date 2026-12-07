@@ -35,6 +35,8 @@ impl Descriptions {
             .and_then(|members| members.get(&member.name))
             .cloned();
         MemberDefinition::Detailed {
+            inherit_value: true,
+            target_tag: None,
             kind,
             inline: member.inline,
             required: self

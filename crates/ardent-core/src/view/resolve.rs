@@ -351,6 +351,15 @@ fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> 
     })
 }
 
+impl Reference {
+    /// Read the node path when the entire field contains a single stored reference.
+    pub fn path_in_text(text: &str) -> Option<&str> {
+        let body = text.strip_prefix("@[")?;
+        let end = reference_end(body)?;
+        (end > 0 && end + 1 == body.len()).then(|| &body[..end])
+    }
+}
+
 fn reference_end(text: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     while let Some((index, ch)) = chars.next() {

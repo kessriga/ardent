@@ -10,7 +10,9 @@ use ardent_core::view::ViewFile;
 use ardent_core::yaml;
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{parse, read_regular};
+#[cfg(test)]
+use super::parse;
+use super::{parse_view, read_regular};
 use crate::sync::{CacheNames, source_insertion::Target};
 
 #[derive(Default)]
@@ -42,7 +44,7 @@ pub(super) fn discover_matching(
             files.insert(
                 relative.to_owned(),
                 Stored {
-                    view: parse(&bytes)?,
+                    view: parse_view(relative, &bytes)?,
                     digest: Some(structure::content_hash(&bytes)),
                 },
             );

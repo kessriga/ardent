@@ -3,7 +3,7 @@ use std::fs;
 use std::sync::Arc;
 
 use ardent_core::structure::Structure;
-use ardent_core::tags::ValueType;
+use ardent_core::tags::{MemberDefinition, ValueType};
 use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
@@ -167,6 +167,13 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     );
     fs::write(dir.join("config.yaml"), config)?;
     let mut example = ViewFile::from_yaml(TAGS)?;
+    example.entries[0].properties.insert(
+        "priority".into(),
+        MemberDefinition::Type(ValueType::Integer),
+    );
+    example.entries[0]
+        .fields
+        .insert("@self.priority".into(), FieldValue::Integer(1));
     example.entries[0]
         .fields
         .insert("issue.priority".into(), FieldValue::Integer(3));
@@ -202,9 +209,11 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         [
             "root.description",
             "root.show-when-empty",
+            "tag.final",
             "issue.priority",
             "review.reviewer",
-            "review.priority"
+            "review.priority",
+            "@self.priority",
         ]
     );
     let target = edits
@@ -216,7 +225,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
             .iter()
             .filter(|row| row.name.ends_with("priority"))
             .count(),
-        2
+        3
     );
 
     let review = edits
@@ -230,8 +239,17 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         "{rejected}"
     );
     assert_eq!(fs::read(dir.join(TAG_PATH))?, before);
+    let local = edits
+        .values()
+        .find(|edit| edit.field == "@self.priority")
+        .ok_or("missing local priority")?;
+    save_edit(&session, local, "5", &|| true)?;
     save_edit(&session, review, "2", &|| true)?;
     let reopened = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        reopened.entries[0].fields["@self.priority"],
+        FieldValue::Integer(5)
+    );
     assert_eq!(
         reopened.entries[0].fields["issue.priority"],
         FieldValue::Integer(3)
@@ -546,6 +564,143 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         FieldValue::Flag(true)
     );
     assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result<(), Box<dyn Error>>
+{
+    use ardent_core::properties::PropertyOwner;
+
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = sync::Project::new(root);
+    let node = deadline_target(root)?;
+    let EditKind::UnsetStored { fingerprint, .. } = node.kind else {
+        return Err("missing node fingerprint".into());
+    };
+    let type_tag = String::from("markdown.checkbox");
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("notes.md")),
+    )?)?;
+    let original = identity::with_suffix(
+        structure.action_revision(),
+        identity::suffix(&dir, "notes.md")?,
+    );
+    let mut add = EditTarget {
+        original,
+        kind: EditKind::AddProperty {
+            owner: PropertyOwner::Node {
+                type_tag: type_tag.clone(),
+                fingerprint: fingerprint.clone(),
+            },
+            member: MemberDefinition::Type(ValueType::String),
+        },
+        field: "review-note".into(),
+        row_name: "review-note".into(),
+        plugin: TAG_VIEW.into(),
+        entry: String::new(),
+        ..node
+    };
+    let path = dir.join(TAG_PATH);
+    let mut stale_target = add.clone();
+    if let EditKind::AddProperty {
+        owner: PropertyOwner::Node { fingerprint, .. },
+        ..
+    } = &mut stale_target.kind
+    {
+        *fingerprint = "0000000000000000".into();
+    }
+    assert!(save_edit(&session, &stale_target, "", &|| true).is_err());
+    let mut obsolete_revision = add.clone();
+    obsolete_revision.original = "obsolete".into();
+    assert!(save_edit(&session, &obsolete_revision, "", &|| true).is_err());
+    assert!(save_edit(&session, &add, "", &|| false).is_err());
+    assert!(!path.exists());
+    save_edit(&session, &add, "", &|| true)?;
+    let stored = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(stored.entries[0].fields.is_empty());
+    assert!(stored.entries[0].properties.contains_key("review-note"));
+    let first = fs::read(&path)?;
+    let raced = save_edit(&session, &add, "", &|| true).expect_err("another first save won");
+    assert!(raced.to_string().contains("already declared"), "{raced}");
+    add.entry = stored.entries[0].id.clone().ok_or("missing entry ID")?;
+    assert!(
+        save_edit(&session, &add, "", &|| true)
+            .expect_err("duplicate name")
+            .to_string()
+            .contains("already declared")
+    );
+    assert_eq!(fs::read(&path)?, first);
+    let mut value = EditTarget {
+        kind: EditKind::UnsetTag {
+            type_tag,
+            fingerprint,
+            declaration: ValueType::String,
+        },
+        field: "@self.review-note".into(),
+        row_name: "@self.review-note".into(),
+        original: String::new(),
+        ..add.clone()
+    };
+    save_edit(&session, &value, "ready", &|| true)?;
+    value.kind = EditKind::Tag {
+        declaration: ValueType::String,
+        original: FieldValue::Text("ready".into()),
+    };
+    value.original = "ready".into();
+    save_edit(&session, &value, "checked", &|| true)?;
+    let mut current = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(current.entries[0].properties, stored.entries[0].properties);
+    assert_eq!(
+        current.entries[0].fields["@self.review-note"],
+        FieldValue::Text("checked".into())
+    );
+
+    current.entries[0]
+        .fields
+        .insert("tag.final".into(), FieldValue::Flag(true));
+    let closed = yaml::to_string(&current)?;
+    fs::write(&path, &closed)?;
+    add.field = "second".into();
+    add.row_name.clone_from(&add.field);
+    assert!(
+        save_edit(&session, &add, "", &|| true)
+            .expect_err("final owner")
+            .to_string()
+            .contains("is final")
+    );
+    assert_eq!(fs::read_to_string(&path)?, closed);
+    value.original = "checked".into();
+    value.kind = EditKind::Tag {
+        declaration: ValueType::String,
+        original: FieldValue::Text(value.original.clone()),
+    };
+    save_edit(&session, &value, "edited while final", &|| true)?;
+    let edited = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(
+        edited.entries[0].fields["tag.final"],
+        FieldValue::Flag(true)
+    );
+    assert_eq!(
+        edited.entries[0].fields["@self.review-note"],
+        FieldValue::Text("edited while final".into())
+    );
+
+    let mut ambiguous = stored;
+    let mut second = ambiguous.entries[0].clone();
+    second.id = Some("bc12345678".into());
+    ambiguous.entries.push(second);
+    let ambiguous = yaml::to_string(&ambiguous)?;
+    fs::write(&path, &ambiguous)?;
+    let refused = save_edit(&session, &add, "", &|| true).expect_err("ambiguous owner");
+    assert!(
+        refused.to_string().contains("Multiple @tags.yaml entries"),
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, ambiguous);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     Ok(())
 }
 

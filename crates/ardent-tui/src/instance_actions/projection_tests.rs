@@ -79,6 +79,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         states,
         [
             ("rust.fn", "set-property name", false, false, false),
+            ("rust.fn", "add-property", true, true, false),
             ("rust.fn", "delete-node", true, true, true),
             ("rust.fn", "move-node", false, false, false),
             ("rust.fn", "set-property visibility", false, false, false),
@@ -111,6 +112,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         grants,
         [
             Some(("root.name", vec!["root"])),
+            Some(("", vec!["tag"])),
             Some(("subtree", vec!["node"])),
             Some(("subtree", vec!["node"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),

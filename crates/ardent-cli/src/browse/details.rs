@@ -16,6 +16,7 @@ use ardent_tui::Document;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
+    pub(super) sources: Vec<(String, Option<String>)>,
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,
     pub(super) compilation_dir: Option<PathBuf>,

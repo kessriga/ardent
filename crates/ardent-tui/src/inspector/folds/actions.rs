@@ -32,6 +32,7 @@ impl<'a> Grant<'a> {
         // A saved restriction can outlive the project tag that granted the choice.
         let (name, target) = action.key.split_once(' ').unwrap_or((&action.key, ""));
         let verb = match name {
+            "add-property" => ActionVerb::AddProperty,
             "set-property" => ActionVerb::SetProperty,
             "create-node" => ActionVerb::CreateNode,
             "move-node" => ActionVerb::MoveNode,
@@ -153,7 +154,10 @@ fn rows(
             ActionVerb::SetProperty | ActionVerb::CreateNode => {
                 rows.push(group(&owner, verb, &grants, definitions));
             }
-            ActionVerb::SetContents | ActionVerb::DeleteNode | ActionVerb::MoveNode => {
+            ActionVerb::AddProperty
+            | ActionVerb::SetContents
+            | ActionVerb::DeleteNode
+            | ActionVerb::MoveNode => {
                 rows.extend(
                     grants
                         .iter()
@@ -228,12 +232,20 @@ fn group(
 
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     let name = match grant.verb {
+        ActionVerb::AddProperty => "add-property",
         ActionVerb::SetContents => "set-contents",
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
     let mut fields = action_values(name, grant.verb.description());
-    fields.extend(grant.details());
+    if grant.verb == ActionVerb::AddProperty
+        && let ActionOwner::Tag(tag) = owner
+    {
+        fields.push(enabled(!definitions.is_final(tag), None));
+        fields.push(grantors(grant.granted_by.to_vec()));
+    } else {
+        fields.extend(grant.details());
+    }
     let inputs = match grant.verb {
         ActionVerb::MoveNode => SiblingPlacement::parameters()
             .iter()
@@ -265,7 +277,11 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         }
     }
     let label = grant.instance.map_or(name, |a| a.label.as_str());
-    let mut key = format!("{name} {}", grant.target);
+    let mut key = if grant.target.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {}", grant.target)
+    };
     if let Some(instance) = grant.instance {
         key.push_str(" on ");
         key.push_str(&instance.node_path);

@@ -71,6 +71,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 };
                 failed = update.failed;
                 let mut plugins = plugins.borrow_mut();
+                plugins.sources.clone_from(&update.files.files);
                 plugins.formats = update.formats;
                 plugins.views = update.views;
                 browse_conflicts
@@ -247,7 +248,7 @@ fn load(
     presentation.diagnostics.extend(details.edit_error.take());
     let defaults =
         sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tag_rows.labels);
-    let hidden_empty_nodes = properties::hidden_empty_nodes(
+    let mut hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
         &plugins.authored_view_nodes,
@@ -255,11 +256,28 @@ fn load(
         &view.rows,
         &view.declarations,
     );
+    hidden_empty_nodes.retain(|node| {
+        tag_rows
+            .local
+            .get(node)
+            .is_none_or(|members| members.is_empty())
+    });
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     presentation.diagnostics.append(&mut tag_rows.diagnostics);
     let property_definitions =
         properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
+    let reference_choices = sync::views::reference_choices::for_document(
+        &root.join(ARDENT_DIR),
+        &plugins.sources,
+        &tag_definitions,
+        &property_definitions,
+    )
+    .unwrap_or_else(|error| {
+        presentation.diagnostics.push(error.to_string());
+        BTreeMap::new()
+    });
     let mut document = Document {
+        reference_choices,
         node_edits: BTreeMap::new(),
         action_revision: plugins
             .positions
@@ -268,6 +286,7 @@ fn load(
         tag_definitions,
         property_definitions,
         view_declarations: view.view_declarations,
+        tag_entries: tag_rows.writable_entries,
         tags: tag_rows.labels,
         declarations: view.declarations,
         names: presentation.names,
@@ -278,7 +297,7 @@ fn load(
         outline: structure.outline,
         bytes,
     };
-    properties::attach_unset(&mut document, path, &tag_rows.writable_entries);
+    properties::attach_unset(&mut document, path);
     if let Err(error) = sync::views::disabled_actions(
         &root.join(ARDENT_DIR),
         path,
@@ -383,7 +402,7 @@ mod tests {
                     .expect("inherited checkbox declaration");
                 properties[row].value.clone()
             };
-            assert_eq!(declared_value("tag.final"), "true");
+            assert_eq!(declared_value("tag.final"), "false");
             declared_value("markdown.checkbox.checked")
         };
         assert_eq!(checkbox(&first), "false");

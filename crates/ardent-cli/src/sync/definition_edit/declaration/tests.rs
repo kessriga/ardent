@@ -45,6 +45,90 @@ fn target(section: &str, key: &str) -> EditTarget {
 }
 
 #[test]
+fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Result<()> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+
+    let original = "schema: 1\nformats: {rust: {}} # enabled\ntag-definitions:\n  review: {color: '#888888', properties: &shared {score: integer}}\n  issue: {color: '#008888', properties: *shared}\n";
+    let mut formats = TagDefinitions::default();
+    formats.extend_format_metadata(
+        [(
+            "rust.struct".into(),
+            FormatTag {
+                is_final: false,
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+
+    for (owner, section) in [
+        ("review", "tag-definitions"),
+        ("rust.struct", "tag-extensions"),
+    ] {
+        let mut add = target(section, "note");
+        add.kind = EditKind::AddProperty {
+            owner: PropertyOwner::Tag(owner.into()),
+            member: MemberDefinition::Type(ValueType::String),
+        };
+        let saved = definition_edit::edit(original, &add, "", &formats)?;
+        let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
+        let (_, note) = config
+            .tag_definitions
+            .project_property_source(&format!("{owner}.note"))
+            .ok_or_else(stale)?;
+        assert_eq!(note.property_definition().value_type, "String");
+        assert!(
+            config
+                .tag_definitions
+                .project_property_source("issue.note")
+                .is_none()
+        );
+        assert!(saved.contains("# enabled"));
+        assert!(definition_edit::edit(&saved, &add, "", &formats).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  base: {color: '#112233', properties: {priority: integer}, fields: {base.priority: 1}}\n  review: {color: '#abcdef', tags: [base], final: true}\n";
+    let resolved = TagDefinitions::default();
+    let mut field = target("tag-definitions", "base.priority");
+    field.kind = EditKind::TagField {
+        owner: "review".into(),
+        local: None,
+    };
+    field.row_name.clone_from(&field.field);
+    field.original = "1".into();
+    let saved = definition_edit::edit(source, &field, "3", &resolved)?;
+    assert!(definition_edit::edit(&saved, &field, "4", &resolved).is_err());
+    let defs = Config::browse_settings(&saved)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(
+        defs.local_tag_field("review", "base.priority").as_deref(),
+        Some("3")
+    );
+    field.kind = EditKind::TagField {
+        owner: "review".into(),
+        local: Some("3".into()),
+    };
+    field.original = "3".into();
+    let cleared = definition_edit::edit(&saved, &field, "", &resolved)?;
+    let defs = Config::browse_settings(&cleared)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(defs.local_tag_field("review", "base.priority"), None);
+    assert_eq!(
+        defs.tag_property_value("review", "base.priority")
+            .as_deref(),
+        Some("1")
+    );
+    Ok(())
+}
+
+#[test]
 fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(ardent_core::config::FILE_NAME);

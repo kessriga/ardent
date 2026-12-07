@@ -33,6 +33,7 @@ pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 pub(crate) use edit::save_edit_with_result;
 mod files;
+pub(crate) mod reference_choices;
 mod source_inputs;
 mod tags;
 mod unset_fields;
@@ -338,6 +339,21 @@ fn parse(bytes: &[u8]) -> io::Result<ViewFile> {
     ViewFile::from_yaml(text).map_err(io::Error::other)
 }
 
+fn parse_view(path: &Path, bytes: &[u8]) -> io::Result<ViewFile> {
+    let view = parse(bytes)?;
+    if !tags::is_tag_file(path)
+        && view
+            .entries
+            .iter()
+            .any(|entry| !entry.properties.is_empty())
+    {
+        return Err(io::Error::other(
+            "Only @tags.yaml entries can declare properties",
+        ));
+    }
+    Ok(view)
+}
+
 struct Contribution {
     rows: Vec<Property>,
     bindings: BTreeMap<usize, String>,
@@ -423,19 +439,19 @@ pub(crate) fn properties(
     let mut combined = Arc::clone(&source.rows);
     let mut edits = EditTargets::new();
     for plugin in views {
-        let file = match read_regular(root, &view_path(path, &plugin.name))
-            .and_then(|bytes| parse(&bytes))
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
-            Err(error) => {
-                if let Some(inputs) = stored.as_deref_mut() {
-                    inputs.errors.entry(plugin.name.clone()).or_default().file =
-                        Some(error.to_string());
+        let relative = view_path(path, &plugin.name);
+        let file =
+            match read_regular(root, &relative).and_then(|bytes| parse_view(&relative, &bytes)) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
+                Err(error) => {
+                    if let Some(inputs) = stored.as_deref_mut() {
+                        inputs.errors.entry(plugin.name.clone()).or_default().file =
+                            Some(error.to_string());
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         unset.provider(plugin);
         for entry in file.entries {
             let Some(index) = entry.anchor.target(&structure.outline) else {

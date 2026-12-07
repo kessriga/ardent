@@ -12,6 +12,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Theme;
+use ardent_core::view::FieldValue;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
@@ -101,6 +102,8 @@ pub struct Document {
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
     pub names: BTreeMap<usize, String>,
+    /// The project tag view entry anchored at each node, when one exists.
+    pub tag_entries: BTreeMap<usize, String>,
     /// Additional tags in assignment order.
     pub tags: BTreeMap<usize, Vec<String>>,
     /// Row identities. Stored rows carry their entry identity across refreshes.
@@ -111,6 +114,8 @@ pub struct Document {
     pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
+    /// Live node reference choices keyed by declaration, in picker order.
+    pub reference_choices: BTreeMap<String, Vec<FieldValue>>,
     /// Formula and template diagnostics for this document revision.
     pub diagnostics: Vec<String>,
     /// Writable properties keyed by node index and property index in this document.
@@ -758,11 +763,13 @@ mod tests {
             action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
+            tag_entries: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             property_definitions: Default::default(),
+            reference_choices: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

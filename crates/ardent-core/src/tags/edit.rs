@@ -144,6 +144,8 @@ impl TagDefinitions {
                     } => *show_when_empty = value,
                     MemberDefinition::Type(kind) => {
                         *member = MemberDefinition::Detailed {
+                            inherit_value: true,
+                            target_tag: None,
                             kind: *kind,
                             inline: false,
                             required: false,
@@ -164,6 +166,8 @@ impl TagDefinitions {
                     } => *old = description(),
                     MemberDefinition::Type(kind) if !value.is_empty() => {
                         *member = MemberDefinition::Detailed {
+                            inherit_value: true,
+                            target_tag: None,
                             kind: *kind,
                             inline: false,
                             required: false,

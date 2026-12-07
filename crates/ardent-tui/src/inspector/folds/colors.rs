@@ -20,7 +20,9 @@ impl Row<'_> {
         let tag = |id: &str| definitions.tag_color(id).map(|color| (id.len(), color));
         let single = match &self.contents {
             Contents::Tag(id) => definitions.tag_color(id).map(|color| (value.len(), color)),
-            Contents::ChildDefault(_, _, _) if let Some(id) = self.tag_value() => {
+            Contents::ChildDefault(..) | Contents::TagField(..)
+                if let Some(id) = self.tag_value() =>
+            {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
             Contents::AllowedType(id, _) => {
@@ -44,6 +46,7 @@ impl Row<'_> {
             | Contents::List(Items::Children(_), _)
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
+            | Contents::TagField(..)
             | Contents::Definition(..)
             | Contents::Action(..)
             | Contents::Argument(..)

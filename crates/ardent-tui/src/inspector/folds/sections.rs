@@ -174,7 +174,7 @@ impl<'a> Projection<'a, '_> {
                     is_type
                         || a.granted_by
                             .iter()
-                            .any(|owner| !matches!(owner.as_str(), "root" | "node"))
+                            .any(|owner| !matches!(owner.as_str(), "root" | "node" | "tag"))
                 })
             });
             if let Some(field) = action_list(&item.path, tag, is_type, declared, &offers, schema) {
@@ -204,7 +204,7 @@ fn external_source(key: &str, name: &str, entity: &str) -> String {
             .and_then(|s| s.split_once('.'))
             .map_or(view, |(_, provider)| provider);
         format!("View {provider}")
-    } else if key.starts_with("@node/") {
+    } else if key.starts_with("@node/") || key.starts_with("@self:") {
         entity.into()
     } else if key.starts_with("@computed.") {
         "Computed".into()

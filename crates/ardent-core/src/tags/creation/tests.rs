@@ -512,3 +512,46 @@ fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_cre
     }
     Ok(())
 }
+
+#[test]
+fn required_members_use_inheritable_prototype_values_and_named_child_defaults() -> Result<(), String>
+{
+    let source = r##"schema: 1
+formats: {demo: {}}
+tag-definitions:
+  review:
+    color: '#123456'
+    properties:
+      priority: {value-type: integer, required: true}
+      note: {value-type: string, required: true, inherit-value: false}
+    fields: {review.priority: 2, review.note: "private"}
+  reviewed: {color: '#123456', tags: [review]}
+tag-extensions:
+  demo.part: {tags: [{tag: reviewed, required: true}]}
+"##;
+    let mut definitions = Config::from_yaml(source)
+        .map_err(|e| e.to_string())?
+        .tag_definitions;
+    definitions.resolve_formats(
+        BTreeMap::from([("demo.part".into(), FormatTag::default())]),
+        BTreeSet::new(),
+    )?;
+    let mut draft = signature("demo.part");
+    definitions.resolve_creation(&mut draft)?;
+    assert_eq!(draft.properties[0].default_value.as_deref(), Some("2"));
+    assert_eq!(draft.properties[1].default_value, None);
+    let crate::actions::Initialization::Outstanding(missing) = draft.resolve_values(&[])? else {
+        return Err("expected the private note to require input".into());
+    };
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].declaration, "review.note");
+    let scanned = definitions.scanned_creation_fields(
+        "demo.part",
+        ".",
+        |key| (key == "root.name").then_some("parse"),
+        |key| (key == "review.priority").then_some("3"),
+    )?;
+    assert_eq!(scanned[0].default_value.as_deref(), Some("3"));
+    assert_eq!(scanned[1].default_value, None);
+    Ok(())
+}

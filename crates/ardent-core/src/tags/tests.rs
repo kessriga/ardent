@@ -7,6 +7,162 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn Error>> {
+    let source = "schema: 1\ntag-definitions: {review: {color: '#abcdef', properties: {a: string, b: {value-type: string, inherit-value: false}}}}";
+    let mut defs = Config::from_yaml(source)?.tag_definitions;
+    defs.extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
+    for (key, inherit) in [
+        ("review.a", true),
+        ("review.b", false),
+        ("tag.final", false),
+        ("root.description", false),
+        ("tag.actions", true),
+    ] {
+        assert_eq!(
+            defs.property_definition(key)
+                .ok_or("missing property")?
+                .inherit_value,
+            inherit
+        );
+    }
+    assert!(
+        Config::from_yaml(&source.replace("inherit-value: false", "inherit-value: 'false'"))
+            .is_err()
+    );
+    assert!(defs.inspect_tag("rust.fn").ok_or("missing type")?.is_final);
+    assert_eq!(
+        defs.prototype_value("rust.fn", &["review".into()], "tag.final")
+            .as_deref(),
+        Some("false")
+    );
+    let via_review = ["review".into()];
+    assert_eq!(
+        defs.prototype_value("rust.fn", &via_review, "root.description"),
+        None
+    );
+    assert_eq!(
+        defs.prototype_value("rust.fn", &via_review, "tag.color")
+            .as_deref(),
+        Some("#abcdef")
+    );
+    assert!(
+        defs.property_keys("rust.fn", &["review".into()])?
+            .contains(&"review.b".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tag_supplies_its_own_fields_and_controls_what_descendants_receive()
+-> Result<(), Box<dyn Error>> {
+    let source = "
+schema: 1
+tag-definitions:
+  review:
+    color: '#999999'
+    properties:
+      priority: integer
+      note: {value-type: string, inherit-value: false}
+    fields: {review.priority: 1, review.note: private}
+  urgent:
+    color: '#aa0000'
+    tags: [review]
+    fields: {review.priority: 3}
+";
+    let defs = Config::from_yaml(source)?.tag_definitions;
+    let urgent = ["urgent".to_owned()];
+    assert_eq!(
+        defs.tag_property_value("review", "review.note").as_deref(),
+        Some("private")
+    );
+    assert_eq!(defs.tag_property_value("urgent", "review.note"), None);
+    assert_eq!(
+        defs.prototype_value("node", &urgent, "review.priority")
+            .as_deref(),
+        Some("3")
+    );
+    assert_eq!(defs.prototype_value("node", &urgent, "review.note"), None);
+    assert_eq!(
+        defs.prototype_value("review", &[], "review.priority")
+            .as_deref(),
+        Some("1")
+    );
+    let fields = Fields::from([
+        ("tags".into(), FieldValue::Texts(urgent.to_vec())),
+        ("review.note".into(), FieldValue::Text("own".into())),
+    ]);
+    let assignment = defs.assignment(&fields)?;
+    assert!(
+        assignment
+            .properties
+            .iter()
+            .any(|property| property.key == "review.note" && property.value == "own")
+    );
+    Ok(())
+}
+
+#[test]
+fn local_declarations_round_trip_and_keep_independent_values() -> Result<(), Box<dyn Error>> {
+    let mut defs = Config::from_yaml(CONFIG)?.tag_definitions;
+    let mut file = ViewFile::from_yaml(ENTRY)?;
+    let legacy = yaml::to_string(&file)?;
+    assert!(!legacy.contains("properties:"));
+    let entry = &mut file.entries[0];
+    entry
+        .properties
+        .insert("priority".into(), MemberDefinition::Type(ValueType::String));
+    entry.properties.insert(
+        "review-note".into(),
+        MemberDefinition::Type(ValueType::String),
+    );
+    entry
+        .fields
+        .insert("@self.priority".into(), FieldValue::Text("high".into()));
+    let file = ViewFile::from_yaml(&yaml::to_string(&file)?)?;
+    let entry = &file.entries[0];
+    let assignment = defs.assignment_for_entry(None, entry)?;
+    assert!(assignment.member_keys.contains(&"@self.review-note".into()));
+    assert!(
+        assignment
+            .properties
+            .iter()
+            .any(|p| p.key == "@self.priority" && p.value == "high")
+    );
+    assert!(
+        assignment
+            .properties
+            .iter()
+            .any(|p| p.key == "review.priority" && p.value == "1")
+    );
+    assert!(
+        defs.add_property(
+            "review",
+            "priority",
+            MemberDefinition::Type(ValueType::Boolean)
+        )
+        .is_err()
+    );
+    assert_eq!(
+        defs.add_property(
+            "review",
+            "review-note",
+            MemberDefinition::Type(ValueType::String)
+        )?,
+        "tag-definitions"
+    );
+    defs.extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
+    assert!(
+        defs.add_property(
+            "rust.fn",
+            "review-note",
+            MemberDefinition::Type(ValueType::String)
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn property_lookup_follows_every_type_and_tag_once() -> Result<(), Box<dyn Error>> {
     let yaml = "schema: 1
 formats: {demo: {}}
@@ -166,12 +322,13 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
     defs.extend_format_metadata([("demo.item".into(), cached)].into());
     let inherited = defs.inspect_tag("entry").expect("derived tag");
     assert_eq!(inherited.edit_action.as_ref(), Some(&edit));
-    assert_eq!(inherited.actions.len(), 3);
+    assert_eq!(inherited.actions.len(), 4);
+    assert_eq!(inherited.actions[1].verb, ActionVerb::AddProperty);
     assert!(defs.grants_move("demo.item")?);
-    assert_eq!(inherited.actions[2].verb, ActionVerb::MoveNode);
+    assert_eq!(inherited.actions[3].verb, ActionVerb::MoveNode);
     assert!(defs.grants_delete("demo.item")?);
-    assert_eq!(inherited.actions[1].verb, ActionVerb::DeleteNode);
-    assert_eq!(inherited.actions[1].granted_by, ["node"]);
+    assert_eq!(inherited.actions[2].verb, ActionVerb::DeleteNode);
+    assert_eq!(inherited.actions[3].granted_by, ["node"]);
     assert_eq!(inherited.actions[2].granted_by, ["node"]);
     assert_eq!(inherited.actions[0].target, "root.name");
     assert_eq!(inherited.actions[0].granted_by, ["root"]);
@@ -266,7 +423,7 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
 fn action_list_membership_and_fixed_children_follow_prototypes_without_granting_targets()
 -> Result<(), Box<dyn Error>> {
     use crate::actions::ArgumentEditor;
-    use ActionVerb::{CreateNode, DeleteNode, MoveNode, SetContents, SetProperty};
+    use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetContents, SetProperty};
 
     let mut defs = Config::from_yaml(
         "schema: 1
@@ -304,7 +461,7 @@ tag-definitions:
     assert!(defs.action_verbs("root", &[])?.is_empty());
     assert!(defs.grants_property("root", &[], "root.name")?);
     for id in ["tag", "action", "argument", "property", "demo.mixin"] {
-        assert_eq!(defs.action_verbs(id, &[])?, [SetProperty]);
+        assert_eq!(defs.action_verbs(id, &[])?, [SetProperty, AddProperty]);
         let keys = defs.property_keys(id, &[])?;
         assert!(keys.iter().any(|key| key == "tag.children"));
     }
@@ -318,7 +475,7 @@ tag-definitions:
         defs.required_children("demo.item", &["demo.mixin".into(), "review".into()])?,
         ["part", "note"]
     );
-    let structural = [SetProperty, CreateNode, MoveNode, DeleteNode];
+    let structural = [SetProperty, AddProperty, CreateNode, MoveNode, DeleteNode];
     assert_eq!(defs.action_verbs("node", &[])?, structural);
     assert_eq!(defs.action_verbs("demo.item", &[])?, structural);
     assert!(defs.create_grants("demo.item", &[])?.is_empty());
@@ -330,7 +487,10 @@ tag-definitions:
     );
 
     let assigned = ["review".into()];
-    assert_eq!(defs.action_verbs("review", &[])?, [SetProperty, CreateNode]);
+    assert_eq!(
+        defs.action_verbs("review", &[])?,
+        [SetProperty, AddProperty, CreateNode]
+    );
     assert_eq!(defs.action_verbs("demo.item", &assigned)?, structural);
     assert_eq!(
         defs.create_grants("demo.item", &assigned)?,
@@ -338,7 +498,14 @@ tag-definitions:
     );
     assert_eq!(
         defs.action_verbs("demo.body", &assigned)?,
-        [SetProperty, CreateNode, MoveNode, DeleteNode, SetContents]
+        [
+            SetProperty,
+            AddProperty,
+            CreateNode,
+            MoveNode,
+            DeleteNode,
+            SetContents
+        ]
     );
     Ok(())
 }
@@ -377,6 +544,11 @@ tag-definitions:
                 verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
                 granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::AddProperty,
+                target: String::new(),
+                granted_by: vec!["tag".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
@@ -499,6 +671,7 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
         [
             "root.description",
             "root.show-when-empty",
+            "tag.final",
             "issue.priority",
             "review.reviewer",
             "review.priority"
@@ -551,6 +724,7 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
         [
             "root.description",
             "root.show-when-empty",
+            "tag.final",
             "issue.priority",
             "markdown.item.done",
             "review.reviewer",
@@ -669,6 +843,8 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
             value_type: "Integer".into(),
+            inherit_value: true,
+            target_tag: None,
             required: false,
             inline: true,
             show_when_empty: None,
@@ -745,7 +921,7 @@ tag-definitions:
     let expected = [
         "first.n", "shared.z", "shared.a", "right.n", "left.n", "both.n",
     ];
-    assert_eq!(&node.member_keys[2..], expected);
+    assert_eq!(&node.member_keys[3..], expected);
     assert_eq!(
         node.properties
             .iter()
@@ -790,9 +966,11 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         [
             "root.description",
             "root.show-when-empty",
+            "tag.final",
             "property.required",
             "property.value-type",
             "property.inline",
+            "property.inherit-value",
             "issue.priority",
             "review.reviewer",
             "review.priority"
@@ -1424,6 +1602,11 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
                 verb: ActionVerb::SetProperty,
                 target: "root.name".into(),
                 granted_by: vec!["root".into()],
+            },
+            ActionDeclaration {
+                verb: ActionVerb::AddProperty,
+                target: String::new(),
+                granted_by: vec!["tag".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::DeleteNode,

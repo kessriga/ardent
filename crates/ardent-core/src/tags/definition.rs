@@ -11,6 +11,8 @@ use super::{TagDefinitions, ValueType};
 pub struct PropertyDefinition {
     pub value_type: String,
     pub allowed_values: Option<Vec<crate::view::FieldValue>>,
+    pub inherit_value: bool,
+    pub target_tag: Option<String>,
     pub inline: bool,
     pub required: bool,
     pub show_when_empty: Option<bool>,
@@ -34,6 +36,7 @@ impl PropertyDefinition {
             "Number" => Some(ValueType::Number),
             "Integer" => Some(ValueType::Integer),
             "Tag" => Some(ValueType::Tag),
+            "Reference" => Some(ValueType::Reference),
             "Property" => Some(ValueType::Property),
             "NodePath" => Some(ValueType::NodePath),
             "ValueType" | "TypeReference" => Some(ValueType::TypeReference),
@@ -45,6 +48,8 @@ impl PropertyDefinition {
         Self {
             value_type: value_type.into(),
             inline,
+            inherit_value: true,
+            target_tag: None,
             required: false,
             allowed_values: None,
             show_when_empty: None,
@@ -66,6 +71,19 @@ pub enum MemberDefinition {
             skip_serializing_if = "Option::is_none"
         )]
         allowed_values: Option<Vec<super::DeclarationValue>>,
+        #[serde(
+            default = "super::default_true",
+            rename = "inherit-value",
+            deserialize_with = "super::read_boolean",
+            skip_serializing_if = "super::is_true"
+        )]
+        inherit_value: bool,
+        #[serde(
+            default,
+            rename = "target-tag",
+            skip_serializing_if = "Option::is_none"
+        )]
+        target_tag: Option<String>,
         #[serde(rename = "value-type", alias = "type")]
         kind: ValueType,
         #[serde(default, alias = "visible")]
@@ -83,6 +101,26 @@ pub enum MemberDefinition {
 }
 
 impl MemberDefinition {
+    pub fn draft(
+        kind: ValueType,
+        allowed_values: Option<Vec<super::DeclarationValue>>,
+        target_tag: Option<String>,
+    ) -> Self {
+        if allowed_values.is_none() && target_tag.is_none() {
+            return Self::Type(kind);
+        }
+        Self::Detailed {
+            kind,
+            allowed_values,
+            target_tag,
+            inherit_value: true,
+            required: false,
+            inline: false,
+            show_when_empty: None,
+            description: None,
+        }
+    }
+
     pub(super) fn settings(&self) -> (ValueType, bool) {
         match self {
             Self::Type(kind) => (*kind, false),
@@ -96,12 +134,16 @@ impl MemberDefinition {
         if let Self::Detailed {
             description,
             required,
+            inherit_value,
+            target_tag,
             allowed_values,
             show_when_empty,
             ..
         } = self
         {
             definition.required = *required;
+            definition.inherit_value = *inherit_value;
+            definition.target_tag.clone_from(target_tag);
             definition.allowed_values = allowed_values
                 .as_ref()
                 .map(|values| values.iter().map(super::DeclarationValue::value).collect());
@@ -113,20 +155,41 @@ impl MemberDefinition {
 }
 
 impl TagDefinitions {
-    fn project_members(&self) -> impl Iterator<Item = &Members> {
+    fn project_members(&self) -> impl Iterator<Item = (&str, &Members)> {
         self.custom
-            .values()
-            .map(|tag| &tag.properties)
-            .chain(self.extensions.values().map(|tag| &tag.properties))
+            .iter()
+            .map(|(owner, tag)| (owner.as_str(), &tag.properties))
+            .chain(
+                self.extensions
+                    .iter()
+                    .map(|(owner, tag)| (owner.as_str(), &tag.properties)),
+            )
     }
 
-    /// Fields with unrestricted tag references need the full catalog of enabled formats.
+    /// Includes declarations shown when inspecting another tag's named child defaults.
+    pub fn reference_properties(&self) -> impl Iterator<Item = (String, PropertyDefinition)> {
+        self.project_members().flat_map(|(owner, members)| {
+            members
+                .iter()
+                .filter(|(_, member)| member.settings().0 == ValueType::Reference)
+                .map(move |(name, member)| {
+                    (format!("{owner}.{name}"), member.property_definition())
+                })
+        })
+    }
+
+    /// Browsing tag IDs and filtering node references by inherited tags can reach any enabled format.
     pub fn needs_tag_catalog(&self) -> bool {
-        self.project_members().any(|members| {
+        self.project_members().any(|(_, members)| {
             members.values().any(|member| {
                 matches!(
                     member,
                     MemberDefinition::Type(ValueType::Tag)
+                        | MemberDefinition::Detailed {
+                            kind: ValueType::Reference,
+                            target_tag: Some(_),
+                            ..
+                        }
                         | MemberDefinition::Detailed {
                             kind: ValueType::Tag,
                             allowed_values: None,
@@ -138,7 +201,7 @@ impl TagDefinitions {
     }
 
     pub(super) fn configured_tag_values(&self) -> impl Iterator<Item = &str> {
-        let choices = self.project_members().flat_map(|members| {
+        let choices = self.project_members().flat_map(|(_, members)| {
             members.iter().flat_map(|(_, member)| match member {
                 MemberDefinition::Detailed {
                     kind: ValueType::Tag,
@@ -148,21 +211,28 @@ impl TagDefinitions {
                 _ => &[],
             })
         });
-        let defaults = self
+        let fields = self
             .custom
             .values()
             .map(|tag| &tag.child_defaults)
             .chain(self.extensions.values().map(|tag| &tag.child_defaults))
             .flat_map(|defaults| defaults.values())
             .flat_map(|fields| fields.iter())
+            .chain(self.custom.values().flat_map(|tag| &tag.fields))
             .filter_map(|(key, value)| {
                 let (_, member) = self.project_property_source(key)?;
                 (member.settings().0 == ValueType::Tag).then_some(value)
             });
-        choices.chain(defaults).filter_map(|value| match value {
+        let literals = choices.chain(fields).filter_map(|value| match value {
             super::DeclarationValue::Text(tag) => Some(tag.as_str()),
             _ => None,
-        })
+        });
+        literals.chain(self.project_members().flat_map(|(_, members)| {
+            members.values().filter_map(|member| match member {
+                MemberDefinition::Detailed { target_tag, .. } => target_tag.as_deref(),
+                _ => None,
+            })
+        }))
     }
 
     /// Locate a qualified declaration in the project configuration. Inherited members keep the declaring tag's key.
@@ -198,6 +268,8 @@ impl TagDefinitions {
             } => *current = inline,
             MemberDefinition::Type(kind) if inline => {
                 *member = MemberDefinition::Detailed {
+                    inherit_value: true,
+                    target_tag: None,
                     kind: *kind,
                     inline: true,
                     required: false,
@@ -216,6 +288,16 @@ impl TagDefinitions {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct Members(IndexMap<String, MemberDefinition>);
+
+impl Members {
+    pub fn insert(&mut self, name: String, member: MemberDefinition) -> Option<MemberDefinition> {
+        self.0.insert(name, member)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 impl Deref for Members {
     type Target = IndexMap<String, MemberDefinition>;

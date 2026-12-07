@@ -10,7 +10,7 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::{files, parse, read_regular};
+use super::{files, parse, parse_view, read_regular};
 use crate::staging::Stage;
 use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, source, source_insertion};
@@ -238,7 +238,7 @@ impl Receipt {
             if digest != rev.before {
                 return Err(conflict(path));
             }
-            let mut view = parse(&bytes)?;
+            let mut view = parse_view(path, &bytes)?;
             view.remap_node_paths(&self.paths);
             let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
             if structure::content_hash(encoded.as_bytes()) != rev.after {

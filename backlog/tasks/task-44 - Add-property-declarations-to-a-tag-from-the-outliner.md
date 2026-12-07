@@ -1,15 +1,19 @@
 ---
 id: TASK-44
-title: Add property declarations to a tag from the outliner
-status: To Do
-assignee: []
+title: >-
+  Add property declarations to tags and outline nodes through the property
+  viewer
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-05 11:27'
+updated_date: '2026-12-07 09:47'
 labels: []
 dependencies:
   - TASK-43
 references:
   - TASK-43
+  - openspec/changes/task-44-add-property
 type: feature
 ordinal: 44000
 ---
@@ -17,22 +21,79 @@ ordinal: 44000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Readers can declare properties in project configuration. Let them add a property while inspecting its tag, including its
-value type and any restriction on allowed values.
+Readers can already declare properties in project configuration. In the outliner, readers add a named, typed property
+through the property viewer for a tag or for one concrete node. A tag declaration applies to nodes carrying the tag. A
+declaration on a concrete node belongs to that node alone. An entity with `final: true` rejects new declarations.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A reader can add a named, typed property to a tag that permits custom properties.
-- [ ] #2 The new declaration and its allowed values survive reopening and apply to nodes carrying the tag.
-- [ ] #3 Support fixed options and references restricted by tag, including inherited tags.
-- [ ] #4 Duplicate names and locked tags produce a diagnostic and leave project data intact.
+- [x] #1 Readers add declarations only through the property viewer for an eligible tag or node.
+- [x] #2 A typed tag property and its allowed values survive reopening and apply to nodes carrying the tag.
+- [x] #3 Support fixed options and references restricted by tag, including inherited tags.
+- [x] #4 Duplicate names on one owner and additions to final entities report an error and preserve project data.
+- [x] #5 After reopening, a node keeps its own declaration. A sibling with the same type and tags does not acquire it.
+- [x] #6 Property declarations remain available through type and tags for either setting of `inherit-value`.
+- [x] #7 A fresh node shows `final: false` and accepts its own property even when its type is final.
+- [x] #8 A final entity still permits edits to existing writable properties, including appending to a list.
+- [x] #9 In the property viewer, pressing `o` starts adding a property to an eligible entity.
+- [x] #10 The draft and the saved property appear at the bottom of the group for the entity receiving the declaration.
+- [x] #11 `@add-property` takes no arguments. Its draft requires `root.name` and `property.value-type`.
+- [x] #12 A node’s anchored `@tags.yaml` entry preserves its declaration across reopening, even with no value.
+- [x] #13 The declaration and value follow a reattached anchor and stay together in an orphaned entry.
+- [x] #14 A node and a tag can each declare the same name. Each appears in its owner’s group with its own value.
+- [x] #15 A project tag can supply and edit typed values in fields. Descendants inherit each value according to its
+      declaration and can override it locally.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Changed Markdown is formatted with rumdl
-- [ ] #2 README and specs match the new behavior
+- [x] #1 Changed Markdown is formatted with rumdl
+- [x] #2 README and specs match the new behavior
 - [ ] #3 OpenSpec change archived in the same PR when the task has one
 - [ ] #4 Record the maintainer’s passing just check after the last code fix.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Implement the approved OpenSpec change in three steps. Resolve value inheritance independently of declarations. Save tag
+and node declarations through their existing project storage. Connect the property viewer and verify creation,
+reopening, recovery and restricted edits.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The Boolean `property.inherit-value` on `#property` defaults to true. Each property declaration controls whether
+prototype values reach an entity through its type and tags. With either setting, the entity inherits the declaration and
+can supply its own value. Explicit defaults for named children still apply.
+
+Set `inherit-value` to false on `tag.final` and `root.description`. Every fresh concrete node starts open and has its
+own description. For example, a reader can add `review-note` to the function node `parse` even though its type,
+`rust.fn`, is final. Adding the property directly to `rust.fn` fails. The viewer and the permission check must use the
+same value of `final` for the selected entity. Keep `inherit-value` true on `tag.actions` and preserve the existing
+rules for combining grants.
+
+In the property viewer, press `o` to invoke the add-property action. Show the draft at the bottom of the group for the
+entity receiving the declaration. Keep the saved property in that group. In the outline, `o` still creates a child.
+
+The `@add-property` action takes no arguments. It creates a `#property` declaration. The draft asks for `root.name` and
+`property.value-type` and can include allowed values.
+
+Store a node’s own property declarations and values together in its anchored `@tags.yaml` view entry. Saving a
+declaration persists it even before the reader supplies a value. If sync reattaches the entry after a rename or move,
+the declaration and its value follow the anchor. An orphaned entry retains both for recovery.
+
+A node and a tag can each declare `priority`. The viewer shows each declaration in its owner’s group and keeps their
+values independent. A second declaration with the same name on the same owner fails.
+
+Project tag definitions accept fields keyed by qualified project property names. A tag keeps its own values for either
+inherit-value setting. A concrete node can override an inherited value, and clearing a tag override restores the next
+eligible prototype value.
+
+Review verification passed with just check-fast (115 core tests, 214 TUI tests and 59 CLI integration tests). In the
+packaged Rust terminal, review-note survived reopening on parse alone. A final project tag accepted a priority edit and
+clearing restored the inherited value. Adding a fixed-choice property to review succeeded, and a duplicate preserved
+configuration bytes. The maintainer will run just check on the review branch before archiving and closing the task.
+<!-- SECTION:NOTES:END -->

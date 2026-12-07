@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::outline::{Node, Outline};
+use crate::tags::Members;
 use crate::yaml::{self, ReadError};
 pub use resolve::{AnchorIndex, ParentMoves};
 
@@ -90,6 +91,8 @@ pub struct ViewEntry {
         skip_serializing_if = "BTreeSet::is_empty"
     )]
     pub disabled_action_candidates: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Members::is_empty")]
+    pub properties: Members,
     pub fields: Fields,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Reference>,
@@ -101,6 +104,7 @@ impl PartialEq for ViewEntry {
             && self.created == other.created
             && self.anchor == other.anchor
             && self.disabled_action_candidates == other.disabled_action_candidates
+            && self.properties == other.properties
             && self.fields.iter().eq(other.fields.iter())
             && self.refs == other.refs
     }

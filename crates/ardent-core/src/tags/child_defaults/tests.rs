@@ -129,9 +129,15 @@ fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Bo
         BTreeSet::from([
             "root.description",
             "root.show-when-empty",
+            "tag.final",
             "demo.group.caption",
             "demo.args.count"
         ])
+    );
+    defs.set_child_default("demo.fn", "params", "tag.final", "true")?;
+    assert_eq!(
+        defs.effective_child_defaults("demo.fn", &[])?["params"]["tag.final"],
+        FieldValue::Flag(true)
     );
     defs.set_child_default("demo.fn", "params", "demo.group.caption", "Parameters")?;
     defs.set_child_default("review", "note", "review.score", "")?;

@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::actions::{CreateGrant, NodeEditDeclaration, PrimaryAction};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
-use crate::view::{FieldValue, Fields};
+use crate::view::{FieldValue, Fields, ViewEntry};
 
 mod builtins;
 mod child_defaults;
@@ -17,6 +17,8 @@ mod creation;
 mod definition;
 mod edit;
 mod extensions;
+mod fields;
+mod local;
 mod metadata;
 mod references;
 use child_defaults::ChildDefaults;
@@ -97,7 +99,7 @@ pub struct FormatTag {
     /// Structural types describe outline nodes. Mixins contribute declarations to other types.
     #[serde(
         rename = "is-node",
-        default = "default_is_node",
+        default = "default_true",
         skip_serializing_if = "is_true"
     )]
     pub is_node: bool,
@@ -158,7 +160,7 @@ pub fn former_text_property(type_tag: &str) -> Option<&'static str> {
     .find(|key| key.strip_suffix(".text") == Some(type_tag))
 }
 
-fn default_is_node() -> bool {
+fn default_true() -> bool {
     true
 }
 
@@ -195,6 +197,8 @@ pub enum ActionVerb {
     #[serde(alias = "set")]
     SetProperty,
     #[serde(skip)]
+    AddProperty,
+    #[serde(skip)]
     SetContents,
     #[serde(skip)]
     DeleteNode,
@@ -205,6 +209,7 @@ pub enum ActionVerb {
 impl ActionVerb {
     pub fn description(self) -> &'static str {
         match self {
+            Self::AddProperty => "Declares a property on the inspected node or tag.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
             Self::SetContents => "Replaces the editable contents of the selected node.",
@@ -238,6 +243,8 @@ struct CustomTag {
     description: Option<String>,
     #[serde(default)]
     properties: Members,
+    #[serde(default)]
+    fields: BTreeMap<String, DeclarationValue>,
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -250,6 +257,13 @@ fn format_segment(segment: &str) -> bool {
         && segment
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn read_boolean<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    match FieldValue::deserialize(input)? {
+        FieldValue::Flag(flag) => Ok(flag),
+        _ => Err(D::Error::custom("expected a Boolean")),
+    }
 }
 
 fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -269,6 +283,7 @@ pub enum ValueType {
     #[serde(skip)]
     TypeReference,
     Tag,
+    Reference,
     #[serde(skip)]
     Property,
     #[serde(skip)]
@@ -283,6 +298,7 @@ impl ValueType {
         "Number",
         "ValueType",
         "Tag",
+        "Reference",
         "Property",
         "NodePath",
         "List<Value>",
@@ -296,7 +312,7 @@ impl ValueType {
     pub fn display(self, value: &FieldValue) -> Option<String> {
         match (self, value) {
             (
-                Self::TypeReference | Self::Tag | Self::Property | Self::NodePath,
+                Self::TypeReference | Self::Tag | Self::Reference | Self::Property | Self::NodePath,
                 FieldValue::Text(v),
             ) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
@@ -323,6 +339,8 @@ impl ValueType {
 
     pub fn parse(self, draft: &str) -> Option<FieldValue> {
         match self {
+            Self::Reference => crate::view::Reference::path_in_text(draft)
+                .map(|_| FieldValue::Text(draft.to_owned())),
             Self::Tag | Self::Property | Self::NodePath if draft.is_empty() => None,
             Self::Property if !draft.contains('.') => None,
             Self::Tag | Self::Property | Self::NodePath | Self::String => {
@@ -497,6 +515,7 @@ impl TagDefinitions {
         let validate = || {
             self.validate_creation_declarations()?;
             self.validate_hierarchy(PrototypeEdges::All)?;
+            self.validate_tag_fields()?;
             self.validate_child_defaults()
         };
         if let Err(error) = validate() {
@@ -625,7 +644,10 @@ impl TagDefinitions {
     }
 
     pub fn property_definition(&self, key: &str) -> Option<PropertyDefinition> {
-        let mut definition = self.declared_property_definition(key)?;
+        Some(self.resolve_member_choices(self.declared_property_definition(key)?))
+    }
+
+    pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
         if definition.kind() == Some(ValueType::Tag) {
             match &mut definition.allowed_values {
                 Some(choices) => {
@@ -640,7 +662,7 @@ impl TagDefinitions {
                 }
             }
         }
-        Some(definition)
+        definition
     }
 
     fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
@@ -713,6 +735,7 @@ impl TagDefinitions {
             }
         }
         self.validate_hierarchy(PrototypeEdges::BeforeFormatResolution)?;
+        self.validate_tag_fields()?;
         self.validate_creation_declarations()?;
         self.validate_child_defaults()
     }
@@ -779,6 +802,8 @@ impl TagDefinitions {
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
             visit(ActionVerb::SetProperty, "root.name");
+        } else if owner == TAG {
+            visit(ActionVerb::AddProperty, "");
         } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");
@@ -900,6 +925,10 @@ impl TagDefinitions {
         let mut members = IndexMap::from([
             ("root.description".to_string(), &DESCRIPTION),
             ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
+            (
+                "tag.final".into(),
+                &MemberDefinition::Type(ValueType::Boolean),
+            ),
         ]);
         let type_tag = type_tag.filter(|id| self.contains_tag(id));
         self.visit_prototypes(type_tag.into_iter(), |id| {
@@ -969,6 +998,23 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
     ) -> Result<TagAssignment, AssignmentError> {
+        self.assignment_with_members(type_tag, fields, &Members::default())
+    }
+
+    pub fn assignment_for_entry(
+        &self,
+        type_tag: Option<&str>,
+        entry: &ViewEntry,
+    ) -> Result<TagAssignment, AssignmentError> {
+        self.assignment_with_members(type_tag, &entry.fields, &entry.properties)
+    }
+
+    fn assignment_with_members(
+        &self,
+        type_tag: Option<&str>,
+        fields: &Fields,
+        local: &Members,
+    ) -> Result<TagAssignment, AssignmentError> {
         if let Some((key, view)) = fields
             .keys()
             .find_map(|key| self.property_view(key).map(|view| (key, view)))
@@ -1007,7 +1053,12 @@ impl TagDefinitions {
                 assignment.tags.push((id.clone(), tag.color));
             }
         }
-        let declarations = self.node_members(type_tag, ids)?;
+        let mut declarations = self.node_members(type_tag, ids)?;
+        for (name, member) in local.iter() {
+            self.validate_new_member(name, member)
+                .map_err(AssignmentError::Invalid)?;
+            declarations.insert(format!("@self.{name}"), member);
+        }
         if let Some(key) = fields.keys().find(|key| {
             !matches!(key.as_str(), "tags" | DISABLED_ACTIONS) && !declarations.contains_key(*key)
         }) {
@@ -1027,7 +1078,7 @@ impl TagDefinitions {
                 .display(value)
                 .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
             if self
-                .property_definition(key)
+                .member_definition(local, key)
                 .and_then(|definition| definition.parse(&value))
                 .is_none()
             {

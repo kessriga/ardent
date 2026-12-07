@@ -57,8 +57,21 @@ pub(super) fn draw(
             &cursor.folds,
         ),
     };
-    let rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
-    let selected = folds.position(&rows, root);
+    let mut rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
+    let selected = if let Some(fields) = cursor
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.declaration_rows())
+    {
+        let (heading, label) = match inspection.map(|entry| &entry.subject) {
+            Some(InspectionSubject::Tag(id)) => (format!("@group/#{id}"), format!("#{id}")),
+            _ => ("@group/entity".into(), title.to_string()),
+        };
+        crate::inspector::append_declaration_rows(&mut rows, heading, label, fields);
+        rows.len() - 1
+    } else {
+        folds.position(&rows, root)
+    };
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
@@ -67,7 +80,11 @@ pub(super) fn draw(
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
             Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
-            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::LightBlue,
+            Some(
+                EditKind::Declaration { .. }
+                | EditKind::ChildDefault { .. }
+                | EditKind::TagField { .. },
+            ) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
                 Some(InspectionSubject::Property(_) | InspectionSubject::Reference(_)) => {
                     Color::Yellow
@@ -114,6 +131,7 @@ pub(super) fn draw(
             body,
             cursor,
             &browser.keymap,
+            open.can_add_property(cursor),
             rows.get(selected)
                 .is_some_and(|row| row.action_enabled_node().is_some()),
         )
@@ -170,7 +188,7 @@ pub(super) fn draw(
                         && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
                             || row.action_enabled_node().is_some())
                 });
-                let read_only = !writable(index);
+                let read_only = draft.is_none() && !writable(index);
                 let value_tags = if draft.is_none() {
                     row.value_tag_colors(&open.document, &property.value)
                 } else {

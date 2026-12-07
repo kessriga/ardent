@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::{ArgumentEditor, NodeAction};
-use crate::tags::ValueType;
+use crate::tags::{MemberDefinition, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -47,9 +47,27 @@ impl DeclarationField {
     }
 }
 
+/// The entity receiving a declaration in its property viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropertyOwner {
+    Node {
+        type_tag: String,
+        fingerprint: String,
+    },
+    Tag(String),
+}
+
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    TagField {
+        owner: String,
+        local: Option<String>,
+    },
+    AddProperty {
+        owner: PropertyOwner,
+        member: MemberDefinition,
+    },
     Stored,
     UnsetStored {
         declaration: String,

@@ -8,9 +8,8 @@ use std::sync::Arc;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::view::ViewFile;
-use ardent_core::view::{AnchorIndex, Fields, ViewEntry};
+use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
+use ardent_core::view::{AnchorIndex, Status, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -21,9 +20,9 @@ pub(super) fn is_tag_file(path: &Path) -> bool {
 pub(super) fn assignment(
     definitions: &TagDefinitions,
     type_tag: Option<&str>,
-    fields: &Fields,
+    entry: &ViewEntry,
 ) -> Result<TagAssignment, AssignmentError> {
-    definitions.assignment_for_type(type_tag, fields)
+    definitions.assignment_for_entry(type_tag, entry)
 }
 
 pub(super) fn validate(
@@ -45,7 +44,12 @@ pub(super) fn validate(
         for candidate in entries {
             let entry = &candidate.entry;
             let node = &entry.anchor.link.path;
-            if let Err(error) = assignment(definitions, index.node_type(node), &entry.fields) {
+            let type_tag = index.node_type(node);
+            // An orphan retains values contributed by its missing type until the anchor resolves.
+            if type_tag.is_none() && entry.anchor.link.status == Status::Orphan {
+                continue;
+            }
+            if let Err(error) = assignment(definitions, type_tag, entry) {
                 candidate.valid = false;
                 // Sync already reports the missing package or failed scan that prevents validation.
                 if matches!(error, AssignmentError::UnavailableTag(_)) {
@@ -87,6 +91,7 @@ pub(crate) struct TagRows {
     pub labels: TagLabels,
     pub diagnostics: Vec<String>,
     pub members: MemberKeys,
+    pub local: BTreeMap<usize, Members>,
     pub writable_entries: BTreeMap<usize, String>,
 }
 
@@ -197,7 +202,7 @@ pub(crate) fn tag_properties(
             result.diagnostics.push(duplicate(node_path));
             continue;
         };
-        let assignment = match assignment(definitions, Some(&target.type_tag), &entry.fields) {
+        let assignment = match assignment(definitions, Some(&target.type_tag), entry) {
             Ok(assignment) => assignment,
             Err(error) => {
                 result
@@ -228,6 +233,9 @@ pub(crate) fn tag_properties(
             node,
             assignment.tags.into_iter().map(|(id, _)| id).collect(),
         );
+        if !entry.properties.is_empty() {
+            result.local.insert(node, entry.properties.clone());
+        }
         result.members.insert(node, assignment.member_keys);
         for property in assignment.properties {
             declarations.insert((node, rows.len()), property.key.clone());

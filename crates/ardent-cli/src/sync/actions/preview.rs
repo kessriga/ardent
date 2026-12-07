@@ -260,7 +260,10 @@ impl Selection {
             &self.definitions,
         )?;
         let defaults = self.creation_defaults(index, visible)?;
-        let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
+        let mut fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
+        self.reference_choices
+            .apply(&mut fields.properties)
+            .map_err(io::Error::other)?;
         Ok((edit, composed.unwrap_or(outline), fields))
     }
 
@@ -296,6 +299,7 @@ impl Selection {
                 ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
                 ActionVerb::MoveNode => "move-node",
+                ActionVerb::AddProperty => "add-property",
             },
             &request.arguments,
             &request.initialization,

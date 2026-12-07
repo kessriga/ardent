@@ -12,9 +12,10 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
     FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin,
@@ -299,6 +300,10 @@ fn run_with_lock(
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
     let mut preparation =
         startup_status.map(|status| startup::Preparation::new(&walk.files, &plugins, status));
+    let reference_file = match mode {
+        Run::Edit { value, .. } => Reference::path_in_text(value).map(actions::source_file),
+        _ => None,
+    };
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
         let verify = match mode {
@@ -306,7 +311,8 @@ fn run_with_lock(
             Run::Edit { target, .. } => Some(target.file.as_str()),
             Run::Once => None,
         };
-        let check = if verify == Some(file.path.as_str()) {
+        let same_file = Some(file.path.as_str());
+        let check = if verify == same_file || reference_file.as_deref() == same_file {
             SourceCheck::Content
         } else {
             SourceCheck::Stamp
@@ -362,6 +368,12 @@ fn run_with_lock(
         _ => None,
     };
     let edited_format_tag = match &mode {
+        Run::Edit { target, .. } if let EditKind::AddProperty { owner, .. } = &target.kind => {
+            Some(match owner {
+                PropertyOwner::Tag(id) => id.as_str(),
+                PropertyOwner::Node { type_tag, .. } => type_tag.as_str(),
+            })
+        }
         Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
             Some(type_tag.as_str()).filter(|id| id.contains('.'))
         }
@@ -400,7 +412,12 @@ fn run_with_lock(
     .filter(|id| !report.tag_definitions.contains_tag(id));
     tag_definitions::resolve(
         &mut report.tag_definitions,
-        edited_format_tag,
+        match &mode {
+            Run::Edit { target, .. } if matches!(target.kind, EditKind::AddProperty { .. }) => {
+                tag_definitions::Catalog::All
+            }
+            _ => tag_definitions::Catalog::Referenced(edited_format_tag),
+        },
         tag_definitions::Packages {
             formats: &mut plugins,
             views: tag_definitions::ViewDeclarations::from_views(&views).map_err(|reason| {
@@ -438,7 +455,11 @@ fn run_with_lock(
             EditKind::Stored
             | EditKind::UnsetStored { .. }
             | EditKind::Tag { .. }
-            | EditKind::UnsetTag { .. } => views::commit(
+            | EditKind::UnsetTag { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                ..
+            } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
@@ -447,7 +468,29 @@ fn run_with_lock(
                 value,
                 active,
             ),
-            EditKind::Declaration { .. } | EditKind::ChildDefault { .. } => {
+            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
+                let definition = report.tag_definitions.property_definition(&target.field);
+                let check = match definition.filter(|_| !value.is_empty()) {
+                    Some(definition) => {
+                        views::reference_choices::validate(&ardent_dir, &report, &definition, value)
+                    }
+                    None => Ok(()),
+                };
+                check.and_then(|()| {
+                    definition_edit::commit(
+                        &ardent_dir,
+                        target,
+                        value,
+                        active,
+                        &report.tag_definitions,
+                    )
+                })
+            }
+            EditKind::Declaration { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Tag(_),
+                ..
+            } => {
                 definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
             }
             EditKind::String | EditKind::Formula => {

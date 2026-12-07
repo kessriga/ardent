@@ -889,17 +889,22 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
 
 #[test]
 fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
-    use ardent_core::view::{Status, ViewFile};
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, Status, ViewFile};
     use std::fs;
 
     let project = Project::new()?;
     let original = ".ardent/views/notes.md/@tags.yaml";
     let moved = ".ardent/views/plan.md/@tags.yaml";
-    let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
-    let config = include_str!("../../../../examples/.ardent/config.yaml");
-    project.write(".ardent/config.yaml", config)?;
+    let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml")
+        .replace("    fields:", "    properties: {priority: integer, review-note: string}\n    fields:\n      audit.rank: 7\n      tag.final: true\n      '@self.priority': 2");
+    let config = include_str!("../../../../examples/.ardent/config.yaml").replace(
+        "tag-definitions:",
+        "tag-extensions:\n  markdown.checkbox: {tags: [audit]}\ntag-definitions:\n  audit: {color: '#888888', properties: {rank: integer}}",
+    );
+    project.write(".ardent/config.yaml", &config)?;
     project.write("notes.md", include_str!("../../../../examples/notes.md"))?;
-    project.write(original, tags)?;
+    project.write(original, &tags)?;
     project.sync()?.assert_success();
     let first = ViewFile::from_yaml(&fs::read_to_string(project.path(original))?)?;
     project.write(
@@ -914,7 +919,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
         invalid.stderr()
     );
     assert_eq!(fs::read_to_string(project.path(original))?, tags);
-    project.write(".ardent/config.yaml", config)?;
+    project.write(".ardent/config.yaml", &config)?;
 
     fs::remove_dir_all(project.path(".ardent/cache"))?;
     fs::rename(project.path("notes.md"), project.path("plan.md"))?;
@@ -926,15 +931,35 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     };
     let after_move = read()?;
     assert!(!project.path(original).exists());
+    assert_eq!(
+        after_move.entries[0].properties,
+        first.entries[0].properties
+    );
     assert_eq!(after_move.entries[0].fields, first.entries[0].fields);
+    assert_eq!(
+        after_move.entries[0].fields["@self.priority"],
+        FieldValue::Integer(2)
+    );
+    assert!(after_move.entries[0].properties.contains_key("review-note"));
     assert_eq!(after_move.entries[0].id, first.entries[0].id);
     assert_eq!(
         after_move.entries[0].anchor.link.path,
         "plan.md#list.1/item.2"
     );
-    fs::remove_file(project.path("plan.md"))?;
+    project.write("plan.md", "# Nearby\n\nAn unrelated paragraph.\n")?;
     project.sync()?.assert_success();
-    assert_eq!(read()?.entries[0].anchor.link.status, Status::Orphan);
+    let orphan = read()?;
+    assert_eq!(orphan.entries[0].anchor.link.status, Status::Orphan);
+    assert_eq!(orphan.entries[0].properties, first.entries[0].properties);
+    let siblings = Structure::from_yaml(&project.structure("plan.md")?)?;
+    assert!(orphan.entries[0].anchor.target(&siblings.outline).is_none());
+    project.write("plan.md", include_str!("../../../../examples/notes.md"))?;
+    project.sync()?.assert_success();
+    let recovered = read()?;
+    assert_eq!(recovered.entries[0].anchor.link.status, Status::Confirmed);
+    assert_eq!(recovered.entries[0].id, first.entries[0].id);
+    assert_eq!(recovered.entries[0].properties, first.entries[0].properties);
+    assert_eq!(recovered.entries[0].fields, first.entries[0].fields);
     Ok(())
 }
 

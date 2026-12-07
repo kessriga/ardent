@@ -1,12 +1,13 @@
 //! Save a project property declaration or computed rule while the project edit lock is held.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
 use ardent_core::config::{self, Config};
-use ardent_core::layout;
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::{layout, yaml};
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
@@ -90,14 +91,57 @@ fn edit_with(
     let doc = file.document().ok_or_else(stale)?;
     let declaration = matches!(
         target.kind,
-        EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+        EditKind::Declaration { .. }
+            | EditKind::TagField { .. }
+            | EditKind::ChildDefault { .. }
+            | EditKind::AddProperty { .. }
     );
     if declaration {
         expected.tag_definitions.use_format_metadata(resolved);
     }
     match &target.kind {
+        EditKind::AddProperty {
+            owner: PropertyOwner::Tag(owner),
+            member,
+        } => {
+            let name = &target.field;
+            let section = expected
+                .tag_definitions
+                .add_property(owner, name, member.clone())
+                .map_err(io::Error::other)?;
+            let (mapping, _) = mapping_at(&doc, section, [owner.as_str(), "properties"])?;
+            let fields = BTreeMap::from([(name, member)]);
+            let serialized = yaml::to_string(&fields)?;
+            let field_file = serialized.parse::<YamlFile>().map_err(io::Error::other)?;
+            let field = field_file
+                .document()
+                .ok_or_else(stale)?
+                .get_resolved(name)
+                .map_err(io::Error::other)?
+                .ok_or_else(stale)?;
+            mapping.set(name.as_str(), field);
+        }
         EditKind::Declaration { field, local } => {
             declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+        }
+        EditKind::TagField { owner, local } => {
+            let key = target.field.as_str();
+            let defs = &mut expected.tag_definitions;
+            if target.entry != "tag-definitions"
+                || target.row_name != key
+                || defs.local_tag_field(owner, key).as_ref() != local.as_ref()
+                || defs.tag_property_value(owner, key).unwrap_or_default() != target.original
+            {
+                return Err(stale());
+            }
+            let typed = defs
+                .set_tag_field(owner, key, value)
+                .map_err(io::Error::other)?;
+            if typed.is_some() || local.is_some() {
+                let (mapping, resolved) =
+                    mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
+                child_default::set_value(&doc, &mapping, &resolved, key, typed)?;
+            }
         }
         EditKind::ChildDefault { .. } => {
             child_default::edit(&mut expected.tag_definitions, &doc, target, value)?
