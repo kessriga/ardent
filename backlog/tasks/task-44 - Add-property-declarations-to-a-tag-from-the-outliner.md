@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 13:12'
+updated_date: '2026-12-07 15:02'
 labels: []
 dependencies:
   - TASK-43
@@ -80,6 +80,9 @@ pickers. Track list editing in TASK-48.
 Keep fixed String choices literal during sync and deletion, accept recorded config orphans, defer reference choices
 until needed, and reject restriction edits when the target scan is unavailable. Cover all four regressions and run just
 check-fast.
+
+Capture fixed String field names when staging a journaled tag view. Verify replay after a declaration edit and recovery
+from existing journals.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -151,4 +154,10 @@ orphans permit later syncs and actions. Reference pickers load the target catalo
 fails when a selected target file cannot be scanned. The final just check-fast passed 408 tests and strict OpenSpec
 validation passed 16 items. Terminal checks covered picker ordering and rejecting and retrying target-tag edits on
 project and node-local declarations. The maintainer will run just check.
+
+Schema-5 move and deletion journals record the fixed String fields used by affected tag views. Recovery uses the
+recorded names, including an empty set. Journals from schemas 1 through 4 retain their previous replay behavior. In CLI
+checks, both an interrupted move and an interrupted deletion recovered after a declaration edit and cache removal.
+Schema-2 and schema-4 replay also succeeded. The final just check-fast passed 408 tests and strict OpenSpec validation
+passed all 16 items.
 <!-- SECTION:NOTES:END -->

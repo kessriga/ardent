@@ -39,6 +39,12 @@ pub(in crate::sync) struct Receipt {
     deleted: Option<DeletedSubtree>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     config: Option<Revisions<String>>,
+    #[serde(
+        default,
+        rename = "fixed-string-fields",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
 }
 
@@ -76,6 +82,7 @@ pub(in crate::sync) fn stage(
     let mut views = BTreeMap::new();
     let mut used = BTreeSet::new();
     let fixed_strings = definitions.fixed_string_fields();
+    let mut recorded_strings = None;
     for (path, mut stored) in all {
         let project = tags::is_tag_file(&path).then_some(&fixed_strings);
         if let Some(deleted) = deleted {
@@ -89,6 +96,17 @@ pub(in crate::sync) fn stage(
         }
         if !stored.view.remap_after_deletion(paths, deleted, project) {
             continue;
+        }
+        if let Some(project_fields) = project {
+            recorded_strings.get_or_insert_with(BTreeSet::new).extend(
+                stored
+                    .view
+                    .entries
+                    .iter()
+                    .flat_map(|entry| entry.fields.keys())
+                    .filter(|key| project_fields.contains(*key))
+                    .cloned(),
+            );
         }
         let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
         parse(encoded.as_bytes())?;
@@ -120,7 +138,9 @@ pub(in crate::sync) fn stage(
     }
     let before = target.identity()?;
     let receipt = Receipt {
-        schema: if deleted.is_some() {
+        schema: if recorded_strings.is_some() {
+            5
+        } else if deleted.is_some() {
             4
         } else if config.is_some() {
             3
@@ -149,6 +169,7 @@ pub(in crate::sync) fn stage(
                 .collect(),
         }),
         config,
+        fixed_string_fields: recorded_strings,
         views,
     };
     receipt.validate()?;
@@ -220,7 +241,10 @@ impl Receipt {
         if (self.schema >= 2) != self.identities.is_some()
             || (self.schema < 3 && self.config.is_some())
             || (self.schema == 3 && self.config.is_none())
-            || (self.schema == 4) != self.deleted.is_some()
+            || (self.schema < 4 && self.deleted.is_some())
+            || (self.schema == 4 && self.deleted.is_none())
+            || (self.schema == 5) != self.fixed_string_fields.is_some()
+            || (self.schema == 5 && !self.views.keys().any(|path| tags::is_tag_file(path)))
             || self.deleted.as_ref().is_some_and(|deleted| {
                 !deleted.is_valid()
                     || outline::parent_path(&deleted.root).is_none()
@@ -327,27 +351,7 @@ impl Receipt {
                 let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
                 config_references::remap(text, &self.paths, self.deleted.as_ref())?
             } else {
-                let remap = |definitions| {
-                    let mut view = parse_view(path, &bytes)?;
-                    view.remap_after_deletion(&self.paths, self.deleted.as_ref(), definitions);
-                    files::serialize(&view, MAX_SOURCE_BYTES)
-                };
-                // The recorded digest also identifies receipts written before fixed strings were literal.
-                let generic = remap(None);
-                if tags::is_tag_file(path)
-                    && !generic
-                        .as_ref()
-                        .is_ok_and(|text| structure::content_hash(text.as_bytes()) == rev.after)
-                {
-                    let config = read_regular(&dir, Path::new(config::FILE_NAME))?;
-                    let text = std::str::from_utf8(&config).map_err(io::Error::other)?;
-                    let definitions = settings::project(&dir, text, settings::Read::Browse)
-                        .map_err(io::Error::other)?
-                        .tag_definitions;
-                    remap(Some(&definitions.fixed_string_fields()))?
-                } else {
-                    generic?
-                }
+                self.remap_view(&dir, path, &bytes, &rev.after)?
             };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));
@@ -355,6 +359,33 @@ impl Receipt {
             Target::open(&dir, path, &bytes)?.replace(&bytes, encoded.as_bytes())?;
         }
         self.discard(root)
+    }
+
+    fn remap_view(&self, dir: &Path, path: &Path, bytes: &[u8], after: &str) -> io::Result<String> {
+        let remap = |fields| {
+            let mut view = parse_view(path, bytes)?;
+            view.remap_after_deletion(&self.paths, self.deleted.as_ref(), fields);
+            files::serialize(&view, MAX_SOURCE_BYTES)
+        };
+        if !tags::is_tag_file(path) {
+            return remap(None);
+        }
+        if let Some(fields) = &self.fixed_string_fields {
+            return remap(Some(fields));
+        }
+        // Older writers used both interpretations without recording which one they staged.
+        let generic = remap(None);
+        if generic
+            .as_ref()
+            .is_ok_and(|text| structure::content_hash(text.as_bytes()) == after)
+        {
+            return generic;
+        }
+        let config = read_regular(dir, Path::new(config::FILE_NAME))?;
+        let text = std::str::from_utf8(&config).map_err(io::Error::other)?;
+        let config =
+            settings::project(dir, text, settings::Read::Browse).map_err(io::Error::other)?;
+        remap(Some(&config.tag_definitions.fixed_string_fields()))
     }
 
     pub(in crate::sync) fn track(&self, approved: &mut actions::TagRevisions) {
@@ -379,8 +410,8 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let receipt: Receipt = match yaml::read(text, 4) {
-        Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=3))) => yaml::read(text, version),
+    let receipt: Receipt = match yaml::read(text, 5) {
+        Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=4))) => yaml::read(text, version),
         result => result,
     }
     .map_err(io::Error::other)?;

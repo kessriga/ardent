@@ -75,6 +75,84 @@ fn interrupted_change(
     Ok(dir)
 }
 
+#[test]
+fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Result<()> {
+    for fixed_before in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let metadata = root.join(ARDENT_DIR);
+        let tag_view = metadata.join("views/notes.md/@tags.yaml");
+        fs::create_dir_all(metadata.join("views/notes.md"))?;
+        fs::write(root.join(SOURCE), OLD)?;
+        let config_path = metadata.join(config::FILE_NAME);
+        let config_text = |fixed| {
+            let options =
+                format!("{{value-type: string, allowed-values: ['@[{ONE}]', '@[{TWO}]']}}");
+            let label = if fixed { options.as_str() } else { "string" };
+            format!(
+                "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{label: {label}, unused: {options}, target: reference}}\n"
+            )
+        };
+        let original_config = config_text(fixed_before);
+        fs::write(&config_path, &original_config)?;
+        let project = config::Config::from_yaml(&original_config).map_err(io::Error::other)?;
+        fs::write(
+            &tag_view,
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{ONE}', fingerprint: '0123456789abcdef', status: confirmed}}\n  fields: {{tags: [review], review.label: '@[{ONE}]', review.target: '@[{ONE}]'}}\n"
+            ),
+        )?;
+        let paths = [
+            (ONE.to_owned(), TWO.to_owned()),
+            (TWO.to_owned(), ONE.to_owned()),
+        ]
+        .into();
+        let target = Target::open(root, Path::new(SOURCE), OLD)?;
+        let replacement = target.stage(NEW)?;
+        let record = stage(
+            root,
+            SOURCE,
+            OLD,
+            NEW,
+            (&paths, None),
+            (&BTreeMap::new(), &project.tag_definitions),
+            (&target, Some(&replacement)),
+        )?
+        .expect("affected tag view");
+        assert_eq!(record.schema, 5);
+        let fields = record.fixed_string_fields.expect("snapshot for tag views");
+        assert_eq!(
+            fields.into_iter().collect::<Vec<_>>(),
+            if fixed_before {
+                vec!["review.label"]
+            } else {
+                vec![]
+            }
+        );
+        replacement.publish(&target, OLD)?;
+
+        let edited = config_text(!fixed_before);
+        fs::write(&config_path, &edited)?;
+        fs::remove_dir_all(metadata.join("cache"))?;
+        recover(root)?;
+        recover(root)?;
+        let view = parse(&fs::read(tag_view)?)?;
+        let entry = &view.entries[0];
+        let label = if fixed_before { ONE } else { TWO };
+        assert_eq!(
+            entry.fields["review.label"],
+            FieldValue::Text(format!("@[{label}]"))
+        );
+        assert_eq!(
+            entry.fields["review.target"],
+            FieldValue::Text(format!("@[{TWO}]"))
+        );
+        assert_eq!(fs::read_to_string(config_path)?, edited);
+        require_settled(root)?;
+    }
+    Ok(())
+}
+
 fn assert_swapped(root: &Path) -> io::Result<()> {
     let metadata = root.join(ARDENT_DIR);
     let view = parse(&fs::read(metadata.join(VIEW))?)?;

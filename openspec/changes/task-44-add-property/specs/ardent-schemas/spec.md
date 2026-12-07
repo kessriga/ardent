@@ -113,10 +113,10 @@ by editing its marker. Sync SHALL preserve unrelated settings and comments.
 
 ### Requirement: Recover saved references after a deletion
 
-Before publishing a verified deletion that changes saved references, Ardent SHALL write a schema-4
+Before publishing a verified deletion that changes saved references, Ardent SHALL write a
 `.ardent/.pending-reorder.yaml` record with the deletion ID, subtree root, referenced targets’ fingerprints, survivor
 path changes and affected file revisions. Recovery SHALL finish interrupted updates with that same ID, even after the
-derived cache is cleared.
+derived cache is cleared. Deletions that do not change a tag view SHALL use schema 4.
 
 #### Scenario: An interruption occurs during publication
 
@@ -124,6 +124,22 @@ derived cache is cleared.
 - **WHEN** the reader clears the cache and runs sync
 - **THEN** recovery finishes the remaining files with the recorded deletion ID
 - **AND** another sync preserves the updated files
+
+### Requirement: Recover tag views with their original fixed String declarations
+
+When a verified move or deletion changes an `@tags.yaml` view, Ardent SHALL write a schema-5 journal. Its
+`fixed-string-fields` list SHALL contain the qualified names of the project fixed String fields present in the affected
+tag views, including an empty list when there are none. Recovery SHALL use that list and each view entry’s node-local
+declarations to reproduce the recorded revision. Ardent SHALL continue to recover schema-1 through schema-4 journals
+using their recorded revisions.
+
+#### Scenario: A declaration changes after source publication
+
+- **GIVEN** a fixed String and a Reference hold the same marker in a tag view
+- **WHEN** a move or deletion is interrupted, the fixed String restriction is removed, and the reader clears the cache
+  and runs sync
+- **THEN** recovery preserves the String, updates the Reference and leaves the independent declaration edit intact
+- **AND** a String that became fixed after the interruption follows the rules in effect when the action began
 
 ## MODIFIED Requirements
 

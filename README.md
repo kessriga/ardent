@@ -461,7 +461,9 @@ fails to scan, fix it and retry the restriction change.
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in
 the project's `config.yaml` under `refs`. Keep that metadata in version control so sync can recover the same targets
-after a cache rebuild. Fixed String choices keep their exact text, including text that looks like a reference.
+after a cache rebuild. Fixed String choices keep their exact text, including text that looks like a reference. If a move
+or deletion is interrupted, run `ardent sync`. It finishes the tag view updates using the fixed String declarations in
+effect when the action began.
 
 If a previously referenced node disappears outside Ardent, sync keeps its last known address and fingerprint. You can
 continue working and sync other changes while the reference is orphaned.
