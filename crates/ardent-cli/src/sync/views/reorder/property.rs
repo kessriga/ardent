@@ -17,7 +17,7 @@ use crate::sync::{settings, source};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
+pub(super) struct Receipt {
     schema: u32,
     writes: BTreeMap<PathBuf, Change>,
 }
@@ -54,8 +54,14 @@ fn size_limit(size: usize) -> io::Result<()> {
 }
 
 impl Receipt {
+    pub(super) fn recover(&self, dir: &Path, text: &str) -> io::Result<()> {
+        size_limit(text.len())?;
+        self.validate(dir)?;
+        self.finish(dir, text)
+    }
+
     fn validate(&self, dir: &Path) -> io::Result<()> {
-        if self.schema != 6 || self.writes.is_empty() {
+        if self.writes.is_empty() {
             return Err(io::Error::other("Invalid property edit recovery record"));
         }
         let pending = files::pending_endpoints(dir)?;
@@ -215,7 +221,7 @@ pub(in crate::sync) fn publish(
         return validate_inputs();
     }
     let mut receipt = Receipt {
-        schema: 6,
+        schema: 1,
         writes: BTreeMap::new(),
     };
     for (path, (before, after)) in writes {
@@ -253,13 +259,6 @@ pub(in crate::sync) fn publish(
     receipt.finish(dir, &text)
 }
 
-pub(in crate::sync) fn recover(dir: &Path, text: &str) -> io::Result<()> {
-    size_limit(text.len())?;
-    let receipt: Receipt = yaml::read(text, 6).map_err(io::Error::other)?;
-    receipt.validate(dir)?;
-    receipt.finish(dir, text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,9 +285,15 @@ mod tests {
         ])
     }
 
+    fn recover(dir: &Path, text: &str) -> io::Result<()> {
+        yaml::read::<Receipt>(text, 1)
+            .map_err(io::Error::other)?
+            .recover(dir, text)
+    }
+
     fn record(dir: &Path) -> io::Result<String> {
         let receipt = Receipt {
-            schema: 6,
+            schema: 1,
             writes: writes()
                 .into_iter()
                 .map(|(path, (before, after))| {

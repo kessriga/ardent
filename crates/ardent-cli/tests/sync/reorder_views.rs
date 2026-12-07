@@ -128,10 +128,17 @@ fn swap_checkboxes(second: &str) -> TestResult {
             (info.volume_serial_number(), info.file_index())
         };
         let id = serde_json::json!({"volume": volume, "index": index});
-        record["schema"] = 2.into();
         record["identities"] = serde_json::json!({"before": id, "after": id});
     }
     fs::write(project.path(incoming), &original_links)?;
+    if !unchanged_bytes {
+        let config = fs::read(project.path(".ardent/config.yaml"))?;
+        let mut malformed = record.clone();
+        malformed["config"] = serde_json::json!({"before": hash(&config), "after": hash(&config)});
+        project.write(".ardent/.pending-reorder.yaml", &malformed.to_string())?;
+        assert!(!project.sync()?.0.status.success());
+        assert_eq!(fs::read(project.path(incoming))?, original_links);
+    }
     project.write(".ardent/.pending-reorder.yaml", &record.to_string())?;
     fs::remove_dir_all(project.path(".ardent/cache"))?;
     if unchanged_bytes {
@@ -307,5 +314,43 @@ fn recover_an_older_reorder_that_treated_a_fixed_string_as_a_reference() -> Test
     assert!(!project.path(journal).exists());
     let recovered = ViewFile::from_yaml(&fs::read_to_string(project.path(&path))?)?;
     assert_eq!(recovered.entries[0].fields["review.label"], saved);
+    Ok(())
+}
+
+#[test]
+fn sync_recovers_a_schema_one_property_edit_without_a_source_move() -> TestResult {
+    use ardent_core::structure;
+
+    let project = Project::new()?;
+    let config = ".ardent/config.yaml";
+    let view = "views/notes.md/@tags.yaml";
+    let journal = ".ardent/.pending-reorder.yaml";
+    let before = "schema: 1\nformats: {markdown: {}}\n";
+    let after = format!("{before}exclude: [out]\n");
+    project.write(config, before)?;
+    project.write("notes.md", "# Notes\n")?;
+    let sidecar = "schema: 1\nentries:\n  - anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {root.description: preserved}\n";
+    let mut record = serde_json::json!({
+        "schema": 1,
+        "writes": {
+            "config.yaml": {"before": structure::content_hash(before.as_bytes()), "after": after},
+            (view): {"after": sidecar}
+        }
+    });
+    record["paths"] = serde_json::json!({});
+    project.write(journal, &record.to_string())?;
+    assert!(!project.sync()?.0.status.success());
+    assert_eq!(fs::read_to_string(project.path(config))?, before);
+    assert!(!project.path(".ardent").join(view).exists());
+    record
+        .as_object_mut()
+        .ok_or("expected a record")?
+        .remove("paths");
+    project.write(journal, &record.to_string())?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(config))?, after);
+    assert!(fs::read_to_string(project.path(".ardent").join(view))?.contains("preserved"));
+    assert!(!project.path(journal).exists());
+    project.sync()?.assert_success();
     Ok(())
 }
