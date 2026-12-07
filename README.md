@@ -459,7 +459,7 @@ the row or picker choice to see the full stored address.
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
 by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
 `show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
-Right to see each choice. Press `o` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
+Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
 an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
 Normal mode and keeps the text you typed. Renaming a choice updates its uses. If a removed choice is still in use, the
 editor shows the count and asks you to choose its replacement. Removing the last choice allows any value of the declared
@@ -494,12 +494,12 @@ and the starting items, in order. List properties show their items in square bra
 empty list shows `[]`. Unfolding the property shows its current items one per row. To inspect the choices, press `p` on
 the property and unfold `allowed-values`. Removing an item from the property keeps it available in the picker.
 
-Unfold the list to select its items. Press `o` to add the first item to an empty list. An edit on an inheriting node
+Unfold the list to select its items. Press `a` to add the first item to an empty list. An edit on an inheriting node
 keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and
 a required list needs at least one item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference
 list follows its targets when they move. A String list preserves marker-shaped text literally.
 
-Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `o` on
+Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
 shows their saved values again. Required tags continue to come from the node's declarations.
 
@@ -593,7 +593,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
-| Property viewer for a node or tag | `o` | Append to the selected or enclosing list if writable. Outside a list, declare a property on the inspected entity. |
+| Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
+| Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
 | Property viewer, writable list item | `e` / `d` | Edit or remove this item. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Property viewer | Tab / Shift+Tab | Toggle the selected group or the group containing the selected property / toggle all groups with separators. |

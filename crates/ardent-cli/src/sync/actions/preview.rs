@@ -330,6 +330,7 @@ impl Selection {
                 ActionVerb::MoveNode => "move-node",
                 ActionVerb::UnsetValue => "unset-value",
                 ActionVerb::DeleteProperty => "delete-property",
+                ActionVerb::AppendListItem => "append-list-item",
                 ActionVerb::AddProperty => "add-property",
             },
             &request.arguments,

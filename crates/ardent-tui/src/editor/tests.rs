@@ -232,7 +232,7 @@ fn vim_list_item_escapes_insert_and_operator_modes_before_canceling() {
         Down,
         KeyCode::Tab,
         Char('j'),
-        Char('o'),
+        Char('a'),
         Char('i'),
         Char('b'),
         Esc,

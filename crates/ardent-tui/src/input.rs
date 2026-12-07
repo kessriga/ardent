@@ -70,6 +70,7 @@ impl Browser {
         }
         if matches!(context, Context::Properties | Context::Inspector) {
             let edit = match action {
+                Some(Action::AppendListItem) => Some('a'),
                 Some(Action::AddProperty) => Some('o'),
                 Some(Action::DeleteProperty) => Some('d'),
                 Some(Action::UnsetValue) => Some('x'),
@@ -297,11 +298,7 @@ impl Browser {
             {
                 // Promote a suspended inline row, including its draft, to the full list.
                 if let Some(mut cursor) = page.cursor.take() {
-                    cursor.row = page
-                        .property_rows(page.tree.selected, PropertyList::Inline)
-                        .nth(cursor.row)
-                        .map_or(0, |(index, _)| index);
-                    cursor.list = PropertyList::Modal;
+                    page.promote_inline_cursor(&mut cursor);
                     page.cursor = Some(cursor);
                 }
                 return;

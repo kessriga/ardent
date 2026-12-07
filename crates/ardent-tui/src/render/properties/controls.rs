@@ -38,16 +38,15 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
-        if let Some(can_append) = row.list.can_append {
-            if can_append {
-                actions.push((Action::AddProperty, "add item"));
-                if row.list.can_edit_item {
-                    actions.push((Action::Edit, "edit item"));
-                    actions.push((Action::DeleteProperty, "delete item"));
-                }
-            }
-        } else if row.can_add_property {
+        if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));
+        }
+        if row.list.can_append {
+            actions.push((Action::AppendListItem, "append item"));
+        }
+        if row.list.can_edit_item {
+            actions.push((Action::Edit, "edit item"));
+            actions.push((Action::DeleteProperty, "delete item"));
         }
         if row.can_delete_property {
             actions.push((Action::DeleteProperty, "delete property"));

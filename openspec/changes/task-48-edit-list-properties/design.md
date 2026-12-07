@@ -33,11 +33,11 @@ construct new entities for this purpose. Use anchors and fingerprints to carry o
 
 ### Edit typed items in the property viewer
 
-The viewer unfolds a writable list into typed rows. `o` appends at the bottom of the nearest enclosing list when used on
+The viewer unfolds a writable list into typed rows. `a` appends at the bottom of the nearest enclosing list when used on
 its header or anywhere inside it. On a writable item, `e` edits and `d` removes it. Each save uses the existing list
 writer, with the original position of each item so duplicates retain their identity. Tag and Reference items use the
-existing pickers. Changing a Reference choice updates uses to point to the selected target. Outside a list, `o` still
-declares a property.
+existing pickers. Changing a Reference choice updates uses to point to the selected target. Pressing `o` declares a
+property on the inspected node or tag from any row.
 
 The declaration's name is writable for project and node-local properties. A rename moves the key and its stored uses
 under the existing project write lock. Exact qualified keys distinguish project declarations. A node-local key also

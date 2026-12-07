@@ -998,7 +998,7 @@ tag-definitions:
     assert!(!browser.typing());
     press(&mut browser, Right);
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
-    press(&mut browser, Char('o'));
+    press(&mut browser, Char('a'));
     let append = browser
         .property_cursor()
         .expect("viewer")
@@ -1198,7 +1198,7 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
-    press(&mut browser, Char('o'));
+    press(&mut browser, Char('a'));
     press(&mut browser, Char('z'));
     press(&mut browser, Esc);
     assert_eq!(*saved.borrow(), ["first", "x,y"]);
@@ -1237,7 +1237,7 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
         assert_eq!(*saved.borrow(), expected);
     };
     browser.select_inspector_path(&["property.allowed-values"], &load);
-    press(&mut browser, Char('o'));
+    press(&mut browser, Char('a'));
     press(&mut browser, Char('z'));
     submit(&mut browser, Enter, &["first", "x,y", "z"]);
     browser.select_inspector_path(&["property.allowed-values", "@item/1"], &load);

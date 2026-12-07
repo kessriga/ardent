@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 21:23'
+updated_date: '2026-12-07 21:42'
 labels: []
 dependencies: []
 references:
@@ -73,6 +73,9 @@ inheritance.
 Use bracketed summaries for list properties inline and in the viewer, including empty and derived lists. Center
 declaration deletion confirmation above the current view. Verify tag colors, list folding, cancellation and confirmed
 deletion in terminal and run the fast gate.
+
+Separate property creation (o) and list append (a) in the inspector and inline. Render restricted values like other
+values until the picker opens. Verify the key routing, hints and display.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -129,4 +132,9 @@ arguments. Confirmed on a copy of item.2 that haha displayed its one saved Strin
 Declaration deletion opens a centered dialog. Terminal checks covered confirmation, cancellation without writes,
 resizing and paging a long name. The final just check-fast passed 449 tests with the committed example fixture. All 16
 strict OpenSpec checks passed. The maintainer’s full just check remains pending.
+
+Property navigation now binds o to declare and a to append. A restricted scalar shows its current value and opens its
+choices on edit. Browser checks on a copy of item.2 verified both shortcuts from #review, creation from an inline
+property, and the saved value after reopening. The fast gate passed all 450 tests with the committed example fixture.
+All 16 strict OpenSpec validations passed. The maintainer owns the final full gate.
 <!-- SECTION:NOTES:END -->

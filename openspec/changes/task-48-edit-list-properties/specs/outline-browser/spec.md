@@ -220,8 +220,16 @@ summaries SHALL follow the single-line truncation rule.
 
 The viewer SHALL unfold writable lists and fixed choices into typed rows. On an item, `e` SHALL edit that occurrence and
 `d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list header or
-anywhere inside a list, `o` SHALL append to the nearest enclosing writable list unless a nearer list is read-only. These
-bindings are defaults.
+anywhere inside a list, `@append-list-item` SHALL append to the nearest enclosing list if it is writable. The viewer and
+inline rows SHALL bind `a` to `@append-list-item` and `o` to `@add-property` by default.
+
+#### Scenario: Declare a property while a list item is selected
+
+- **WHEN** the reader presses `o` on a list item in the viewer of a node or tag that accepts declarations
+- **THEN** the declaration form opens for that node or tag
+- **AND** the list keeps its items
+- **WHEN** the reader rebinds append in property navigation
+- **THEN** the declaration shortcut keeps its binding
 
 #### Scenario: Declare a list on a node or tag
 

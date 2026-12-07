@@ -34,6 +34,7 @@ impl<'a> Grant<'a> {
         let verb = match name {
             "unset-value" => ActionVerb::UnsetValue,
             "delete-property" => ActionVerb::DeleteProperty,
+            "append-list-item" => ActionVerb::AppendListItem,
             "add-property" => ActionVerb::AddProperty,
             "set-property" => ActionVerb::SetProperty,
             "create-node" => ActionVerb::CreateNode,
@@ -158,6 +159,7 @@ fn rows(
             }
             ActionVerb::UnsetValue
             | ActionVerb::DeleteProperty
+            | ActionVerb::AppendListItem
             | ActionVerb::AddProperty
             | ActionVerb::SetContents
             | ActionVerb::DeleteNode
@@ -238,6 +240,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     let name = match grant.verb {
         ActionVerb::UnsetValue => "unset-value",
         ActionVerb::DeleteProperty => "delete-property",
+        ActionVerb::AppendListItem => "append-list-item",
         ActionVerb::AddProperty => "add-property",
         ActionVerb::SetContents => "set-contents",
         ActionVerb::MoveNode => "move-node",

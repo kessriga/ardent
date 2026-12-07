@@ -534,6 +534,16 @@ impl Document {
 }
 
 impl Page {
+    pub(crate) fn promote_inline_cursor(&self, cursor: &mut PropertyCursor) {
+        if cursor.list == PropertyList::Inline && cursor.inspections.is_empty() {
+            cursor.row = self
+                .property_rows(self.tree.selected, PropertyList::Inline)
+                .nth(cursor.row)
+                .map_or(0, |(index, _)| index);
+            cursor.list = PropertyList::Modal;
+        }
+    }
+
     fn property_draft(
         &self,
         target: &EditTarget,
@@ -1057,7 +1067,7 @@ impl Page {
         }
         if let Some(draft) = cursor.draft.as_ref().filter(|draft| draft.list.is_some()) {
             let owner = if draft.append_path.is_some() {
-                self.list_for_append(cursor).flatten()
+                self.list_for_append(cursor)
             } else {
                 self.list_row(cursor).and_then(|(target, _)| target)
             };
@@ -1628,7 +1638,9 @@ impl Browser {
                 return true;
             }
             let list_selection = match key {
-                KeyCode::Char('o') => page.list_for_append(&cursor).map(|target| (target, None)),
+                KeyCode::Char('a') => page
+                    .list_for_append(&cursor)
+                    .map(|target| (Some(target), None)),
                 KeyCode::Char('e' | 'd') => page.list_row(&cursor),
                 _ => None,
             };
@@ -1664,9 +1676,9 @@ impl Browser {
                         }
                     }
                 }
-                KeyCode::Char('o' | 'e' | 'd') if let Some((target, index)) = list_selection => {
+                KeyCode::Char('a' | 'e' | 'd') if let Some((target, index)) = list_selection => {
                     let operation = match (key, index) {
-                        (KeyCode::Char('o'), _) => Some(list::ItemEdit::Append),
+                        (KeyCode::Char('a'), _) => Some(list::ItemEdit::Append),
                         (KeyCode::Char('e'), Some(i)) => Some(list::ItemEdit::Replace(i)),
                         (KeyCode::Char('d'), Some(i)) => Some(list::ItemEdit::Remove(i)),
                         _ => None,
@@ -1688,7 +1700,7 @@ impl Browser {
                     }
                 }
                 KeyCode::Char('o')
-                    if cursor.list == PropertyList::Modal || !cursor.inspections.is_empty() =>
+                    if cursor.list != PropertyList::Node || !cursor.inspections.is_empty() =>
                 {
                     page.cursor = Some(cursor);
                     self.start_add_property();

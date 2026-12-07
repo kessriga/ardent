@@ -336,6 +336,7 @@ fn inherited_grants(
                 let key = match grant.verb {
                     ActionVerb::UnsetValue => Some("unset-value".into()),
                     ActionVerb::DeleteProperty => Some("delete-property".into()),
+                    ActionVerb::AppendListItem => Some("append-list-item".into()),
                     ActionVerb::AddProperty => Some("add-property".into()),
                     ActionVerb::MoveNode => Some("move-node".into()),
                     ActionVerb::DeleteNode => Some("delete-node".into()),

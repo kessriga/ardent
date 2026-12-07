@@ -67,6 +67,7 @@ pub(crate) enum Action {
     ToggleProperties,
     CreateChild,
     AddProperty,
+    AppendListItem,
     DeleteProperty,
     UnsetValue,
     Delete,
@@ -372,6 +373,7 @@ const COMMANDS: &[Command] = bindings! {
     }
     "properties" {
         "unset_value" => UnsetValue [key(Char('x'))],
+        "append_list_item" => AppendListItem [key(Char('a'))],
         "add_property" => AddProperty [key(Char('o'))],
         "delete_property" => DeleteProperty [key(Char('d'))],
         "show_tag" => ShowTag [key(Char('t'))],
@@ -601,7 +603,7 @@ mod tests {
     fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
         let map = Keymap::default();
         for (letter, action, property_action) in [
-            ('a', ShowActions, None),
+            ('a', ShowActions, Some(AppendListItem)),
             ('o', CreateChild, Some(AddProperty)),
             ('d', Delete, Some(DeleteProperty)),
         ] {
@@ -613,7 +615,13 @@ mod tests {
         let mut prefs = BrowserPreferences::default();
         remap(&mut prefs, "outline", "show_actions", "x");
         remap(&mut prefs, "outline", "delete", "D");
+        remap(&mut prefs, "properties", "append_list_item", "A");
         let map = Keymap::new(&prefs)?;
+        for context in [Context::Inspector, Context::Properties] {
+            assert_eq!(map.resolve(context, Char('a').into()), None);
+            assert_eq!(map.resolve(context, Char('A').into()), Some(AppendListItem));
+            assert_eq!(map.resolve(context, Char('o').into()), Some(AddProperty));
+        }
         assert_eq!(
             map.resolve(Context::Outline, KeyEvent::from(Char('x'))),
             Some(ShowActions)

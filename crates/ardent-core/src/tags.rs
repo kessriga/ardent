@@ -203,6 +203,8 @@ pub enum ActionVerb {
     #[serde(skip)]
     AddProperty,
     #[serde(skip)]
+    AppendListItem,
+    #[serde(skip)]
     UnsetValue,
     #[serde(skip)]
     DeleteProperty,
@@ -223,9 +225,8 @@ impl ActionVerb {
             Self::DeleteProperty => {
                 "Removes a list item or deletes a property declaration from its owner."
             }
-            Self::AddProperty => {
-                "Appends an item to a writable list or declares a property on the inspected node or tag."
-            }
+            Self::AddProperty => "Declares a property on the inspected node or tag.",
+            Self::AppendListItem => "Appends an item to the selected list.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
             Self::SetContents => "Replaces the editable contents of the selected node.",
@@ -866,6 +867,7 @@ impl TagDefinitions {
         } else if owner == PROPERTY {
             visit(ActionVerb::UnsetValue, "");
             visit(ActionVerb::DeleteProperty, "");
+            visit(ActionVerb::AppendListItem, "");
         } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");

@@ -91,7 +91,7 @@ struct SelectedList {
 
 #[derive(Default)]
 pub(crate) struct ListControls {
-    pub(crate) can_append: Option<bool>,
+    pub(crate) can_append: bool,
     pub(crate) can_edit_item: bool,
 }
 
@@ -138,13 +138,13 @@ impl Page {
     pub(crate) fn list_controls(&self, rows: &[Row<'_>], selected: usize) -> ListControls {
         self.enclosing_list(rows, selected)
             .map_or_else(ListControls::default, |list| ListControls {
-                can_append: Some(list.target.is_some()),
+                can_append: list.target.is_some(),
                 can_edit_item: list.index.is_some(),
             })
     }
 
-    pub(crate) fn list_for_append(&self, cursor: &PropertyCursor) -> Option<Option<EditTarget>> {
-        Some(self.selected_list(cursor)?.target)
+    pub(crate) fn list_for_append(&self, cursor: &PropertyCursor) -> Option<EditTarget> {
+        self.selected_list(cursor)?.target
     }
 
     pub(crate) fn list_row(

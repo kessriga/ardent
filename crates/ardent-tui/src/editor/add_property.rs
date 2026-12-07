@@ -69,7 +69,7 @@ impl Page {
                 .position(|node| node.path == *path)
                 .ok_or("The inspected node has moved.")?,
             Some(InspectionSubject::Tag(_)) => self.tree.selected,
-            None if cursor.list == PropertyList::Modal => self.tree.selected,
+            None if cursor.list != PropertyList::Node => self.tree.selected,
             _ => return Err("Open a node or tag's property viewer to add a property.".into()),
         };
         let node = &doc.outline.nodes[index];
@@ -171,6 +171,7 @@ impl Page {
         };
         match self.declaration_target(&cursor) {
             Ok(target) => {
+                self.promote_inline_cursor(&mut cursor);
                 let mut draft = Draft::new(&target, preset, None);
                 draft.text.clear();
                 draft.caret = 0;

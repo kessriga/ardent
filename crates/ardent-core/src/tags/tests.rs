@@ -465,6 +465,7 @@ tag-definitions:
         if id == "property" {
             expected.push(ActionVerb::UnsetValue);
             expected.push(ActionVerb::DeleteProperty);
+            expected.push(ActionVerb::AppendListItem);
         }
         assert_eq!(defs.action_verbs(id, &[])?, expected);
         let keys = defs.property_keys(id, &[])?;

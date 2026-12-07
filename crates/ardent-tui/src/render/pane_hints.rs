@@ -50,12 +50,16 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
                 (&[ShowProperties], "property"),
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
+                (&[AddProperty], "add property"),
+                (&[AppendListItem], "append item"),
                 (&[DeleteProperty], "delete property"),
             ]
         }
         _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
+        [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
+        [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.node_edits.contains_key(&open.tree.selected)) => None,
         [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
