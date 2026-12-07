@@ -31,7 +31,7 @@ impl Row<'_> {
             Contents::List(Items::Tags | Items::DeclaredTags(_), ids)
             | Contents::FixedChoices(_, ValueType::Tag, ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
-                    (" ", "#")
+                    (", ", "#")
                 } else {
                     (", ", "")
                 };
@@ -74,7 +74,12 @@ fn list_colors<'a>(
     entries: impl Iterator<Item = (&'a str, Option<(usize, Rgb)>)>,
 ) -> Vec<ColorRange> {
     let mut result = Vec::new();
-    let mut rest = value;
+    let Some(mut rest) = value
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+    else {
+        return Vec::new();
+    };
     for (index, (label, color)) in entries.enumerate() {
         if index != 0 {
             let Some(after) = rest.strip_prefix(separator) else {
@@ -82,7 +87,7 @@ fn list_colors<'a>(
             };
             rest = after;
         }
-        let start = value.len() - rest.len();
+        let start = value.len() - 1 - rest.len();
         let Some(after) = rest
             .strip_prefix(prefix)
             .and_then(|text| text.strip_prefix(label))

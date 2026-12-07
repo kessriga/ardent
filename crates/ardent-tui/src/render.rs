@@ -7,7 +7,7 @@ mod formula;
 mod pane_hints;
 mod properties;
 mod property_style;
-pub(crate) use property_style::reference_preview_line;
+pub(crate) use property_style::{list_items, list_label, reference_preview_line};
 mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
@@ -467,7 +467,7 @@ fn outline_line(
             .map(|id| open.document.declaration_for_row(id));
         let mut display = property_style::display_property(property, declaration);
         if draft.is_none() {
-            property_style::display_string(
+            property_style::display_empty_value(
                 &mut display,
                 &open.document,
                 declaration,

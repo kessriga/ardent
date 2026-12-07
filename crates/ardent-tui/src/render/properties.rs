@@ -199,7 +199,10 @@ pub(super) fn draw(
                 let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
                 if draft.is_none() {
-                    super::property_style::display_string(
+                    if let Some(label) = row.list_preview() {
+                        display.to_mut().value = label;
+                    }
+                    super::property_style::display_empty_value(
                         &mut display,
                         &open.document,
                         row.declaration.as_deref(),

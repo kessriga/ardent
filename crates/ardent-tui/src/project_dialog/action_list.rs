@@ -75,16 +75,23 @@ impl Entry {
             rows.push(Self::detail(child, format!("constraint: {constraint}")));
         }
         if let Some(values) = &parameter.allowed_values {
-            if values.is_empty() {
-                rows.push(Self::detail(child, "allowed-values: []".into()));
+            let items: Vec<_> = values
+                .iter()
+                .filter_map(|value| parameter.value_type.choice_kind().display(value))
+                .collect();
+            let label = format!(
+                "allowed-values: {}",
+                crate::render::list_label(items.iter())
+            );
+            if items.is_empty() {
+                rows.push(Self::detail(child, label));
             } else {
-                rows.push(Self::branch(child, "allowed-values".into(), None));
-                rows.extend(values.iter().filter_map(|value| {
-                    parameter
-                        .value_type
-                        .display(value)
-                        .map(|value| Self::detail(child + 1, value))
-                }));
+                rows.push(Self::branch(child, label, None));
+                rows.extend(
+                    items
+                        .into_iter()
+                        .map(|value| Self::detail(child + 1, value)),
+                );
             }
         }
         rows
@@ -248,7 +255,10 @@ impl ActionList {
         if !declaration.granted_by.is_empty() {
             entries.push(Entry::detail(
                 2,
-                format!("granted-by: {}", declaration.granted_by.join(", ")),
+                format!(
+                    "granted-by: {}",
+                    crate::render::list_label(declaration.granted_by.iter())
+                ),
             ));
         }
         entries.extend(arguments.flat_map(|arg| Entry::parameter(2, arg, arg.name.clone())));

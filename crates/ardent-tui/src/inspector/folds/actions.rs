@@ -344,11 +344,7 @@ fn scalar(name: &str, value: &str, key: Option<&str>) -> Field {
 }
 
 fn list(name: &str, declaration: Option<&str>, entries: Vec<Field>) -> Field {
-    let labels = entries
-        .iter()
-        .map(|f| f.1.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let labels = crate::render::list_items(entries.iter().map(|f| &f.1.value));
     let mut field = scalar(name, &labels, declaration);
     if !entries.is_empty() {
         field.3 = Contents::Fields(entries);
@@ -402,8 +398,8 @@ fn argument(
             values
                 .iter()
                 .filter_map(|v| {
-                    let value = arg.value_type.display(v)?;
-                    let contents = if arg.value_type == tags::ValueType::Tag {
+                    let value = arg.value_type.choice_kind().display(v)?;
+                    let contents = if arg.value_type.choice_kind() == tags::ValueType::Tag {
                         Contents::Tag(value.clone())
                     } else {
                         Contents::Scalar
@@ -422,4 +418,31 @@ fn argument(
             instance_fields(definitions, "argument", fields),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::view::FieldValue;
+
+    #[test]
+    fn list_argument_choices_keep_empty_strings_and_commas_distinct() {
+        let mut parameter = ActionParameter::required("labels", None);
+        parameter.value_type = tags::ValueType::StringList;
+        parameter.allowed_values = Some(vec![
+            FieldValue::Text(String::new()),
+            FieldValue::Text("one,two".into()),
+        ]);
+        let Contents::Argument(_, fields) =
+            argument(&parameter, None, &TagDefinitions::default()).3
+        else {
+            unreachable!()
+        };
+        let choices = fields
+            .iter()
+            .find(|f| f.2.as_deref() == Some("argument.allowed-values"))
+            .expect("allowed choices");
+        assert_eq!(choices.1.value, r#""", "one,two""#);
+        assert!(matches!(&choices.3, Contents::Fields(items) if items.len() == 2));
+    }
 }

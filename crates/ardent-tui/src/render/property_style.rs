@@ -11,6 +11,30 @@ use ratatui::text::{Line, Span};
 
 use super::{display, rgb};
 
+pub(crate) fn list_items(items: impl Iterator<Item = impl AsRef<str>>) -> String {
+    let mut label = String::new();
+    for (index, item) in items.enumerate() {
+        if index != 0 {
+            label.push_str(", ");
+        }
+        let value = item.as_ref();
+        if value.is_empty()
+            || value.contains([',', '[', ']', '"', '\\'])
+            || value.trim() != value
+            || value.chars().any(char::is_control)
+        {
+            label.push_str(&format!("{value:?}"));
+        } else {
+            label.push_str(value);
+        }
+    }
+    label
+}
+
+pub(crate) fn list_label(items: impl Iterator<Item = impl AsRef<str>>) -> String {
+    format!("[{}]", list_items(items))
+}
+
 pub(super) fn display_property<'a>(
     property: &'a Property,
     declaration: Option<&str>,
@@ -19,17 +43,27 @@ pub(super) fn display_property<'a>(
     if declaration == Some("root.type") && !property.name.is_empty() && !property.value.is_empty() {
         display.to_mut().value.insert(0, '#');
     }
+    if declaration == Some("root.tags") && !property.name.is_empty() {
+        display.to_mut().value = list_label(property.value.split_whitespace());
+    }
     display
 }
 
-/// Keep the empty String distinct from an unset property and from the literal text "(empty)".
-pub(super) fn display_string(
+/// Show empty lists and distinguish an empty String from the literal text "(empty)".
+pub(super) fn display_empty_value(
     property: &mut Cow<'_, Property>,
     doc: &crate::Document,
     key: Option<&str>,
     supplied_empty: bool,
 ) {
-    if supplied_empty
+    if property.value.is_empty()
+        && key
+            .and_then(|key| doc.definition(key))
+            .is_some_and(|definition| definition.value_type.starts_with("List<"))
+        && !property.name.is_empty()
+    {
+        property.to_mut().value = "[]".into();
+    } else if supplied_empty
         || (property.value == "(empty)"
             && key
                 .and_then(|key| doc.definition(key))

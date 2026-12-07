@@ -426,6 +426,25 @@ impl Row<'_> {
         )
     }
 
+    pub(crate) fn list_preview(&self) -> Option<String> {
+        if self.property.name.is_empty() || self.declaration.as_deref() == Some("root.tags") {
+            return None;
+        }
+        let items = match &self.contents {
+            Contents::FixedChoices(_, tags::ValueType::String, values) => values
+                .iter()
+                .map(|value| format!("{value:?}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Contents::FixedChoices(_, _, values) | Contents::List(_, values) => {
+                crate::render::list_items(values.iter())
+            }
+            Contents::Children(_) | Contents::Fields(_) => self.property.value.clone(),
+            _ => return None,
+        };
+        Some(format!("[{items}]"))
+    }
+
     pub(crate) fn is_list_summary(&self) -> bool {
         self.ordinary_list.is_some()
             || matches!(
@@ -1224,11 +1243,7 @@ fn declared_actions(
     definitions: &TagDefinitions,
 ) -> (String, Contents) {
     let actions = actions::declarations(owner, grants, definitions);
-    let summary = actions
-        .iter()
-        .map(|(_, p, _, _)| p.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let summary = crate::render::list_items(actions.iter().map(|(_, p, _, _)| &p.value));
     let contents = if actions.is_empty() {
         Contents::Scalar
     } else {

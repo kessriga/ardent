@@ -325,7 +325,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     let action = session.wait_selected_property("▸ arguments:")?;
     assert_eq!(
         selected_property_row(&action),
-        Some("▸ arguments: child-type")
+        Some("▸ arguments: [child-type]")
     );
     session.keys(b"ljl")?;
     session.select_lower_property_row("▾ child-type", "▸ allowed-values:")?;
@@ -334,7 +334,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
         &[
             "#rust.fn reference properties",
             "enabled: true",
-            "granted-by: rust.inherent-impl",
+            "granted-by: [rust.inherent-impl",
         ],
         &[],
     )?;
@@ -604,7 +604,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
             "@set-property properties",
             "name: set-property",
             "type: #action ",
-            "arguments: property, value",
+            "arguments: [property, value]",
         ],
         &[],
     )?;
@@ -1121,7 +1121,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.keys(b"lj")?;
     reopened.wait_selected_property("⚬ enabled: false")?;
     reopened.wait_screen(
-        &["granted-by: rust.vis-item", "arguments: property, value"],
+        &["granted-by: [rust.vis-item", "arguments: [property, value]"],
         &[],
     )?;
     reopened.keys(b"e")?;
@@ -1132,8 +1132,8 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.wait_screen(
         &[
             "enabled: true",
-            "granted-by: rust.fn",
-            "arguments: property, value",
+            "granted-by: [rust.fn",
+            "arguments: [property, value]",
         ],
         &[],
     )?;
@@ -2051,7 +2051,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         &["#markdown.task", "View markdown-task"],
     )?;
     session.keys(b"t")?;
-    session.wait_for("tags: #markdown.task")?;
+    session.wait_for("tags: [#markdown.task")?;
     session.keys(b"\x1b")?;
     session.wait_for("item.1 properties")?;
     session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ deadline:")?;
@@ -2219,7 +2219,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             ],
             &[
                 "type: #markdown.checkbox",
-                "tags: #urgent",
+                "tags: [#urgent",
                 "item.2 properties",
             ],
         )?;
@@ -2229,7 +2229,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_for("> ▸ type: #markdown.checkbox")?;
         session.wait_screen(
             &[
-                "tags: #urgent #review",
+                "tags: [#urgent, #review]",
                 "⚬ issue.priority: 3",
                 "⚬ review.priority:",
             ],

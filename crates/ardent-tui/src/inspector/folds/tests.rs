@@ -1580,6 +1580,10 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
         .iter()
         .find(|row| row.property.name == "children")
         .expect("required child names");
+    assert_eq!(
+        children.list_preview().as_deref(),
+        Some(r#"["🍎, note", helper]"#)
+    );
     assert!(
         children
             .value_tag_colors(&page.document, &children.property.value)

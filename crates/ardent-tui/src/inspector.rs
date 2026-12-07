@@ -536,9 +536,9 @@ mod tests {
         for text in [
             "#rust.fn properties",
             "type: #node",
-            "tags: #rust.vis-item",
+            "tags: [#rust.vis-item",
             "final: true",
-            "children: generic-params, params, where, body",
+            "children: [generic-params, params, where, body]",
         ] {
             assert!(definition.contains(text), "{definition}");
         }

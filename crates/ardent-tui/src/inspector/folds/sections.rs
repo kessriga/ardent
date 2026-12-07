@@ -216,11 +216,7 @@ fn external_source(key: &str, name: &str, entity: &str) -> String {
 }
 
 fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
-    let labels = children
-        .iter()
-        .map(|&i| doc.outline.nodes[i].label.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let labels = crate::render::list_items(children.iter().map(|&i| &doc.outline.nodes[i].label));
     let contents = if children.is_empty() {
         Contents::Scalar
     } else {
@@ -267,11 +263,7 @@ pub(super) fn action_list(
             if fields.is_empty() && !declared {
                 return None;
             }
-            let summary = fields
-                .iter()
-                .map(|(_, p, _, _)| p.value.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
+            let summary = crate::render::list_items(fields.iter().map(|(_, p, _, _)| &p.value));
             let contents = if fields.is_empty() {
                 Contents::Scalar
             } else {

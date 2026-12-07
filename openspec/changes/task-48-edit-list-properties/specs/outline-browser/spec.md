@@ -206,6 +206,10 @@ Unfolding the row SHALL make the complete path available.
 
 ### Requirement: Edit a writable list in the property viewer
 
+The property viewer and inline rows SHALL display list items in square brackets in their current order. An empty list
+SHALL display `[]`. The same notation SHALL apply to assigned tags, allowed values and derived lists such as arguments,
+children and actions. Long list previews SHALL use the existing single-line truncation.
+
 The viewer SHALL unfold writable lists and fixed choices into typed rows. On an item, `e` SHALL edit that occurrence and
 `d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list header or
 anywhere inside a list, `o` SHALL append to the nearest enclosing writable list unless a nearer list is read-only. These

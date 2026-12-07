@@ -221,7 +221,7 @@ impl Draft {
                 .filter_map(|value| argument.value_type.choice_kind().display(value))
                 .collect::<Vec<_>>();
             help.push_str(" — allowed: ");
-            help.push_str(&choices.join(", "));
+            help.push_str(&crate::render::list_label(choices.iter()));
         }
         if let Some(constraint) = &argument.constraint {
             help.push_str(" — ");

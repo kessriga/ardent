@@ -490,7 +490,8 @@ For a list declared on a format tag, place the same qualified `fields` mapping u
 
 In the property viewer, choose `List` as the value type, then choose its scalar item type. For example, choose `String`
 to create a `List<String>`. If you select `Fixed options`, Ardent saves the values you enter as both the allowed choices
-and the starting items, in order. Unfolding the property shows its current items. To inspect the choices, press `p` on
+and the starting items, in order. List properties show their items in square brackets, such as `[#urgent, #review]`. An
+empty list shows `[]`. Unfolding the property shows its current items one per row. To inspect the choices, press `p` on
 the property and unfold `allowed-values`. Removing an item from the property keeps it available in the picker.
 
 Unfold the list to select its items. Press `o` to add the first item to an empty list. An edit on an inheriting node
