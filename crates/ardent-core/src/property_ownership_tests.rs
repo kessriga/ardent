@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use crate::config::Config;
+use crate::tags::PropertyDefinition;
 use crate::view::{FieldValue, ViewFile};
 use crate::yaml;
 
@@ -148,5 +149,29 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
             .ok_or("missing color")?
             .required
     );
+    Ok(())
+}
+
+#[test]
+fn reset_uses_the_declared_type_and_preserves_choice_and_required_constraints() -> Result<(), String>
+{
+    for (kind, key, expected) in [
+        ("String", "review.note", Some("")),
+        ("Boolean", "review.active", Some("false")),
+        ("Boolean", "root.show-when-empty", Some("true")),
+        ("Integer", "review.priority", Some("0")),
+        ("Number", "review.weight", Some("0")),
+        ("List<Tag>", "review.labels", Some("[]")),
+        ("Tag", "review.category", None),
+        ("Reference", "review.target", None),
+    ] {
+        let mut definition = PropertyDefinition::new(kind, false);
+        assert_eq!(definition.reset_value(key)?, expected, "{key}");
+        definition.required = true;
+        assert!(definition.reset_value(key).is_err(), "{key}");
+    }
+    let mut definition = PropertyDefinition::new("Integer", false);
+    definition.allowed_values = Some(vec![FieldValue::Integer(1)]);
+    assert!(definition.reset_value("review.priority").is_err());
     Ok(())
 }

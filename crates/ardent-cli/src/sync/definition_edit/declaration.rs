@@ -27,9 +27,18 @@ pub(super) fn edit(
     {
         return Err(stale());
     }
-    definitions
-        .set_declaration_field(current.section, &target.field, field, draft)
-        .map_err(io::Error::other)?;
+    if let Some(key) = target.kind.unset_declaration() {
+        if key != "root.description" || !draft.is_empty() {
+            return Err(stale());
+        }
+        definitions
+            .own_empty_description(&target.field, field)
+            .map_err(io::Error::other)?;
+    } else {
+        definitions
+            .set_declaration_field(current.section, &target.field, field, draft)
+            .map_err(io::Error::other)?;
+    }
     let updated = definitions
         .declaration_edit(&target.field, field)
         .ok_or_else(stale)?;

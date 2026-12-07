@@ -131,16 +131,29 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
         local: Some("3".into()),
     };
     field.original = "3".into();
-    field.kind = EditKind::UnsetValue {
+    field.kind = EditKind::ResetValue {
         declaration: field.field.clone(),
         writer: Box::new(field.kind),
     };
-    let cleared = definition_edit::edit(&saved, &field, "", &resolved)?;
+    let cleared = definition_edit::edit(&saved, &field, "0", &resolved)?;
     let defs = Config::browse_settings(&cleared)
         .map_err(io::Error::other)?
         .tag_definitions;
-    assert_eq!(defs.local_tag_field("review", "base.priority"), None);
-    assert_eq!(defs.tag_property_value("review", "base.priority"), None);
+    assert_eq!(
+        defs.local_tag_field("review", "base.priority").as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        defs.tag_property_value("review", "base.priority")
+            .as_deref(),
+        Some("0")
+    );
+    let restricted = saved.replace(
+        "priority: integer",
+        "priority: {value-type: integer, allowed-values: [1, 3]}",
+    );
+    assert_ne!(saved, restricted);
+    assert!(definition_edit::edit(&restricted, &field, "0", &resolved).is_err());
     Ok(())
 }
 
@@ -252,6 +265,15 @@ fn changes_and_clears_tag_and_property_descriptions_without_touching_siblings() 
         assert_eq!(updated.original, text);
         assert!(saved.contains("type: string\n        description: words # keep this"));
         assert!(definition_edit::edit(&saved, &target, "stale", &formats).is_err());
+        let mut reset = updated.clone();
+        reset.kind = EditKind::UnsetValue {
+            declaration: "root.description".into(),
+            writer: Box::new(reset.kind),
+        };
+        let empty = definition_edit::edit(&saved, &reset, "", &formats)?;
+        assert!(
+            matches!(open_target(&empty, &formats, key, field)?.kind, EditKind::Declaration {local: Some(text), ..} if text.is_empty())
+        );
         let cleared = definition_edit::edit(&saved, &updated, "", &formats)?;
         let updated = open_target(&cleared, &formats, key, field)?;
         assert!(matches!(

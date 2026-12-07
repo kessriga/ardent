@@ -109,6 +109,11 @@ pub enum EditKind {
         member: MemberDefinition,
         changes: Option<Box<ChoiceChanges>>,
     },
+    /// Recheck the optional declaration and its default under the writer's lock.
+    ResetValue {
+        declaration: String,
+        writer: Box<EditKind>,
+    },
     /// Clear the selected property through the writer that owns its edit target.
     UnsetValue {
         declaration: String,
@@ -181,9 +186,29 @@ pub enum EditKind {
 impl EditKind {
     pub fn writer(&self) -> &Self {
         match self {
-            Self::UnsetValue { writer, .. } | Self::ChangeInheritance { writer, .. } => writer,
+            Self::ResetValue { writer, .. }
+            | Self::UnsetValue { writer, .. }
+            | Self::ChangeInheritance { writer, .. } => writer,
             kind => kind,
         }
+    }
+
+    pub fn validate_reset(
+        &self,
+        key: &str,
+        definition: Option<&crate::tags::PropertyDefinition>,
+        draft: &str,
+    ) -> Result<(), String> {
+        if let Self::ResetValue { declaration, .. } = self {
+            let default = definition
+                .filter(|_| declaration == key)
+                .ok_or_else(|| format!("{key}: the property declaration changed"))?
+                .reset_value(key)?;
+            if default != Some(draft) {
+                return Err(format!("{key}: the property default changed"));
+            }
+        }
+        Ok(())
     }
 
     pub fn unset_declaration(&self) -> Option<&str> {

@@ -20,7 +20,7 @@ pub(super) fn edit(
         child,
         declaration,
         local,
-    } = &target.kind
+    } = target.kind.writer()
     else {
         return Err(stale());
     };
@@ -36,22 +36,33 @@ pub(super) fn edit(
     {
         return Err(stale());
     }
-    if draft.is_empty() && local.is_none() {
-        return Ok(());
-    }
-    definitions
-        .set_child_default(owner, child, key, draft)
-        .map_err(io::Error::other)?;
+    let value = if let Some(declaration) = target.kind.unset_declaration() {
+        if declaration != key || !draft.is_empty() {
+            return Err(stale());
+        }
+        Some(
+            definitions
+                .reset_child_default(owner, child, key)
+                .map_err(io::Error::other)?,
+        )
+    } else {
+        if draft.is_empty() && local.is_none() {
+            return Ok(());
+        }
+        definitions
+            .set_child_default(owner, child, key, draft)
+            .map_err(io::Error::other)?;
+        if draft.is_empty() {
+            None
+        } else {
+            Some(declaration.parse(draft).ok_or_else(stale)?)
+        }
+    };
     let (mapping, resolved) = mapping_at(
         doc,
         current.section,
         [owner.as_str(), "child-defaults", child],
     )?;
-    let value = if draft.is_empty() {
-        None
-    } else {
-        Some(declaration.parse(draft).ok_or_else(stale)?)
-    };
     set_value(doc, &mapping, &resolved, key, value)
 }
 
@@ -152,6 +163,40 @@ tag-definitions:
             row_name: key.into(),
             original: field.value.unwrap_or_default(),
         })
+    }
+
+    #[test]
+    fn resetting_a_named_default_saves_a_local_empty_and_preserves_a_restriction() -> io::Result<()>
+    {
+        let config = CONFIG.replace("priority: number", "priority: {value-type: number, allowed-values: [3]}, choice: tag, other: reference")
+            .replace("root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', root.description: \"initial\"");
+        let defs = Config::browse_settings(&config)
+            .map_err(io::Error::other)?
+            .tag_definitions;
+        for key in ["root.description", "review.choice", "review.other"] {
+            let mut field = target(&config, "reminder", key)?;
+            field.kind = EditKind::UnsetValue {
+                declaration: key.into(),
+                writer: Box::new(field.kind),
+            };
+            let saved = definition_edit::edit(&config, &field, "", &defs)?;
+            let refreshed = target(&saved, "reminder", key)?;
+            assert_eq!(refreshed.original, "");
+            assert!(
+                matches!(refreshed.kind, EditKind::ChildDefault {local: Some(text), ..} if text.is_empty())
+            );
+            assert!(!target(&saved, "note", key)?.original.is_empty());
+            assert!(definition_edit::edit(&saved, &field, "", &defs).is_err());
+        }
+        let mut restricted = target(&config, "reminder", "review.priority")?;
+        restricted.kind = EditKind::ResetValue {
+            declaration: restricted.field.clone(),
+            writer: Box::new(restricted.kind),
+        };
+        let error = definition_edit::edit(&config, &restricted, "0", &defs)
+            .expect_err("zero is outside allowed choices");
+        assert!(error.to_string().contains("does not permit its default"));
+        Ok(())
     }
 
     #[test]

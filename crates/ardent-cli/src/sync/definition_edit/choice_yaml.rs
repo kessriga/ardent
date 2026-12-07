@@ -1,7 +1,7 @@
 //! Edit fixed choices and the project values that use their qualified declaration.
 use std::io;
 
-use ardent_core::tags::MemberDefinition;
+use ardent_core::tags::{MemberDefinition, ValueType};
 use ardent_core::view::FieldValue;
 use ardent_core::yaml;
 use serde_json::{Value, json};
@@ -54,6 +54,14 @@ pub(in crate::sync) fn edit(
                 .and_then(Value::as_object_mut)
             {
                 for (child, fields) in children {
+                    if fields.get(key).and_then(Value::as_str) == Some("")
+                        && matches!(
+                            member.property_definition().kind(),
+                            Some(ValueType::Tag | ValueType::Reference)
+                        )
+                    {
+                        continue;
+                    }
                     remap_field(
                         &doc,
                         section,

@@ -127,6 +127,10 @@ fn apply_to_entry(
             let definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
+            target
+                .kind
+                .validate_reset(&target.field, Some(&definition), draft)
+                .map_err(io::Error::other)?;
             if let Some(key) = target.kind.unset_declaration() {
                 if key != target.field || definition.required {
                     return Err(stale());

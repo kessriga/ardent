@@ -492,7 +492,8 @@ fn run_with_lock(
             EditKind::FixedChoices { .. } => {
                 views::choice_edit::commit(&ardent_dir, &report, target, active)
             }
-            EditKind::UnsetValue { .. }
+            EditKind::ResetValue { .. }
+            | EditKind::UnsetValue { .. }
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }

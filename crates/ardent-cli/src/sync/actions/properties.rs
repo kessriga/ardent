@@ -346,6 +346,17 @@ impl Project {
         let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
             .map_err(|error| io::Error::other(error.to_string()))?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        target
+            .kind
+            .validate_reset(
+                &target.row_name,
+                selection
+                    .definitions
+                    .property_definition(&target.row_name)
+                    .as_ref(),
+                value,
+            )
+            .map_err(io::Error::other)?;
         self.apply_set(
             selection,
             &target.node,
@@ -439,6 +450,15 @@ impl Selection {
                 .property_definition(key)
                 .is_none_or(|d| d.required)
         {
+            return Err(stale());
+        }
+        let default = self
+            .definitions
+            .property_definition(key)
+            .ok_or_else(stale)?
+            .reset_value(key)
+            .map_err(io::Error::other)?;
+        if default.is_some_and(|value| !value.is_empty()) {
             return Err(stale());
         }
         let mut grants = self

@@ -178,6 +178,17 @@ fn edit_with(
     if declaration {
         expected.tag_definitions.use_format_metadata(resolved);
     }
+    target
+        .kind
+        .validate_reset(
+            &target.field,
+            expected
+                .tag_definitions
+                .property_definition(&target.field)
+                .as_ref(),
+            value,
+        )
+        .map_err(io::Error::other)?;
     match target.kind.writer() {
         EditKind::AddProperty {
             owner: PropertyOwner::Tag(owner),

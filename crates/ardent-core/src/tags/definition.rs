@@ -39,6 +39,26 @@ impl PropertyDefinition {
         Some(value)
     }
 
+    /// The local value written by the inspector's reset action. Tag and Reference have no selection.
+    pub fn reset_value(&self, key: &str) -> Result<Option<&'static str>, String> {
+        if self.required {
+            return Err(format!("{key} is required"));
+        }
+        let value = match self.kind() {
+            Some(ValueType::String) => "",
+            Some(ValueType::Boolean) if key == "root.show-when-empty" => "true",
+            Some(ValueType::Boolean) => "false",
+            Some(ValueType::Integer | ValueType::Number) => "0",
+            Some(ValueType::Tag | ValueType::Reference) => return Ok(None),
+            Some(kind) if kind.item_type().is_some() => "[]",
+            _ => return Err(format!("{key} has no editable default")),
+        };
+        if self.parse(value).is_none() {
+            return Err(format!("{key} does not permit its default value {value:?}"));
+        }
+        Ok(Some(value))
+    }
+
     pub fn kind(&self) -> Option<ValueType> {
         match self.value_type.as_str() {
             "List<String>" => Some(ValueType::StringList),
@@ -295,7 +315,13 @@ impl TagDefinitions {
             .chain(self.custom.values().flat_map(|tag| &tag.fields))
             .filter_map(|(key, value)| {
                 let (_, member) = self.project_property_source(key)?;
-                (member.settings().0.choice_kind() == ValueType::Tag).then_some(value)
+                let kind = member.settings().0;
+                if kind == ValueType::Tag
+                    && matches!(value, super::DeclarationValue::Text(tag) if tag.is_empty())
+                {
+                    return None;
+                }
+                (kind.choice_kind() == ValueType::Tag).then_some(value)
             });
         let literals = choices
             .chain(fields)

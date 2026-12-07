@@ -574,7 +574,9 @@ impl Page {
         preset: PropertyEditor,
     ) -> io::Result<Option<(Draft, EditTarget)>> {
         if matches!(target.kind, EditKind::FixedChoices { .. }) {
-            let draft = self.property_draft(target, preset, None)?;
+            let mut draft = self.property_draft(target, preset, None)?;
+            draft.text.clear();
+            draft.caret = 0;
             let mut operation = draft.target.clone();
             if let EditKind::FixedChoices {
                 changes: Some(changes),
@@ -585,61 +587,92 @@ impl Page {
             }
             return Ok(Some((draft, operation)));
         }
-        if matches!(target.kind, EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. }
-            if matches!(field, DeclarationField::TagColor | DeclarationField::TagDescription | DeclarationField::PropertyDescription | DeclarationField::PropertyTargetTag))
-        {
-            return Ok(Some((Draft::new(target, preset, None), target.clone())));
-        }
-        let Some((id, _)) = self.choice_declaration(target) else {
-            return Ok(None);
+        let mut operation = target.clone();
+        let value = match &target.kind {
+            EditKind::String => "",
+            EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
+                match field {
+                    DeclarationField::PropertyShowWhenEmpty
+                    | DeclarationField::TagShowWhenEmpty => "true",
+                    DeclarationField::PropertyDescription | DeclarationField::TagDescription => {
+                        operation.kind = EditKind::UnsetValue {
+                            declaration: "root.description".into(),
+                            writer: Box::new(target.kind.clone()),
+                        };
+                        ""
+                    }
+                    DeclarationField::TagColor | DeclarationField::PropertyTargetTag => "",
+                    _ => return Ok(None),
+                }
+            }
+            _ => {
+                let Some((id, _)) = self.choice_declaration(target) else {
+                    return Ok(None);
+                };
+                let key = self.document.declaration_for_row(&id);
+                let Some(definition) = self.document.definition(key).filter(|d| !d.required) else {
+                    return Ok(None);
+                };
+                let value = definition.reset_value(key).map_err(io::Error::other)?;
+                let Some(writer) = self.reset_writer(target, key, value) else {
+                    return Ok(None);
+                };
+                operation.kind = writer;
+                value.unwrap_or_default()
+            }
         };
-        let key = self.document.declaration_for_row(&id);
-        let Some(definition) = self
-            .document
-            .definition(key)
-            .filter(|definition| !definition.required)
-        else {
-            return Ok(None);
-        };
-        if !matches!(target.kind, EditKind::AssignedTags { .. })
-            && definition
-                .kind()
-                .is_some_and(|kind| kind.item_type().is_some())
-        {
-            let mut draft = Draft::new(target, preset, None);
-            draft.text = "[]".into();
-            draft.caret = draft.text.len();
-            return Ok(Some((draft, target.clone())));
-        }
-        let declaration = match &target.kind {
-            EditKind::Stored | EditKind::UnsetStored { .. } => key.to_owned(),
-            EditKind::Source { .. }
-                if self
+        let mut draft = Draft::new(target, preset, None);
+        draft.text = value.into();
+        draft.caret = draft.text.len();
+        Ok(Some((draft, operation)))
+    }
+
+    fn reset_writer(
+        &self,
+        target: &EditTarget,
+        key: &str,
+        value: Option<&str>,
+    ) -> Option<EditKind> {
+        let own_empty = match target.kind {
+            EditKind::AssignedTags { .. } => true,
+            EditKind::ChildDefault { .. } => value.is_none_or(str::is_empty),
+            EditKind::Source { .. } => {
+                let node = self
                     .document
                     .outline
                     .nodes
                     .iter()
-                    .position(|node| node.path == target.node)
-                    .is_some_and(|node| {
-                        self.document
-                            .source_unsets
-                            .contains(&(node, key.to_owned()))
-                    }) =>
-            {
-                key.to_owned()
+                    .position(|node| node.path == target.node)?;
+                let native_unset = value.is_none_or(str::is_empty)
+                    && self.document.source_unsets.contains(&(node, key.into()));
+                if value.is_none() && !native_unset {
+                    return None;
+                }
+                native_unset
             }
-            EditKind::AssignedTags { .. }
-            | EditKind::Tag { .. }
+            EditKind::Tag { .. }
             | EditKind::UnsetTag { .. }
-            | EditKind::TagField { .. } => target.field.clone(),
-            _ => return Ok(None),
+            | EditKind::TagField { .. }
+            | EditKind::Stored
+            | EditKind::UnsetStored { .. } => value.is_none(),
+            _ => return None,
         };
-        let mut operation = target.clone();
-        operation.kind = EditKind::UnsetValue {
-            declaration,
-            writer: Box::new(operation.kind),
+        let declaration = match target.kind {
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. } => target.field.clone(),
+            _ => key.to_owned(),
         };
-        Ok(Some((Draft::new(target, preset, None), operation)))
+        let writer = Box::new(target.kind.clone());
+        Some(if own_empty {
+            EditKind::UnsetValue {
+                declaration,
+                writer,
+            }
+        } else {
+            EditKind::ResetValue {
+                declaration,
+                writer,
+            }
+        })
     }
 
     fn choice_declaration<'a>(
@@ -1558,18 +1591,11 @@ impl Browser {
                         let result = page.unset_target(&target, self.property_editor);
                         match result {
                             Ok(Some((mut draft, operation))) => {
-                                let value = if matches!(
-                                    operation.kind,
-                                    EditKind::Tag { .. }
-                                        | EditKind::UnsetTag { .. }
-                                        | EditKind::TagField { .. }
-                                        | EditKind::ChildDefault { .. }
+                                match submit(
+                                    &operation,
+                                    &draft.text,
+                                    Arc::downgrade(&draft.lifetime),
                                 ) {
-                                    "[]"
-                                } else {
-                                    ""
-                                };
-                                match submit(&operation, value, Arc::downgrade(&draft.lifetime)) {
                                     Ok(pending) => {
                                         draft.pending = Some(pending);
                                         cursor.draft = Some(draft);

@@ -464,6 +464,27 @@ fn edit_format_default_without_a_declaration_hint() {
     );
     assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
     assert!(!screen(&browser).contains("Project default"));
+    browser.handle_key(
+        KeyEvent::from(Char('x')),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert_eq!(text, "true");
+            defs.borrow_mut()
+                .set_declaration_field(
+                    &target.entry,
+                    &target.field,
+                    DeclarationField::TagShowWhenEmpty,
+                    text,
+                )
+                .map_err(io::Error::other)?;
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
 }
 
 #[test]
@@ -477,7 +498,7 @@ tag-definitions:
     color: '#123456'
     properties: {priority: integer}";
     let tag = format!(
-        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2}}}}"
+        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2, root.description: note}}}}"
     );
     let definitions = RefCell::new(
         Config::from_yaml(&tag)
@@ -524,6 +545,23 @@ tag-definitions:
             .contains("type: #node")
     );
     assert_border(&browser, Color::LightBlue);
+    select(&mut browser, "> ⚬ description: note", &load);
+    browser.handle_key(KeyEvent::from(Char('x')), &Paging::default(), &load, |target, text, _| {
+        assert!(text.is_empty());
+        assert!(matches!(target.kind.writer(), EditKind::ChildDefault { local: Some(previous), .. } if previous == "note"));
+        assert_eq!(target.kind.unset_declaration(), Some("root.description"));
+        definitions.borrow_mut().reset_child_default("review", "params", "root.description").map_err(io::Error::other)?;
+        let (sender, pending) = mpsc::channel();
+        sender.send(Ok(None)).expect("live receiver");
+        Ok(pending)
+    });
+    assert!(browser.poll_save(&load));
+    assert!(
+        !snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("description: note")
+    );
     select(&mut browser, "> ⚬ priority: 2", &load);
     press(&mut browser, Char('e'));
     press(&mut browser, Backspace);
@@ -838,7 +876,7 @@ fn edit_an_existing_noninheriting_field_on_a_final_tag_and_inspect_its_reference
     let load = |_: &str| {
         let mut doc = document(false)?;
         let own = if cleared.get() {
-            "{}"
+            "{audit.private: false}"
         } else {
             "{audit.private: true}"
         };
@@ -889,15 +927,15 @@ tag-definitions:
         assert_eq!(target.row_name, "audit.private");
         assert_eq!(target.original, "true");
         assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
-        assert_eq!(target.kind.unset_declaration(), Some("audit.private"));
-        assert!(text.is_empty());
+        assert_eq!(target.kind.unset_declaration(), None);
+        assert_eq!(text, "false");
         cleared.set(true);
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
     });
     assert!(browser.poll_save(&load));
-    assert!(screen(&browser).contains("> ⚬ private: "));
+    assert!(screen(&browser).contains("> ⚬ private: false"));
     assert!(!screen(&browser).contains("private: true"));
 
     browser.select_inspector_path(&["review.next"], &load);

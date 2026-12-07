@@ -88,6 +88,17 @@ pub struct ChildDefaultField {
     pub section: &'static str,
 }
 
+impl ValueType {
+    pub fn display_child_default(self, value: &FieldValue) -> Option<String> {
+        if matches!(self, Self::Reference | Self::Tag)
+            && matches!(value, FieldValue::Text(s) if s.is_empty())
+        {
+            return Some(String::new());
+        }
+        self.display(value)
+    }
+}
+
 impl TagDefinitions {
     pub fn has_child_defaults(&self) -> bool {
         self.custom
@@ -135,10 +146,17 @@ impl TagDefinitions {
                 for (key, value) in fields {
                     let kind = self.child_default_kind(key).ok_or_else(||
                         format!("{owner}: child-defaults for {child:?} names unknown or read-only property {key:?}"))?;
-                    if kind
-                        .display(&value.value())
-                        .and_then(|text| self.declared_property_definition(key)?.parse(&text))
-                        .is_none()
+                    let definition = self
+                        .declared_property_definition(key)
+                        .ok_or("missing child property")?;
+                    let no_selection = !definition.required
+                        && matches!(kind, ValueType::Tag | ValueType::Reference)
+                        && matches!(value, DeclarationValue::Text(s) if s.is_empty());
+                    if !no_selection
+                        && kind
+                            .display(&value.value())
+                            .and_then(|text| definition.parse(&text))
+                            .is_none()
                     {
                         return Err(format!(
                             "{owner}: {child:?} default {key:?} must have type {kind:?}"
@@ -159,6 +177,10 @@ impl TagDefinitions {
             .custom
             .iter()
             .filter_map(move |(id, tag)| Some((id.as_str(), tag.fields.get(key)?.value())));
+        let selection = self
+            .declared_property_definition(key)
+            .and_then(|def| def.kind())
+            .is_some_and(|kind| matches!(kind, ValueType::Tag | ValueType::Reference));
         let defaults = self
             .custom
             .iter()
@@ -169,9 +191,13 @@ impl TagDefinitions {
                     .map(|(id, tag)| (id, &tag.child_defaults)),
             )
             .flat_map(move |(owner, children)| {
-                children
-                    .values()
-                    .filter_map(move |values| Some((owner.as_str(), values.get(key)?.value())))
+                children.values().filter_map(move |values| {
+                    let value = values.get(key)?;
+                    if selection && matches!(value, DeclarationValue::Text(s) if s.is_empty()) {
+                        return None;
+                    }
+                    Some((owner.as_str(), value.value()))
+                })
             });
         fields.chain(defaults)
     }
@@ -284,11 +310,14 @@ impl TagDefinitions {
                         )
                     };
                     ChildDefaultField {
-                        value: values.get(&key).and_then(|v| kind.display(v)).or_else(|| {
-                            (key == "root.show-when-empty")
-                                .then(|| self.show_when_empty(child_type).to_string())
-                        }),
-                        local: local.and_then(|v| kind.display(&v.value())),
+                        value: values
+                            .get(&key)
+                            .and_then(|v| kind.display_child_default(v))
+                            .or_else(|| {
+                                (key == "root.show-when-empty")
+                                    .then(|| self.show_when_empty(child_type).to_string())
+                            }),
+                        local: local.and_then(|v| kind.display_child_default(&v.value())),
                         key,
                         kind,
                         section,
@@ -306,24 +335,59 @@ impl TagDefinitions {
         key: &str,
         draft: &str,
     ) -> Result<(), String> {
-        let field = self
-            .child_default_fields(owner, child)
-            .and_then(|fields| fields.into_iter().find(|f| f.key == key))
-            .ok_or_else(|| {
-                format!("{owner}: no writable child default for {child:?} and {key:?}")
-            })?;
-        if draft.is_empty() && field.local.is_none() {
-            return Ok(());
-        }
         let value = if draft.is_empty() {
             None
         } else {
             let value = self
                 .property_definition(key)
                 .and_then(|definition| definition.parse(draft))
-                .ok_or_else(|| format!("{key}: expected {:?}", field.kind))?;
+                .ok_or_else(|| format!("{key}: invalid child default"))?;
             Some(DeclarationValue::try_from(value)?)
         };
+        self.write_child_default(owner, child, key, value)
+    }
+
+    /// Take local ownership even when a String is empty or a Tag or Reference has no selection.
+    pub fn reset_child_default(
+        &mut self,
+        owner: &str,
+        child: &str,
+        key: &str,
+    ) -> Result<FieldValue, String> {
+        let definition = self
+            .property_definition(key)
+            .ok_or_else(|| format!("unknown property {key}"))?;
+        let value = match definition.reset_value(key)? {
+            Some(draft) => definition
+                .parse(draft)
+                .ok_or_else(|| format!("{key}: invalid child default"))?,
+            None => FieldValue::Text(String::new()),
+        };
+        self.write_child_default(
+            owner,
+            child,
+            key,
+            Some(DeclarationValue::try_from(value.clone())?),
+        )?;
+        Ok(value)
+    }
+
+    fn write_child_default(
+        &mut self,
+        owner: &str,
+        child: &str,
+        key: &str,
+        value: Option<DeclarationValue>,
+    ) -> Result<(), String> {
+        let field = self
+            .child_default_fields(owner, child)
+            .and_then(|fields| fields.into_iter().find(|f| f.key == key))
+            .ok_or_else(|| {
+                format!("{owner}: no writable child default for {child:?} and {key:?}")
+            })?;
+        if value.is_none() && field.local.is_none() {
+            return Ok(());
+        }
         let defaults = if field.section == "tag-extensions" {
             &mut self
                 .extensions

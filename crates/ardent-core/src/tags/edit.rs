@@ -93,6 +93,28 @@ impl TagDefinitions {
         Some(("tag-extensions", None))
     }
 
+    pub fn own_empty_description(
+        &mut self,
+        key: &str,
+        field: DeclarationField,
+    ) -> Result<(), String> {
+        match field {
+            DeclarationField::TagDescription => {
+                self.custom
+                    .get_mut(key)
+                    .ok_or("missing custom tag")?
+                    .description = Some(String::new());
+            }
+            DeclarationField::PropertyDescription => {
+                self.project_member_mut(key)
+                    .ok_or("missing property declaration")?
+                    .own_empty_description();
+            }
+            _ => return Err(format!("{key} has no editable description")),
+        }
+        Ok(())
+    }
+
     /// Apply one edit to the typed config so the writer can verify its YAML changes.
     pub fn set_declaration_field(
         &mut self,

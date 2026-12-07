@@ -48,6 +48,15 @@ impl MemberDefinition {
         })
     }
 
+    pub fn own_empty_description(&mut self) {
+        if let Self::Type(kind) = self {
+            *self = Self::detailed(*kind, None, None);
+        }
+        if let Self::Detailed { description, .. } = self {
+            *description = Some(String::new());
+        }
+    }
+
     /// Edit a setting in place, retaining a shorthand declaration when the draft matches its default.
     pub fn set_declaration_field(
         &mut self,
