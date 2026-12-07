@@ -151,15 +151,11 @@ impl Draft {
         fields.selected = true;
     }
 
-    pub(super) fn value_choices(&self) -> Option<(&[String], usize)> {
+    pub(super) fn value_choices(&self) -> Option<&ValueChoices> {
         let Step::Fields(_, fields) = &self.step else {
             return None;
         };
-        fields
-            .choices
-            .get(fields.focus)?
-            .as_ref()
-            .map(ValueChoices::options)
+        fields.choices.get(fields.focus)?.as_ref()
     }
 
     pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
@@ -285,7 +281,14 @@ impl Draft {
                                 (!value.is_empty()).then_some(value.as_str())
                             };
                             let mut line = value
-                                .map(|value| render::dropdown::choice_line(value, focused, orphans))
+                                .map(|value| {
+                                    render::dropdown::choice_line(
+                                        choices.kind,
+                                        value,
+                                        focused,
+                                        orphans,
+                                    )
+                                })
                                 .unwrap_or_default();
                             line.spans.insert(0, Span::raw(label));
                             return vec![line];

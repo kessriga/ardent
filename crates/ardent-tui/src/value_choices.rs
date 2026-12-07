@@ -85,6 +85,7 @@ impl Default for ReferenceChoices {
 }
 
 pub(crate) struct ValueChoices {
+    pub(crate) kind: ValueType,
     values: Vec<String>,
     selected: usize,
 }
@@ -111,12 +112,16 @@ impl ValueChoices {
             (None, ValueType::Tag) => definitions.tag_names().map(str::to_owned).collect(),
             _ => return None,
         };
-        Some(Self::from_values(values, current))
+        Some(Self::from_values(kind, values, current))
     }
 
-    pub fn from_values(values: Vec<String>, current: &str) -> Self {
+    pub fn from_values(kind: ValueType, values: Vec<String>, current: &str) -> Self {
         let selected = values.iter().position(|v| v == current).unwrap_or_default();
-        Self { values, selected }
+        Self {
+            kind,
+            values,
+            selected,
+        }
     }
 
     pub fn options(&self) -> (&[String], usize) {

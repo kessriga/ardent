@@ -188,6 +188,7 @@ impl Draft {
                 )
             }
             EditKind::AssignedTags { .. } => Some(ValueChoices::from_values(
+                ValueType::Tag,
                 doc.tag_definitions
                     .assignable_tags()
                     .map(str::to_owned)
@@ -258,7 +259,7 @@ impl Draft {
                 "Unavailable reference at item {}: {stale}",
                 index + 1
             ));
-            self.choices = Some(ValueChoices::from_values(options, ""));
+            self.choices = Some(ValueChoices::from_values(list.kind, options, ""));
             return Ok(false);
         }
         self.prepare_list_save(doc)

@@ -57,6 +57,7 @@ impl Row<'_> {
             | Contents::InheritedActions(_)
             | Contents::ActionEnabled { .. }
             | Contents::NodePath
+            | Contents::LiteralText
             | Contents::Scalar
             | Contents::SuppliedEmpty => None,
         };

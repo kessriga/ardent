@@ -43,6 +43,7 @@ pub(crate) enum Contents {
     Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
+    LiteralText,
     SuppliedEmpty,
     NodePath,
     ActionEnabled { key: String, node_path: String },
@@ -151,7 +152,7 @@ pub(crate) fn append_declaration_rows(
         property: Cow::Owned(property(name, value)),
         ordinary_list: None,
         declaration: None,
-        contents: Contents::Scalar,
+        contents: Contents::LiteralText,
         node_property: None,
         tag_leaf: false,
     };
@@ -417,6 +418,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::LiteralText
                 | Contents::SuppliedEmpty
                 | Contents::ActionEnabled { .. }
                 | Contents::ChildDefault(..)
@@ -424,6 +426,14 @@ impl Row<'_> {
                 | Contents::PropertyName(_)
                 | Contents::TagField(..)
         )
+    }
+
+    pub(crate) fn literal_string_value(&self, doc: &Document) -> bool {
+        matches!(
+            self.contents,
+            Contents::LiteralText | Contents::FixedChoices(_, tags::ValueType::String, _)
+        ) || self.ordinary_list == Some(tags::ValueType::StringList)
+            || doc.literal_string_value(self.declaration.as_deref())
     }
 
     pub(crate) fn list_preview(&self) -> Option<String> {

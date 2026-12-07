@@ -551,7 +551,10 @@ fn outline_line(
                 open.document.empty_strings.contains(&(index, row)),
             );
         }
-        let colors = if focused {
+        let colors = if focused
+            || !display.value.contains("@[")
+            || open.document.literal_string_value(declaration)
+        {
             Vec::new()
         } else {
             property_style::compact_references(&mut display, &open.document.orphaned_references)
@@ -619,9 +622,9 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
-        if let Some((values, chosen)) = draft.value_choices() {
-            let value = values
-                .get(chosen)
+        if let Some(choices) = draft.value_choices() {
+            let value = choices
+                .value()
                 .map_or_else(String::new, |v| dropdown::label(v));
             return style.preview(&(label + &value), width.saturating_sub(2));
         }

@@ -288,6 +288,7 @@ impl Draft {
                 self.target.field = current.to_owned();
                 self.target.row_name = current.to_owned();
                 self.choices = Some(ValueChoices::from_values(
+                    ValueType::TypeReference,
                     scalar_names()
                         .chain(std::iter::once("List".into()))
                         .collect(),
@@ -297,6 +298,7 @@ impl Draft {
             }
             Field::Kind if current == "List" => {
                 self.choices = Some(ValueChoices::from_values(
+                    ValueType::TypeReference,
                     scalar_names().collect(),
                     "String",
                 ));
@@ -318,7 +320,11 @@ impl Draft {
                 if kind.choice_kind() == ValueType::Reference {
                     restrictions.push("Target tag".into());
                 }
-                self.choices = Some(ValueChoices::from_values(restrictions, "Unrestricted"));
+                self.choices = Some(ValueChoices::from_values(
+                    ValueType::String,
+                    restrictions,
+                    "Unrestricted",
+                ));
                 form.field = Field::Restriction;
             }
             Field::Restriction if current == "Fixed options" => {

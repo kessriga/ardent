@@ -37,7 +37,10 @@ pub(super) fn item_fields(
             let value = value.as_ref();
             let (label, contents) = match kind {
                 ValueType::Tag => (format!("#{value}"), Contents::Tag(value.into())),
-                ValueType::String if value.is_empty() => ("\"\"".into(), Contents::Scalar),
+                ValueType::String => (
+                    if value.is_empty() { "\"\"" } else { value }.into(),
+                    Contents::LiteralText,
+                ),
                 _ => (value.into(), Contents::Scalar),
             };
             (

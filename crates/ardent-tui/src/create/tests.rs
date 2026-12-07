@@ -881,9 +881,15 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
         },
         &TagDefinitions::default(),
     );
-    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 0);
+    assert_eq!(
+        draft.value_choices().expect("Boolean dropdown").options().1,
+        0
+    );
     draft.key(Char('j').into());
-    assert_eq!(draft.value_choices().expect("Boolean dropdown").1, 1);
+    assert_eq!(
+        draft.value_choices().expect("Boolean dropdown").options().1,
+        1
+    );
     let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
         unreachable!()
     };

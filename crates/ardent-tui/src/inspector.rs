@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{
+    MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType,
+};
 use ardent_core::theme::Rgb;
 
 #[cfg(test)]
@@ -211,6 +213,15 @@ impl Document {
 
     pub(super) fn declaration_for_row<'a>(&'a self, key: &'a str) -> &'a str {
         self.view_declarations.get(key).map_or(key, String::as_str)
+    }
+
+    pub(super) fn literal_string_value(&self, key: Option<&str>) -> bool {
+        key.and_then(|key| self.definition(key))
+            .is_some_and(|definition| {
+                definition.kind() == Some(ValueType::StringList)
+                    || (definition.kind() == Some(ValueType::String)
+                        && definition.allowed_values.is_some())
+            })
     }
 
     pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {

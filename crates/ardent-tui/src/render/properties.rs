@@ -210,7 +210,10 @@ pub(super) fn draw(
                         row.supplied_empty_string(&open.document),
                     );
                 }
-                let reference_colors = if index == selected {
+                let reference_colors = if index == selected
+                    || !display.value.contains("@[")
+                    || row.literal_string_value(&open.document)
+                {
                     Vec::new()
                 } else {
                     compact_references(&mut display, &open.document.orphaned_references)
@@ -376,8 +379,10 @@ mod tests {
     use std::io;
     use std::sync::{Arc, mpsc};
 
+    use crate::value_choices::ValueChoices;
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
+    use ardent_core::tags::ValueType;
     use crossterm::event::KeyCode::{Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
@@ -392,7 +397,14 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
         terminal.draw(|frame| {
-            super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0), &Default::default())
+            super::super::dropdown::values(
+                frame,
+                frame.area(),
+                0,
+                0,
+                &ValueChoices::from_values(ValueType::String, vec![], ""),
+                &Default::default(),
+            )
         })?;
         let cells = terminal.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
@@ -409,7 +421,7 @@ mod tests {
                 frame.area(),
                 0,
                 0,
-                (&choices, 1),
+                &ValueChoices::from_values(ValueType::String, choices.to_vec(), "(empty)"),
                 &Default::default(),
             )
         })?;
@@ -448,7 +460,11 @@ mod tests {
                     frame.area(),
                     0,
                     0,
-                    (&choices, selected),
+                    &ValueChoices::from_values(
+                        ValueType::Reference,
+                        choices.to_vec(),
+                        &choices[selected],
+                    ),
                     &Default::default(),
                 )
             })?;
@@ -546,6 +562,41 @@ mod tests {
             };
             assert_eq!(page.document.properties[&1][2].value, "Friday");
         }
+    }
+
+    #[test]
+    fn unfocused_string_list_rows_and_items_preserve_literal_reference_markers() {
+        let marker = "@[notes.md#item.2]";
+        let load = |_: &str| {
+            let mut doc = editing_document(r#"["@[notes.md#item.2]"]"#)?;
+            doc.declarations.insert((1, 2), "demo.words".into());
+            doc.property_definitions.insert(
+                "demo.words".into(),
+                ardent_core::tags::PropertyDefinition::new("List<String>", true),
+            );
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 6, false, &load);
+        browser.key(Tab, 6, false, &load);
+        assert!(snapshot(&browser, 140, 50).0.join("\n").contains(marker));
+        browser.key(Esc, 6, false, &load);
+        browser.key(Char('p'), 6, false, &load);
+        browser.select_inspector_path(&["demo.words"], &load);
+        browser.key(Char('l'), 6, false, &load);
+        for key in [Down, Up] {
+            browser.key(key, 6, false, &load);
+            let frame = snapshot(&browser, 140, 50).0.join("\n");
+            assert!(frame.matches(marker).count() >= 2, "{frame}");
+        }
+        let line = super::super::dropdown::choice_line(
+            ValueType::String,
+            marker,
+            false,
+            &Default::default(),
+        );
+        assert_eq!(line.to_string(), marker);
     }
 
     #[test]

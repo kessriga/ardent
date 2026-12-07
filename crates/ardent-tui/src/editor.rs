@@ -249,6 +249,7 @@ impl Draft {
                     format!("Replace {label:?} in {count} saved uses · Enter confirm · Esc cancel"),
                 ));
                 self.choices = Some(ValueChoices::from_values(
+                    kind,
                     plan.choices()
                         .iter()
                         .filter(|v| eligible.as_ref().is_none_or(|values| values.contains(v)))
@@ -274,7 +275,7 @@ impl Draft {
         }
     }
 
-    pub(crate) fn value_choices(&self) -> Option<(&[String], usize)> {
+    pub(crate) fn value_choices(&self) -> Option<&ValueChoices> {
         if self.saving()
             || self.target.kind == EditKind::RefreshSource
             || matches!(
@@ -284,7 +285,7 @@ impl Draft {
         {
             return None;
         }
-        self.choices.as_ref().map(ValueChoices::options)
+        self.choices.as_ref()
     }
 
     pub(super) fn kind(&self) -> &EditKind {
@@ -799,7 +800,11 @@ impl Page {
         if matches!(target.kind, EditKind::ChildDefault { local: Some(_), .. })
             && choices.options().0.is_empty()
         {
-            return Ok(Some(ValueChoices::from_values(vec![String::new()], "")));
+            return Ok(Some(ValueChoices::from_values(
+                kind,
+                vec![String::new()],
+                "",
+            )));
         }
         if matches!(target.kind, EditKind::ChildDefault { .. }) {
             choices.allow_clear(&target.original);

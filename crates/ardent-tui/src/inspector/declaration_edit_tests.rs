@@ -781,6 +781,7 @@ fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
             .expect("creation draft")
             .value_choices()
             .expect("type picker")
+            .options()
             .0
             .to_vec()
     };
@@ -1052,7 +1053,7 @@ tag-definitions:
         .as_ref()
         .expect("reference item");
     assert_eq!(
-        append.value_choices().expect("eligible items").0,
+        append.value_choices().expect("eligible items").options().0,
         ["@[notes.md]"]
     );
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
@@ -1071,6 +1072,7 @@ tag-definitions:
         .expect("reference editor")
         .value_choices()
         .expect("eligible references")
+        .options()
         .0;
     assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
