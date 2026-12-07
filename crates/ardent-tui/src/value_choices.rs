@@ -1,8 +1,35 @@
 //! Finite choices for a typed property edit or creation field.
 
-use ardent_core::tags::{TagDefinitions, ValueType};
+use std::io;
+use std::sync::Arc;
+
+use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::FieldValue;
 use crossterm::event::KeyCode;
+
+type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync;
+
+/// Supplies the eligible targets for a reference property in the current document snapshot.
+#[derive(Clone)]
+pub struct ReferenceChoices(Arc<LoadReferences>);
+
+impl ReferenceChoices {
+    pub fn new(
+        load: impl Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(load))
+    }
+
+    pub(crate) fn load(&self, definition: &PropertyDefinition) -> io::Result<Vec<FieldValue>> {
+        (self.0)(definition)
+    }
+}
+
+impl Default for ReferenceChoices {
+    fn default() -> Self {
+        Self::new(|_| Ok(Vec::new()))
+    }
+}
 
 pub(crate) struct ValueChoices {
     values: Vec<String>,

@@ -65,6 +65,20 @@ impl PropertyCursor {
             .then(|| folds.selected_action_child().unwrap_or(owner))
     }
 
+    fn start_draft(&mut self, result: io::Result<Draft>) {
+        match result {
+            Ok(draft) => {
+                self.draft = Some(draft);
+                self.error = None;
+            }
+            Err(error) => {
+                self.draft = None;
+                self.error = Some(error.to_string());
+            }
+        }
+        self.error_scroll = 0;
+    }
+
     fn field_unavailable(&mut self) {
         self.draft = None;
         self.error = Some("The selected field is no longer available.".into());
@@ -410,15 +424,18 @@ impl Page {
         target: &EditTarget,
         preset: PropertyEditor,
         body: Option<BodyText>,
-    ) -> Draft {
+    ) -> io::Result<Draft> {
         let mut draft = Draft::new(target, preset, body);
-        draft.choices = self.edit_choices(target);
-        draft
+        draft.choices = self.edit_choices(target)?;
+        Ok(draft)
     }
 
-    fn edit_choices(&self, target: &EditTarget) -> Option<ValueChoices> {
+    fn choice_declaration<'a>(
+        &'a self,
+        target: &'a EditTarget,
+    ) -> Option<(Cow<'a, str>, Option<ValueType>)> {
         let doc = &self.document;
-        let (key, fallback): (Cow<'_, str>, _) = match &target.kind {
+        Some(match &target.kind {
             EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
@@ -461,37 +478,48 @@ impl Page {
                 (doc.declarations.get(position)?.as_str().into(), None)
             }
             _ => return None,
+        })
+    }
+
+    fn edit_choices(&self, target: &EditTarget) -> io::Result<Option<ValueChoices>> {
+        let doc = &self.document;
+        let Some((key, fallback)) = self.choice_declaration(target) else {
+            return Ok(None);
         };
-        let key = doc.declaration_for_row(&key);
-        let definition = doc.definition(key);
-        let kind = definition.as_ref().and_then(|d| d.kind()).or(fallback)?;
+        let definition = doc.definition(&key);
+        let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
+            return Ok(None);
+        };
+        let references;
         let allowed = if kind == ValueType::Reference {
-            Some(
-                doc.reference_choices
-                    .get(key)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-            )
+            references = definition
+                .as_ref()
+                .map(|d| doc.reference_choices.load(d))
+                .transpose()?
+                .unwrap_or_default();
+            Some(references.as_slice())
         } else {
             definition
                 .as_ref()
                 .and_then(|d| d.allowed_values.as_deref())
         };
         let required = definition.as_ref().is_some_and(|d| d.required);
-        let mut choices = ValueChoices::new(
+        let Some(mut choices) = ValueChoices::new(
             kind,
             allowed,
             required,
             &doc.tag_definitions,
             &target.original,
-        )?;
+        ) else {
+            return Ok(None);
+        };
         if matches!(
             target.kind,
             EditKind::TagField { local: Some(_), .. }
                 | EditKind::ChildDefault { local: Some(_), .. }
         ) && choices.options().0.is_empty()
         {
-            return Some(ValueChoices::from_values(vec![String::new()], ""));
+            return Ok(Some(ValueChoices::from_values(vec![String::new()], "")));
         }
         if matches!(
             target.kind,
@@ -499,7 +527,7 @@ impl Page {
         ) {
             choices.allow_clear(&target.original);
         }
-        Some(choices)
+        Ok(Some(choices))
     }
 
     pub(super) fn toggle_inline(&mut self) {
@@ -570,13 +598,14 @@ impl Page {
         }) else {
             return false;
         };
-        let mut draft = self.property_draft(target, preset, None);
-        draft.picker = Some(PickerPreview::Editing);
         let mut cursor = PropertyCursor {
             list: PropertyList::Modal,
-            draft: Some(draft),
             ..PropertyCursor::default()
         };
+        cursor.start_draft(self.property_draft(target, preset, None));
+        if let Some(draft) = &mut cursor.draft {
+            draft.picker = Some(PickerPreview::Editing);
+        }
         self.select_node_property(&mut cursor, *row);
         self.cursor = Some(cursor);
         true
@@ -621,16 +650,22 @@ impl Page {
         if let Some(draft) = cursor.draft.as_ref()
             && !draft.saving()
             && draft.target.kind != EditKind::RefreshSource
-            && self
-                .edit_choices(&draft.target)
-                .as_ref()
-                .map(|choices| choices.options().0)
-                != draft.choices.as_ref().map(|choices| choices.options().0)
         {
-            cursor.draft = None;
-            cursor.error =
-                Some("Allowed values changed. Reopen the property to choose again.".into());
-            cursor.error_scroll = 0;
+            let error = match self.edit_choices(&draft.target) {
+                Err(error) => Some(error.to_string()),
+                Ok(choices)
+                    if choices.as_ref().map(|c| c.options().0)
+                        != draft.choices.as_ref().map(|c| c.options().0) =>
+                {
+                    Some("Allowed values changed. Reopen the property to choose again.".into())
+                }
+                Ok(_) => None,
+            };
+            if error.is_some() {
+                cursor.draft = None;
+                cursor.error = error;
+                cursor.error_scroll = 0;
+            }
         }
         if cursor.list == PropertyList::Node || cursor.saving_name() {
             self.cursor = Some(cursor);
@@ -1066,11 +1101,12 @@ impl Browser {
                 }),
                 _ => None,
             };
-            page.cursor = Some(PropertyCursor {
+            let mut cursor = PropertyCursor {
                 list: PropertyList::Node,
-                draft: Some(page.property_draft(&target, self.property_editor, body)),
                 ..PropertyCursor::default()
-            });
+            };
+            cursor.start_draft(page.property_draft(&target, self.property_editor, body));
+            page.cursor = Some(cursor);
             return true;
         };
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
@@ -1206,9 +1242,13 @@ impl Browser {
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
                 KeyCode::Char('e') => {
-                    cursor.draft = page
-                        .row_target(&cursor)
-                        .map(|target| page.property_draft(&target, self.property_editor, None));
+                    if let Some(target) = page.row_target(&cursor) {
+                        cursor.start_draft(page.property_draft(
+                            &target,
+                            self.property_editor,
+                            None,
+                        ));
+                    }
                 }
                 KeyCode::Esc => return true,
                 _ => {}

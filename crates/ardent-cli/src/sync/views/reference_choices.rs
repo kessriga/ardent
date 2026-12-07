@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::outline::Outline;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::{FieldValue, Reference};
+use ardent_tui::ReferenceChoices;
 
 pub(in crate::sync) mod declaration;
 
@@ -214,30 +216,23 @@ impl CreationChoices {
     }
 }
 
-/// Current eligible targets for the editor. The inspector retains the authored declaration and its order.
+/// Load the catalog on the first reference edit in this document snapshot. A failed read can be retried.
 pub(crate) fn for_document(
-    root: &Path,
-    sources: &[(String, Option<String>)],
-    tags: &TagDefinitions,
-    properties: &BTreeMap<String, PropertyDefinition>,
-) -> io::Result<BTreeMap<String, Vec<FieldValue>>> {
-    let references: BTreeMap<_, _> = tags
-        .reference_properties()
-        .chain(
-            properties
-                .iter()
-                .filter(|(_, definition)| definition.kind() == Some(ValueType::Reference))
-                .map(|(key, definition)| (key.clone(), definition.clone())),
-        )
-        .collect();
-    if references.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let targets = Targets::read(root, sources, tags)?;
-    Ok(references
-        .into_iter()
-        .map(|(key, definition)| (key, targets.choices(&definition, tags)))
-        .collect())
+    root: PathBuf,
+    sources: Arc<[(String, Option<String>)]>,
+    tags: TagDefinitions,
+) -> ReferenceChoices {
+    let catalog = OnceLock::new();
+    ReferenceChoices::new(move |definition| {
+        let targets = match catalog.get() {
+            Some(targets) => targets,
+            None => {
+                let targets = Targets::read(&root, &sources, &tags)?;
+                catalog.get_or_init(|| targets)
+            }
+        };
+        Ok(targets.choices(definition, &tags))
+    })
 }
 
 /// Recheck the target after sync and while holding the same project lock as the write.
@@ -329,23 +324,21 @@ mod tests {
         }
         let mut member = PropertyDefinition::new("Reference", false);
         member.target_tag = Some("review".into());
-        let mut shown = BTreeMap::from([("check.owner".to_owned(), member.clone())]);
-        let choices = for_document(root, &report.files, &report.tag_definitions, &shown)?;
+        let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
         assert_eq!(
-            choices["check.owner"],
+            targets.choices(&member, &report.tag_definitions),
             [
                 FieldValue::Text("@[a.md]".into()),
-                FieldValue::Text("@[b.md]".into()),
+                FieldValue::Text("@[b.md]".into())
             ]
         );
-        assert_eq!(shown["check.owner"], member);
         let mut fixed = member.clone();
         let marker = |file: &str| FieldValue::Text(format!("@[{file}]"));
         fixed.allowed_values = Some(vec![marker("c.md"), marker("b.md"), marker("a.md")]);
-        shown.insert("check.owner".into(), fixed.clone());
-        let choices = for_document(root, &report.files, &report.tag_definitions, &shown)?;
-        assert_eq!(choices["check.owner"], [marker("b.md"), marker("a.md")]);
-        assert_eq!(shown["check.owner"], fixed);
+        assert_eq!(
+            targets.choices(&fixed, &report.tag_definitions),
+            [marker("b.md"), marker("a.md")]
+        );
         assert!(validate(root, &report, &fixed, "@[c.md]").is_err());
         fixed.allowed_values = Some(vec![marker("a.md")]);
         assert!(validate(root, &report, &fixed, "@[b.md]").is_err());

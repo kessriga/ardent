@@ -12,7 +12,6 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{Members, PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Theme;
-use ardent_core::view::FieldValue;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
@@ -40,6 +39,7 @@ pub use project_dialog::{
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
+pub use value_choices::ReferenceChoices;
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Default)]
@@ -116,8 +116,8 @@ pub struct Document {
     pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
-    /// Live node reference choices keyed by declaration, in picker order.
-    pub reference_choices: BTreeMap<String, Vec<FieldValue>>,
+    /// Supplies live targets when a reference picker opens or its document refreshes.
+    pub reference_choices: ReferenceChoices,
     /// Target paths marked orphaned by sync in view entries or project configuration.
     pub orphaned_references: Arc<BTreeSet<String>>,
     /// Formula and template diagnostics for this document revision.

@@ -77,7 +77,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 };
                 failed = update.failed;
                 let mut plugins = plugins.borrow_mut();
-                plugins.sources.clone_from(&update.files.files);
+                plugins.sources = update.files.files.clone().into();
                 plugins.formats = update.formats;
                 plugins.views = update.views;
                 browse_conflicts
@@ -285,15 +285,10 @@ fn load(
     let property_definitions =
         properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let reference_choices = sync::views::reference_choices::for_document(
-        &root.join(ARDENT_DIR),
-        &plugins.sources,
-        &tag_definitions,
-        &property_definitions,
-    )
-    .unwrap_or_else(|error| {
-        presentation.diagnostics.push(error.to_string());
-        BTreeMap::new()
-    });
+        root.join(ARDENT_DIR),
+        plugins.sources.clone(),
+        tag_definitions.clone(),
+    );
     let mut document = Document {
         reference_choices,
         orphaned_references: plugins.orphaned_references.clone(),

@@ -825,7 +825,9 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
 #[test]
 fn edit_an_existing_noninheriting_field_on_a_final_tag_and_inspect_its_reference_constraint() {
     use ardent_core::view::FieldValue;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    let attempts = Arc::new(AtomicUsize::new(0));
     let cleared = Cell::new(false);
     let load = |_: &str| {
         let mut doc = document(false)?;
@@ -854,10 +856,14 @@ tag-definitions:
         doc.tag_definitions = Config::from_yaml(&config)
             .map_err(io::Error::other)?
             .tag_definitions;
-        doc.reference_choices.insert(
-            "review.next".into(),
-            vec![FieldValue::Text("@[notes.md]".into())],
-        );
+        let attempts = attempts.clone();
+        doc.reference_choices = crate::ReferenceChoices::new(move |definition| {
+            assert_eq!(definition.target_tag.as_deref(), Some("review"));
+            if attempts.fetch_add(1, Ordering::Relaxed) == 1 {
+                return Ok(vec![FieldValue::Text("@[notes.md]".into())]);
+            }
+            Err(io::Error::other("Reference targets could not be loaded"))
+        });
         Ok(doc)
     };
     let mut browser = Browser::new(files(None));
@@ -897,7 +903,12 @@ tag-definitions:
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
+    assert_eq!(attempts.load(Ordering::Relaxed), 0);
     press(&mut browser, Esc);
+    press(&mut browser, Char('e'));
+    assert!(!browser.typing());
+    assert!(screen(&browser).contains("Reference targets could not be loaded"));
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
     press(&mut browser, Char('e'));
     let choices = browser
         .property_cursor()
@@ -909,6 +920,12 @@ tag-definitions:
         .expect("eligible references")
         .0;
     assert_eq!(choices, ["@[notes.md]", ""]);
+    let _ = screen(&browser);
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    browser.refresh(files(None), &load);
+    assert!(!browser.typing());
+    assert!(screen(&browser).contains("Reference targets could not be loaded"));
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
 }
 
 #[test]
