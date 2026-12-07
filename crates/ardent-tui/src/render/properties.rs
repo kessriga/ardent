@@ -209,13 +209,6 @@ pub(super) fn draw(
                         row.declaration.as_deref(),
                         row.supplied_empty_string(&open.document),
                     );
-                    if !read_only {
-                        super::property_style::show_choices(
-                            &mut display,
-                            &open.document,
-                            row.declaration.as_deref(),
-                        );
-                    }
                 }
                 let reference_colors = if index == selected {
                     Vec::new()
@@ -552,6 +545,40 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(page.document.properties[&1][2].value, "Friday");
+        }
+    }
+
+    #[test]
+    fn unset_restricted_property_only_shows_choices_while_editing() {
+        use ardent_core::{tags::PropertyDefinition, view::FieldValue};
+
+        let load = |_: &str| {
+            let mut doc = editing_document("")?;
+            doc.declarations.insert((1, 2), "demo.deadline".into());
+            doc.property_definitions.insert(
+                "demo.deadline".into(),
+                PropertyDefinition {
+                    allowed_values: Some(vec![FieldValue::Text("Friday".into())]),
+                    ..PropertyDefinition::new("String", true)
+                },
+            );
+            Ok(doc)
+        };
+        for key in [Tab, Char('p')] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            browser.key(Down, 6, false, &load);
+            browser.key(key, 6, false, &load);
+            if key == Tab {
+                browser.key(Down, 6, false, &load);
+            } else {
+                browser.select_inspector_path(&["demo.deadline"], &load);
+            }
+            let screen = snapshot(&browser, 100, 40).0.join("\n");
+            assert!(screen.contains("deadline:"), "{screen}");
+            assert!(!screen.contains("Friday"), "{screen}");
+            browser.key(Char('e'), 6, false, &load);
+            assert!(snapshot(&browser, 100, 40).0.join("\n").contains("Friday"));
         }
     }
 

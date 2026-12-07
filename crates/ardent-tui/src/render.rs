@@ -550,9 +550,6 @@ fn outline_line(
                 declaration,
                 open.document.empty_strings.contains(&(index, row)),
             );
-            if !read_only {
-                property_style::show_choices(&mut display, &open.document, declaration);
-            }
         }
         let colors = if focused {
             Vec::new()

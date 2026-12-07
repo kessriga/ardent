@@ -357,7 +357,7 @@ you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values`
 project's known tags. For `List<Tag>`, this rule applies to each item. For example, `root.tags` shows
 `allowed-values: []` and its editor offers the current tags.
 
-A newly declared constrained String starts unset. Its row shows the available choices. Press `e` to pick one. If you
+A newly declared constrained String starts unset. Its value stays blank until you press `e` and pick a choice. If you
 choose the empty String, the row shows `(empty)`.
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
