@@ -240,7 +240,7 @@ impl<'a> AnchorIndex<'a> {
         project: Option<&BTreeSet<String>>,
         resolve: fn(&Self, &mut Reference) -> Option<&'a str>,
     ) {
-        let previous = std::mem::take(&mut entry.refs)
+        let previous: HashMap<_, _> = std::mem::take(&mut entry.refs)
             .into_iter()
             .map(|mut link| {
                 let old = link.path.clone();
@@ -248,28 +248,8 @@ impl<'a> AnchorIndex<'a> {
                 (old, link)
             })
             .collect();
-        let mut refs = IndexMap::new();
-        entry.visit_reference_texts_mut(project, |text| {
-            self.rewrite_text(text, &previous, &mut refs)
-        });
-        entry.refs = refs.into_values().collect();
-    }
-
-    fn rewrite_text(
-        &self,
-        text: &mut String,
-        previous: &HashMap<String, Reference>,
-        refs: &mut IndexMap<String, Reference>,
-    ) {
-        rewrite_paths(text, |path| {
-            let link = if let Some(link) = previous.get(path) {
-                link.clone()
-            } else {
-                self.reference(path)?
-            };
-            let replacement = (link.path != path).then(|| link.path.clone());
-            refs.entry(link.path.clone()).or_insert(link);
-            replacement
+        entry.capture_references(project, |path| {
+            previous.get(path).cloned().or_else(|| self.reference(path))
         });
     }
 }
@@ -296,6 +276,24 @@ impl ViewFile {
 }
 
 impl ViewEntry {
+    /// Capture each marker's target once, rewriting its path when the resolved node moved.
+    pub fn capture_references(
+        &mut self,
+        project: Option<&BTreeSet<String>>,
+        mut lookup: impl FnMut(&str) -> Option<Reference>,
+    ) {
+        let mut refs = IndexMap::new();
+        self.visit_reference_texts_mut(project, |text| {
+            rewrite_paths(text, |path| {
+                let link = lookup(path)?;
+                let replacement = (link.path != path).then(|| link.path.clone());
+                refs.entry(link.path.clone()).or_insert(link);
+                replacement
+            });
+        });
+        self.refs = refs.into_values().collect();
+    }
+
     /// Visit each node path whose position an authored entry can distinguish, in stored order.
     pub fn visit_node_paths(
         &self,

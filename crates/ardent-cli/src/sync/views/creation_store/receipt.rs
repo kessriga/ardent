@@ -1,11 +1,12 @@
 //! A durable intent precedes source replacement. Recovery only finishes the corresponding tag view.
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path};
 
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::TAG_VIEW;
-use ardent_core::view::{self, ViewEntry, ViewFile};
+use ardent_core::view::{self, FieldValue, Status, ViewEntry, ViewFile};
 use ardent_core::yaml;
 use ardent_core::{outline, structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -72,6 +73,28 @@ fn check_view_access(dir: &Path, path: &Path, current: Option<&[u8]>) -> io::Res
         })?;
     }
     Ok(())
+}
+
+fn valid_creation_refs(entry: &ViewEntry) -> bool {
+    if entry.refs.is_empty() {
+        return true;
+    }
+    let mut mentioned = BTreeSet::new();
+    for field in entry.fields.values() {
+        let texts = match field {
+            FieldValue::Text(value) => std::slice::from_ref(value),
+            FieldValue::Texts(values) => values.as_slice(),
+            _ => continue,
+        };
+        for text in texts {
+            mentioned.extend(view::reference_ranges(text).map(|range| &text[range]));
+        }
+    }
+    entry.refs.iter().all(|target| {
+        target.status == Status::Confirmed
+            && target.was.is_none()
+            && mentioned.remove(target.path.as_str())
+    })
 }
 
 impl Receipt {
@@ -158,7 +181,7 @@ impl Receipt {
                 || entry.created.is_none()
                 || !entry.properties.is_empty()
                 || entry.fields.is_empty()
-                || !entry.refs.is_empty()
+                || !valid_creation_refs(entry)
                 || entry.anchor.has_quote()
                 || !entry.disabled_action_candidates.is_empty()
                 || !owners.insert(&entry.anchor.link.path)

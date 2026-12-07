@@ -276,6 +276,55 @@ fn cancellation_and_a_concurrent_off_node_edit_leave_all_authored_files_intact()
 }
 
 #[test]
+fn adding_a_choice_rechecks_unchanged_reference_targets() -> TestResult {
+    let fixture = Fixture::open()?;
+    let config = CONFIG.replacen("schema: 1", "schema: 2", 1).replacen(
+        "    properties: {state:",
+        "    properties: {links: {value-type: list<reference>, target-tag: review, allowed-values: ['@[other.md#list.1/item.2]']}, state:",
+        1,
+    );
+    fs::write(fixture.dir.join(config::FILE_NAME), config)?;
+    let project = Project::new(fixture.project.path());
+    let report = crate::sync::run_at(&project, crate::sync::Run::Browse { verify: None })
+        .map_err(|why| why.to_string())?;
+    let key = "review.links";
+    let (_, member) = report
+        .tag_definitions
+        .project_property_source(key)
+        .ok_or("missing links")?;
+    let mut target = EditTarget {
+        field: key.into(),
+        row_name: key.into(),
+        kind: EditKind::FixedChoices {
+            member: member.clone(),
+            changes: None,
+        },
+        ..fixture.project_target()?
+    };
+    let uses = uses(&fixture.dir, &target, &report.files)?;
+    let old = text("@[other.md#list.1/item.2]");
+    let new = text("@[notes.md#list.1/item.2]");
+    target.kind = EditKind::FixedChoices {
+        member: member.clone(),
+        changes: Some(Box::new(ChoiceChanges {
+            uses,
+            baseline: vec![old.clone()],
+            items: vec![(Some(0), old), (None, new)],
+            replacements: Default::default(),
+        })),
+    };
+    let before = fixture.saved_bytes()?;
+    let why =
+        views::save_edit(&project, &target, "", &|| true).expect_err("other.md lacks #review");
+    assert!(
+        why.to_string().contains("@[other.md#list.1/item.2]"),
+        "{why}"
+    );
+    assert_eq!(fixture.saved_bytes()?, before);
+    Ok(())
+}
+
+#[test]
 fn replacing_a_repeated_list_item_preserves_order_and_literal_text() -> TestResult {
     let fixture = Fixture::open()?;
     let config = CONFIG

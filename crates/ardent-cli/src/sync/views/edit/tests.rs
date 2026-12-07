@@ -741,7 +741,30 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         original: structure.action_revision(),
         ..node
     };
-    save_edit(&sync::Project::new(root), &target, "", &|| true)?;
+    let session = sync::Project::new(root);
+    let mut invalid = target.clone();
+    let EditKind::AddProperty { member, .. } = &mut invalid.kind else {
+        return Err("expected a property draft".into());
+    };
+    *member = MemberDefinition::draft(
+        ValueType::ReferenceList,
+        Some(vec![DeclarationValue::Text("@[missing.md]".into())]),
+        None,
+    );
+    let project_declaration = EditKind::AddProperty {
+        owner: PropertyOwner::Tag("review".into()),
+        member: member.clone(),
+    };
+    let config_before = fs::read(dir.join("config.yaml"))?;
+    for kind in [invalid.kind.clone(), project_declaration] {
+        invalid.kind = kind;
+        let why = save_edit(&session, &invalid, "", &|| true)
+            .expect_err("cannot restrict a declaration to an unknown target");
+        assert!(why.to_string().contains("@[missing.md]"), "{why}");
+        assert!(!dir.join(TAG_PATH).exists());
+        assert_eq!(fs::read(dir.join("config.yaml"))?, config_before);
+    }
+    save_edit(&session, &target, "", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     let entry = &saved.entries[0];
     assert!(entry.fields.is_empty());

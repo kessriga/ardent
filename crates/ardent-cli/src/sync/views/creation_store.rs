@@ -112,6 +112,9 @@ pub(in crate::sync) fn prepare(
     tags: &ActionTags,
     outline: &Outline,
     values: Vec<(String, String, FieldValue)>,
+    references: Option<&super::reference_choices::CreationChoices>,
+    moved: &BTreeMap<String, String>,
+    definitions: &TagDefinitions,
 ) -> io::Result<StoredInitialization> {
     let mut draft = tags.local_view().cloned().unwrap_or_default();
     let mut fields_by_node = BTreeMap::<String, Fields>::new();
@@ -142,6 +145,9 @@ pub(in crate::sync) fn prepare(
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });
+    }
+    if let Some(references) = references {
+        references.capture(&mut additions, outline, moved, definitions)?;
     }
     let digest = structure::content_hash(&serde_json::to_vec(&additions)?);
     draft.entries.extend(additions.iter().cloned());

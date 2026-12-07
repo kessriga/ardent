@@ -106,6 +106,11 @@ fn apply_to_entry(
             definitions
                 .validate_new_member(&target.field, member)
                 .map_err(io::Error::other)?;
+            super::super::reference_choices::validate_fixed_choices(
+                root,
+                report,
+                &member.property_definition(),
+            )?;
             entry
                 .properties
                 .insert(target.field.clone(), member.clone());

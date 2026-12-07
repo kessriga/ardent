@@ -245,22 +245,7 @@ pub(in crate::sync) fn commit(
     if initial != changes.baseline {
         return Err(stale());
     }
-    if reference {
-        let definition = updated.property_definition();
-        for (i, (origin, value)) in changes.items.iter().enumerate() {
-            if origin.and_then(|i| changes.baseline.get(i)) != Some(value)
-                || changes
-                    .replacements
-                    .values()
-                    .any(|&replacement| replacement == i)
-            {
-                let FieldValue::Text(marker) = value else {
-                    return Err(stale());
-                };
-                reference_choices::validate_choice(root, report, &definition, marker)?;
-            }
-        }
-    }
+    reference_choices::validate_fixed_choices(root, report, &updated.property_definition())?;
     let remap = |value: &FieldValue| {
         let remap_item = |item: &FieldValue| {
             edit.remap(item)

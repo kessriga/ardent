@@ -38,6 +38,13 @@ pub(super) fn commit(
     {
         return Err(stale());
     }
+    if let EditKind::AddProperty { member, .. } = &target.kind {
+        views::reference_choices::validate_fixed_choices(
+            root,
+            report,
+            &member.property_definition(),
+        )?;
+    }
     let (edited, candidate) =
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)

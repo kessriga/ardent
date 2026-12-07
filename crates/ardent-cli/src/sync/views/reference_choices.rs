@@ -1,14 +1,15 @@
 //! Resolve typed node references using the current project outlines and tag assignments.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use ardent_core::actions::DraftProperty;
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
-use ardent_core::view::{FieldValue, Reference};
+use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry};
 use ardent_tui::ReferenceChoices;
 
 pub(in crate::sync) mod declaration;
@@ -75,18 +76,18 @@ impl Targets {
         sources: &[(String, Option<String>)],
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
-        Self::from_context(root, Context::read(root, sources)?, definitions)
+        Self::from_context(root, &mut Context::read(root, sources)?, definitions)
     }
 
     fn from_context(
         root: &Path,
-        mut context: Context,
+        context: &mut Context,
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
-        let (files, unreadable) = project_children(root, &mut context, definitions)?;
+        let (files, unreadable) = project_children(root, context, definitions)?;
         Ok(Self::from_files(
             root,
-            &context,
+            context,
             &files,
             &unreadable,
             definitions,
@@ -100,24 +101,36 @@ impl Targets {
         unreadable: &HashSet<PathBuf>,
         definitions: &TagDefinitions,
     ) -> Self {
-        let index = context.index();
+        let entries = files
+            .iter()
+            .filter(|(file, _)| !blocked(root, file, unreadable))
+            .flat_map(|(_, stored)| &stored.view.entries);
+        Self::from_entries(
+            &context.index(),
+            context.outlines.values(),
+            entries,
+            definitions,
+        )
+    }
+
+    fn from_entries<'a, 'b>(
+        index: &AnchorIndex<'_>,
+        outlines: impl Iterator<Item = &'a Outline>,
+        entries: impl Iterator<Item = &'b ViewEntry>,
+        definitions: &TagDefinitions,
+    ) -> Self {
         let mut assignments = BTreeMap::new();
-        for (file, stored) in files {
-            if blocked(root, file, unreadable) {
-                continue;
-            }
-            for entry in &stored.view.entries {
-                let mut anchor = entry.anchor.link.clone();
-                if index.resolve_exact(&mut anchor).is_some() {
-                    assignments
-                        .entry(anchor.path)
-                        .and_modify(|previous| *previous = None)
-                        .or_insert(Some(entry));
-                }
+        for entry in entries {
+            let mut anchor = entry.anchor.link.clone();
+            if index.resolve_exact(&mut anchor).is_some() {
+                assignments
+                    .entry(anchor.path)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(entry));
             }
         }
         let mut targets = BTreeMap::new();
-        for node in context.outlines.values().flat_map(|outline| &outline.nodes) {
+        for node in outlines.flat_map(|outline| &outline.nodes) {
             let assigned = assignments
                 .get(&node.path)
                 .copied()
@@ -172,7 +185,11 @@ impl Targets {
 }
 
 /// Required project members can also be filled by node creation, before the first sync.
-pub(in crate::sync) struct CreationChoices(Targets);
+pub(in crate::sync) struct CreationChoices {
+    targets: Targets,
+    assignments: Vec<ViewEntry>,
+    outlines: Arc<BTreeMap<String, Outline>>,
+}
 
 impl CreationChoices {
     pub(in crate::sync) fn from_outlines(
@@ -180,13 +197,105 @@ impl CreationChoices {
         outlines: BTreeMap<String, Outline>,
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
-        let context = Context {
+        let mut context = Context {
             outlines: outlines.into(),
             source_hashes: BTreeMap::new(),
             incomplete_children: false,
             moved_parents: Default::default(),
         };
-        Targets::from_context(root, context, definitions).map(Self)
+        let (files, unreadable) = project_children(root, &mut context, definitions)?;
+        let assignments: Vec<_> = files
+            .into_iter()
+            .filter(|(file, _)| !blocked(root, file, &unreadable))
+            .flat_map(|(_, file)| file.view.entries)
+            .collect();
+        let targets = Targets::from_entries(
+            &context.index(),
+            context.outlines.values(),
+            assignments.iter(),
+            definitions,
+        );
+        Ok(Self {
+            targets,
+            assignments,
+            outlines: context.outlines,
+        })
+    }
+
+    pub(in crate::sync) fn capture(
+        &self,
+        entries: &mut [ViewEntry],
+        created: &Outline,
+        moved: &BTreeMap<String, String>,
+        definitions: &TagDefinitions,
+    ) -> io::Result<()> {
+        let file = &created
+            .nodes
+            .first()
+            .ok_or_else(|| io::Error::other("Missing creation outline root"))?
+            .label;
+        let outlines = self
+            .outlines
+            .iter()
+            .map(|(path, previous)| (path.as_str(), if path == file { created } else { previous }));
+        let after = AnchorIndex::new(outlines.clone());
+        let targets = OnceCell::new();
+        let literals = definitions.fixed_string_fields();
+        for entry in entries {
+            let mut missing = None;
+            entry.capture_references(Some(&literals), |original| {
+                self.targets.0.get(original)?;
+                let relocated = outline::remap_path(moved, original);
+                let reference = after.reference(relocated.as_deref().unwrap_or(original));
+                if reference.is_none() {
+                    missing = Some(original.to_owned());
+                }
+                reference
+            });
+            if let Some(path) = missing {
+                return Err(io::Error::other(format!(
+                    "Creation would remove the selected reference @[{path}]"
+                )));
+            }
+            for (key, value) in &entry.fields {
+                let Some(definition) = definitions.property_definition(key) else {
+                    continue;
+                };
+                let Some(kind) = definition
+                    .kind()
+                    .filter(|kind| kind.choice_kind() == ValueType::Reference)
+                else {
+                    continue;
+                };
+                if definition.allowed_values.is_none() && definition.target_tag.is_none() {
+                    continue;
+                }
+                let targets = targets.get_or_init(|| {
+                    Targets::from_entries(
+                        &after,
+                        outlines.clone().map(|(_, outline)| outline),
+                        self.assignments.iter(),
+                        definitions,
+                    )
+                });
+                for item in kind
+                    .list_items(value)
+                    .unwrap_or_else(|| vec![value.clone()])
+                {
+                    if definition
+                        .allowed_values
+                        .as_ref()
+                        .is_some_and(|fixed| !fixed.contains(&item))
+                    {
+                        return Err(io::Error::other(format!(
+                            "Creation would leave {key} with a reference outside its fixed choices"
+                        )));
+                    }
+                    targets.require_current(&item, &definition, definitions)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::sync) fn apply(
@@ -200,7 +309,7 @@ impl CreationChoices {
             let definition = definitions
                 .property_definition(&field.declaration)
                 .ok_or_else(|| format!("unknown reference declaration {}", field.declaration))?;
-            let choices = self.0.choices(&definition, definitions);
+            let choices = self.targets.choices(&definition, definitions);
             if choices.is_empty() {
                 return Err(format!(
                     "no eligible references for {} on {}",
@@ -271,7 +380,25 @@ pub(in crate::sync) fn validate(
     Ok(())
 }
 
-/// Check a single newly selected item in the declaration's list of fixed choices.
+/// New restrictions may only offer references that are eligible in the current project.
+pub(in crate::sync) fn validate_fixed_choices(
+    root: &Path,
+    report: &Report,
+    definition: &PropertyDefinition,
+) -> io::Result<()> {
+    if definition.kind().map(ValueType::choice_kind) != Some(ValueType::Reference) {
+        return Ok(());
+    }
+    let Some(choices) = &definition.allowed_values else {
+        return Ok(());
+    };
+    let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
+    for item in choices {
+        targets.require_current(item, definition, &report.tag_definitions)?;
+    }
+    Ok(())
+}
+
 pub(in crate::sync) fn validate_choice(
     root: &Path,
     report: &Report,
@@ -416,6 +543,10 @@ mod tests {
             super::super::view_path("b.md", TAG_VIEW),
             b"schema: 1\nentries: []\n",
         )?;
+        list.allowed_values = Some(vec![marker("b.md"), marker("a.md")]);
+        let error = validate_fixed_choices(root, &report, &list)
+            .expect_err("a surviving option lost its target tag");
+        assert!(error.to_string().contains("@[b.md]"));
         assert!(validate(root, &report, &member, "@[b.md]").is_err());
         Ok(())
     }

@@ -1,5 +1,5 @@
 //! Validate one source insertion and publish it while the caller owns the project lock.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
@@ -20,6 +20,12 @@ mod windows_metadata;
 use super::{actions::PreparedEdit, source};
 use crate::{staging::Stage, update};
 
+pub(super) struct Insertion {
+    pub edit: PreparedEdit,
+    pub outline: Outline,
+    pub moved: BTreeMap<String, String>,
+}
+
 pub(super) fn prepare(
     file: &str,
     original: &[u8],
@@ -28,24 +34,25 @@ pub(super) fn prepare(
     child_type: &str,
     (offset, inserted): (usize, Vec<u8>),
     plugin: &mut FormatPlugin,
-) -> io::Result<(PreparedEdit, Outline)> {
+) -> io::Result<Insertion> {
     let parent = &before.nodes[parent_index];
     let bytes = insert(original, parent, offset, &inserted)?;
     let after = plugin.outline(file, &bytes).map_err(io::Error::other)?;
     let span = offset..offset + inserted.len();
     let child = inserted_child(&after, parent, child_type, span.clone())?;
-    let displaced = survivors(before, &after, child, &span, &bytes)?;
-    Ok((
-        PreparedEdit {
+    let moved = survivors(before, &after, child, &span, &bytes)?;
+    Ok(Insertion {
+        edit: PreparedEdit {
             stored: None,
             deleted: None,
             remapped: Default::default(),
             bytes,
             path: child.path.clone(),
-            displaced,
+            displaced: moved.keys().cloned().collect(),
         },
-        after,
-    ))
+        outline: after,
+        moved,
+    })
 }
 
 fn survivors(
@@ -54,7 +61,7 @@ fn survivors(
     child: &Node,
     span: &Range<usize>,
     candidate: &[u8],
-) -> io::Result<BTreeSet<String>> {
+) -> io::Result<BTreeMap<String, String>> {
     let ancestors: BTreeSet<_> = std::iter::successors(outline::parent_path(&child.path), |p| {
         outline::parent_path(p)
     })
@@ -67,7 +74,7 @@ fn survivors(
     let bad = || io::Error::other("the insertion changed another outline node");
     let unshift = |offset: usize| offset - offset.saturating_sub(span.start).min(span.len());
     let mut paths = HashMap::new();
-    let mut displaced = BTreeSet::new();
+    let mut moved = BTreeMap::new();
     for old in &before.nodes {
         let new = remaining.next().ok_or_else(bad)?;
         let parent = match outline::parent_path(&old.path) {
@@ -94,13 +101,13 @@ fn survivors(
         }
         paths.insert(old.path.as_str(), new.path.as_str());
         if old.path != new.path {
-            displaced.insert(old.path.clone());
+            moved.insert(old.path.clone(), new.path.clone());
         }
     }
     if remaining.next().is_some() {
         return Err(bad());
     }
-    Ok(displaced)
+    Ok(moved)
 }
 
 /// The scanner can include the next quoted line's continuation prefix in the preceding Markdown item.
@@ -629,7 +636,10 @@ mod tests {
         let span = 0..3;
         assert_eq!(
             survivors(&before, &after, &after.nodes[1], &span, b"neworiginal").ok(),
-            Some(BTreeSet::from(["a.md#item.1".to_owned()]))
+            Some(BTreeMap::from([(
+                "a.md#item.1".into(),
+                "a.md#item.2".into()
+            )]))
         );
         after.nodes[2].path = "a.md#item.1/item.1".into();
         assert!(survivors(&before, &after, &after.nodes[1], &span, b"neworiginal").is_err());
