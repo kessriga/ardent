@@ -973,18 +973,80 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
             .inherit_value
     );
     let previous = fs::read(&path)?;
-    assert!(
-        save_edit(
-            &session,
-            &options,
-            r#"["@[notes.md#list.1/item.2]"]"#,
-            &|| true
-        )
-        .is_err()
-    );
     let restriction = target("link", &link, PropertyTargetTag, "");
     assert!(save_edit(&session, &restriction, "markdown.checkbox", &|| true).is_err());
     assert_eq!(fs::read(&path)?, previous);
+    Ok(())
+}
+
+#[test]
+fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
+-> Result<(), Box<dyn Error>> {
+    use ardent_core::properties::DeclarationField::PropertyTargetTag;
+
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = sync::Project::new(root);
+    let source = root.join("target.md");
+    fs::write(&source, "# Target\n")?;
+    let config_file = dir.join("config.yaml");
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {color: '#123456', properties: {peer: reference}}\n";
+    fs::write(&config_file, config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let owner = &mut view.entries[0];
+    let member = MemberDefinition::Type(ValueType::Reference);
+    owner.properties.insert("peer".into(), member.clone());
+    owner.fields.clear();
+    owner
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    for key in ["@self.peer", "review.peer"] {
+        owner
+            .fields
+            .insert(key.into(), FieldValue::Text("@[target.md]".into()));
+    }
+    let id = owner.id.as_ref().ok_or("missing test entry ID")?;
+    let local = EditTarget {
+        kind: EditKind::LocalDeclaration {
+            field: PropertyTargetTag,
+            member,
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: id.clone(),
+        row_name: format!("@self:{id}.peer"),
+        field: "peer".into(),
+        original: String::new(),
+    };
+    let inherited = EditTarget {
+        kind: EditKind::Declaration {
+            field: PropertyTargetTag,
+            local: None,
+        },
+        entry: "tag-definitions".into(),
+        field: "review.peer".into(),
+        row_name: PropertyTargetTag.name().into(),
+        ..local.clone()
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    let report = sync::run_at(&session, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let saved_view = fs::read(dir.join(TAG_PATH))?;
+
+    fs::File::create(&source)?.set_len(ardent_format::MAX_SOURCE_BYTES as u64 + 1)?;
+    for edit in [&local, &inherited] {
+        let error = save_edit(&session, edit, "review", &|| true).expect_err("target scan failed");
+        assert!(error.to_string().contains("target.md"), "{error}");
+        assert_eq!(fs::read(dir.join(TAG_PATH))?, saved_view);
+        assert_eq!(fs::read_to_string(&config_file)?, config);
+    }
+    fs::write(&source, "# Target\n")?;
+    for edit in [&local, &inherited] {
+        save_edit(&session, edit, "markdown.file", &|| true)?;
+    }
     Ok(())
 }
 

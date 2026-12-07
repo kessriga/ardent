@@ -8,7 +8,7 @@ use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::{FieldValue, Reference};
 
 use super::{Context, Targets, files, tags};
-use crate::sync::{CacheNames, Report, config_references, views::children};
+use crate::sync::{CacheNames, Report, actions, config_references, views::children};
 
 pub(in crate::sync) struct Catalog {
     context: Context,
@@ -87,7 +87,7 @@ pub(in crate::sync) fn validate(
         .transpose()?;
     let targets = catalog.as_ref().map(|catalog| &catalog.targets);
     if let Some(targets) = targets {
-        targets.validate_choices(key, &property, definitions)?;
+        targets.validate_choices(key, &property, report)?;
     }
 
     let assignments = files
@@ -105,7 +105,7 @@ pub(in crate::sync) fn validate(
             )));
         }
         if let Some(targets) = targets {
-            targets.validate_reference(owner, value, &property, definitions)?;
+            targets.validate_reference(owner, value, &property, report)?;
         }
         Ok(())
     };
@@ -123,10 +123,10 @@ impl Targets {
         &self,
         owner: &str,
         property: &PropertyDefinition,
-        definitions: &TagDefinitions,
+        report: &Report,
     ) -> io::Result<()> {
         for value in property.allowed_values.iter().flatten() {
-            self.validate_reference(owner, value, property, definitions)?;
+            self.validate_reference(owner, value, property, report)?;
         }
         Ok(())
     }
@@ -136,16 +136,30 @@ impl Targets {
         owner: &str,
         value: &FieldValue,
         property: &PropertyDefinition,
-        definitions: &TagDefinitions,
+        report: &Report,
     ) -> io::Result<()> {
         let path = match value {
             FieldValue::Text(marker) => Reference::path_in_text(marker),
             _ => None,
         }
         .ok_or_else(|| io::Error::other(format!("{owner}: expected a node reference")))?;
-        if self.accepts(path, property.target_tag.as_deref(), definitions)
-            || !self.0.contains_key(path)
-        {
+        if !self.0.contains_key(path) {
+            let file = actions::source_file(path);
+            if property.target_tag.is_some()
+                && let Ok(i) = report.files.binary_search_by(|(name, _)| name.cmp(&file))
+                && let Some(error) = &report.files[i].1
+            {
+                return Err(io::Error::other(format!(
+                    "{owner}: cannot verify {path}: {error}"
+                )));
+            }
+            return Ok(());
+        }
+        if self.accepts(
+            path,
+            property.target_tag.as_deref(),
+            &report.tag_definitions,
+        ) {
             return Ok(());
         }
         Err(io::Error::other(format!(
@@ -163,9 +177,9 @@ pub(in crate::sync) fn validate_member_references(
 ) -> io::Result<()> {
     let definitions = &report.tag_definitions;
     let targets = Targets::read(root, &report.files, definitions)?;
-    targets.validate_choices("allowed-values", updated, definitions)?;
+    targets.validate_choices("allowed-values", updated, report)?;
     if let Some(selected) = selected {
-        targets.validate_reference("saved value", selected, updated, definitions)?;
+        targets.validate_reference("saved value", selected, updated, report)?;
     }
     Ok(())
 }
