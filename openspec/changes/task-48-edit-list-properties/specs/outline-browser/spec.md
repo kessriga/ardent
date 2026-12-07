@@ -236,17 +236,30 @@ bindings are defaults.
 ### Requirement: Unset a selected property value
 
 The browser SHALL expose `@unset-value`, bound by default to `x` on a property row in the property viewer and inline. It
-SHALL unset any writable optional property through its owner. A list becomes empty. The action SHALL be unavailable for
-required or read-only properties. The declaration remains available for another edit.
+SHALL save the declaration’s default, or its type’s default, as a local value through the owning writer. The action
+SHALL be unavailable for required or read-only properties. The declaration remains available for another edit.
+
+#### Scenario: Use a type default
+
+- **WHEN** the declaration supplies no other default
+- **THEN** Lists and Strings become empty, numbers become zero, Booleans become false, and Tags and References have no
+  selection
+- **WHEN** a restriction excludes the default
+- **THEN** the editor reports the restriction and preserves the existing value
 
 #### Scenario: Unset a scalar or list
 
 - **WHEN** a reader unsets an inherited optional integer inline, reopens the viewer and inspects the property
-- **THEN** the node has its own empty value and its prototype retains the integer
+- **THEN** the node owns the integer zero and its prototype retains its original value
 - **WHEN** the reader unsets the optional fixed choices on a required String property
 - **THEN** the property still requires a String and accepts a previously unlisted String
 - **WHEN** the reader tries the same action on the required String itself or on a computed row
 - **THEN** the stored values stay intact
+
+#### Scenario: Restore visibility
+
+- **WHEN** a reader presses `x` on an optional `show-when-empty` setting with value false
+- **THEN** the declaration owns the Boolean true and a later prototype edit preserves that setting
 
 #### Scenario: Clear a tag color and retain required settings
 

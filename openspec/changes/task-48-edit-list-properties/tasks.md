@@ -7,9 +7,9 @@
 - [x] 1.2 Treat empty fixed choices as unrestricted in every consumer. Verify String, Boolean, Tag and Reference inputs,
       a required field, and a dynamic action selector with zero eligible targets. Update the picker documentation.
 - [x] 1.3 Agree the versioned ownership encoding with the maintainer before changing `.ardent/`. Exercise reads of
-      legacy records, owned empty versus absent values, older-reader rejection, and reopening after anchor recovery and
-      a cache rebuild.
-- [x] 1.4 Support schema 2 list declarations for each project scalar type. Verify item membership, order, duplicates,
+      legacy project records, owned empty versus absent values, unknown-version rejection, and reopening after anchor
+      recovery and a cache rebuild.
+- [x] 1.4 Support schema 1 list declarations for each project scalar type. Verify item membership, order, duplicates,
       reference moves, required lists and the creation and editing paths.
 
 ## 2. Prepare and commit edits
@@ -42,6 +42,9 @@
       Exercise the rename, replacement, tag reapplication and inheritance warning in a reopened project.
 - [ ] 4.2 Format changed Markdown with `just fmt-md`, validate with `openspec validate --all --strict` and read TASK-48
       back through Backlog. At finalization record the maintainer's passing `just check` after the final fix.
+
+- [x] 4.3 Write schema 1 for all Ardent formats and verify recovery for each journal shape.
+- [x] 4.4 Apply the local default through the owning writer on `x` and verify typed defaults and rejected defaults.
 
 ## Workflow follow-up
 

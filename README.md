@@ -357,7 +357,8 @@ you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values`
 project's known tags. For `List<Tag>`, this rule applies to each item. For example, `root.tags` shows
 `allowed-values: []` and its editor offers the current tags.
 
-A newly declared constrained String starts empty. Its row shows the available choices. Press `e` to pick one.
+A newly declared constrained String starts unset. Its row shows the available choices. Press `e` to pick one. If you
+choose the empty String, the row shows `(empty)`.
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
@@ -459,17 +460,19 @@ To change a declaration, select the property and press `p`, then select a settin
 by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
 `show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
 Right to see each choice. Press `o` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
-an item to remove it. Enter saves the item. Esc cancels an open edit. Renaming a choice updates its uses. If a removed
-choice is still in use, the editor shows the count and asks you to choose its replacement. Removing the last choice
-allows any value of the declared type. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to
-remove it. If a new restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration.
-If a target file fails to scan, fix it and retry the restriction change.
+an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
+Normal mode and keeps the text you typed. Renaming a choice updates its uses. If a removed choice is still in use, the
+editor shows the count and asks you to choose its replacement. Removing the last choice allows any value of the declared
+type. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction
+would exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference
+choices, each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails
+to scan, fix it and retry the restriction change.
 
-To declare a project list, use schema 2 and a type such as `list<integer>`. The item types are `string`, `boolean`,
-`integer`, `number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:
+To declare a project list, use a type such as `list<integer>`. The item types are `string`, `boolean`, `integer`,
+`number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:
 
 ```yaml
-schema: 2
+schema: 1
 tag-definitions:
   review:
     color: "#4477aa"
@@ -489,12 +492,16 @@ the list or anywhere inside it to append a tag. Removing a tag hides the propert
 shows their saved values again. Required tags continue to come from the node's declarations.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
-optional property in the viewer or inline to clear its value. Clearing an inherited value leaves the entity with its own
-empty value, even after its provider changes. When turning inheritance off, review the number of entities that will
-detach. Each required property keeps a local copy of its current value. Optional properties become empty. Turning
-inheritance on again lets new entities inherit. Previously detached entities keep their local ownership. Ardent writes
-these qualified keys under `owned-empty` in schema 2 of the affected view or project configuration. Existing schema 1
-files remain readable. Inside a text draft, the editor keeps its usual key bindings.
+optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers
+become zero, and Booleans default to false unless their declaration supplies a different default. For example,
+`show-when-empty` defaults to true. A Tag or Reference can have no selection. If the default is outside the permitted
+values, the edit leaves the current value in place. Later changes on the provider leave a local default alone.
+
+When turning inheritance off, review the number of entities that will detach. Each required property keeps a local copy
+of its current value. Optional properties become empty. Turning inheritance on again lets new entities inherit.
+Previously detached entities keep their local ownership. Ardent stores typed values in `fields` and uses `owned-empty`
+when the entity owns an empty value without a stored field. Ardent writes schema 1 throughout the project. Inside a text
+draft, the editor keeps its usual key bindings.
 
 A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
 choose a new RGB color. The Boolean declaration settings `required`, `inline` and `inherit-value` and the action setting
@@ -506,6 +513,9 @@ the project's `config.yaml` under `refs`. Keep that metadata in version control 
 after a cache rebuild. Fixed String choices keep their exact text, including text that looks like a reference. If a move
 or deletion is interrupted, run `ardent sync`. It finishes the tag view updates using the fixed String declarations in
 effect when the action began.
+
+If you are switching from an earlier development build with a pending operation, run `ardent sync` with that build
+before updating. Its recovery record identifies the exact file revisions that build approved.
 
 If a previously referenced node disappears outside Ardent, sync keeps its last known address and fingerprint. You can
 continue working and sync other changes while the reference is orphaned.

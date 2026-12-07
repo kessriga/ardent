@@ -40,12 +40,12 @@ a selector computes zero eligible targets, it SHALL offer no selection.
 lookup through both type and tags. The declaration, its type and constraints SHALL remain available. An entity's own
 value, an explicit default addressed to it, and the property's own default SHALL remain eligible. The viewer and action
 eligibility SHALL use the same resolved value. With inheritance enabled, an entity reads its provider's current value
-until its first local edit. Editing a list starts from the effective list. Unsetting a property leaves an owned empty
-value. With inheritance disabled at construction an entity starts independent of prototype values. Switching inheritance
-off SHALL detach existing linked entities. An optional property SHALL become locally empty. A required property SHALL
-retain its current typed value as a local copy. When a required value cannot be resolved, the host SHALL identify the
-entity and preserve the original declaration and values. Enabling it again SHALL apply to newly constructed entities and
-SHALL preserve existing owned values, including empty ones.
+until its first local edit. Editing a list starts from the effective list. Unsetting a property saves its validated
+default on the entity. With inheritance disabled at construction an entity starts independent of prototype values.
+Switching inheritance off SHALL detach existing linked entities. An optional property SHALL become locally empty. A
+required property SHALL retain its current typed value as a local copy. When a required value cannot be resolved, the
+host SHALL identify the entity and preserve the original declaration and values. Enabling it again SHALL apply to newly
+constructed entities and SHALL preserve existing owned values, including empty ones.
 
 #### Scenario: An open function has a final type
 
@@ -83,7 +83,7 @@ SHALL preserve existing owned values, including empty ones.
 - **THEN** the node sees the priority from `urgent` and can supply its own priority or note
 - **AND** the note authored on `review` is visible in that tag's own viewer and stays unset on the fresh node
 - **WHEN** the reader edits the priority on a final project tag and later clears that override
-- **THEN** the viewer saves each edit and the cleared priority stays empty after reopening and after a prototype edit
+- **THEN** the viewer saves each edit and the priority stays at zero after reopening and after a prototype edit
 
 #### Scenario: Detach on first list edit
 

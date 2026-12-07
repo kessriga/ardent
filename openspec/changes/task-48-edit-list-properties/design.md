@@ -20,8 +20,9 @@ project. A computed list of action grants or eligible targets remains the provid
 
 `ardent-core` resolves the qualified declaration separately from the value provider. For an inheriting entity, a read
 follows the existing type and tag precedence. On first edit, copy the effective value and write the result for that
-entity. For unset, write ownership of an empty value directly. A false Boolean, zero and an explicitly permitted empty
-String remain typed values. The owner of a declaration can still rename choices used in locally owned values.
+entity. For unset, write the declaration’s own default or its type’s default. Validate fixed choices before writing. A
+false Boolean, zero and an empty String retain their types. Tag and Reference can have no selection. The owner of a
+declaration can still rename choices used in locally owned values.
 
 Compute the effect of an inheritance flag edit across existing entities, including those without a view entry. Disabling
 inheritance detaches every linked entity, even one whose provider currently supplies no value. Preserve existing local
@@ -45,12 +46,12 @@ belongs to one entry ID. Reject a conflicting name before publication.
 `ardent-core` represents unset as a property action and checks the selected property's writability and required flag.
 Both TUI entry points dispatch the same action. `ardent-cli` routes it to the property's existing writer. Use the owning
 plugin's edit contract for plugin-backed or source-backed properties and retain its permission, validation and revision
-checks. Do not equate an empty input string with an unset command. Removing a named child default from configuration
-remains a separate edit from unsetting the resolved value on an entity.
+checks. Do not equate an empty input string with an unset command. Resetting a named child default writes its local
+default under the existing child key. Removing that key through the ordinary configuration edit restores inheritance.
 
 ### Store project-defined lists as typed sequences
 
-Use schema 2 to declare a list with `value-type: list<integer>` or the corresponding scalar type in angle brackets.
+Use schema 1 to declare a list with `value-type: list<integer>` or the corresponding scalar type in angle brackets.
 Persist its items in a YAML sequence. Keep order, duplicate items, numeric values and literal String text. Use a JSON
 array where creation or action arguments require a text representation. Both formats preserve item boundaries.
 
@@ -85,10 +86,10 @@ those places. A list made empty by either unset or removing its last item must r
 existing anchor record for otherwise unwritten nodes when detachment requires one. Avoid writing a record for each
 inheriting read.
 
-Write schema 2 to config or view files that record owned empty values. Continue to read schema 1. Multi-file property
-edits use schema 6 of the existing `.pending-reorder.yaml` recovery file to record revisions and intended contents.
-Format plugins declare which source properties can be unset and supply the source edit. Stored view plugins validate the
-remaining fields through their existing check operation.
+Write schema 1 throughout the project. Multi-file property edits use the `writes` mapping in the existing
+`.pending-reorder.yaml` recovery file to record revisions and intended contents. Format plugins declare which source
+properties can be unset and supply the source edit. Stored view plugins validate the remaining fields through their
+existing check operation.
 
 ## Risks / Trade-offs
 
@@ -107,5 +108,6 @@ remaining fields through their existing check operation.
 Read existing files without rewriting them on open. Treat an existing populated field as owned. Use the existing
 inheritance flag and lookup rules for absent legacy values, and preserve independent values when a flag is later
 enabled. Document the deliberate change for legacy empty fixed lists. Write the approved ownership representation only
-when needed. Use the existing unknown-schema rejection for older binaries and exercise recovery with a cleared cache. A
-downgrade after new-format writes requires a consistent pre-edit copy of the affected project data.
+when needed. Exercise recovery with a cleared cache. While Ardent is at 0.0.0, use schema 1 for every writer. A source
+move records paths and file identities, a deletion adds its subtree, and a property edit records its intended writes.
+Finish pending operations with the build that created them before upgrading from an earlier development build.

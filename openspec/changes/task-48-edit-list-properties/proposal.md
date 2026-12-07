@@ -17,9 +17,9 @@ but cannot rename that choice, see who uses it, or safely replace it.
   offers a replacement or cancellation.
 - **BREAKING** An empty fixed `allowed-values` list permits every otherwise eligible value, including in existing
   projects. An action or reference picker with no eligible targets still offers none.
-- Add the `@unset-value` action, bound to `x` on a selected property in the viewer or inline. Unsetting a writable
-  optional list empties it.
-- **BREAKING** An explicit unset leaves the entity with its own empty value. An inherited value tracks its provider
+- Add the `@unset-value` action, bound to `x` on a selected property in the viewer or inline. It sets a writable
+  optional property to its validated local default.
+- **BREAKING** An explicit unset leaves the entity with its own default value. An inherited value tracks its provider
   until an edit detaches it. Disabling value inheritance warns before permanently unlinking affected entities.
 - Clear or restore a custom tag's color. Keep concrete Boolean values for `required`, `inline`, `inherit-value` and
   `enabled`.
@@ -42,8 +42,8 @@ All requirements extend existing capabilities.
 
 The change spans the core property model, terminal property controls and CLI persistence. Existing files containing
 empty fixed lists change meaning on upgrade. The project needs durable evidence that an entity owns an empty value,
-including after a cache rebuild. Schema 2 records owned empty values. Schema 6 of the recovery file records pending
-edits across files.
+including after a cache rebuild. Authored files, caches and recovery records use schema 1. The recovery record
+identifies a property edit by its pending writes.
 
 Integer bounds and the shared value-type API discussed for TASK-32 are separate work. TASK-47 retains project tag
 creation, the tag catalog and the outline shortcut.

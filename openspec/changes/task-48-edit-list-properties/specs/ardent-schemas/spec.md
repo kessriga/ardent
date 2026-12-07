@@ -5,14 +5,19 @@
 ### Requirement: Preserve owned empty values across reopening
 
 An entity SHALL retain ownership of a cleared property across reopening, anchor reconciliation and a cache rebuild.
-Ardent SHALL read config and view schemas 1 and 2. A record with owned empty values SHALL use schema 2 and list distinct
-qualified keys under `owned-empty` beside its fields. A populated field SHALL NOT also appear in that list.
+Ardent SHALL write config and view schema 1. A record with owned empty values SHALL list distinct qualified keys under
+`owned-empty` beside its fields. A populated field SHALL NOT also appear in that list.
+
+#### Scenario: Reset a named child's Reference default
+
+- **WHEN** a reader resets a named child's optional Tag or Reference default under `child-defaults`
+- **THEN** the child's property key stores `""`, so it keeps no selection after its prototype changes
 
 #### Scenario: An empty local value survives a move
 
-- **GIVEN** a node unsets an inherited optional property and its provider later changes the value
+- **GIVEN** a node clears an inherited optional Reference and its provider later changes the value
 - **WHEN** sync reattaches the node's anchor after a rename, the cache is rebuilt and the project reopens
-- **THEN** the node's value is still empty and a newly constructed inheritor sees the new provider value
+- **THEN** the node still has no selection and a newly constructed inheritor sees the new provider value
 
 #### Scenario: Open a project from before list editing
 
@@ -24,8 +29,8 @@ qualified keys under `owned-empty` beside its fields. A populated field SHALL NO
 
 The host SHALL commit a rename, replacement or inheritance change and its affected records as one recoverable edit. It
 SHALL preserve unrelated fields, reference identities and other declarations with the same label. The durable
-`.pending-reorder.yaml` record SHALL use schema 6 and record each affected config or tag view path, its prior revision
-or absence, and its intended contents.
+`.pending-reorder.yaml` record SHALL use schema 1 and record under `writes` each affected config or tag view path, its
+prior revision or absence, and its intended contents.
 
 #### Scenario: Recover a replacement
 
@@ -44,7 +49,6 @@ or absence, and its intended contents.
 - **THEN** the host detects the change before publishing the recovery record and preserves both the declaration and the
   external edit
 
-
 #### Scenario: An edit cannot be published
 
 - **WHEN** the reader cancels, a value is invalid or an affected record cannot be read
@@ -54,7 +58,7 @@ or absence, and its intended contents.
 
 ### Requirement: Encode typed list declarations and values
 
-Project config and local view declarations SHALL use schema 2 for a typed list declaration. The value type SHALL be
+Project config and local view declarations SHALL use schema 1 for a typed list declaration. The value type SHALL be
 `list<string>`, `list<boolean>`, `list<integer>`, `list<number>`, `list<tag>` or `list<reference>`. A supplied list
 value SHALL be a flat YAML sequence of items of the declared type.
 
@@ -62,3 +66,24 @@ value SHALL be a flat YAML sequence of items of the declared type.
 
 - **WHEN** a reader saves a list containing repeated integers or String items containing commas
 - **THEN** reopening restores the same sequence, item types and boundaries
+
+## MODIFIED Requirements
+
+### Requirement: Record a pending source and tag view creation
+
+Before publishing a creation that adds a tag view entry, Ardent SHALL persist a private versioned record in
+`.ardent/.pending-create.yaml`. It SHALL name the relative source file, identify the original and approved revisions of
+both files, and contain the exact new entries with their anchors, typed fields, confirmed reference fingerprints, IDs
+and creation times. A missing original view SHALL be distinguishable from an existing view. The record SHALL survive
+removal of the derived cache.
+
+#### Scenario: Recover with the original entry identity
+
+- **WHEN** a pending creation's source and tag view both match the approved revisions
+- **THEN** sync clears the record and preserves each new entry's ID, creation time and typed fields
+
+#### Scenario: Recover a new reference after its target moves
+
+- **WHEN** creation saves the source, stops before writing the tag view, and a referenced node moves before sync
+- **THEN** sync uses the fingerprints in the schema 1 creation record to follow the target for each occurrence
+- **AND** clearing the cache before recovery preserves the new entry’s identity and the order of its reference items

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 18:53'
+updated_date: '2026-12-07 20:19'
 labels: []
 dependencies: []
 references:
@@ -54,6 +54,14 @@ declaration’s allowed-values list is one such list on both project tags and ou
 <!-- SECTION:PLAN:BEGIN -->
 Follow the linked OpenSpec change. Establish value ownership and membership, implement recoverable declaration edits,
 then connect list editing, unset and effect previews in the property controls.
+
+Recheck property dependencies at journal publication, preserve reference identities during creation, validate final
+reference choices, and repair optional unset, Vim Escape and explicit empty String display. Exercise the reported
+examples and run the fast gate on the clean example fixture.
+
+Apply the maintainer’s pre-release format decision: write schema 1 for authored records, caches, and all recovery
+operations. Keep move, delete, and property recovery identifiable from their contents. Route x through the selected
+property’s writer with a locally owned, validated default and preserve the required guard.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -65,7 +73,7 @@ and required-value copies. Reopened sibling nodes verified copy-on-write lists, 
 storage and owned empty lists. The maintainer will run the final just check.
 
 Verified required integer-list input during Rust node creation, edits on final owners, Reference-list duplicates and
-literal String lists after a rename, and schema 6 recovery after cache loss. Conflicting writes preserve the recovery
+literal String lists after a rename, and multi-file recovery after cache loss. Conflicting writes preserve the recovery
 receipt and external edits. Custom tags can clear and restore their color. The Boolean declaration settings required,
 inline, inherit-value and enabled retain concrete values.
 
@@ -75,4 +83,16 @@ in three dots, allowed-values: [], and a project tag in the assignment picker.
 The property viewer now supports renaming project and node-local declarations. Terminal checks covered renaming a
 property with a saved value, selecting a constrained String, editing its choices, and appending and deleting individual
 tags and typed list items. An unset constrained scalar shows the available choices until the reader selects a value.
+
+Resolved the seven review findings. The browser preserves Vim list drafts and distinguishes a saved empty String from an
+unfilled property. Reference declarations validate every fixed target on creation and edit. A timed external edit
+introduced another use during rename staging and was preserved. Interrupted creation and deletion both recovered the
+same reference identities after cache loss.
+
+Ardent 0.0.0 writes schema 1 throughout. Browser and CLI checks confirmed typed default resets, rejection of excluded
+defaults, local visibility set to true, a source-backed Rust reset, and writeback from an editable schema 2 file with
+YAML aliases.
+
+Final review verification passed 443 tests with just check-fast using the committed example data. Strict OpenSpec
+validation passed all 16 items. The maintainer’s full just check and the OpenSpec archive remain outstanding.
 <!-- SECTION:NOTES:END -->
