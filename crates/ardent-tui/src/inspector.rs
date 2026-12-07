@@ -68,13 +68,19 @@ impl InspectionSubject {
         }
     }
 
-    pub(crate) fn title(&self) -> Cow<'_, str> {
+    pub(crate) fn title<'a>(&'a self, doc: &'a Document) -> Cow<'a, str> {
         match self {
             Self::Action { label: key, .. }
             | Self::Argument(key)
             | Self::Property(key)
-            | Self::Node(key)
             | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Node(path) => Cow::Borrowed(
+                doc.outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == *path)
+                    .map_or("", |index| doc.node_label(index)),
+            ),
             Self::Reference(key) => Cow::Owned(format!("#{key} reference")),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
@@ -222,11 +228,9 @@ impl Page {
                     folds::property_fields(definition, key, &self.document.tag_definitions),
                 )
             }
-            _ => {
-                let tag = match kind {
-                    InspectionKind::Tag => row.inspection_tag(&self.document)?,
-                    InspectionKind::Property => row.tag_value()?,
-                };
+            (InspectionKind::Property, _) => return None,
+            (InspectionKind::Tag, _) => {
+                let tag = row.inspection_tag(&self.document)?;
                 self.document.tag_definitions.inspect_tag(tag)?;
                 (InspectionSubject::Tag(tag.into()), Vec::new())
             }
@@ -515,10 +519,18 @@ mod tests {
             "{tags}"
         );
         press(&mut browser, Char('p'));
-        let review = screen(&browser);
+        let reference = screen(&browser);
+        assert!(
+            reference.contains("#review reference properties"),
+            "{reference}"
+        );
+        assert!(reference.contains("No properties"), "{reference}");
+        browser.refresh(files(None), &load);
+        assert_eq!(screen(&browser), reference);
         press(&mut browser, Esc);
+        assert_eq!(screen(&browser), tags);
         press(&mut browser, Char('g'));
-        assert_eq!(screen(&browser), review);
+        let review = screen(&browser);
         assert!(review.contains("#review properties"), "{review}");
         assert!(review.contains("description: Read this"), "{review}");
         assert!(review.contains("color: #123456"), "{review}");
@@ -681,13 +693,9 @@ mod tests {
             press(&mut browser, Char('p'));
             reordered.set(true);
             browser.refresh(files(None), &load);
-            assert_eq!(
-                browser
-                    .property_cursor()
-                    .and_then(|c| c.inspections.last())
-                    .map(|e| e.subject.title())
-                    .as_deref(),
-                Some("root.description")
+            assert!(
+                browser.property_cursor().and_then(|c| c.inspections.last())
+                    .is_some_and(|e| matches!(&e.subject, InspectionSubject::Property(key) if key == "root.description"))
             );
             press(&mut browser, Esc);
             assert_eq!(

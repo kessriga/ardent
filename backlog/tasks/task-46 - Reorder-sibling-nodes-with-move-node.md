@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-06 23:22'
+updated_date: '2026-12-07 00:21'
 labels: []
 milestone: m-4
 dependencies: []
@@ -123,6 +123,9 @@ let p inspect concrete child rows using their own properties.
 
 Resolve t from the selected inspector row, following displayed tag references first and otherwise opening the property,
 action, argument or child type.
+
+Validate edits in fixed-child inspectors after refresh, use each child’s display label in its title, and keep tag
+reference inspection separate from tag definition navigation. Cover all three with keyboard tests.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -201,4 +204,7 @@ Project-supplied fixed children have type #node. Pressing p on a concrete child 
 child. In a tag declaration, p opens the named child’s defaults. In the terminal, editing the review child’s description
 wrote to its own anchor and Esc restored the parent selection. Verified t on the checkbox type, deadline, @set-property
 and its property argument: the targets were #markdown.checkbox, #property, #action and #argument.
+
+A refresh cancels the draft or pending save when a fixed child loses its writable field. Child inspector titles use the
+current display label. Pressing p on an assigned tag shows its reference fields. Pressing t opens its definition.
 <!-- SECTION:NOTES:END -->

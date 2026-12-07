@@ -121,6 +121,14 @@ pub struct Document {
     pub bytes: Vec<u8>,
 }
 
+impl Document {
+    fn node_label(&self, index: usize) -> &str {
+        self.names
+            .get(&index)
+            .unwrap_or(&self.outline.nodes[index].label)
+    }
+}
+
 struct SavedSelection {
     node: String,
     property: Option<(PropertyList, String)>,

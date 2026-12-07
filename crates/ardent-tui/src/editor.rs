@@ -666,11 +666,29 @@ impl Page {
         if !cursor.inspections.is_empty() {
             self.restore_inspections(&mut cursor);
         }
-        self.check_declaration_draft(&mut cursor);
+        self.check_property_draft(&mut cursor);
         self.cursor = Some(cursor);
     }
 
-    fn check_declaration_draft(&self, cursor: &mut PropertyCursor) {
+    fn check_property_draft(&self, cursor: &mut PropertyCursor) {
+        if let Some(draft) = cursor.draft.as_ref()
+            && matches!(
+                draft.kind(),
+                EditKind::Stored
+                    | EditKind::UnsetStored { .. }
+                    | EditKind::Source { .. }
+                    | EditKind::Tag { .. }
+                    | EditKind::UnsetTag { .. }
+                    | EditKind::String
+                    | EditKind::Formula
+            )
+            && !self
+                .row_target(cursor)
+                .is_some_and(|target| same_field(&draft.target, &target))
+        {
+            cursor.field_unavailable();
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.target.kind,
@@ -753,7 +771,7 @@ impl Page {
             if !cursor.inspections.is_empty() {
                 self.restore_inspections(&mut cursor);
             }
-            self.check_declaration_draft(&mut cursor);
+            self.check_property_draft(&mut cursor);
             if let Some(draft) = cursor.draft.as_ref()
                 && matches!(draft.kind(), EditKind::ActionEnabled { .. })
                 && !draft.saving()

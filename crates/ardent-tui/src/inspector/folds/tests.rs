@@ -568,7 +568,7 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
                 &cursor.folds,
             )
             .expect("tag inspection");
-        assert_eq!(target.subject.title(), id);
+        assert_eq!(target.subject.title(&page.document), id);
         let direct: Vec<_> = page
             .fold_rows(
                 PropertyList::Modal,
@@ -827,7 +827,7 @@ fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result
             .pop()
             .expect("child type")
             .subject
-            .title(),
+            .title(&page.document),
         "rust.where"
     );
 
@@ -860,7 +860,7 @@ fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result
                 &folds,
             )
             .expect("tag inspection");
-        assert_eq!(inspected.subject.title(), expected);
+        assert_eq!(inspected.subject.title(&page.document), expected);
     }
     Ok(())
 }
@@ -894,7 +894,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.subject.title())
+            .map(|e| e.subject.title(&refreshed.document))
             .as_deref(),
         Some("root.show-when-empty")
     );
@@ -909,7 +909,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .cursor
             .as_ref()
             .and_then(|c| c.inspections.last())
-            .map(|e| e.subject.title())
+            .map(|e| e.subject.title(&refreshed.document))
             .as_deref(),
         Some("legacy.owner")
     );
@@ -1578,7 +1578,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
             &folds,
         )
         .expect("declaration viewer");
-    assert_eq!(info.subject.title(), "action.enabled");
+    assert_eq!(info.subject.title(&page.document), "action.enabled");
     let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
     assert!(
         metadata

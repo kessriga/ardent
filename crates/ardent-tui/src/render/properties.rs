@@ -42,16 +42,16 @@ pub(super) fn draw(
     );
     frame.render_widget(Clear, area);
     let node = open.tree.selected;
-    let label = open
-        .document
-        .names
-        .get(&node)
-        .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (entry.subject.title(), entry.row, &entry.value, &entry.folds),
+        Some(entry) => (
+            entry.subject.title(&open.document),
+            entry.row,
+            &entry.value,
+            &entry.folds,
+        ),
         None => (
-            Cow::Borrowed(label.as_str()),
+            Cow::Borrowed(open.document.node_label(node)),
             cursor.row,
             &cursor.value,
             &cursor.folds,

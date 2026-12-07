@@ -455,7 +455,7 @@ fn outline_line(
         return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];
-    let label = open.document.names.get(&index).unwrap_or(&node.label);
+    let label = open.document.node_label(index);
     let indent = " ".repeat(node_indent);
     if index == open.tree.selected
         && let Some(cursor) = &open.cursor

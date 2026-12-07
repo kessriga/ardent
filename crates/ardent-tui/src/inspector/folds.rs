@@ -200,6 +200,7 @@ impl Row<'_> {
     pub(super) fn reference_fields(&self) -> Option<(&str, &[Field])> {
         match &self.contents {
             Contents::AllowedType(id, fields) => Some((id, fields)),
+            Contents::Tag(id) if self.declaration.is_none() => Some((id, &[])),
             _ => None,
         }
     }

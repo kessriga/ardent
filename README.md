@@ -224,10 +224,10 @@ definition that `t` opens. Its values, declarations, children and action grants 
 that reference. On the function itself, unfold `children` to inspect its fixed children, including an empty `where`
 clause. Ordinary outline children, such as individual fields of a struct, stay in the outline.
 
-Unfold `tags` to see each additional tag, such as `#review`. Unfolding `#review` shows its definition. To edit
-`reviewer: Ada` on this function, select the value under the function's `#review` group. On a tag definition, press `p`
-on a tag application to read its `required` flag. Tab on the outline node shows the properties marked `inline` in a flat
-list.
+Unfold `tags` to see each additional tag, such as `#review`. Press `p` on an entry to inspect the reference. A plain
+assignment has no reference fields. Press `t` or unfold `#review` to see its definition. To edit `reviewer: Ada` on this
+function, select the value under the function's `#review` group. On a tag definition, press `p` on a tag application to
+read its `required` flag. Tab on the outline node shows the properties marked `inline` in a flat list.
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
