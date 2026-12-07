@@ -1,14 +1,11 @@
 //! Edit a project declaration's name and qualified config uses before staging the transaction.
-use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::tags::Members;
 use ardent_core::yaml;
-use serde::Deserialize;
 use serde_json::Value;
 use yaml_edit::{Document, YamlFile};
 
-use super::mapping_at;
+use super::{mapping_at, member_order};
 use crate::config_edit;
 
 fn invalid() -> io::Error {
@@ -139,38 +136,6 @@ fn edit_list(
     Ok(())
 }
 
-fn member_orders(text: &str) -> io::Result<BTreeMap<(String, String), Vec<String>>> {
-    #[derive(Deserialize)]
-    struct Decl {
-        #[serde(default)]
-        properties: Members,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "kebab-case")]
-    struct Sections {
-        #[serde(default)]
-        tag_definitions: BTreeMap<String, Decl>,
-        #[serde(default)]
-        tag_extensions: BTreeMap<String, Decl>,
-    }
-    let sections: Sections = yaml::read_project_record(text).map_err(io::Error::other)?;
-    let mut orders = BTreeMap::new();
-    for (group, tags) in [
-        ("tag-definitions", sections.tag_definitions),
-        ("tag-extensions", sections.tag_extensions),
-    ] {
-        for (tag, decl) in tags {
-            if !decl.properties.is_empty() {
-                orders.insert(
-                    (group.to_owned(), tag),
-                    decl.properties.keys().cloned().collect(),
-                );
-            }
-        }
-    }
-    Ok(orders)
-}
-
 fn preserve_member_order(
     doc: &Document,
     text: &str,
@@ -179,8 +144,7 @@ fn preserve_member_order(
     old: &str,
     new: Option<&str>,
 ) -> io::Result<()> {
-    // Materializing a YAML alias uses a sorted value map. Restore the original viewer order of its readers.
-    let mut expected = member_orders(text)?;
+    let mut expected = member_order::read(text)?;
     let identity = (section.into(), owner.into());
     let names = expected.get_mut(&identity).ok_or_else(invalid)?;
     let position = names
@@ -195,17 +159,7 @@ fn preserve_member_order(
             expected.remove(&identity);
         }
     }
-    let actual = member_orders(&doc.to_string())?;
-    for ((section, owner), order) in &expected {
-        if actual.get(&(section.clone(), owner.clone())) != Some(order) {
-            let (mapping, _) = mapping_at(doc, section, [owner.as_str(), "properties"])?;
-            mapping.reorder_fields(order.iter().map(String::as_str));
-        }
-    }
-    if member_orders(&doc.to_string())? != expected {
-        return Err(invalid());
-    }
-    Ok(())
+    member_order::restore(doc, &expected)
 }
 
 pub(in crate::sync) fn edit(
@@ -346,7 +300,7 @@ tag-definitions:
             "first.state",
             Some("first.status"),
         )?;
-        let orders = member_orders(&result)?;
+        let orders = member_order::read(&result)?;
         assert_eq!(
             orders[&("tag-definitions".into(), "first".into())],
             ["z", "status", "a"]

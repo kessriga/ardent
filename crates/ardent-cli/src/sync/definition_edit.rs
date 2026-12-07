@@ -16,6 +16,7 @@ use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 mod child_default;
 pub(in crate::sync) mod choice_yaml;
 mod declaration;
+mod member_order;
 pub(in crate::sync) mod rename_yaml;
 
 use super::{Report, config_references, source, views};

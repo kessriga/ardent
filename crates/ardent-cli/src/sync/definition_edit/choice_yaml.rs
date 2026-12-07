@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, ScalarValue, YamlFile};
 
-use super::{child_default, declaration, mapping_at, stale};
+use super::{child_default, declaration, mapping_at, member_order, stale};
 use crate::config_edit;
 
 pub(in crate::sync) fn edit(
@@ -73,6 +73,9 @@ pub(in crate::sync) fn edit(
                 }
             }
         }
+    }
+    if text.contains(['&', '*']) || text.contains("<<") {
+        member_order::restore(&doc, &member_order::read(text)?)?;
     }
     let updated = file.to_string();
     if yaml::read_project_record::<Value>(&updated).map_err(io::Error::other)? != expected {
@@ -157,6 +160,38 @@ fn remap_field<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_choices_preserves_property_order_for_every_reader_of_a_yaml_alias() -> io::Result<()>
+    {
+        let config = "schema: 1\ntag-definitions:\n  first: {properties: &p {z: integer, state: string, a: boolean}}\n  second: {properties: *p}\n";
+        let updated: MemberDefinition = serde_json::from_value(
+            json!({"value-type": "string", "allowed-values": ["open", "closed"]}),
+        )?;
+        for owner in ["first", "second"] {
+            let saved = edit(
+                config,
+                &format!("{owner}.state"),
+                "tag-definitions",
+                &updated,
+                |value| Ok(value.clone()),
+            )?;
+            assert_eq!(member_order::read(&saved)?, member_order::read(config)?);
+            let definitions = ardent_core::config::Config::from_yaml(&saved)
+                .map_err(io::Error::other)?
+                .tag_definitions;
+            for id in ["first", "second"] {
+                let (_, member) = definitions
+                    .project_property_source(&format!("{id}.state"))
+                    .ok_or_else(stale)?;
+                assert_eq!(
+                    member.property_definition().allowed_values.is_some(),
+                    id == owner
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn list_choice_replacement_reaches_values_owned_by_an_extension() -> io::Result<()> {
