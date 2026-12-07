@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 12:38'
+updated_date: '2026-12-07 12:44'
 labels: []
 dependencies:
   - TASK-43
@@ -138,4 +138,7 @@ the full address only on the focused row.
 
 Allowed-values on a saved declaration is read-only in the property viewer. Readers can still supply fixed choices when
 declaring a property and use its picker to select a value. TASK-48 tracks adding, changing and removing list items.
+
+Unfocused orphaned references carry a multiplication sign before the target name. Sync supplies orphan status for saved
+references in project configuration and view entries.
 <!-- SECTION:NOTES:END -->

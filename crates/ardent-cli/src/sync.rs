@@ -92,6 +92,7 @@ pub struct Report {
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
     pub(crate) authored_view_nodes: BTreeSet<String>,
+    pub(crate) orphaned_references: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
     // A hosted plan supplies approved tag revisions and receives the revisions written by sync.
     reviewed_tags: actions::TagRevisions,

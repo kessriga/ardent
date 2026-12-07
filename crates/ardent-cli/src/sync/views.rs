@@ -1,5 +1,6 @@
 //! Reconcile stored view entries against the completed source scan under the project lock.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::io;
 use std::ops::Range;
@@ -149,6 +150,7 @@ pub(super) fn sync(
     } else {
         None
     };
+    let mut config_refs = Cow::Borrowed(config_refs);
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {
         let mut candidates = resolve::entries(
@@ -163,11 +165,11 @@ pub(super) fn sync(
         if !verified {
             let definitions = repair
                 .as_ref()
-                .map_or(&report.tag_definitions, |r| &r.definitions);
+                .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
             report.conflicting_tag_nodes =
                 tags::validate(&mut candidates, definitions, &index, &mut report.errors);
             let reference_error = if complete && unreadable.is_empty() {
-                tags::validate_config_references(&candidates, definitions, &index, config_refs)
+                tags::validate_config_references(&candidates, definitions, &index, &config_refs)
                     .err()
             } else {
                 None
@@ -185,8 +187,9 @@ pub(super) fn sync(
                 .filter(|repair| valid || repair.recovers_existing)
                 && let Some(original) = &report.config_reference_source
             {
-                let (text, definitions) = repair.publish(root, original)?;
-                report.tag_definitions = definitions;
+                let (text, config) = repair.publish(root, original)?;
+                report.tag_definitions = config.tag_definitions;
+                config_refs = Cow::Owned(config.refs);
                 report.config_reference_source = Some(text);
             }
             resolve::normalize(
@@ -199,6 +202,14 @@ pub(super) fn sync(
             )?;
         }
         if matches!(mode, super::Run::Browse { .. }) {
+            report.orphaned_references = candidates
+                .iter()
+                .flat_map(|(_, entries)| entries)
+                .flat_map(|candidate| &candidate.entry.refs)
+                .chain(config_refs.iter())
+                .filter(|reference| reference.status.is_orphan())
+                .map(|reference| reference.path.clone())
+                .collect();
             report.authored_view_nodes = candidates
                 .iter()
                 .filter(|(path, _)| !tags::is_tag_file(path))

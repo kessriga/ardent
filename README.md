@@ -448,8 +448,8 @@ it after a rename or move. If the node disappears, its orphaned entry retains bo
 Use `allowed-values` for fixed choices on either owner. A declaration such as
 `reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
 including nodes that inherit it through another tag. In a property value or picker, a reference such as
-`@[list.md#list.1/item.1]` appears as `item.1` in pink. Move the cursor onto the row or picker choice to see the full
-stored address.
+`@[list.md#list.1/item.1]` appears as `item.1` in pink. An orphaned reference appears as `×item.1`. Move the cursor onto
+the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
 by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`, `show-when-empty`

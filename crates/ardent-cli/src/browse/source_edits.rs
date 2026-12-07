@@ -204,6 +204,7 @@ mod tests {
         };
         let mut doc = Document {
             reference_choices: BTreeMap::new(),
+            orphaned_references: Default::default(),
             tag_entries: Default::default(),
             local_members: Default::default(),
             node_edits: BTreeMap::new(),

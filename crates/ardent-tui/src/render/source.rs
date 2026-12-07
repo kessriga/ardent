@@ -263,6 +263,7 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             bytes,

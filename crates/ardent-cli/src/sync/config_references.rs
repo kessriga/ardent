@@ -141,7 +141,7 @@ pub(in crate::sync) fn remap(
 
 pub(super) struct Repair {
     text: String,
-    pub(super) definitions: TagDefinitions,
+    pub(super) config: Config,
     pub(super) recovers_existing: bool,
 }
 
@@ -159,24 +159,19 @@ impl Repair {
         if text == original {
             return Ok(None);
         }
-        let mut definitions = settings::project(root, &text, settings::Read::Browse)
-            .map_err(io::Error::other)?
-            .tag_definitions;
-        definitions.use_format_metadata(resolved);
+        let mut config =
+            settings::project(root, &text, settings::Read::Browse).map_err(io::Error::other)?;
+        config.tag_definitions.use_format_metadata(resolved);
         Ok(Some(Self {
             text,
-            definitions,
+            config,
             recovers_existing,
         }))
     }
 
-    pub(super) fn publish(
-        self,
-        root: &Path,
-        original: &str,
-    ) -> io::Result<(String, TagDefinitions)> {
+    pub(super) fn publish(self, root: &Path, original: &str) -> io::Result<(String, Config)> {
         definition_edit::publish(root, original, &self.text, &|| true)?;
-        Ok((self.text, self.definitions))
+        Ok((self.text, self.config))
     }
 }
 

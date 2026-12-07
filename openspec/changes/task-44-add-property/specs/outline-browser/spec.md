@@ -70,3 +70,10 @@ value or choice SHALL reveal its full stored reference, including its deletion I
 - **GIVEN** two rows contain references whose node paths end in `item.1`
 - **WHEN** the cursor moves from the first row to the second
 - **THEN** the first shows the pink name `item.1` and the second shows its full `@[...]` address
+
+#### Scenario: An orphan and a live node share a name
+
+- **GIVEN** one property refers to a live node named `item.1` and another holds an orphaned reference with that name
+- **WHEN** the cursor is on a different row
+- **THEN** the live reference shows `item.1` and the orphan shows `×item.1` in pink
+- **AND** focusing the orphan reveals its stored address, including any deletion ID

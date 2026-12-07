@@ -611,7 +611,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     assert_eq!(unchanged.scope.as_deref(), Some("generated"));
     assert_eq!(unchanged.initialization[1].value, "a\nb");
     assert_eq!(unchanged.initialization[1].owner, "generated/child");
-    assert_eq!(draft.lines(0, 80).len(), 4);
+    assert_eq!(draft.lines(0, 80, &Default::default()).len(), 4);
     draft.key(Char('V').into());
     if let Step::Fields(properties, _) = &mut draft.step {
         properties[1].allowed_values = Some(Vec::new());
@@ -633,11 +633,15 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     for _ in 0..5 {
         draft.key(Down.into());
     }
-    let preview_rows = draft.lines(0, 80);
+    let preview_rows = draft.lines(0, 80, &Default::default());
     assert_eq!(preview_rows[1].to_string(), "  ⚬ root.name: U");
     assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
     assert_eq!(draft.focused_row(), 3);
-    assert!(draft.lines(0, 80)[3].to_string().contains('b'));
+    assert!(
+        draft.lines(0, 80, &Default::default())[3]
+            .to_string()
+            .contains('b')
+    );
 }
 
 #[test]

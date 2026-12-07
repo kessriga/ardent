@@ -335,7 +335,11 @@ fn outline_rows(
             outline_line(open, index, property, nodes.width, theme, focused_row)
         };
         let before = rows().take(insertion).skip(start).map(line);
-        let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
+        let draft_lines = draft.lines(
+            indent,
+            usize::from(nodes.width).saturating_sub(2),
+            &open.document.orphaned_references,
+        );
         // Finite-choice rows keep the field label in their first span.
         let column = draft_lines
             .get(draft.focused_row())
@@ -363,7 +367,14 @@ fn outline_rows(
                 Some(chosen),
             );
         } else if let Some(choices) = draft.value_choices() {
-            dropdown::values(frame, nodes, position - start, column, choices);
+            dropdown::values(
+                frame,
+                nodes,
+                position - start,
+                column,
+                choices,
+                &open.document.orphaned_references,
+            );
         }
         return;
     }
@@ -404,7 +415,14 @@ fn outline_rows(
                 let prefix = inline_property_prefix(indent, nodes.width.into());
                 2 + Line::from(property_text(&prefix, &property.name, "")).width()
             });
-        dropdown::values(frame, nodes, position - start, column, values);
+        dropdown::values(
+            frame,
+            nodes,
+            position - start,
+            column,
+            values,
+            &open.document.orphaned_references,
+        );
     }
 }
 
@@ -451,7 +469,7 @@ fn outline_line(
         let colors = if focused {
             Vec::new()
         } else {
-            property_style::compact_references(&mut display)
+            property_style::compact_references(&mut display, &open.document.orphaned_references)
         };
         let property = &display;
         let name_tag = declaration.and_then(|key| {
@@ -809,6 +827,7 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),
@@ -1194,6 +1213,7 @@ mod tests {
                 view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
@@ -1242,6 +1262,7 @@ mod tests {
                 view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
                 properties: Default::default(),
@@ -1289,6 +1310,7 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

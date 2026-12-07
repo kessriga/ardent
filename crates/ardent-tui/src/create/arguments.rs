@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::render;
 use crate::value_choices::ValueChoices;
 use ardent_core::actions::{DraftProperty, PropertyBinding};
@@ -185,11 +187,16 @@ impl Arguments {
     }
 }
 
-pub(super) fn value_preview(prefix: &str, value: &str, focused: bool) -> Line<'static> {
+pub(super) fn value_preview(
+    prefix: &str,
+    value: &str,
+    focused: bool,
+    orphans: &BTreeSet<String>,
+) -> Line<'static> {
     let mut line = if focused {
         None
     } else {
-        render::reference_preview_line(value)
+        render::reference_preview_line(value, orphans)
     }
     .unwrap_or_else(|| Line::raw(render::printable(value)));
     line.spans.insert(0, Span::raw(prefix.to_owned()));
@@ -203,6 +210,7 @@ pub(super) fn value_lines(
     caret: Option<usize>,
     selected: bool,
     width: usize,
+    orphans: &BTreeSet<String>,
 ) -> Vec<Line<'static>> {
     let mut start = 0;
     let mut rows = Vec::new();
@@ -223,7 +231,7 @@ pub(super) fn value_lines(
                 Line::from(text)
             })
         } else {
-            value_preview(&prefix, line, false)
+            value_preview(&prefix, line, false, orphans)
         };
         rows.push(row);
         start = end + 1;

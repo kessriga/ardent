@@ -270,6 +270,7 @@ fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io:
     let source = r"See @[list.md#list.1/item.1] and @[other.md#案\/内\]]";
     let load = |_: &str| {
         let mut doc = document(Rgb(0, 0, 255));
+        Arc::make_mut(&mut doc.orphaned_references).insert("list.md#list.1/item.1".into());
         let rows = Arc::make_mut(&mut doc.properties)
             .get_mut(&0)
             .expect("file properties");
@@ -282,8 +283,8 @@ fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io:
     let pink = super::super::rgb(&super::super::property_style::REFERENCE_COLOR);
     let preview = modal(&browser, 110)?;
     assert_eq!(
-        value_colors(&preview, "description: See ", "item.1"),
-        vec![pink; 6]
+        value_colors(&preview, "description: See ", "×item.1"),
+        vec![pink; 7]
     );
     assert_eq!(value_colors(&preview, " and ", "案"), vec![pink]);
     assert!(!value_colors(&preview, "description: ", "See ").contains(&pink));
@@ -298,8 +299,8 @@ fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io:
     );
     browser.select_inspector_path(&["root.tags"], &load);
     assert_eq!(
-        value_colors(&modal(&browser, 110)?, "description: See ", "item.1"),
-        vec![pink; 6]
+        value_colors(&modal(&browser, 110)?, "description: See ", "×item.1"),
+        vec![pink; 7]
     );
     Ok(())
 }

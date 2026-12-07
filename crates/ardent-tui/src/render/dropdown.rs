@@ -1,5 +1,7 @@
 //! Draw completion choices at the edited value, opening upward near the bottom of the pane.
 
+use std::collections::BTreeSet;
+
 use super::property_style::reference_markers;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -21,8 +23,8 @@ pub(crate) fn label(value: &str) -> String {
     }
 }
 
-pub(crate) fn choice_line(value: &str, focused: bool) -> Line<'static> {
-    if !focused && let Some(line) = super::reference_preview_line(value) {
+pub(crate) fn choice_line(value: &str, focused: bool, orphans: &BTreeSet<String>) -> Line<'static> {
+    if !focused && let Some(line) = super::reference_preview_line(value, orphans) {
         return line;
     }
     Line::raw(label(value))
@@ -34,11 +36,12 @@ pub(super) fn values(
     row: usize,
     column: usize,
     (values, chosen): (&[String], usize),
+    orphans: &BTreeSet<String>,
 ) {
     let labels = values
         .iter()
         .enumerate()
-        .map(|(index, value)| choice_line(value, index == chosen))
+        .map(|(index, value)| choice_line(value, index == chosen, orphans))
         .chain(values.is_empty().then(|| "No allowed values".into()));
     draw(
         frame,

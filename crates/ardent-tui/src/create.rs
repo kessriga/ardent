@@ -1,5 +1,6 @@
 //! An unsaved child row belongs to the revision on which the reader began the edit.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::time::Instant;
 
@@ -225,7 +226,12 @@ impl Draft {
         Some(help)
     }
 
-    pub(super) fn lines(&self, indent: usize, width: usize) -> Vec<Line<'static>> {
+    pub(super) fn lines(
+        &self,
+        indent: usize,
+        width: usize,
+        orphans: &BTreeSet<String>,
+    ) -> Vec<Line<'static>> {
         let lead = " ".repeat(indent);
         let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
@@ -250,7 +256,12 @@ impl Draft {
                     };
                     for (i, line) in binding.value.split('\n').enumerate() {
                         let prefix = if i == 0 { label.as_str() } else { "    " };
-                        rows.push(arguments::value_preview(prefix, line, rows.len() == *row));
+                        rows.push(arguments::value_preview(
+                            prefix,
+                            line,
+                            rows.len() == *row,
+                            orphans,
+                        ));
                     }
                 }
                 rows
@@ -270,7 +281,7 @@ impl Draft {
                                 (!value.is_empty()).then_some(value.as_str())
                             };
                             let mut line = value
-                                .map(|value| render::dropdown::choice_line(value, focused))
+                                .map(|value| render::dropdown::choice_line(value, focused, orphans))
                                 .unwrap_or_default();
                             line.spans.insert(0, Span::raw(label));
                             return vec![line];
@@ -281,6 +292,7 @@ impl Draft {
                             focused.then_some(fields.caret),
                             focused && fields.selected,
                             width,
+                            orphans,
                         )
                     },
                 ));

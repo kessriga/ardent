@@ -118,6 +118,8 @@ pub struct Document {
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Live node reference choices keyed by declaration, in picker order.
     pub reference_choices: BTreeMap<String, Vec<FieldValue>>,
+    /// Target paths marked orphaned by sync in view entries or project configuration.
+    pub orphaned_references: Arc<BTreeSet<String>>,
     /// Formula and template diagnostics for this document revision.
     pub diagnostics: Vec<String>,
     /// Writable properties keyed by node index and property index in this document.
@@ -773,6 +775,7 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             properties: Default::default(),

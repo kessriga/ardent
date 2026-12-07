@@ -181,7 +181,7 @@ pub(super) fn draw(
                 let reference_colors = if index == selected {
                     Vec::new()
                 } else {
-                    compact_references(&mut display)
+                    compact_references(&mut display, &open.document.orphaned_references)
                 };
                 let property = &display;
                 let prefix = row.prefix(folds);
@@ -214,7 +214,12 @@ pub(super) fn draw(
                     return Text::from(if index == selected {
                         style.description_preview(&label, description, cells)
                     } else {
-                        style.with_description_preview(&label, description, cells)
+                        style.with_description_preview(
+                            &label,
+                            description,
+                            cells,
+                            &open.document.orphaned_references,
+                        )
                     });
                 }
                 if draft.is_none()
@@ -273,7 +278,14 @@ pub(super) fn draw(
             let row = &rows[selected];
             let column =
                 2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
-            super::dropdown::values(frame, list, anchor, column, choices);
+            super::dropdown::values(
+                frame,
+                list,
+                anchor,
+                column,
+                choices,
+                &open.document.orphaned_references,
+            );
         }
     }
     paging
@@ -388,8 +400,9 @@ mod tests {
     fn empty_lists_and_special_values_have_distinct_dropdown_labels()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
-        terminal
-            .draw(|frame| super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0)))?;
+        terminal.draw(|frame| {
+            super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0), &Default::default())
+        })?;
         let cells = terminal.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("No allowed values"));
@@ -400,7 +413,14 @@ mod tests {
         );
         let choices = ["", "(empty)", "two\nlines"].map(String::from);
         terminal.draw(|frame| {
-            super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, 1))
+            super::super::dropdown::values(
+                frame,
+                frame.area(),
+                0,
+                0,
+                (&choices, 1),
+                &Default::default(),
+            )
         })?;
         let text: String = terminal
             .backend()
@@ -432,7 +452,14 @@ mod tests {
         let pink = super::super::rgb(&super::super::property_style::REFERENCE_COLOR);
         for selected in 0..2 {
             terminal.draw(|frame| {
-                super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, selected))
+                super::super::dropdown::values(
+                    frame,
+                    frame.area(),
+                    0,
+                    0,
+                    (&choices, selected),
+                    &Default::default(),
+                )
             })?;
             let buffer = terminal.backend().buffer();
             for (index, short) in ["Ada", "A/B]"].into_iter().enumerate() {

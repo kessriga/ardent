@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use ardent_core::outline;
@@ -23,13 +24,18 @@ pub(super) fn display_property<'a>(
 
 pub(super) const REFERENCE_COLOR: Rgb = Rgb(244, 154, 193);
 
-pub(super) fn reference_name(path: &str) -> String {
-    let path = view::deleted_original_path(path).unwrap_or(path);
+fn reference_name(path: &str, orphans: &BTreeSet<String>) -> String {
+    let deleted = view::deleted_original_path(path);
+    let mut name = if deleted.is_some() || orphans.contains(path) {
+        String::from("×")
+    } else {
+        String::new()
+    };
+    let path = deleted.unwrap_or(path);
     let segment = match outline::parent_path(path) {
         Some(parent) => &path[parent.len() + 1..],
         None => path.rsplit('/').next().unwrap_or(path),
     };
-    let mut name = String::new();
     let mut chars = segment.chars();
     while let Some(ch) = chars.next() {
         name.push(if ch == '\\' {
@@ -41,8 +47,11 @@ pub(super) fn reference_name(path: &str) -> String {
     name
 }
 
-pub(super) fn compact_references(property: &mut Cow<'_, Property>) -> Vec<(Range<usize>, Rgb)> {
-    let (preview, colors) = reference_preview(&property.value);
+pub(super) fn compact_references(
+    property: &mut Cow<'_, Property>,
+    orphans: &BTreeSet<String>,
+) -> Vec<(Range<usize>, Rgb)> {
+    let (preview, colors) = reference_preview(&property.value, orphans);
     if let Cow::Owned(text) = preview {
         property.to_mut().value = text;
     }
@@ -57,14 +66,17 @@ pub(super) fn reference_markers(value: &str) -> impl Iterator<Item = (Range<usiz
     })
 }
 
-fn reference_preview(value: &str) -> (Cow<'_, str>, Vec<(Range<usize>, Rgb)>) {
+fn reference_preview<'a>(
+    value: &'a str,
+    orphans: &BTreeSet<String>,
+) -> (Cow<'a, str>, Vec<(Range<usize>, Rgb)>) {
     let mut text = String::new();
     let mut colors = Vec::new();
     let mut copied = 0;
     for (marker, path) in reference_markers(value) {
         text.push_str(&value[copied..marker.start]);
         let start = text.len();
-        text.push_str(&reference_name(path));
+        text.push_str(&reference_name(path, orphans));
         colors.push((start..text.len(), REFERENCE_COLOR));
         copied = marker.end;
     }
@@ -76,8 +88,11 @@ fn reference_preview(value: &str) -> (Cow<'_, str>, Vec<(Range<usize>, Rgb)>) {
 }
 
 /// Build a value line for unfocused fields and completion choices.
-pub(crate) fn reference_preview_line(value: &str) -> Option<Line<'static>> {
-    let (preview, colors) = reference_preview(value);
+pub(crate) fn reference_preview_line(
+    value: &str,
+    orphans: &BTreeSet<String>,
+) -> Option<Line<'static>> {
+    let (preview, colors) = reference_preview(value, orphans);
     if colors.is_empty() {
         return None;
     }
@@ -146,8 +161,9 @@ impl PropertyStyle {
         label: &str,
         description: &str,
         width: usize,
+        orphans: &BTreeSet<String>,
     ) -> Line<'static> {
-        let (preview, colors) = reference_preview(description);
+        let (preview, colors) = reference_preview(description, orphans);
         self.add(label.len() + ": ".len(), &preview, colors);
         self.description_preview(label, &preview, width)
     }
@@ -218,12 +234,18 @@ mod tests {
     fn previews_keep_filenames_ordinals_and_escaped_node_names() {
         let property = Property {
             name: "notes".into(),
-            value: r"@[dir/file.md] @[a.md#A\/B\]\#\..2] @[#deleted/0123456789abcdef0123456789abcdef/list.md#list.1/item.1] @[] @[unfinished".into(),
+            value: r"@[dir/file.md] @[other.md#list.1/item.1] @[list.md#list.1/item.1] @[a.md#A\/B\]\#\..2] @[#deleted/0123456789abcdef0123456789abcdef/list.md#list.1/item.1] @[] @[unfinished".into(),
             inline: false,
         };
         let mut display = Cow::Borrowed(&property);
-        let colors = compact_references(&mut display);
-        assert_eq!(display.value, "file.md A/B]#..2 item.1 @[] @[unfinished");
+        let colors = compact_references(
+            &mut display,
+            &BTreeSet::from(["other.md#list.1/item.1".into()]),
+        );
+        assert_eq!(
+            display.value,
+            "file.md ×item.1 item.1 A/B]#..2 ×item.1 @[] @[unfinished"
+        );
         let labels: Vec<_> = colors
             .into_iter()
             .map(|(range, color)| {
@@ -231,6 +253,9 @@ mod tests {
                 &display.value[range]
             })
             .collect();
-        assert_eq!(labels, ["file.md", "A/B]#..2", "item.1"]);
+        assert_eq!(
+            labels,
+            ["file.md", "×item.1", "item.1", "A/B]#..2", "×item.1"]
+        );
     }
 }

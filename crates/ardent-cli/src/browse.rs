@@ -86,6 +86,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                     .clone_from(&update.conflicting_tag_nodes);
                 plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
                 plugins.authored_view_nodes = update.authored_view_nodes;
+                plugins.orphaned_references = update.orphaned_references.into();
                 plugins.tag_definitions = update.tag_definitions;
                 plugins.compilation_dir = update.compilation_dir;
                 themes.recheck();
@@ -295,6 +296,7 @@ fn load(
     });
     let mut document = Document {
         reference_choices,
+        orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),
         action_revision: plugins
             .positions
