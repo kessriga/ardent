@@ -3,7 +3,7 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
-use ardent_core::properties::{DeclarationField, EditKind, Property, PropertyOwner};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property, PropertyOwner};
 use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
@@ -1131,14 +1131,35 @@ tag-definitions:
 fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> {
     for (key, kind) in [
         ("review.limit", ValueType::Integer),
+        ("@self:entry.limit", ValueType::Integer),
         ("@self:entry.limit", ValueType::IntegerList),
     ] {
         let local = key.starts_with("@self:");
         let min = kind.setting_fields()[0];
         let configured = kind.with_setting(min, "-5").map_err(io::Error::other)?;
-        let member = MemberDefinition::Type(configured);
+        let saved_kind = Cell::new(configured);
         let load = |_: &str| {
+            let member = MemberDefinition::Type(saved_kind.get());
             let mut doc = document(false)?;
+            let field = if local { "@self.limit" } else { key };
+            let node = &doc.outline.nodes[1];
+            doc.edits.insert(
+                (1, 2),
+                EditTarget {
+                    kind: EditKind::UnsetTag {
+                        type_tag: node.type_tag.clone(),
+                        declaration: saved_kind.get(),
+                        fingerprint: node.fingerprint.clone(),
+                    },
+                    file: "notes.md".into(),
+                    node: node.path.clone(),
+                    plugin: TAG_VIEW.into(),
+                    entry: "entry".into(),
+                    row_name: field.into(),
+                    field: field.into(),
+                    original: String::new(),
+                },
+            );
             if local {
                 doc.tag_entries.insert(1, "entry".into());
                 doc.local_members.insert(
@@ -1159,6 +1180,7 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
             (min, Char('x'), ""),
             (kind.setting_fields()[1], Char('e'), "9"),
         ] {
+            saved_kind.set(configured);
             let mut browser = Browser::new(files(None));
             browser.enter(&load);
             for key in [Down, Char('p')] {
@@ -1200,7 +1222,10 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
                         } if local => {
                             assert_eq!(
                                 (*field, saved),
-                                (DeclarationField::type_setting(kind, setting), &member)
+                                (
+                                    DeclarationField::type_setting(kind, setting),
+                                    &MemberDefinition::Type(configured)
+                                )
                             );
                             assert_eq!((&*target.entry, &*target.field), ("entry", "limit"));
                         }
@@ -1213,10 +1238,21 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
                         }
                         _ => unreachable!("unexpected setting writer"),
                     }
-                    Err(io::Error::other("keep the draft open"))
+                    saved_kind.set(
+                        configured
+                            .with_setting(setting, draft)
+                            .map_err(io::Error::other)?,
+                    );
+                    let (sender, pending) = mpsc::channel();
+                    sender.send(Ok(None)).expect("live receiver");
+                    Ok(pending)
                 },
             );
             assert!(submitted.get());
+            assert!(browser.poll_save(&load));
+            let screen = snapshot(&browser, 110, 50).0.join("\n");
+            let selected = format!(">   ⚬ {}: {}", setting.name, expected);
+            assert!(screen.contains(&selected), "{screen}");
         }
     }
     Ok(())

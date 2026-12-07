@@ -115,6 +115,15 @@ impl PropertyCursor {
 
 /// Keep the same field selected when its first save supplies a stored entry ID.
 fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
+    matches_field(old, new, std::convert::identity)
+}
+
+fn same_row(old: &EditTarget, new: &EditTarget) -> bool {
+    // Editing a bound changes the value writer, but the cursor still belongs to the same row.
+    matches_field(old, new, ValueType::unconfigured)
+}
+
+fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> ValueType) -> bool {
     if old.file != new.file
         || old.node != new.node
         || old.plugin != new.plugin
@@ -134,7 +143,7 @@ fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
             | EditKind::UnsetTag {
                 declaration: now, ..
             },
-        ) => was == now && (old.entry.is_empty() || old.entry == new.entry),
+        ) => kind(*was) == kind(*now) && (old.entry.is_empty() || old.entry == new.entry),
         (EditKind::UnsetStored { .. }, EditKind::Stored) => {
             old.entry.is_empty() || old.entry == new.entry
         }
@@ -1022,7 +1031,7 @@ impl Page {
                         .document
                         .edits
                         .get(&new)
-                        .is_some_and(|field| same_field(target, field));
+                        .is_some_and(|field| same_row(target, field));
                 }
                 previous
                     .document
@@ -1246,7 +1255,7 @@ impl Page {
                     self.document
                         .edits
                         .get(&(selected, index))
-                        .is_some_and(|new| same_field(target, new))
+                        .is_some_and(|new| same_row(target, new))
                 });
             if let Some(row) = row {
                 self.select_node_property(cursor, row);

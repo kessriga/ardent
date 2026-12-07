@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 23:37'
+updated_date: '2026-12-07 23:54'
 labels: []
 dependencies: []
 references:
@@ -90,6 +90,9 @@ checks.
 Extend TASK-48 with a type-owned settings API. Implement inclusive optional integer bounds for scalar and list items,
 expose them under value-type, and check existing choices and saved uses before accepting a tighter bound. Exercise
 editing, unset, creation, and reopening through the browser.
+
+Reproduce setting min on the node-local count property, correct the viewer error, and verify saving and reopening
+through the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -172,4 +175,8 @@ Integer and List<Integer> expose optional inclusive bounds through CompositeType
 saving, clearing, reopening, rejecting out-of-range values and preserving concurrent edits and unrelated YAML alias
 readers. The approved forms use schema 1. All 467 fast tests and 16 strict OpenSpec checks passed with the committed
 example fixture. The maintainer will run the final just check.
+
+The property viewer now keeps the selected bound after setting or clearing it on an empty Integer or List<Integer>
+property. Cursor restoration matches the field and the underlying type. Open value drafts still check the full type,
+including its bounds.
 <!-- SECTION:NOTES:END -->
