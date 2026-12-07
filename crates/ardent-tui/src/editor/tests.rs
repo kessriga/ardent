@@ -200,6 +200,58 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
 }
 
 #[test]
+fn vim_list_item_escapes_insert_and_operator_modes_before_canceling() {
+    use ardent_core::properties::EditKind;
+    use ardent_core::tags::{PropertyDefinition, ValueType};
+    use ardent_core::view::FieldValue;
+
+    let load = |_: &str| {
+        let mut doc = editing_document(r#"["a"]"#)?;
+        doc.declarations.insert((1, 2), "demo.words".into());
+        doc.property_definitions.insert(
+            "demo.words".into(),
+            PropertyDefinition::new("List<String>", true),
+        );
+        let target = doc.edits.get_mut(&(1, 2)).expect("fixture edit");
+        target.field = "demo.words".into();
+        target.kind = EditKind::Tag {
+            declaration: ValueType::StringList,
+            original: FieldValue::Texts(vec!["a".into()]),
+        };
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Vim;
+    browser.enter(&load);
+    let press = |browser: &mut Browser, key: KeyCode| {
+        browser.handle_key(key.into(), &Paging::default(), &load, |_, _, _| {
+            Err(io::Error::other("unexpected save"))
+        });
+    };
+    for key in [
+        Down,
+        KeyCode::Tab,
+        Char('j'),
+        Char('o'),
+        Char('i'),
+        Char('b'),
+        Esc,
+        Char('d'),
+        Esc,
+    ] {
+        press(&mut browser, key);
+    }
+    let item = browser
+        .property_cursor()
+        .and_then(|cursor| cursor.draft.as_ref())
+        .expect("item draft");
+    assert_eq!(item.mode_label(), Some("NORMAL"));
+    assert_eq!(item.text, "b");
+    press(&mut browser, Esc);
+    assert!(browser.property_cursor().expect("cursor").draft.is_none());
+}
+
+#[test]
 fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_empty() {
     use ardent_core::tags::PropertyDefinition;
     use ardent_core::view::FieldValue;

@@ -243,11 +243,6 @@ impl PropertyCursor {
             return false;
         };
         match key {
-            KeyCode::Esc => {
-                self.draft = None;
-                self.error = None;
-                true
-            }
             KeyCode::Enter => match draft.confirm_list_item(document) {
                 Ok(ready) => {
                     self.error = None;
