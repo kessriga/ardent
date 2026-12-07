@@ -72,15 +72,30 @@ impl Snapshot {
             .kind()
             .map(ValueType::choice_kind)
             == Some(ValueType::Reference);
-        if reference {
+        let local = target.plugin == TAG_VIEW;
+        if reference || local {
             let project = root.parent().ok_or_else(stale)?;
+            let sources = if reference {
+                sources
+            } else {
+                let owner = sources
+                    .iter()
+                    .find(|(file, _)| file == &target.file)
+                    .ok_or_else(stale)?;
+                std::slice::from_ref(owner)
+            };
             let context = Context::read(root, sources)?;
+            if local && !context.source_hashes.contains_key(&target.file) {
+                return Err(stale());
+            }
             for (file, hash) in context.source_hashes {
                 if structure::content_hash(&read_regular(project, Path::new(&file))?) != hash {
                     return Err(stale());
                 }
                 uses.revisions.insert(format!("source/{file}"), hash);
             }
+        }
+        if reference {
             for (path, stored) in &files {
                 uses.revisions.insert(
                     path.to_string_lossy().into_owned(),
@@ -88,7 +103,6 @@ impl Snapshot {
                 );
             }
         }
-        let local = target.plugin == TAG_VIEW;
         if !local {
             if config
                 .tag_definitions

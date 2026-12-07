@@ -130,6 +130,29 @@ impl Fixture {
         })
     }
 
+    fn local_target(&self) -> TestResult<EditTarget> {
+        let view = self.view(MAIN_VIEW)?;
+        let entry = &view.entries[0];
+        let id = entry.id.clone().ok_or("missing entry id")?;
+        Ok(EditTarget {
+            kind: EditKind::FixedChoices {
+                member: entry
+                    .properties
+                    .get("state")
+                    .ok_or("missing local state")?
+                    .clone(),
+                changes: None,
+            },
+            file: "notes.md".into(),
+            node: entry.anchor.link.path.clone(),
+            plugin: TAG_VIEW.into(),
+            row_name: format!("@self:{id}.state"),
+            entry: id,
+            field: "state".into(),
+            original: String::new(),
+        })
+    }
+
     fn saved_bytes(&self) -> TestResult<Vec<Vec<u8>>> {
         [config::FILE_NAME, MAIN_VIEW, OTHER_VIEW]
             .iter()
@@ -139,7 +162,7 @@ impl Fixture {
 }
 
 fn draft(dir: &Path, target: &mut EditTarget) -> TestResult<usize> {
-    let uses = uses(dir, target, &[])?;
+    let uses = uses(dir, target, &[(target.file.clone(), None)])?;
     let count = uses.values.len();
     let EditKind::FixedChoices { member, changes } = &mut target.kind else {
         return Err("expected fixed choices".into());
@@ -208,26 +231,10 @@ fn saving_a_project_choice_renames_and_replaces_all_qualified_uses() -> TestResu
 #[test]
 fn saving_a_local_choice_only_changes_its_owning_entry() -> TestResult {
     let fixture = Fixture::open()?;
-    let view = fixture.view(MAIN_VIEW)?;
-    let entry = &view.entries[0];
-    let id = entry.id.clone().ok_or("missing entry id")?;
-    let mut target = EditTarget {
-        kind: EditKind::FixedChoices {
-            member: entry
-                .properties
-                .get("state")
-                .ok_or("missing local state")?
-                .clone(),
-            changes: None,
-        },
-        file: "notes.md".into(),
-        node: entry.anchor.link.path.clone(),
-        plugin: TAG_VIEW.into(),
-        row_name: format!("@self:{id}.state"),
-        entry: id,
-        field: "state".into(),
-        original: String::new(),
-    };
+    let project = Project::new(fixture.project.path());
+    crate::sync::run_at(&project, crate::sync::Run::Browse { verify: None })
+        .map_err(|why| why.to_string())?;
+    let mut target = fixture.local_target()?;
     let other = fs::read(fixture.dir.join(OTHER_VIEW))?;
     assert_eq!(draft(&fixture.dir, &mut target)?, 1);
     views::save_edit(&Project::new(fixture.project.path()), &target, "", &|| true)?;
@@ -245,6 +252,38 @@ fn saving_a_local_choice_only_changes_its_owning_entry() -> TestResult {
         fs::read_to_string(fixture.dir.join(config::FILE_NAME))?,
         CONFIG
     );
+    Ok(())
+}
+
+#[test]
+fn replacing_a_local_choice_rechecks_its_source_before_publication() -> TestResult {
+    let fixture = Fixture::open()?;
+    let project = Project::new(fixture.project.path());
+    let report = crate::sync::run_at(&project, crate::sync::Run::Browse { verify: None })
+        .map_err(|why| why.to_string())?;
+    let mut target = fixture.local_target()?;
+    draft(&fixture.dir, &mut target)?;
+    let before = fixture.saved_bytes()?;
+    let source = fixture.project.path().join(&target.file);
+    let previous = fs::read(&source)?;
+    fs::write(&source, "# Replaced before the draft\n")?;
+    let stale_preview = uses(&fixture.dir, &target, &report.files)
+        .expect_err("the local declaration's cached owner has changed");
+    assert!(
+        stale_preview.to_string().contains("changed"),
+        "{stale_preview}"
+    );
+    fs::write(&source, previous)?;
+    let error = super::commit(&fixture.dir, &report, &target, &|| {
+        fs::write(&source, "# Replaced owner\n")
+            .expect("replace the source after the edit was prepared");
+        true
+    })
+    .expect_err("the local declaration's owner changed");
+    assert!(error.to_string().contains("changed"), "{error}");
+    assert_eq!(fs::read_to_string(source)?, "# Replaced owner\n");
+    assert_eq!(fixture.saved_bytes()?, before);
+    assert!(!fixture.dir.join(".pending-reorder.yaml").exists());
     Ok(())
 }
 
