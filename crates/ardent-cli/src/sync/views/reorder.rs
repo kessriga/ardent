@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::{config, outline, structure, yaml};
+use ardent_core::{config, outline, structure, view::DeletedSubtree, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -34,6 +34,8 @@ pub(in crate::sync) struct Receipt {
     identities: Option<Revisions<FileIdentity>>,
     paths: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted: Option<DeletedSubtree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     config: Option<Revisions<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
 }
@@ -53,11 +55,11 @@ pub(in crate::sync) fn stage(
     file: &str,
     original: &[u8],
     candidate: &[u8],
-    paths: &BTreeMap<String, String>,
+    (paths, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
     approved: &actions::TagRevisions,
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
-    if paths.is_empty() {
+    if paths.is_empty() && deleted.is_none() {
         return Ok(None);
     }
     let dir = root.join(ARDENT_DIR);
@@ -70,8 +72,18 @@ pub(in crate::sync) fn stage(
         )));
     }
     let mut views = BTreeMap::new();
+    let mut used = BTreeSet::new();
     for (path, mut stored) in all {
-        if !stored.view.remap_node_paths(paths) {
+        if let Some(deleted) = deleted {
+            for entry in &stored.view.entries {
+                entry.visit_node_paths(|p| {
+                    if deleted.fingerprints.contains_key(p) {
+                        used.insert(p.to_owned());
+                    }
+                });
+            }
+        }
+        if !stored.view.remap_after_deletion(paths, deleted) {
             continue;
         }
         let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
@@ -90,7 +102,7 @@ pub(in crate::sync) fn stage(
         let after = structure::content_hash(encoded.as_bytes());
         views.insert(path, Revisions { before, after });
     }
-    let config = stage_config(&dir, paths)?;
+    let config = stage_config(&dir, paths, deleted, &mut used)?;
     if views.is_empty() && config.is_none() {
         return Ok(None);
     }
@@ -104,7 +116,13 @@ pub(in crate::sync) fn stage(
     }
     let before = target.identity()?;
     let receipt = Receipt {
-        schema: if config.is_some() { 3 } else { 2 },
+        schema: if deleted.is_some() {
+            4
+        } else if config.is_some() {
+            3
+        } else {
+            2
+        },
         identities: Some(Revisions {
             before,
             after: replacement.map_or(before, |staged| staged.identity),
@@ -115,6 +133,17 @@ pub(in crate::sync) fn stage(
             after: structure::content_hash(candidate),
         },
         paths: paths.clone(),
+        deleted: deleted.map(|original| DeletedSubtree {
+            root: original.root.clone(),
+            id: original.id.clone(),
+            fingerprints: used
+                .into_iter()
+                .filter_map(|path| {
+                    let fingerprint = original.fingerprints.get(&path)?.clone();
+                    Some((path, fingerprint))
+                })
+                .collect(),
+        }),
         config,
         views,
     };
@@ -146,13 +175,22 @@ pub(in crate::sync) fn stage(
 fn stage_config(
     dir: &Path,
     paths: &BTreeMap<String, String>,
+    deleted: Option<&DeletedSubtree>,
+    used: &mut BTreeSet<String>,
 ) -> io::Result<Option<Revisions<String>>> {
     let path = Path::new(config::FILE_NAME);
     let bytes = read_regular(dir, path)?;
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let updated = config_references::remap(text, paths)?;
+    let updated = config_references::remap(text, paths, deleted)?;
     if text == updated {
         return Ok(None);
+    }
+    if let Some(deleted) = deleted {
+        used.extend(
+            config_references::yaml::paths(text)?
+                .into_iter()
+                .filter(|path| deleted.fingerprints.contains_key(path)),
+        );
     }
     Target::open(dir, path, &bytes)?.stage(updated.as_bytes())?;
     Ok(Some(Revisions {
@@ -176,10 +214,19 @@ impl Receipt {
         };
         let destinations: BTreeSet<_> = self.paths.values().collect();
         if (self.schema >= 2) != self.identities.is_some()
-            || (self.schema == 3) != self.config.is_some()
+            || (self.schema < 3 && self.config.is_some())
+            || (self.schema == 3 && self.config.is_none())
+            || (self.schema == 4) != self.deleted.is_some()
+            || self.deleted.as_ref().is_some_and(|deleted| {
+                !deleted.is_valid()
+                    || outline::parent_path(&deleted.root).is_none()
+                    || actions::source_file(&deleted.root) != self.file
+                    || self.source.before == self.source.after
+                    || self.paths.keys().any(|path| deleted.contains(path))
+            })
             || self.file.is_empty()
             || !normal(Path::new(&self.file))
-            || self.paths.is_empty()
+            || (self.paths.is_empty() && self.deleted.is_none())
             || (self.views.is_empty() && self.config.is_none())
             || destinations.len() != self.paths.len()
             || self.paths.iter().any(|(old, new)| {
@@ -274,10 +321,10 @@ impl Receipt {
             }
             let encoded = if path == Path::new(config::FILE_NAME) {
                 let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-                config_references::remap(text, &self.paths)?
+                config_references::remap(text, &self.paths, self.deleted.as_ref())?
             } else {
                 let mut view = parse_view(path, &bytes)?;
-                view.remap_node_paths(&self.paths);
+                view.remap_after_deletion(&self.paths, self.deleted.as_ref());
                 files::serialize(&view, MAX_SOURCE_BYTES)?
             };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
@@ -310,8 +357,8 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let receipt: Receipt = match yaml::read(text, 3) {
-        Err(yaml::ReadError::UnknownSchema(Some(version @ (1 | 2)))) => yaml::read(text, version),
+    let receipt: Receipt = match yaml::read(text, 4) {
+        Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=3))) => yaml::read(text, version),
         result => result,
     }
     .map_err(io::Error::other)?;

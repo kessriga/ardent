@@ -9,7 +9,7 @@ use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry, ViewFile};
+use ardent_core::view::{self, AnchorIndex, FieldValue, Reference, Status, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -46,7 +46,7 @@ pub(super) fn validate(
             let node = &entry.anchor.link.path;
             let type_tag = index.node_type(node);
             // An orphan retains values contributed by its missing type until the anchor resolves.
-            if type_tag.is_none() && entry.anchor.link.status == Status::Orphan {
+            if type_tag.is_none() && entry.anchor.link.status.is_orphan() {
                 continue;
             }
             if let Err(error) = assignment(definitions, type_tag, entry) {
@@ -83,6 +83,7 @@ pub(super) fn validate_config_references(
     candidates: &Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
+    stored: &[Reference],
 ) -> io::Result<()> {
     let mut references = definitions.tag_field_references().peekable();
     if references.peek().is_none() {
@@ -94,7 +95,18 @@ pub(super) fn validate_config_references(
         .flat_map(|(_, entries)| entries)
         .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
         .collect();
+    let deleted: BTreeSet<_> = stored
+        .iter()
+        .filter(|reference| {
+            reference.status == Status::Deleted
+                && view::deleted_original_path(&reference.path).is_some()
+        })
+        .map(|reference| reference.path.as_str())
+        .collect();
     for (owner, key, path, required) in references {
+        if deleted.contains(path) {
+            continue;
+        }
         let reason = match index.node_type(path) {
             None => {
                 // A failed assignment can be the only declaration of this named child.
@@ -316,4 +328,35 @@ pub(crate) fn tag_properties(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::config::Config;
+
+    #[test]
+    fn a_deleted_tag_field_requires_matching_stored_metadata() -> io::Result<()> {
+        let path = "#deleted/0123456789abcdef0123456789abcdef/notes.md#item.1";
+        let text = format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{target: reference}}\n    fields: {{review.target: '@[{path}]'}}\n"
+        );
+        let config = Config::from_yaml(&text).map_err(io::Error::other)?;
+        let candidates = Candidates::new();
+        let index = AnchorIndex::new([]);
+        let check = |refs: &[Reference]| {
+            validate_config_references(&candidates, &config.tag_definitions, &index, refs)
+        };
+        let mut saved = Reference {
+            path: path.into(),
+            fingerprint: "1234567890abcdef".into(),
+            status: Status::Deleted,
+            was: None,
+        };
+        check(std::slice::from_ref(&saved))?;
+        assert!(check(&[]).is_err());
+        saved.path.push_str("/another");
+        assert!(check(&[saved]).is_err());
+        Ok(())
+    }
 }

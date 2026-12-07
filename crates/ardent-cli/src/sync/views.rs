@@ -91,6 +91,7 @@ pub(super) fn sync(
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
     invalid_views: &HashSet<String>,
+    config_refs: &[view::Reference],
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
@@ -166,7 +167,8 @@ pub(super) fn sync(
             report.conflicting_tag_nodes =
                 tags::validate(&mut candidates, definitions, &index, &mut report.errors);
             let reference_error = if complete && unreadable.is_empty() {
-                tags::validate_config_references(&candidates, definitions, &index).err()
+                tags::validate_config_references(&candidates, definitions, &index, config_refs)
+                    .err()
             } else {
                 None
             };
@@ -204,7 +206,7 @@ pub(super) fn sync(
                 .filter(|candidate| {
                     candidate.valid
                         && !candidate.entry.fields.is_empty()
-                        && candidate.entry.anchor.link.status != view::Status::Orphan
+                        && !candidate.entry.anchor.link.status.is_orphan()
                 })
                 .map(|candidate| candidate.entry.anchor.link.path.clone())
                 .collect();

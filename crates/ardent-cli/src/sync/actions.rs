@@ -15,7 +15,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{DeletedSubtree, ViewFile};
 use ardent_format::{CreationOffers, FormatPlugin};
 
 mod choices;
@@ -57,6 +57,7 @@ pub(crate) struct PreparedEdit {
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
     pub(crate) displaced: BTreeSet<String>,
+    pub(crate) deleted: Option<DeletedSubtree>,
     pub(crate) remapped: BTreeMap<String, String>,
 }
 
@@ -94,6 +95,7 @@ impl Selection {
         bytes: Vec<u8>,
         stored: Option<StoredInitialization>,
         remapped: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
     ) -> StagedSource {
         StagedSource {
             bytes,
@@ -101,7 +103,7 @@ impl Selection {
                 .map(StoredInitialization::into_view)
                 .or_else(|| self.tags.local_view().cloned())
                 .map(|mut view| {
-                    view.remap_node_paths(remapped);
+                    view.remap_after_deletion(remapped, deleted);
                     (self.tags.disk_revision.clone(), view)
                 }),
         }
@@ -611,7 +613,7 @@ impl Selection {
             &self.file,
             &self.bytes,
             &edit.bytes,
-            &edit.remapped,
+            (&edit.remapped, edit.deleted.as_ref()),
             approved,
             (&target, replacement.as_ref()),
         )?;

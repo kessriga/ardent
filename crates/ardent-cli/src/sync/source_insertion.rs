@@ -38,6 +38,7 @@ pub(super) fn prepare(
     Ok((
         PreparedEdit {
             stored: None,
+            deleted: None,
             remapped: Default::default(),
             bytes,
             path: child.path.clone(),

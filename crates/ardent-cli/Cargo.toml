@@ -12,6 +12,7 @@ path = "src/main.rs"
 tempfile.workspace = true
 base64 = "0.22.1"
 blake3 = "1.8.7"
+getrandom = "0.4.3"
 ardent-core.workspace = true
 ardent-tui = { path = "../ardent-tui" }
 notify = "9"

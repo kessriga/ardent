@@ -521,6 +521,7 @@ fn run_with_lock(
         &walk.files,
         &mut views,
         &invalid_views,
+        &config.refs,
         &mode,
         &mut report,
     ) {

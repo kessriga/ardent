@@ -7,7 +7,7 @@ use std::path::Path;
 use ardent_core::config::Config;
 use ardent_core::outline;
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::{AnchorIndex, Reference, Status};
+use ardent_core::view::{AnchorIndex, DeletedSubtree, Reference, Status};
 use serde::Deserialize;
 
 use super::{definition_edit, settings};
@@ -98,23 +98,43 @@ fn resolve_with_stored_refs<'a>(
     Ok((rewritten, recovers_existing))
 }
 
-pub(in crate::sync) fn remap(text: &str, paths: &BTreeMap<String, String>) -> io::Result<String> {
+pub(in crate::sync) fn remap(
+    text: &str,
+    paths: &BTreeMap<String, String>,
+    deleted: Option<&DeletedSubtree>,
+) -> io::Result<String> {
     let authored: BTreeSet<_> = yaml::paths(text)?;
     let replacements: BTreeMap<_, _> = authored
         .iter()
-        .filter_map(|path| Some((path.clone(), outline::remap_path(paths, path)?)))
+        .filter_map(|path| {
+            let new = deleted
+                .and_then(|subtree| subtree.address(path))
+                .or_else(|| outline::remap_path(paths, path))?;
+            Some((path.clone(), new))
+        })
         .collect();
     if replacements.is_empty() {
         return Ok(text.to_owned());
     }
+    let mut previous: BTreeMap<_, _> = metadata(text)?
+        .into_iter()
+        .map(|r| (r.path.clone(), r))
+        .collect();
     let mut refs = BTreeMap::new();
-    for mut reference in metadata(text)? {
-        if authored.contains(&reference.path) {
-            if let Some(new) = replacements.get(&reference.path) {
+    for path in authored {
+        let reference = if let Some(mut reference) = previous.remove(&path) {
+            if !deleted.is_some_and(|subtree| reference.retire(subtree))
+                && let Some(new) = replacements.get(&path)
+            {
                 reference.path.clone_from(new);
             }
-            refs.insert(reference.path.clone(), reference);
-        }
+            reference
+        } else if let Some(reference) = deleted.and_then(|subtree| subtree.reference(&path)) {
+            reference
+        } else {
+            continue;
+        };
+        refs.insert(reference.path.clone(), reference);
     }
     yaml::rewrite(text, &replacements, &refs.into_values().collect::<Vec<_>>())
 }

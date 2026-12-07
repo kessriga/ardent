@@ -1,5 +1,6 @@
 //! Stored view entries read from per-source YAML files. The host owns their anchors and the plugin owns their fields.
 
+mod deleted;
 mod resolve;
 
 use std::collections::{BTreeSet, HashSet};
@@ -11,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::outline::{Node, Outline};
 use crate::tags::Members;
 use crate::yaml::{self, ReadError};
+pub use deleted::{DeletedSubtree, deleted_original_path};
 pub use resolve::{AnchorIndex, ParentMoves};
 
 /// Field order is part of the view plugin interface.
@@ -166,6 +168,13 @@ pub enum Status {
     Confirmed,
     Unconfirmed,
     Orphan,
+    Deleted,
+}
+
+impl Status {
+    pub fn is_orphan(self) -> bool {
+        matches!(self, Self::Orphan | Self::Deleted)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -183,12 +192,13 @@ impl Reference {
         if self.path.is_empty() {
             return Err("empty node path");
         }
-        if self.fingerprint.len() != 16
-            || !self
-                .fingerprint
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        let reserved = self.path.starts_with(deleted::PREFIX);
+        if reserved != (self.status == Status::Deleted)
+            || (reserved && deleted_original_path(&self.path).is_none())
         {
+            return Err("a deleted reference needs a valid deleted address and deleted status");
+        }
+        if !valid_fingerprint(&self.fingerprint) {
             return Err("invalid fingerprint");
         }
         if self.was.is_some() != (self.status == Status::Unconfirmed) {
@@ -196,6 +206,13 @@ impl Reference {
         }
         Ok(())
     }
+}
+
+fn valid_fingerprint(fingerprint: &str) -> bool {
+    fingerprint.len() == 16
+        && fingerprint
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -230,6 +247,9 @@ impl Anchor {
 
     /// Locate the saved text inside the resolved node. Line offsets disambiguate repeated quotes.
     pub fn resolve_quote(&mut self, node: &[u8], previous_path: &str) {
+        if self.link.status == Status::Deleted {
+            return;
+        }
         let Some(quote) = self.quote.as_deref() else {
             return;
         };
@@ -294,7 +314,7 @@ impl Anchor {
 
     /// Looks up the display target in this source file. A surviving path takes precedence over the fingerprint.
     pub fn target(&self, outline: &Outline) -> Option<usize> {
-        if self.link.status == Status::Orphan {
+        if self.link.status.is_orphan() {
             return None;
         }
         let root = &outline.nodes.first()?.path;
@@ -548,7 +568,7 @@ mod tests {
             ]),
         );
         let paths = BTreeMap::from([(first.into(), last.into()), (last.into(), first.into())]);
-        assert!(entry.remap_node_paths(&paths));
+        assert!(entry.remap_node_paths(&paths, None));
         assert_eq!(entry.anchor.link.path, last_child);
         assert_eq!(entry.refs[0], entry.anchor.link);
         assert_eq!(entry.refs[0].was.as_deref(), Some("m.md#old"));
@@ -561,6 +581,79 @@ mod tests {
                 format!("@[{last}]"),
             ])
         );
+        Ok(())
+    }
+
+    #[test]
+    fn deleted_references_survive_a_reused_path_and_fingerprint()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::collections::BTreeMap;
+
+        let mut file = ViewFile::from_yaml(FIXTURE)?;
+        let entry = &mut file.entries[0];
+        let first = entry.anchor.link.path.clone();
+        let fingerprint = entry.anchor.link.fingerprint.clone();
+        let child = format!(r"{first}/part\]one");
+        let survivor = "notes.md#list.1/item.3";
+        entry.anchor.link.status = Status::Unconfirmed;
+        entry.anchor.link.was = Some("notes.md#earlier".into());
+        entry.disabled_action_candidates.insert(survivor.into());
+        entry.refs.push(entry.anchor.link.clone());
+        entry.fields.insert(
+            "links".into(),
+            FieldValue::Texts(vec![
+                format!("@[{child}]"),
+                format!("@[{first}]"),
+                format!("@[{survivor}]"),
+            ]),
+        );
+        let deleted = DeletedSubtree {
+            root: first.clone(),
+            id: "0123456789abcdef0123456789abcdef".into(),
+            fingerprints: BTreeMap::from([
+                (first.clone(), fingerprint.clone()),
+                (child.clone(), fingerprint.clone()),
+            ]),
+        };
+        let mapped = BTreeMap::from([(survivor.into(), first.clone())]);
+        assert!(file.remap_after_deletion(&mapped, Some(&deleted)));
+        let entry = &mut file.entries[0];
+        let anchor = entry.anchor.link.clone();
+        let captured = deleted.reference(&child).ok_or("missing child")?;
+        assert_eq!(entry.refs, [captured.clone(), anchor.clone()]);
+        assert_eq!(anchor.fingerprint, fingerprint);
+        assert_eq!(anchor.status, Status::Deleted);
+        assert_eq!(anchor.was, None);
+        assert_eq!(deleted_original_path(&anchor.path), Some(first.as_str()));
+        assert!(entry.disabled_action_candidates.is_empty());
+        assert_eq!(
+            entry.fields["links"],
+            FieldValue::Texts(vec![
+                format!("@[{}]", captured.path),
+                format!("@[{}]", anchor.path),
+                format!("@[{first}]")
+            ])
+        );
+        assert_eq!(
+            Reference::path_in_text(&format!("@[{}]", captured.path)),
+            Some(captured.path.as_str())
+        );
+        let current = outline(&[(&first, &fingerprint)]);
+        let index = AnchorIndex::new([("notes.md", &current)]);
+        assert_eq!(entry.anchor.target(&current), None);
+        assert_eq!(index.resolve_exact(&mut entry.anchor.link), None);
+        assert_eq!(index.resolve(&mut entry.anchor.link), None);
+        index.resolve_exact_refs(entry);
+        index.resolve_refs(entry);
+        index.update_refs_after_edit(entry);
+        assert_eq!(entry.anchor.link, anchor);
+        assert_eq!(entry.refs[0], captured);
+        assert_eq!(entry.refs[1], anchor);
+        assert_eq!(
+            entry.refs[2],
+            index.reference(&first).ok_or("missing survivor")?
+        );
+        assert_eq!(ViewFile::from_yaml(&yaml::to_string(&file)?)?, file);
         Ok(())
     }
 
@@ -650,7 +743,7 @@ mod tests {
         entry
             .fields
             .insert("@self.next".into(), FieldValue::Text(format!("@[{other}]")));
-        assert!(entry.remap_node_paths(&BTreeMap::from([(other.into(), moved.into())])));
+        assert!(entry.remap_node_paths(&BTreeMap::from([(other.into(), moved.into())]), None));
         assert_eq!(entry.properties["next"], choices(&[renamed, moved]));
         assert_eq!(
             entry.fields["@self.next"],

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::Outline;
 use ardent_core::structure::Structure;
-use ardent_core::view::{AnchorIndex, ParentMoves, Status, ViewEntry};
+use ardent_core::view::{AnchorIndex, ParentMoves, ViewEntry};
 use ardent_core::{layout, yaml};
 use ardent_format::{Backlink, MAX_SOURCE_BYTES, ViewHost, ViewPlugin};
 use serde::{Deserialize, Serialize};
@@ -149,7 +149,7 @@ fn incoming<'a>(
             let entry = &candidate.entry;
             let mut targets = Vec::new();
             let mut remaining = room;
-            for link in entry.refs.iter().filter(|r| r.status != Status::Orphan) {
+            for link in entry.refs.iter().filter(|r| !r.status.is_orphan()) {
                 let size = size_of::<Backlink>()
                     + link.path.len()
                     + entry.anchor.link.path.len()

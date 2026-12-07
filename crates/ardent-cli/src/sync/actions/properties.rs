@@ -541,6 +541,7 @@ impl Selection {
             .collect();
         Ok(PreparedEdit {
             stored: None,
+            deleted: None,
             remapped,
             bytes: candidate,
             path,

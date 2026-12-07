@@ -453,6 +453,11 @@ choices. This includes choices nobody has selected. Ardent keeps the target fing
 the project's `config.yaml` under `refs`. Keep that metadata in version control so sync can recover the same targets
 after a cache rebuild.
 
+When you delete a node in Ardent, its saved references become orphans. Their markers take the form
+`@[#deleted/<deletion-id>/<former node path>]`. The marker and its `status: deleted` record identify that deletion, so a
+link to a deleted list item stays distinct from a link to the next item that takes its place. View entries anchored to
+the deleted node keep their fields and declarations under the same orphan address.
+
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
 `fields`. Each description belongs to that entity. Every property declaration has type `#property`, which inherits from
@@ -695,11 +700,11 @@ bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.s
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
 key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
 several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
-Esc to cancel. After sync, the outline selects the surviving parent, including a parent that has become empty. If its
-visibility setting hides empty nodes, it disappears when you move to another node. Structural types inherit
-`delete-node` and `move-node` from `#node`. The picker offers it when the format can remove the subtree atomically and
-deletion is enabled on the selected node. Disabling deletion on a child still allows its parent to be deleted with all
-its descendants.
+Esc to cancel. When deletion renumbers the remaining siblings, references to those siblings follow their new paths.
+After sync, the outline selects the surviving parent, including a parent that has become empty. If its visibility
+setting hides empty nodes, it disappears when you move to another node. Structural types inherit `delete-node` and
+`move-node` from `#node`. The picker offers it when the format can remove the subtree atomically and deletion is enabled
+on the selected node. Disabling deletion on a child still allows its parent to be deleted with all its descendants.
 
 To edit a Rust signature, select the function and press `p`, or use Tab to select its first inline property. Select
 `return-type`, press `e`, enter `u32` and press Enter. On a free function, you can set `visibility` to `pub(crate)` the

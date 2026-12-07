@@ -80,3 +80,56 @@ by editing its marker. Sync SHALL preserve unrelated settings and comments.
 
 - **WHEN** an Ardent action moves two siblings with identical fingerprints and verifies their new positions
 - **THEN** references in project configuration and view entries continue to point to their original siblings
+
+#### Scenario: Delete the first of three numbered items
+
+- **GIVEN** project configuration and view entries refer to the second and third items
+- **WHEN** an Ardent deletion removes the first item and verifies the survivors at positions one and two
+- **THEN** the references follow the second and third items to those positions, even if they have identical content
+- **AND** another sync preserves the updated paths
+
+#### Scenario: A surviving node takes the path of a deleted node
+
+- **GIVEN** a property offers two numbered siblings as fixed choices and a view entry refers to both
+- **WHEN** an Ardent action deletes the first sibling and the second takes its path
+- **THEN** the first choice, its saved values and any view anchors for that node retain the former path in a distinct
+  orphan address even when both siblings have identical fingerprints
+- **AND** the second choice and its saved values still resolve to the surviving node
+- **AND** deleting another node at the same path produces a separate orphan
+- **AND** clearing the cache and syncing preserves each identity
+
+### Requirement: Recover saved references after a deletion
+
+Before publishing a verified deletion that changes saved references, Ardent SHALL write a schema-4
+`.ardent/.pending-reorder.yaml` record with the deletion ID, subtree root, referenced targets’ fingerprints, survivor
+path changes and affected file revisions. Recovery SHALL finish interrupted updates with that same ID, even after the
+derived cache is cleared.
+
+#### Scenario: An interruption occurs during publication
+
+- **GIVEN** Ardent has published the edited source and only some of the affected view files
+- **WHEN** the reader clears the cache and runs sync
+- **THEN** recovery finishes the remaining files with the recorded deletion ID
+- **AND** another sync preserves the updated files
+
+## MODIFIED Requirements
+
+### Requirement: Link status
+
+The status of an anchor or a `refs` item SHALL be `confirmed`, `unconfirmed`, `orphan` or `deleted`. An orphan whose
+target disappeared outside an Ardent action SHALL keep its last known path and fingerprint for later resolution. When an
+Ardent action verifies a deletion, references to the deleted subtree SHALL use `deleted` and preserve their
+fingerprints. The stored path and the path in each inline marker SHALL be
+`#deleted/<deletion-id>/<former canonical node path>`. The ID SHALL consist of 32 lowercase hexadecimal digits and
+identify the same deletion in every file. Sync SHALL keep these references detached from live nodes.
+
+#### Scenario: Orphan in the Markdown example
+
+- **WHEN** no node matches the anchor of entry `m3tz8e5kdp`
+- **THEN** its anchor keeps `path: docs/spec.md#Glossary` and `fingerprint: 1c0d7e6a9b2f4053`, with `status: orphan`
+
+#### Scenario: Delete a target before its marker has been synced
+
+- **WHEN** a reader writes a reference to a descendant and deletes its ancestor through Ardent before the next sync
+- **THEN** the marker records the deletion and its reference record keeps the descendant's fingerprint from before the
+  edit

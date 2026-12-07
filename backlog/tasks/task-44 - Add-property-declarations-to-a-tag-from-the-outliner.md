@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 10:20'
+updated_date: '2026-12-07 11:26'
 labels: []
 dependencies:
   - TASK-43
@@ -67,6 +67,9 @@ choices. Add regression tests and rerun just check-fast.
 
 Track every project Reference in fields, named child defaults and fixed choices, even before selection. Store the target
 fingerprints with the project config and use the same path resolution and verified moves as view references.
+
+Keep references on surviving siblings when a verified deletion changes their node paths. Exercise configured and stored
+references, source actions, repeat sync and the collision where a survivor occupies a deleted path.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -114,4 +117,10 @@ Project config now stores target fingerprints under refs. A packaged terminal ru
 unselected Reference on its first save. Integration tests moved both choices after a cache rebuild, recovered renamed
 tag fields and named child defaults, and kept references attached through a verified sibling swap. An interrupted swap
 replayed once and preserved a competing config edit.
+
+Verified deletions preserve references to renumbered survivors and give each deletion a 128-bit ID from the operating
+system. Deleted targets retain their former node paths and fingerprints across project configuration and view entries.
+In an interruption test, the process stopped after publishing the source and one of 120 views. With the cache cleared,
+sync recovered all 120 views with the same deletion ID. The previous binary rejected the new status and preserved
+affected files.
 <!-- SECTION:NOTES:END -->

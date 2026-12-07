@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{NODE, TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, ParentMoves, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, ParentMoves, Status, ViewEntry, ViewFile};
 
 use super::{Context, Files, blocked, parse, read_regular, resolve, tags, view_path};
 
@@ -96,7 +96,8 @@ pub(super) fn project(
     let entries = files
         .iter()
         .filter(|(path, _)| tags::is_tag_file(path) && !blocked(root, path, unreadable))
-        .flat_map(|(_, file)| &file.view.entries);
+        .flat_map(|(_, file)| &file.view.entries)
+        .filter(|entry| entry.anchor.link.status != Status::Deleted);
     for entry in entries {
         let old = &entry.anchor.link.path;
         if entry.anchor.link.fingerprint == empty && index.node_type(old).is_none() {

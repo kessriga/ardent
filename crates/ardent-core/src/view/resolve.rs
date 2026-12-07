@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
 
-use super::{FieldValue, Reference, Status, ViewEntry, ViewFile};
+use super::{
+    DeletedSubtree, FieldValue, Reference, Status, ViewEntry, ViewFile, deleted,
+    deleted_original_path,
+};
 use crate::outline::{self, Node, Outline};
 use crate::tags::{DeclarationValue, MemberDefinition, ValueType};
 
@@ -19,7 +22,7 @@ pub struct ParentMoves(BTreeMap<String, Reference>);
 
 impl ParentMoves {
     pub fn record(&mut self, original: &str, recovered: &Reference) {
-        if original != recovered.path && recovered.status != Status::Orphan {
+        if original != recovered.path && !recovered.status.is_orphan() {
             self.0.insert(original.into(), recovered.clone());
         }
     }
@@ -93,6 +96,9 @@ impl<'a> AnchorIndex<'a> {
     }
 
     fn exact_target(&self, path: &str, fingerprint: Option<&str>) -> Option<(&Target<'a>, Status)> {
+        if path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         if let Some(target) = self.paths.get(path) {
             return Some((target, Status::Confirmed));
         }
@@ -136,6 +142,9 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
+        if link.path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         let (target, status) = self
             .exact_target(&link.path, Some(&link.fingerprint))
             .or_else(|| {
@@ -157,6 +166,9 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a link and return the source that owns its target, retrying previously orphaned links.
     pub fn resolve(&self, link: &mut Reference) -> Option<&'a str> {
+        if link.path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         if let Some(file) = self.resolve_exact(link) {
             return Some(file);
         }
@@ -248,9 +260,18 @@ impl<'a> AnchorIndex<'a> {
 impl ViewFile {
     /// Apply a verified sibling permutation once to links in this file, including project-defined children.
     pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
+        self.remap_after_deletion(paths, None)
+    }
+
+    /// Apply deletion and survivor correspondence against the same original addresses.
+    pub fn remap_after_deletion(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
+    ) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
-            changed |= entry.remap_node_paths(paths);
+            changed |= entry.remap_node_paths(paths, deleted);
         }
         changed
     }
@@ -259,6 +280,11 @@ impl ViewFile {
 impl ViewEntry {
     /// Visit each node path whose position an authored entry can distinguish, in stored order.
     pub fn visit_node_paths(&self, mut visit: impl FnMut(&str)) {
+        let mut visit = |path: &str| {
+            if !path.starts_with(deleted::PREFIX) {
+                visit(path);
+            }
+        };
         visit(&self.anchor.link.path);
         for path in &self.disabled_action_candidates {
             visit(path);
@@ -294,29 +320,65 @@ impl ViewEntry {
         }
     }
 
-    pub(super) fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
-        if paths.is_empty() {
+    pub(super) fn remap_node_paths(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
+    ) -> bool {
+        if paths.is_empty() && deleted.is_none() {
             return false;
         }
-        let remap = |path: &str| outline::remap_path(paths, path);
+        let survivor = |path: &str| {
+            if path.starts_with(deleted::PREFIX) {
+                None
+            } else {
+                outline::remap_path(paths, path)
+            }
+        };
         let mut changed = false;
         for link in std::iter::once(&mut self.anchor.link).chain(&mut self.refs) {
-            if let Some(new) = remap(&link.path) {
+            if deleted.is_some_and(|subtree| link.retire(subtree)) {
+                changed = true;
+            } else if let Some(new) = survivor(&link.path) {
                 link.path = new;
                 changed = true;
             }
         }
-        self.disabled_action_candidates = std::mem::take(&mut self.disabled_action_candidates)
-            .into_iter()
-            .map(|path| match remap(&path) {
-                Some(new) => {
-                    changed = true;
-                    new
+        let candidates = std::mem::take(&mut self.disabled_action_candidates);
+        for path in candidates {
+            if self.anchor.link.status == Status::Deleted
+                || deleted.is_some_and(|d| d.address(&path).is_some())
+            {
+                changed = true;
+                continue;
+            }
+            if let Some(new) = survivor(&path) {
+                changed = true;
+                self.disabled_action_candidates.insert(new);
+            } else {
+                self.disabled_action_candidates.insert(path);
+            }
+        }
+        let mut added = HashMap::new();
+        self.visit_reference_texts_mut(|text| {
+            changed |= rewrite_paths(text, |path| {
+                if let Some(link) = deleted.and_then(|subtree| subtree.reference(path)) {
+                    let address = link.path.clone();
+                    added.entry(address.clone()).or_insert(link);
+                    Some(address)
+                } else {
+                    survivor(path)
                 }
-                None => path,
-            })
-            .collect();
-        self.visit_reference_texts_mut(|text| changed |= rewrite_paths(text, remap));
+            });
+        });
+        for link in &self.refs {
+            added.remove(&link.path);
+        }
+        if !added.is_empty() {
+            self.refs.extend(added.into_values());
+            // Metadata captured before the first sync must still follow marker order in the journaled view.
+            AnchorIndex::new([]).update_refs_after_edit(self);
+        }
         changed
     }
 
@@ -379,7 +441,11 @@ impl Reference {
     pub fn path_in_text(text: &str) -> Option<&str> {
         let body = text.strip_prefix("@[")?;
         let end = reference_end(body)?;
-        (end > 0 && end + 1 == body.len()).then(|| &body[..end])
+        let path = &body[..end];
+        (end > 0
+            && end + 1 == body.len()
+            && (!path.starts_with(deleted::PREFIX) || deleted_original_path(path).is_some()))
+        .then_some(path)
     }
 }
 

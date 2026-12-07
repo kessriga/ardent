@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use ardent_core::{config, outline};
+use ardent_core::{config, outline, view};
 
 use super::{files::Files, read_regular};
 
@@ -85,6 +85,9 @@ fn position_hashes(views: &Files, references: &[String]) -> BTreeMap<String, Str
 }
 
 fn numbered(path: &str) -> bool {
+    if view::deleted_original_path(path).is_some() {
+        return false;
+    }
     let mut current = path;
     while let Some(parent) = outline::parent_path(current) {
         if current.rsplit_once('.').is_some_and(|(_, digits)| {

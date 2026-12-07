@@ -29,6 +29,7 @@ struct ReviewedStep {
     action: Step,
     path: String,
     hash: String,
+    deletion_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -269,7 +270,7 @@ impl Plan {
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
-            if edit.stored.is_some() || !edit.remapped.is_empty() {
+            if edit.stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty() {
                 let (path, revision) = selected.tag_revision();
                 let first = tag_revisions
                     .entry(path.to_owned())
@@ -278,13 +279,19 @@ impl Plan {
                     return Err(io::Error::other("The tag view changed during review."));
                 }
             }
-            let stage = selected.stage(edit.bytes, edit.stored, &edit.remapped);
+            let stage = selected.stage(
+                edit.bytes,
+                edit.stored,
+                &edit.remapped,
+                edit.deleted.as_ref(),
+            );
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 action,
                 path: edit.path,
                 hash,
+                deletion_id: edit.deleted.map(|d| d.id),
             });
             staged.insert(file, stage);
         }
@@ -335,7 +342,11 @@ impl ReviewedPlan {
             let mut result = || {
                 let selected = project.select(&target, Some(revision), Some(active))?;
                 selected.commit_reviewed(project, &mut tag_revisions, |selected| {
-                    let (edit, hash) = action.prepare(selected, &target, active)?;
+                    let (mut edit, hash) = action.prepare(selected, &target, active)?;
+                    // Subsequent reviewed steps have already staged this deleted address in their tag views.
+                    if let (Some(deleted), Some(id)) = (&mut edit.deleted, &reviewed.deletion_id) {
+                        deleted.id.clone_from(id);
+                    }
                     if edit.path != reviewed.path || hash != reviewed.hash {
                         return Err(io::Error::other(
                             "The proposed edit changed. Review the plan again.",

@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ardent_core::view::FieldValue;
+use ardent_core::view::{DeletedSubtree, FieldValue, Status};
 use ardent_core::{config, layout::ARDENT_DIR};
 
 use super::{RECORD, Target, parse, recover, require_settled, stage};
@@ -22,6 +22,15 @@ enum Interruption {
 }
 
 fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> {
+    let paths = BTreeMap::from([(ONE.into(), TWO.into()), (TWO.into(), ONE.into())]);
+    interrupted_change(after, at, (&paths, None))
+}
+
+fn interrupted_change(
+    after: &[u8],
+    at: Interruption,
+    change: (&BTreeMap<String, String>, Option<&DeletedSubtree>),
+) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
@@ -46,7 +55,6 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
             "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{note: 'See @[{ONE}/child] and @[{TWO}].'}}\n"
         ),
     )?;
-    let paths = BTreeMap::from([(ONE.into(), TWO.into()), (TWO.into(), ONE.into())]);
     let target = Target::open(root, Path::new(SOURCE), OLD)?;
     let replacement = (after != OLD).then(|| target.stage(after)).transpose()?;
     assert!(
@@ -55,7 +63,7 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
             SOURCE,
             OLD,
             after,
-            &paths,
+            change,
             &BTreeMap::new(),
             (&target, replacement.as_ref())
         )?
@@ -111,6 +119,62 @@ fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()>
     recover(root)?;
     recover(root)?;
     assert_swapped(root)
+}
+
+#[test]
+fn recover_deletion_without_renumbering_from_persisted_fingerprints() -> io::Result<()> {
+    let child = format!("{ONE}/child");
+    let unused = format!("{TWO}/unused");
+    let deleted = DeletedSubtree {
+        root: "notes.md#list.1".into(),
+        id: "0123456789abcdef0123456789abcdef".into(),
+        fingerprints: [
+            (ONE.to_owned(), "0123456789abcdef".into()),
+            (TWO.to_owned(), "fedcba9876543210".into()),
+            (child.clone(), "1010101010101010".into()),
+            (unused.clone(), "2020202020202020".into()),
+        ]
+        .into(),
+    };
+    let dir = interrupted_change(
+        b"",
+        Interruption::AfterPublication,
+        (&BTreeMap::new(), Some(&deleted)),
+    )?;
+    let root = dir.path();
+    let metadata = root.join(ARDENT_DIR);
+    let record = fs::read_to_string(metadata.join(RECORD))?;
+    let receipt: super::Receipt = ardent_core::yaml::read(&record, 4).map_err(io::Error::other)?;
+    let captured = receipt.deleted.expect("persisted deletion");
+    assert_eq!(captured.id, deleted.id);
+    assert_eq!(captured.fingerprints.len(), 3);
+    assert!(!captured.fingerprints.contains_key(&unused));
+    let before_incoming = fs::read(metadata.join(INCOMING))?;
+    let malformed = record.replace("1010101010101010", "incomplete");
+    fs::write(metadata.join(RECORD), malformed)?;
+    let error = recover(root).expect_err("invalid deleted fingerprint");
+    assert!(error.to_string().contains("Invalid saved reorder record"));
+    assert_eq!(fs::read(metadata.join(INCOMING))?, before_incoming);
+    fs::write(metadata.join(RECORD), &record)?;
+    recover(root)?;
+    let expected = deleted.reference(&child).expect("known deleted child");
+    assert_eq!(expected.status, Status::Deleted);
+    let saved = fs::read_to_string(metadata.join(config::FILE_NAME))?;
+    let config = config::Config::from_yaml(&saved).map_err(io::Error::other)?;
+    assert_eq!(config.refs.as_slice(), std::slice::from_ref(&expected));
+    let view = parse(&fs::read(metadata.join(VIEW))?)?;
+    assert_eq!(
+        view.entries[0].anchor.link,
+        deleted.reference(ONE).expect("deleted anchor")
+    );
+    // Replay with the source and config published but the incoming view still at its original revision.
+    fs::write(metadata.join(RECORD), record)?;
+    fs::write(metadata.join(INCOMING), before_incoming)?;
+    recover(root)?;
+    assert_eq!(fs::read_to_string(metadata.join(config::FILE_NAME))?, saved);
+    let view = parse(&fs::read(metadata.join(INCOMING))?)?;
+    assert!(view.entries[0].refs.contains(&expected));
+    require_settled(root)
 }
 
 #[test]

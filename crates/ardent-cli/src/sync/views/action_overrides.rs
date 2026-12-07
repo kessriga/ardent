@@ -92,7 +92,9 @@ impl action_tags::ActionTags {
         let mut index = None;
         for (path, file_tags) in &self.files {
             for entry in &file_tags.view.entries {
-                if !entry.fields.contains_key(DISABLED_ACTIONS) {
+                if entry.anchor.link.status == Status::Deleted
+                    || !entry.fields.contains_key(DISABLED_ACTIONS)
+                {
                     continue;
                 }
                 let index = index.get_or_insert_with(|| AnchorIndex::new([(file, outline)]));
