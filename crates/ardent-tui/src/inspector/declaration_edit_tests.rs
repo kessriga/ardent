@@ -719,6 +719,57 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Char('p'), Enter, KeyCode::End] {
+        press(&mut browser, key);
+    }
+    let choices = |b: &Browser| {
+        b.property_cursor()
+            .expect("viewer")
+            .draft
+            .as_ref()
+            .expect("creation draft")
+            .value_choices()
+            .expect("type picker")
+            .0
+            .to_vec()
+    };
+    let scalars = ["String", "Boolean", "Integer", "Number", "Tag", "Reference"];
+    assert_eq!(choices(&browser), [scalars.as_slice(), &["List"]].concat());
+    press(&mut browser, Enter);
+    assert_eq!(choices(&browser), scalars);
+    assert!(
+        snapshot(&browser, 110, 50)
+            .0
+            .join("\n")
+            .contains("item type:")
+    );
+    press(&mut browser, KeyCode::End);
+    press(&mut browser, Enter);
+    assert_eq!(
+        choices(&browser),
+        ["Unrestricted", "Fixed options", "Target tag"]
+    );
+    let submitted = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, _, _| {
+            assert!(matches!(&target.kind, EditKind::AddProperty { member, .. }
+            if member.property_definition().kind() == Some(ValueType::ReferenceList)));
+            submitted.set(true);
+            Err(io::Error::other("keep the draft open"))
+        },
+    );
+    assert!(submitted.get());
+}
+
+#[test]
 fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
     let owner = Cell::new("parse");
     let load = |_: &str| {

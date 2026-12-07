@@ -9,13 +9,7 @@ use crate::inspector::InspectionSubject;
 use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Page, Screen};
 
-const KINDS: &[ValueType] = &[
-    ValueType::String,
-    ValueType::Boolean,
-    ValueType::Integer,
-    ValueType::Number,
-    ValueType::Tag,
-    ValueType::Reference,
+const LIST_TYPES: &[ValueType] = &[
     ValueType::StringList,
     ValueType::BooleanList,
     ValueType::IntegerList,
@@ -24,11 +18,18 @@ const KINDS: &[ValueType] = &[
     ValueType::ReferenceList,
 ];
 
+fn scalar_names() -> impl Iterator<Item = String> {
+    LIST_TYPES
+        .iter()
+        .map(|kind| kind.choice_kind().type_name().to_owned())
+}
+
 #[derive(Default, PartialEq)]
 enum Field {
     #[default]
     Name,
     Kind,
+    ItemKind,
     Restriction,
     Option,
     TargetTag,
@@ -230,12 +231,17 @@ impl Draft {
         if form.field != Field::Name {
             rows.push((
                 "property.value-type",
-                form.kind
-                    .map(|kind| kind.type_name().to_owned())
-                    .unwrap_or_default(),
+                if form.field == Field::ItemKind {
+                    "List".into()
+                } else {
+                    form.kind
+                        .map(|kind| kind.type_name().to_owned())
+                        .unwrap_or_default()
+                },
             ));
         }
         match form.field {
+            Field::ItemKind => rows.push(("item type", String::new())),
             Field::Restriction => rows.push(("restriction", String::new())),
             Field::Option => {
                 let kind = form.kind?;
@@ -261,7 +267,7 @@ impl Draft {
             Field::Option => "Enter add value · Enter on empty save · Esc cancel",
             Field::TargetTag => "Enter tag ID · Enter save · Esc cancel",
             Field::Restriction => "j/k or ↑/↓ choose · Enter confirm · Esc cancel",
-            Field::Kind => "j/k or ↑/↓ choose · Enter select · Esc cancel",
+            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select · Esc cancel",
             Field::Name => "Enter next · Esc cancel",
         })
     }
@@ -284,20 +290,31 @@ impl Draft {
                 self.target.field = current.to_owned();
                 self.target.row_name = current.to_owned();
                 self.choices = Some(ValueChoices::from_values(
-                    KINDS
-                        .iter()
-                        .map(|kind| kind.type_name().to_owned())
+                    scalar_names()
+                        .chain(std::iter::once("List".into()))
                         .collect(),
                     "String",
                 ));
                 form.field = Field::Kind;
             }
-            Field::Kind => {
-                let kind = KINDS
+            Field::Kind if current == "List" => {
+                self.choices = Some(ValueChoices::from_values(
+                    scalar_names().collect(),
+                    "String",
+                ));
+                form.field = Field::ItemKind;
+            }
+            Field::Kind | Field::ItemKind => {
+                let list = LIST_TYPES
                     .iter()
                     .copied()
-                    .find(|kind| kind.type_name().to_owned() == current)
+                    .find(|kind| kind.choice_kind().type_name() == current)
                     .ok_or("Choose a supported value type.")?;
+                let kind = if form.field == Field::ItemKind {
+                    list
+                } else {
+                    list.choice_kind()
+                };
                 form.kind = Some(kind);
                 let mut restrictions = vec!["Unrestricted".into(), "Fixed options".into()];
                 if kind.choice_kind() == ValueType::Reference {
