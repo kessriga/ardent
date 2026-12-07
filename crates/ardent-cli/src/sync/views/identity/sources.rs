@@ -26,7 +26,8 @@ fn load(root: &Path) -> Sources {
 fn referenced_sources(view: &ViewFile) -> BTreeSet<String> {
     let mut sources = BTreeSet::new();
     for entry in &view.entries {
-        entry.visit_node_paths(|path| {
+        // This index depends only on sidecar bytes. Include potential markers and filter by declaration in positions.
+        entry.visit_node_paths(None, |path| {
             if numbered(path) {
                 sources.insert(actions::source_file(path));
             }

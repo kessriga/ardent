@@ -121,7 +121,8 @@ pub(in crate::sync) fn commit(
     }
     if target.entry.is_empty() && matches!(target.kind, EditKind::AddProperty { .. }) {
         let revision = actions::action_revision(format, &hash);
-        let positions = identity::positions(root, &files)?.remove(&target.file);
+        let positions =
+            identity::positions(root, &files, &report.tag_definitions)?.remove(&target.file);
         if identity::with_suffix(revision, positions) != target.original {
             return Err(stale());
         }
@@ -250,7 +251,7 @@ fn snapshot(
         root,
         &files,
         &context,
-        &index,
+        (&index, &report.tag_definitions),
         false,
         &mut unreadable,
         &mut errors,
@@ -333,7 +334,7 @@ fn replace_tag_field(
     })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {
-        index.update_refs_after_edit(entry);
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
     }
     Ok(())
 }
@@ -367,7 +368,7 @@ fn replace_field(
         ));
     }
     if target.original.contains("@[") || accepted.contains("@[") {
-        index.update_refs_after_edit(entry);
+        index.update_refs_after_edit(entry, None);
     }
     Ok(())
 }

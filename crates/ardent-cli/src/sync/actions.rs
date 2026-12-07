@@ -103,7 +103,11 @@ impl Selection {
                 .map(StoredInitialization::into_view)
                 .or_else(|| self.tags.local_view().cloned())
                 .map(|mut view| {
-                    view.remap_after_deletion(remapped, deleted);
+                    view.remap_after_deletion(
+                        remapped,
+                        deleted,
+                        Some(&self.definitions.fixed_string_fields()),
+                    );
                     (self.tags.disk_revision.clone(), view)
                 }),
         }
@@ -614,7 +618,7 @@ impl Selection {
             &self.bytes,
             &edit.bytes,
             (&edit.remapped, edit.deleted.as_ref()),
-            approved,
+            (approved, &self.definitions),
             (&target, replacement.as_ref()),
         )?;
         let publish = match replacement {

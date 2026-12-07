@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::ops::{Deref, Index};
 
@@ -102,6 +103,17 @@ pub enum MemberDefinition {
 }
 
 impl MemberDefinition {
+    pub(crate) fn is_fixed_string(&self) -> bool {
+        matches!(
+            self,
+            Self::Detailed {
+                kind: ValueType::String,
+                allowed_values: Some(_),
+                ..
+            }
+        )
+    }
+
     pub fn draft(
         kind: ValueType,
         allowed_values: Option<Vec<super::DeclarationValue>>,
@@ -173,6 +185,18 @@ impl TagDefinitions {
                     .iter()
                     .map(|(owner, tag)| (owner.as_str(), &tag.properties)),
             )
+    }
+
+    /// Qualified project fields whose fixed String choices keep marker-shaped text literal.
+    pub fn fixed_string_fields(&self) -> BTreeSet<String> {
+        self.project_members()
+            .flat_map(|(owner, members)| {
+                members
+                    .iter()
+                    .filter(|(_, member)| member.is_fixed_string())
+                    .map(move |(name, _)| format!("{owner}.{name}"))
+            })
+            .collect()
     }
 
     /// Includes declarations shown when inspecting another tag's named child defaults.

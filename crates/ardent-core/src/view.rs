@@ -530,13 +530,13 @@ mod tests {
             .fields
             .insert("text".into(), FieldValue::Text(format!("@[{}]", old.path)));
         let original = entry.clone();
-        index.resolve_exact_refs(entry);
+        index.resolve_exact_refs(entry, None);
         assert_eq!(entry, &original);
 
         let fingerprint = "1234567812345678";
         let exact = outline(&[(&old.path, fingerprint)]);
         let index = AnchorIndex::new([("notes.md", &exact)]);
-        index.resolve_exact_refs(entry);
+        index.resolve_exact_refs(entry, None);
         assert_eq!(entry.refs[0].fingerprint, fingerprint);
         assert_eq!(
             index.resolve_exact(&mut entry.anchor.link),
@@ -568,7 +568,7 @@ mod tests {
             ]),
         );
         let paths = BTreeMap::from([(first.into(), last.into()), (last.into(), first.into())]);
-        assert!(entry.remap_node_paths(&paths, None));
+        assert!(entry.remap_node_paths(&paths, None, None));
         assert_eq!(entry.anchor.link.path, last_child);
         assert_eq!(entry.refs[0], entry.anchor.link);
         assert_eq!(entry.refs[0].was.as_deref(), Some("m.md#old"));
@@ -616,7 +616,7 @@ mod tests {
             ]),
         };
         let mapped = BTreeMap::from([(survivor.into(), first.clone())]);
-        assert!(file.remap_after_deletion(&mapped, Some(&deleted)));
+        assert!(file.remap_after_deletion(&mapped, Some(&deleted), None));
         let entry = &mut file.entries[0];
         let anchor = entry.anchor.link.clone();
         let captured = deleted.reference(&child).ok_or("missing child")?;
@@ -643,9 +643,9 @@ mod tests {
         assert_eq!(entry.anchor.target(&current), None);
         assert_eq!(index.resolve_exact(&mut entry.anchor.link), None);
         assert_eq!(index.resolve(&mut entry.anchor.link), None);
-        index.resolve_exact_refs(entry);
-        index.resolve_refs(entry);
-        index.update_refs_after_edit(entry);
+        index.resolve_exact_refs(entry, None);
+        index.resolve_refs(entry, None);
+        index.update_refs_after_edit(entry, None);
         assert_eq!(entry.anchor.link, anchor);
         assert_eq!(entry.refs[0], captured);
         assert_eq!(entry.refs[1], anchor);
@@ -679,7 +679,7 @@ mod tests {
             ]),
         );
         let index = AnchorIndex::new([("notes.md", &outline)]);
-        index.resolve_refs(entry);
+        index.resolve_refs(entry, None);
         assert_eq!(
             entry
                 .refs
@@ -696,7 +696,7 @@ mod tests {
             ])
         );
         let first = entry.clone();
-        index.resolve_refs(entry);
+        index.resolve_refs(entry, None);
         assert_eq!(entry, &first);
         Ok(())
     }
@@ -728,22 +728,26 @@ mod tests {
             .properties
             .insert("next".into(), choices(&[old, other]));
         let mut visited = Vec::new();
-        entry.visit_node_paths(|p| visited.push(p.to_owned()));
+        entry.visit_node_paths(None, |p| visited.push(p.to_owned()));
         assert!(visited.ends_with(&[old.to_owned(), other.to_owned()]));
 
         let before = outline(&[(old, "0000000000000001"), (other, "0000000000000002")]);
-        AnchorIndex::new([("notes.md", &before)]).update_refs_after_edit(entry);
+        AnchorIndex::new([("notes.md", &before)]).update_refs_after_edit(entry, None);
         assert!(entry.refs.iter().any(|r| r.path == old));
         assert!(entry.refs.iter().any(|r| r.path == other));
         let after = outline(&[(renamed, "0000000000000001"), (other, "0000000000000002")]);
-        AnchorIndex::new([("notes.md", &after)]).resolve_refs(entry);
+        AnchorIndex::new([("notes.md", &after)]).resolve_refs(entry, None);
         assert_eq!(entry.properties["next"], choices(&[renamed, other]));
         assert!(!entry.fields.contains_key("@self.next"));
 
         entry
             .fields
             .insert("@self.next".into(), FieldValue::Text(format!("@[{other}]")));
-        assert!(entry.remap_node_paths(&BTreeMap::from([(other.into(), moved.into())]), None));
+        assert!(entry.remap_node_paths(
+            &BTreeMap::from([(other.into(), moved.into())]),
+            None,
+            None
+        ));
         assert_eq!(entry.properties["next"], choices(&[renamed, moved]));
         assert_eq!(
             entry.fields["@self.next"],
@@ -777,7 +781,7 @@ mod tests {
         entry
             .fields
             .insert("note".into(), FieldValue::Text("@[notes.md#Old]".into()));
-        index.update_refs_after_edit(entry);
+        index.update_refs_after_edit(entry, None);
         assert_eq!(entry.refs.len(), 2);
         assert_eq!(entry.refs[0].path, "notes.md#New");
         assert_eq!(entry.refs[0].status, Status::Confirmed);

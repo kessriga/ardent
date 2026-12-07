@@ -4,12 +4,12 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use ardent_core::{config, outline, view};
+use ardent_core::{config, outline, tags::TagDefinitions, view};
 
 use super::{files::Files, read_regular};
 
 mod sources;
-use crate::sync::{actions, config_references};
+use crate::sync::{actions, config_references, settings};
 pub(super) use sources::remember;
 
 #[derive(Clone, Default)]
@@ -28,7 +28,11 @@ impl Snapshot {
 
 pub(crate) fn suffix(root: &Path, file: &str) -> io::Result<Option<String>> {
     let views = sources::for_source(root, file)?;
-    Ok(positions(root, &views)?.remove(file))
+    let bytes = read_regular(root, Path::new(config::FILE_NAME))?;
+    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    let config = settings::project(root, text, settings::Read::Browse).map_err(io::Error::other)?;
+    let references = config_references::yaml::occurrences(text)?;
+    Ok(position_hashes(&views, &references, &config.tag_definitions).remove(file))
 }
 
 pub(crate) fn with_suffix(mut revision: String, suffix: Option<String>) -> String {
@@ -39,18 +43,28 @@ pub(crate) fn with_suffix(mut revision: String, suffix: Option<String>) -> Strin
     revision
 }
 
-pub(super) fn positions(root: &Path, views: &Files) -> io::Result<BTreeMap<String, String>> {
+pub(super) fn positions(
+    root: &Path,
+    views: &Files,
+    definitions: &TagDefinitions,
+) -> io::Result<BTreeMap<String, String>> {
     let bytes = read_regular(root, Path::new(config::FILE_NAME))?;
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let references = config_references::yaml::occurrences(text)?;
-    Ok(position_hashes(views, &references))
+    Ok(position_hashes(views, &references, definitions))
 }
 
-fn position_hashes(views: &Files, references: &[String]) -> BTreeMap<String, String> {
+fn position_hashes(
+    views: &Files,
+    references: &[String],
+    definitions: &TagDefinitions,
+) -> BTreeMap<String, String> {
     let mut hashes = BTreeMap::new();
+    let fixed_strings = definitions.fixed_string_fields();
     for (view_path, stored) in views {
+        let project = super::tags::is_tag_file(view_path).then_some(&fixed_strings);
         for (index, entry) in stored.view.entries.iter().enumerate() {
-            entry.visit_node_paths(|path| {
+            entry.visit_node_paths(project, |path| {
                 if !numbered(path) {
                     return;
                 }
@@ -114,8 +128,8 @@ mod tests {
             "a.md#list.1/item.2".into(),
         ];
         let after = [before[2].clone(), before[1].clone(), before[0].clone()];
-        let original = position_hashes(&Files::new(), &before);
-        let moved = position_hashes(&Files::new(), &after);
+        let original = position_hashes(&Files::new(), &before, &Default::default());
+        let moved = position_hashes(&Files::new(), &after, &Default::default());
         assert_ne!(original["a.md"], moved["a.md"]);
         assert_eq!(original["b.md"], moved["b.md"]);
     }
@@ -133,6 +147,7 @@ mod tests {
                     files::Stored { view, digest: None },
                 )]),
                 &[],
+                &Default::default(),
             ))
         };
         let original = hashes("4k2m9qx7tb", "m3tz8e5kdp")?;

@@ -64,7 +64,7 @@ fn interrupted_change(
             OLD,
             after,
             change,
-            &BTreeMap::new(),
+            (&BTreeMap::new(), &Default::default()),
             (&target, replacement.as_ref())
         )?
         .is_some()

@@ -104,7 +104,9 @@ fn apply_to_entry(
                 kind: ValueType::Reference, allowed_values: Some(choices), ..
             } if !choices.is_empty())
             {
-                context.index().update_refs_after_edit(entry);
+                context
+                    .index()
+                    .update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
             }
         }
         EditKind::UnsetTag { .. } => {
@@ -120,7 +122,9 @@ fn apply_to_entry(
             super::super::reference_choices::validate(root, report, &definition, draft)?;
             entry.fields.insert(target.field.clone(), value);
             if draft.contains("@[") {
-                context.index().update_refs_after_edit(entry);
+                context
+                    .index()
+                    .update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
             }
         }
         _ => return Err(stale()),

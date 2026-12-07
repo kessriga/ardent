@@ -10,10 +10,12 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::{files, parse, parse_view, read_regular};
+use super::{files, parse, parse_view, read_regular, tags};
 use crate::staging::Stage;
+use crate::sync::settings;
 use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, config_references, source, source_insertion};
+use ardent_core::tags::TagDefinitions;
 
 const RECORD: &str = ".pending-reorder.yaml";
 
@@ -56,7 +58,7 @@ pub(in crate::sync) fn stage(
     original: &[u8],
     candidate: &[u8],
     (paths, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
-    approved: &actions::TagRevisions,
+    (approved, definitions): (&actions::TagRevisions, &TagDefinitions),
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
     if paths.is_empty() && deleted.is_none() {
@@ -73,17 +75,19 @@ pub(in crate::sync) fn stage(
     }
     let mut views = BTreeMap::new();
     let mut used = BTreeSet::new();
+    let fixed_strings = definitions.fixed_string_fields();
     for (path, mut stored) in all {
+        let project = tags::is_tag_file(&path).then_some(&fixed_strings);
         if let Some(deleted) = deleted {
             for entry in &stored.view.entries {
-                entry.visit_node_paths(|p| {
+                entry.visit_node_paths(project, |p| {
                     if deleted.fingerprints.contains_key(p) {
                         used.insert(p.to_owned());
                     }
                 });
             }
         }
-        if !stored.view.remap_after_deletion(paths, deleted) {
+        if !stored.view.remap_after_deletion(paths, deleted, project) {
             continue;
         }
         let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
@@ -323,9 +327,27 @@ impl Receipt {
                 let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
                 config_references::remap(text, &self.paths, self.deleted.as_ref())?
             } else {
-                let mut view = parse_view(path, &bytes)?;
-                view.remap_after_deletion(&self.paths, self.deleted.as_ref());
-                files::serialize(&view, MAX_SOURCE_BYTES)?
+                let remap = |definitions| {
+                    let mut view = parse_view(path, &bytes)?;
+                    view.remap_after_deletion(&self.paths, self.deleted.as_ref(), definitions);
+                    files::serialize(&view, MAX_SOURCE_BYTES)
+                };
+                // The recorded digest also identifies receipts written before fixed strings were literal.
+                let generic = remap(None);
+                if tags::is_tag_file(path)
+                    && !generic
+                        .as_ref()
+                        .is_ok_and(|text| structure::content_hash(text.as_bytes()) == rev.after)
+                {
+                    let config = read_regular(&dir, Path::new(config::FILE_NAME))?;
+                    let text = std::str::from_utf8(&config).map_err(io::Error::other)?;
+                    let definitions = settings::project(&dir, text, settings::Read::Browse)
+                        .map_err(io::Error::other)?
+                        .tag_definitions;
+                    remap(Some(&definitions.fixed_string_fields()))?
+                } else {
+                    generic?
+                }
             };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));

@@ -157,7 +157,7 @@ pub(super) fn sync(
             root,
             &files,
             &context,
-            &index,
+            (&index, &report.tag_definitions),
             complete,
             &mut unreadable,
             &mut report.errors,
@@ -231,7 +231,7 @@ pub(super) fn sync(
         }
         if verified {
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(root, &files)?;
+                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
@@ -247,7 +247,7 @@ pub(super) fn sync(
         if next == signature {
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(root, &files)?;
+                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
                 context::save(root, &next)?;

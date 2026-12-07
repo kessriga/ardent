@@ -186,3 +186,77 @@ fn deletion_captures_unsynced_markers_to_descendants_without_any_sibling_renumbe
     );
     Ok(())
 }
+
+#[test]
+fn deletion_keeps_marker_shaped_fixed_strings_and_retires_actual_references() -> TestResult {
+    use ardent_core::view::{FieldValue, Status, ViewFile, deleted_original_path};
+
+    let project = Project::new()?;
+    let literal = "@[people.md#Team/Bea]";
+    let target = "people.md#Team/Ada";
+    let view_path = ".ardent/views/README.md/@tags.yaml";
+    project.write(
+        "people.md",
+        "# Team\n\n## Ada\n\nReviewer.\n\n## Bea\n\nAuthor.\n",
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        &format!(
+            "schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    color: '#334455'
+    properties:
+      label: {{value-type: string, allowed-values: ['{literal}']}}
+"
+        ),
+    )?;
+    project.write(
+        view_path,
+        &format!(
+            "schema: 1
+entries:
+- anchor: {{path: 'README.md#Readme', fingerprint: '0000000000000000', status: confirmed}}
+  properties:
+    label: {{value-type: string, allowed-values: ['@[{target}]']}}
+    reviewer: reference
+    note: string
+  fields:
+    tags: [review]
+    review.label: '{literal}'
+    '@self.label': '@[{target}]'
+    '@self.reviewer': '@[{target}]'
+    '@self.note': 'Ask @[{target}]'
+  refs:
+    - {{path: 'people.md#Team/Bea', fingerprint: '0000000000000000', status: confirmed}}
+"
+        ),
+    )?;
+    project.sync()?.assert_success();
+    successful(action(&project, &["run", "people.md#Team", "delete-node"])?)?;
+    project.sync()?.assert_success();
+
+    let saved = ViewFile::from_yaml(&fs::read_to_string(project.path(view_path))?)?;
+    let entry = &saved.entries[0];
+    assert_eq!(
+        entry.fields["review.label"],
+        FieldValue::Text(literal.into())
+    );
+    assert_eq!(
+        entry.fields["@self.label"],
+        FieldValue::Text(format!("@[{target}]"))
+    );
+    let [retired] = entry.refs.as_slice() else {
+        return Err("only the referenced reviewer should have a saved reference".into());
+    };
+    assert_eq!(retired.status, Status::Deleted);
+    assert_eq!(deleted_original_path(&retired.path), Some(target));
+    let marker = format!("@[{}]", retired.path);
+    assert_eq!(
+        entry.fields["@self.note"],
+        FieldValue::Text(format!("Ask {marker}"))
+    );
+    assert_eq!(entry.fields["@self.reviewer"], FieldValue::Text(marker));
+    Ok(())
+}

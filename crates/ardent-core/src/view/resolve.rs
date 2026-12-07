@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use indexmap::IndexMap;
 
@@ -7,13 +7,23 @@ use super::{
     deleted_original_path,
 };
 use crate::outline::{self, Node, Outline};
-use crate::tags::{DeclarationValue, MemberDefinition, ValueType};
+use crate::tags::{DeclarationValue, MemberDefinition, Members, ValueType};
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
     file: &'a str,
     root: &'a str,
     node: &'a Node,
+}
+
+fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: &str) -> bool {
+    let Some(project) = project else { return false };
+    match key.strip_prefix("@self.") {
+        Some(name) => local
+            .get(name)
+            .is_some_and(MemberDefinition::is_fixed_string),
+        None => project.contains(key),
+    }
 }
 
 /// Source assignments recovered before their project children are composed.
@@ -206,23 +216,28 @@ impl<'a> AnchorIndex<'a> {
     }
 
     /// Rewrite inline node paths and rebuild refs in their order of first appearance.
-    pub fn resolve_refs(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, Self::resolve);
+    pub fn resolve_refs(&self, entry: &mut ViewEntry, project: Option<&BTreeSet<String>>) {
+        self.rebuild_refs(entry, project, Self::resolve);
     }
 
     /// Update only references whose exact paths exist in the available outlines.
-    pub fn resolve_exact_refs(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, Self::resolve_exact);
+    pub fn resolve_exact_refs(&self, entry: &mut ViewEntry, project: Option<&BTreeSet<String>>) {
+        self.rebuild_refs(entry, project, Self::resolve_exact);
     }
 
     /// Rebuild the list after a field edit, retaining the metadata of references still present.
-    pub fn update_refs_after_edit(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, |_, _| None);
+    pub fn update_refs_after_edit(
+        &self,
+        entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
+    ) {
+        self.rebuild_refs(entry, project, |_, _| None);
     }
 
     fn rebuild_refs(
         &self,
         entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
         resolve: fn(&Self, &mut Reference) -> Option<&'a str>,
     ) {
         let previous = std::mem::take(&mut entry.refs)
@@ -234,7 +249,9 @@ impl<'a> AnchorIndex<'a> {
             })
             .collect();
         let mut refs = IndexMap::new();
-        entry.visit_reference_texts_mut(|text| self.rewrite_text(text, &previous, &mut refs));
+        entry.visit_reference_texts_mut(project, |text| {
+            self.rewrite_text(text, &previous, &mut refs)
+        });
         entry.refs = refs.into_values().collect();
     }
 
@@ -260,7 +277,7 @@ impl<'a> AnchorIndex<'a> {
 impl ViewFile {
     /// Apply a verified sibling permutation once to links in this file, including project-defined children.
     pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
-        self.remap_after_deletion(paths, None)
+        self.remap_after_deletion(paths, None, None)
     }
 
     /// Apply deletion and survivor correspondence against the same original addresses.
@@ -268,10 +285,11 @@ impl ViewFile {
         &mut self,
         paths: &BTreeMap<String, String>,
         deleted: Option<&DeletedSubtree>,
+        project: Option<&BTreeSet<String>>,
     ) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
-            changed |= entry.remap_node_paths(paths, deleted);
+            changed |= entry.remap_node_paths(paths, deleted, project);
         }
         changed
     }
@@ -279,7 +297,11 @@ impl ViewFile {
 
 impl ViewEntry {
     /// Visit each node path whose position an authored entry can distinguish, in stored order.
-    pub fn visit_node_paths(&self, mut visit: impl FnMut(&str)) {
+    pub fn visit_node_paths(
+        &self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&str),
+    ) {
         let mut visit = |path: &str| {
             if !path.starts_with(deleted::PREFIX) {
                 visit(path);
@@ -297,7 +319,10 @@ impl ViewEntry {
                 visit(&text[range]);
             }
         };
-        for field in self.fields.values() {
+        for (key, field) in &self.fields {
+            if fixed_string_field(project, &self.properties, key) {
+                continue;
+            }
             match field {
                 FieldValue::Text(text) => visit_text(text),
                 FieldValue::Texts(texts) => texts.iter().for_each(|s| visit_text(s)),
@@ -324,6 +349,7 @@ impl ViewEntry {
         &mut self,
         paths: &BTreeMap<String, String>,
         deleted: Option<&DeletedSubtree>,
+        project: Option<&BTreeSet<String>>,
     ) -> bool {
         if paths.is_empty() && deleted.is_none() {
             return false;
@@ -360,7 +386,7 @@ impl ViewEntry {
             }
         }
         let mut added = HashMap::new();
-        self.visit_reference_texts_mut(|text| {
+        self.visit_reference_texts_mut(project, |text| {
             changed |= rewrite_paths(text, |path| {
                 if let Some(link) = deleted.and_then(|subtree| subtree.reference(path)) {
                     let address = link.path.clone();
@@ -374,16 +400,23 @@ impl ViewEntry {
         for link in &self.refs {
             added.remove(&link.path);
         }
-        if !added.is_empty() {
+        if !added.is_empty() || (changed && project.is_some()) {
             self.refs.extend(added.into_values());
             // Metadata captured before the first sync must still follow marker order in the journaled view.
-            AnchorIndex::new([]).update_refs_after_edit(self);
+            AnchorIndex::new([]).update_refs_after_edit(self, project);
         }
         changed
     }
 
-    fn visit_reference_texts_mut(&mut self, mut visit: impl FnMut(&mut String)) {
-        for field in self.fields.values_mut() {
+    fn visit_reference_texts_mut(
+        &mut self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&mut String),
+    ) {
+        for (key, field) in &mut self.fields {
+            if fixed_string_field(project, &self.properties, key) {
+                continue;
+            }
             match field {
                 FieldValue::Text(text) => visit(text),
                 FieldValue::Texts(texts) => texts.iter_mut().for_each(&mut visit),
