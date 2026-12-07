@@ -50,7 +50,7 @@
 
 - [x] 4.1 Run `just check-fast` during implementation and after the last review fix. Format changed Markdown with
       `just fmt-md` and validate with `openspec validate --all --strict`. Verify the Backlog record through the CLI.
-- [ ] 4.2 At task finalization, record the maintainer's passing `just check` after the final changes, or run it if
+- [x] 4.2 At task finalization, record the maintainer's passing `just check` after the final changes, or run it if
       delegated. Check the Backlog verification item only after that result.
 
 ## Workflow follow-up

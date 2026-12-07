@@ -145,20 +145,55 @@ using their recorded revisions.
 
 ### Requirement: Link status
 
-The status of an anchor or a `refs` item SHALL be `confirmed`, `unconfirmed`, `orphan` or `deleted`. An orphan whose
-target disappeared outside an Ardent action SHALL keep its last known path and fingerprint for later resolution. When an
-Ardent action verifies a deletion, references to the deleted subtree SHALL use `deleted` and preserve their
-fingerprints. The stored path and the path in each inline marker SHALL be
-`#deleted/<deletion-id>/<former canonical node path>`. The ID SHALL consist of 32 lowercase hexadecimal digits and
-identify the same deletion in every file. Sync SHALL keep these references detached from live nodes.
+An anchor or `refs` item SHALL have status `confirmed`, `unconfirmed`, `orphan` or `deleted`. An orphan SHALL keep its
+last known path and fingerprint for later resolution. After a verified deletion the stored reference SHALL keep its
+fingerprint and use status `deleted`. Its path and inline markers SHALL use
+`#deleted/<deletion-id>/<former canonical node path>`. Sync SHALL keep it detached from live nodes.
 
 #### Scenario: Orphan in the Markdown example
 
 - **WHEN** no node matches the anchor of entry `m3tz8e5kdp`
 - **THEN** its anchor keeps `path: docs/spec.md#Glossary` and `fingerprint: 1c0d7e6a9b2f4053`, with `status: orphan`
 
+#### Scenario: Identify a deletion across files
+
+- **WHEN** references to the same deleted subtree appear in multiple files
+- **THEN** each uses the same deletion ID of 32 lowercase hexadecimal digits
+
 #### Scenario: Delete a target before its marker has been synced
 
 - **WHEN** a reader writes a reference to a descendant and deletes its ancestor through Ardent before the next sync
 - **THEN** the marker records the deletion and its reference record keeps the descendant's fingerprint from before the
   edit
+
+### Requirement: Identify authored views affected by a pending reorder
+
+Before changing authored data, a reorder SHALL write a private `.ardent/.pending-reorder.yaml` record with the relative
+source path, its before and after hashes and file identities, old-to-new node paths, and both hashes of each affected
+view or config file. Recovery SHALL survive removal of the derived cache.
+
+#### Scenario: Recover without cached structures
+
+- **WHEN** a process stops after moving positional siblings and the reader clears `.ardent/cache/` before running sync
+- **THEN** sync uses the record and matching file revisions to finish the view updates and removes the record after
+  successful publication
+- **AND** if the source is byte-identical before and after the move, the persisted record identifies the approved
+  permutation and records the same file identity for both revisions
+
+#### Scenario: Choose the record schema for a reorder
+
+- **WHEN** a reorder changes a tag view
+- **THEN** the record uses schema 5
+- **AND** when only other views or project configuration change, the record uses schema 3 if configuration changes and
+  schema 2 otherwise
+
+#### Scenario: An external replacement has the intended bytes
+
+- **WHEN** another program replaces the source recorded in a schema-2 receipt with a different file containing the
+  intended bytes before recovery
+- **THEN** sync reports the source conflict and retains the receipt and authored views
+
+#### Scenario: Recover a record from an earlier version
+
+- **WHEN** a schema-1 record exists
+- **THEN** sync uses its recorded content hashes to recover the pending reorder

@@ -3,17 +3,17 @@ id: TASK-44
 title: >-
   Add property declarations to tags and outline nodes through the property
   viewer
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 15:02'
+updated_date: '2026-12-07 15:36'
 labels: []
 dependencies:
   - TASK-43
 references:
   - TASK-43
-  - openspec/changes/task-44-add-property
+  - openspec/changes/archive/2026-12-07-task-44-add-property
 type: feature
 ordinal: 44000
 ---
@@ -50,8 +50,8 @@ declaration on a concrete node belongs to that node alone. An entity with `final
 <!-- DOD:BEGIN -->
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
-- [ ] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 Record the maintainer’s passing just check after the last code fix.
+- [x] #3 OpenSpec change archived in the same PR when the task has one
+- [x] #4 Record the maintainer’s passing just check after the last code fix.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -161,3 +161,18 @@ checks, both an interrupted move and an interrupted deletion recovered after a d
 Schema-2 and schema-4 replay also succeeded. The final just check-fast passed 408 tests and strict OpenSpec validation
 passed all 16 items.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Readers can declare properties on a project tag or an individual outline node through the property viewer. Final
+entities reject new declarations and allow edits to existing values. A property declaration controls whether its value
+is inherited. References follow verified moves and retain a distinct orphan when a deleted path is reused.
+
+Schema-5 move and deletion journals preserve fixed String choices during recovery. Existing journals from schemas 1
+through 4 remain readable. Editing a saved list is tracked in TASK-48.
+
+The delegated final just check passed on December 7, 2026. Formatting, Clippy, the workspace build, all 859 Rust tests
+and all 11 recipe tests passed. The OpenSpec change was archived and its 15 requirements were synchronized across four
+specifications.
+<!-- SECTION:FINAL_SUMMARY:END -->
