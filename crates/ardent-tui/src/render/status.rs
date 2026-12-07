@@ -21,7 +21,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     let problem = problem(browser).filter(|_| pending.is_none());
     let editor = browser
         .property_cursor()
-        .and_then(|cursor| cursor.draft.as_ref());
+        .and_then(|cursor| cursor.draft.as_ref())
+        .filter(|draft| draft.delete_confirmation().is_none());
     let activity = pending.or_else(|| {
         editor.map(|draft| {
             if draft.saving() {

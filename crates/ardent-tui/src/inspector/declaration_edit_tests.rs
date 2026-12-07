@@ -1424,8 +1424,20 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
     }
     // The tags, type and priority rows in this fixture are hidden inline.
     press(&mut browser, Char('d'));
-    let frame = snapshot(&browser, 110, 30).0.join("\n");
-    assert!(frame.contains("Delete property words"), "{frame}");
+    let rows = snapshot(&browser, 110, 30).0;
+    let title = rows
+        .iter()
+        .position(|row| row.contains("Confirm deletion"))
+        .expect("confirmation dialog");
+    assert!(title > 0 && title < 15);
+    assert!(rows[title + 1].contains("Delete property words and its saved values?"));
+    assert!(rows[title + 3].contains("Enter confirm · Esc cancel"));
+    assert!(
+        !rows
+            .last()
+            .expect("message bar")
+            .contains("Delete property")
+    );
     press(&mut browser, Esc);
     assert!(!browser.typing());
     press(&mut browser, Char('d'));

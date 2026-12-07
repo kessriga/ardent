@@ -82,7 +82,8 @@ impl Browser {
         }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
-        let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
+        let list_modal = inspecting
+            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_deletion());
         let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.multiline_name().is_some());
@@ -168,7 +169,7 @@ impl Browser {
             Some(action @ (Action::PageUp | Action::PageDown)) if context == Context::Editor => {
                 if self
                     .property_cursor()
-                    .is_some_and(|cursor| cursor.error.is_some())
+                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_deletion())
                 {
                     self.navigate(action, frame);
                 }
@@ -316,7 +317,7 @@ impl Browser {
             _ => {}
         }
         if let Some(cursor) = &mut page.cursor
-            && cursor.error.is_some()
+            && (cursor.error.is_some() || cursor.confirming_deletion())
         {
             if paging {
                 scroll(&mut cursor.error_scroll, action, frame);

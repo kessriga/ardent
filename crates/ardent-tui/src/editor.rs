@@ -96,13 +96,17 @@ impl PropertyCursor {
         self.error_scroll = 0;
     }
 
-    pub(super) fn row_error(&self) -> Option<&str> {
-        if self
-            .draft
+    pub(super) fn confirming_deletion(&self) -> bool {
+        self.draft
             .as_ref()
-            .and_then(Draft::multiline_name)
+            .and_then(Draft::delete_confirmation)
             .is_some()
-        {
+    }
+
+    pub(super) fn row_error(&self) -> Option<&str> {
+        if self.draft.as_ref().is_some_and(|draft| {
+            draft.multiline_name().is_some() || draft.delete_confirmation().is_some()
+        }) {
             return None;
         }
         self.error.as_deref()
@@ -309,6 +313,14 @@ impl Draft {
         self.pending.is_some()
     }
 
+    pub(super) fn delete_confirmation(&self) -> Option<&str> {
+        if matches!(self.kind(), EditKind::DeleteProperty { .. }) {
+            self.confirmation.as_deref()
+        } else {
+            None
+        }
+    }
+
     pub(super) fn preview_status(&self) -> Option<&str> {
         if let Some((_, warning)) = &self.replacement {
             return Some(warning);
@@ -337,7 +349,7 @@ impl Draft {
     }
 
     pub(super) fn edit_status(&self, width: usize) -> String {
-        if self.saving() {
+        if self.saving() || self.delete_confirmation().is_some() {
             return String::new();
         }
         if self.confirmation.is_some() {
@@ -1609,10 +1621,9 @@ impl Browser {
                 } else {
                     &target.row_name
                 };
-                draft.confirmation = Some(format!(
-                    "Delete property {property} and its saved values? Enter confirm · Esc cancel"
-                ));
-                cursor.draft = Some(draft);
+                draft.confirmation =
+                    Some(format!("Delete property {property} and its saved values?"));
+                cursor.start_draft(Ok(draft));
                 page.cursor = Some(cursor);
                 return true;
             }

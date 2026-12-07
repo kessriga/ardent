@@ -21,7 +21,7 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyCursor, PropertyList};
@@ -55,6 +55,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(draft) = &cursor.draft
         && draft.value_choices().is_none()
     {
+        if let Some(question) = draft.delete_confirmation() {
+            return delete_confirmation(frame, area, question, draft, cursor);
+        }
         if let Some(name) = draft.multiline_name() {
             paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
         }
@@ -71,6 +74,67 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         }
     }
     status_paging.unwrap_or(paging)
+}
+
+fn delete_confirmation(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    question: &str,
+    draft: &Draft,
+    cursor: &PropertyCursor,
+) -> Paging {
+    let width = screen.width.min(56);
+    let inner_width = usize::from(width.saturating_sub(2).max(1));
+    let hint = if draft.saving() {
+        "Deleting…"
+    } else if screen.width < 26 && screen.height < 6 {
+        "Enter/Esc"
+    } else {
+        "Enter confirm · Esc cancel"
+    };
+    let messages = || {
+        wrapped(question, inner_width).map(Line::from).chain(
+            cursor
+                .error
+                .iter()
+                .flat_map(|error| wrapped(error, inner_width))
+                .map(|line| Line::styled(line, Color::Red)),
+        )
+    };
+    let hints: Vec<_> = wrapped(hint, inner_width).map(Line::from).collect();
+    let height =
+        (messages().take(7).count() + hints.len() + 3).min(usize::from(screen.height)) as u16;
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
+    let body = if height >= 5 {
+        pane_with_border(
+            frame,
+            area,
+            Line::from(" Confirm deletion "),
+            Style::default().fg(Color::Yellow),
+        )
+    } else {
+        area
+    };
+    let footer_height = (hints.len() as u16).min(body.height.saturating_sub(1));
+    let [message, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(body);
+    frame.render_widget(Paragraph::new(hints), footer);
+    let mut rows = messages().skip(cursor.error_scroll).peekable();
+    if cursor.error_scroll > 0 && rows.peek().is_none() {
+        let start = messages()
+            .count()
+            .saturating_sub(usize::from(message.height));
+        let mut paging = page(frame, message, messages().skip(start));
+        paging.first_row = Some(start);
+        return paging;
+    }
+    page(frame, message, rows)
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
@@ -458,7 +522,8 @@ fn outline_line(
             .cursor
             .as_ref()
             .filter(|_| focused)
-            .and_then(|cursor| cursor.draft.as_ref());
+            .and_then(|cursor| cursor.draft.as_ref())
+            .filter(|draft| draft.delete_confirmation().is_none());
         let read_only = !open.document.edits.contains_key(&(index, row));
         let declaration = open
             .document

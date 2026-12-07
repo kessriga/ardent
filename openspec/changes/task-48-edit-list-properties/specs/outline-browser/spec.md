@@ -204,11 +204,19 @@ Unfolding the row SHALL make the complete path available.
 
 ## ADDED Requirements
 
-### Requirement: Edit a writable list in the property viewer
+### Requirement: Display list property values in square brackets
 
-The property viewer and inline rows SHALL display list items in square brackets in their current order. An empty list
-SHALL display `[]`. The same notation SHALL apply to assigned tags, allowed values and derived lists such as arguments,
-children and actions. Long list previews SHALL use the existing single-line truncation.
+The viewer and inline rows SHALL show list items in order inside square brackets. An empty list SHALL show `[]`. Long
+summaries SHALL follow the single-line truncation rule.
+
+#### Scenario: View assigned tags and their allowed values
+
+- **GIVEN** a node has the tags `urgent` and `review`
+- **WHEN** the reader views its properties
+- **THEN** the assigned tags appear as `[#urgent, #review]`
+- **AND** an unrestricted declaration shows `[]` for its allowed values
+
+### Requirement: Edit a writable list in the property viewer
 
 The viewer SHALL unfold writable lists and fixed choices into typed rows. On an item, `e` SHALL edit that occurrence and
 `d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list header or
@@ -261,9 +269,9 @@ bindings are defaults.
 ### Requirement: Delete a project property from its declaring owner
 
 In the property viewer and inline, `@delete-property` SHALL offer to delete a project-authored declaration when the
-reader presses `d` on the declaring owner's property row. The confirmation SHALL identify the property and explain that
-its saved values will be removed. An inheriting entity SHALL have no action to delete the declaration, including when it
-owns a copy of the value.
+reader presses `d` on the declaring owner's property row. A compact, centered confirmation dialog SHALL identify the
+property and explain that its saved values will be removed. An inheriting entity SHALL have no action to delete the
+declaration, including when it owns a copy of the value.
 
 #### Scenario: Confirm deletion of a shared declaration
 

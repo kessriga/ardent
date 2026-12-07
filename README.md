@@ -468,9 +468,9 @@ would exclude a saved value, Ardent reports the conflict and preserves the decla
 choices, each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails
 to scan, fix it and retry the restriction change.
 
-Press `d` on a property the node or tag declares to delete it. Enter confirms deletion of the declaration and its saved
-values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a list
-item, `d` removes just that occurrence.
+Press `d` on a property the node or tag declares to open a confirmation dialog. Enter deletes the declaration and its
+saved values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a
+list item, `d` removes just that occurrence.
 
 To declare a project list, use a type such as `list<integer>`. The item types are `string`, `boolean`, `integer`,
 `number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:

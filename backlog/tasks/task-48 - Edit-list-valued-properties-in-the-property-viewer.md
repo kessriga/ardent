@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 21:06'
+updated_date: '2026-12-07 21:23'
 labels: []
 dependencies: []
 references:
@@ -69,6 +69,10 @@ container and scalar element selection. Verify the saved example and the creatio
 Extend delete-property to owned declarations and retain per-item deletion; render only actual list items; initialize a
 newly created restricted list from its typed choices. Exercise the node and tag writers, reopening, confirmation, and
 inheritance.
+
+Use bracketed summaries for list properties inline and in the viewer, including empty and derived lists. Center
+declaration deletion confirmation above the current view. Verify tag colors, list folding, cancellation and confirmed
+deletion in terminal and run the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -119,4 +123,10 @@ same-named property.
 
 After the declaration deletion and list creation changes, just check-fast passed 448 tests in a clean checkout with the
 committed example fixture. All 16 strict OpenSpec checks passed. The maintainer will run the final just check.
+
+List summaries now use square brackets inline and in the viewer, including tags, fixed choices, children, actions and
+arguments. Confirmed on a copy of item.2 that haha displayed its one saved String and both tags appeared in order.
+Declaration deletion opens a centered dialog. Terminal checks covered confirmation, cancellation without writes,
+resizing and paging a long name. The final just check-fast passed 449 tests with the committed example fixture. All 16
+strict OpenSpec checks passed. The maintainer’s full just check remains pending.
 <!-- SECTION:NOTES:END -->

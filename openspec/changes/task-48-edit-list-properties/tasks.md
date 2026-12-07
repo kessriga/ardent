@@ -52,6 +52,9 @@
 - [x] 4.7 Delete a project property with `d`. Verify cancellation, removal of its values and preservation of independent
       declarations.
 
+- [x] 4.8 Display all list properties in brackets and verify deletion confirmation in a centered dialog from the viewer
+      and inline.
+
 ## Workflow follow-up
 
 - Archive the change and close TASK-48 in the implementation PR after its verification gate passes.
