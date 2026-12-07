@@ -40,7 +40,7 @@ It also keeps every link.
 
 A short example.
 ";
-const SPEC_STRUCTURE: &str = "schema: 3
+const SPEC_STRUCTURE: &str = "schema: 1
 stamp:
   size: 201
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -267,7 +267,7 @@ fn broken_or_unknown_structure_files_are_rebuilt() -> TestResult {
     project.sync()?.assert_success();
     let good = project.structure("README.md")?;
     fs::write(project.structure_path("README.md"), "nodes: [")?;
-    project.edit_structure("docs/spec.md", "schema: 3", "schema: 2")?;
+    project.edit_structure("docs/spec.md", "schema: 1", "schema: 2")?;
     let run = project.sync()?;
     run.assert_success();
     assert!(run.stdout().contains("2 scanned"), "{}", run.stdout());
@@ -278,7 +278,7 @@ fn broken_or_unknown_structure_files_are_rebuilt() -> TestResult {
     assert!(
         project
             .structure("docs/spec.md")?
-            .starts_with("schema: 3\n")
+            .starts_with("schema: 1\n")
     );
     Ok(())
 }
@@ -362,7 +362,7 @@ fn failed_verification_preserves_structures_and_continues_sync() -> TestResult {
     // The old schema has the same stamp, but no type tags in its nodes.
     let legacy: String = project
         .structure("legacy.rs")?
-        .replacen("schema: 3", "schema: 2", 1)
+        .replacen("schema: 1", "schema: 2", 1)
         .split_inclusive('\n')
         .filter(|line| !line.starts_with("    type: "))
         .collect();

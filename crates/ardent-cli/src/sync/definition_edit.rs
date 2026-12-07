@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::config::{self, Config};
-use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
+use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::FieldValue;
 use ardent_core::{layout, yaml};
@@ -167,6 +167,7 @@ fn edit_with(
     let mut expected = parse(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
+    crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
     let declaration = matches!(
         target.kind.writer(),
         EditKind::Declaration { .. }
@@ -198,21 +199,9 @@ fn edit_with(
                 .map_err(io::Error::other)?
                 .ok_or_else(stale)?;
             mapping.set(name.as_str(), field);
-            if member
-                .property_definition()
-                .kind()
-                .is_some_and(|kind| kind.item_type().is_some())
-            {
-                expected.use_schema_two();
-                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
-            }
         }
         EditKind::Declaration { field, local } => {
             declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
-            if *field == DeclarationField::TagColor && value.is_empty() {
-                expected.use_schema_two();
-                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
-            }
         }
         EditKind::TagField { owner, local } => {
             let key = target.field.as_str();
@@ -249,8 +238,6 @@ fn edit_with(
                         YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
                     );
                 }
-                expected.use_schema_two();
-                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
             }
             if typed.is_some() || local.is_some() {
                 let (mapping, resolved) =
@@ -317,8 +304,6 @@ pub(in crate::sync) fn inheritance_config(
                 "owned-empty",
                 YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
             );
-            expected.use_schema_two();
-            doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
         }
     }
     let text = file.to_string();

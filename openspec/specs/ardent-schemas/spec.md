@@ -11,8 +11,8 @@ use the node paths, links, and statuses of decision-1.
 ### Requirement: Schema version
 
 Every YAML file that Ardent reads or writes in `.ardent/` SHALL start with the key `schema`, whose value is an integer.
-Version 1 SHALL be the first version of every kind of file. The `schema` of `config.yaml` SHALL also version the layout
-of `.ardent/`.
+Ardent 0.0.0 SHALL write schema 1 for every kind of file. The `schema` of `config.yaml` SHALL also version the layout of
+`.ardent/`.
 
 #### Scenario: New view file
 
@@ -27,7 +27,7 @@ the sync SHALL go on with the other files.
 
 #### Scenario: View file from a newer Ardent
 
-- **WHEN** `.ardent/views/src/engine.rs/comments.yaml` has `schema: 2`, and an Ardent that knows only version 1 syncs
+- **WHEN** `.ardent/views/src/engine.rs/comments.yaml` has `schema: 99`, and the reader syncs
 - **THEN** the sync reports the file and its version
 - **AND** the file keeps its content byte for byte
 
@@ -44,7 +44,7 @@ build it again.
 #### Scenario: Structure file from another version
 
 - **WHEN** `.ardent/cache/files/src/engine.rs/structure.yaml` has `schema: 7`
-- **THEN** the next sync scans `src/engine.rs` and writes a structure file with `schema: 3`
+- **THEN** the next sync scans `src/engine.rs` and writes a structure file with `schema: 1`
 
 ### Requirement: Key style and order
 
@@ -179,7 +179,7 @@ A short example.
   `format_hash`:
 
 ```yaml
-schema: 3
+schema: 1
 stamp:
   size: 201
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -262,7 +262,7 @@ impl Engine {
   illustrative):
 
 ```yaml
-schema: 3
+schema: 1
 stamp:
   size: 188
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -874,22 +874,20 @@ view or config file. Recovery SHALL survive removal of the derived cache.
 - **AND** if the source is byte-identical before and after the move, the persisted record identifies the approved
   permutation and records the same file identity for both revisions
 
-#### Scenario: Choose the record schema for a reorder
+#### Scenario: Record the files affected by a reorder
 
-- **WHEN** a reorder changes a tag view
-- **THEN** the record uses schema 5
-- **AND** when only other views or project configuration change, the record uses schema 3 if configuration changes and
-  schema 2 otherwise
+- **WHEN** a reorder changes a tag view, another view or project configuration
+- **THEN** the schema 1 record includes the revisions of each affected file
 
 #### Scenario: An external replacement has the intended bytes
 
-- **WHEN** another program replaces the source recorded in a schema-2 receipt with a different file containing the
-  intended bytes before recovery
+- **WHEN** another program replaces the source recorded in a receipt with file identities with a different file
+  containing the intended bytes before recovery
 - **THEN** sync reports the source conflict and retains the receipt and authored views
 
-#### Scenario: Recover a record from an earlier version
+#### Scenario: Recover a reorder with distinct source revisions
 
-- **WHEN** a schema-1 record exists
+- **WHEN** the record identifies two different source revisions by content hash
 - **THEN** sync uses its recorded content hashes to recover the pending reorder
 
 ### Requirement: Store a declaration on its owner
@@ -1008,7 +1006,7 @@ by editing its marker. Sync SHALL preserve unrelated settings and comments.
 Before publishing a verified deletion that changes saved references, Ardent SHALL write a
 `.ardent/.pending-reorder.yaml` record with the deletion ID, subtree root, referenced targets’ fingerprints, survivor
 path changes and affected file revisions. Recovery SHALL finish interrupted updates with that same ID, even after the
-derived cache is cleared. Deletions that do not change a tag view SHALL use schema 4.
+derived cache is cleared. Deletion records SHALL use schema 1.
 
 #### Scenario: An interruption occurs during publication
 
@@ -1019,11 +1017,11 @@ derived cache is cleared. Deletions that do not change a tag view SHALL use sche
 
 ### Requirement: Recover tag views with their original fixed String declarations
 
-When a verified move or deletion changes an `@tags.yaml` view, Ardent SHALL write a schema-5 journal. Its
+When a verified move or deletion changes an `@tags.yaml` view, Ardent SHALL write a schema 1 journal. Its
 `fixed-string-fields` list SHALL contain the qualified names of the project fixed String fields present in the affected
 tag views, including an empty list when there are none. Recovery SHALL use that list and each view entry’s node-local
-declarations to reproduce the recorded revision. Ardent SHALL continue to recover schema-1 through schema-4 journals
-using their recorded revisions.
+declarations to reproduce the recorded revision. When the list is absent, recovery SHALL reproduce the recorded revision
+before it writes a view.
 
 #### Scenario: A declaration changes after source publication
 

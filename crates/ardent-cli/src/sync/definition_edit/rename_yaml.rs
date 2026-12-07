@@ -182,6 +182,8 @@ pub(in crate::sync) fn edit(text: &str, section: &str, old: &str, new: &str) -> 
     let mut expected = read(text)?;
     let file = text.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(invalid)?;
+    crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
+    expected["schema"] = ardent_core::config::SCHEMA.into();
     let decl = expected
         .get_mut(section)
         .and_then(|s| s.get_mut(owner))

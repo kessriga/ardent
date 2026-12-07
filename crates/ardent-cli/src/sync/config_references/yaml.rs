@@ -265,6 +265,7 @@ pub(in crate::sync) fn rewrite(
     if changes.is_empty() && !update_metadata {
         return Ok(text.to_owned());
     }
+    expected["schema"] = ardent_core::config::SCHEMA.into();
     // Editing an anchor once preserves shared aliases. Detach when an unrelated use needs its original value.
     for independent in [false, true] {
         let set = if independent {
@@ -274,6 +275,7 @@ pub(in crate::sync) fn rewrite(
         };
         let file = text.parse::<YamlFile>().map_err(io::Error::other)?;
         let doc = file.document().ok_or_else(invalid)?;
+        config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
         if changes
             .iter()
             .try_for_each(|(site, marker)| set(site, &doc, marker))
@@ -383,7 +385,7 @@ tag-extensions:
     #[test]
     fn list_reference_occurrences_keep_order_duplicates_and_literal_string_lists() -> io::Result<()>
     {
-        let config = r##"schema: 2
+        let config = r##"schema: 1
 tag-definitions:
   review:
     color: '#334455'
@@ -446,7 +448,7 @@ tag-extensions:
 
     #[test]
     fn a_reference_list_shared_with_a_literal_field_detaches_before_rewriting() -> io::Result<()> {
-        let config = r##"schema: 2
+        let config = r##"schema: 1
 tag-definitions:
   review:
     color: '#334455'

@@ -22,6 +22,8 @@ pub(in crate::sync) fn edit(
     let mut expected = yaml::read_project_record::<Value>(text).map_err(io::Error::other)?;
     let file = text.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
+    crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
+    expected["schema"] = ardent_core::config::SCHEMA.into();
     if !matches!(section, "tag-definitions" | "tag-extensions") {
         return Err(stale());
     }

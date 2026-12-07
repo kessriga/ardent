@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sync::source;
 
-const SCHEMA: u32 = 9;
+const SCHEMA: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

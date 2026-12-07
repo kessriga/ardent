@@ -6,10 +6,6 @@ use crate::view::{FieldValue, Reference};
 use super::{DeclarationValue, MemberDefinition, TagDefinitions, ValueType};
 
 impl TagDefinitions {
-    pub(crate) fn has_owned_empty(&self) -> bool {
-        self.custom.values().any(|tag| !tag.owned_empty.is_empty())
-    }
-
     /// Authored reference values that sync must check against current nodes and their tags.
     pub fn tag_field_references(&self) -> impl Iterator<Item = (&str, &str, &str, Option<&str>)> {
         self.custom.iter().flat_map(move |(owner, tag)| {

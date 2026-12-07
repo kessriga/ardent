@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 use super::*;
 
-const CONFIG: &str = "schema: 2
+const CONFIG: &str = "schema: 1
 tag-definitions:
   review:
     color: '#334455'
@@ -67,7 +67,7 @@ impl Fixture {
             };
             // A detached node keeps its qualified fields, even without an authored tags value.
             let view = format!(
-                "schema: 2\nentries:\n  - id: '000000000{i}'\n    anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n    properties: {{state: string}}\n    fields: {{'@self.state': {local_value}{fields}}}\n{empty}",
+                "schema: 1\nentries:\n  - id: '000000000{i}'\n    anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n    properties: {{state: string}}\n    fields: {{'@self.state': {local_value}{fields}}}\n{empty}",
                 node.fingerprint
             );
             layout::write_atomic(&dir, view_path(file, TAG_VIEW), view.as_bytes())?;

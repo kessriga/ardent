@@ -30,6 +30,7 @@ const RESERVED_PLUGIN_NAME: &str = "structure";
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "Selector: Deserialize<'de>"))]
 pub struct Config<Selector = String> {
+    #[serde(deserialize_with = "yaml::project_schema")]
     schema: u32,
     /// The enabled format plugins by name.
     #[serde(default)]
@@ -150,11 +151,6 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 impl Config {
-    /// Use the project schema for list declarations, explicit empty values and optional tag colors.
-    pub fn use_schema_two(&mut self) {
-        self.schema = 2;
-    }
-
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
         self.exclude = self.exclude.take().or(user.exclude);
@@ -250,20 +246,10 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             ConfigScope::Project => yaml::read_project_record(text),
         }
         .map_err(ConfigError::Read)?;
-        if config.schema == 1 && config.tag_definitions.has_owned_empty() {
-            return Err(ConfigError::InvalidTags(
-                "owned-empty requires project schema 2".into(),
-            ));
-        }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
-        if config.schema == 1 && config.tag_definitions.has_list_properties() {
-            return Err(ConfigError::InvalidTags(
-                "list properties require project schema 2".into(),
-            ));
-        }
         if !config.tag_definitions.is_empty() {
             if scope == ConfigScope::User {
                 return Err(ConfigError::InvalidTags(

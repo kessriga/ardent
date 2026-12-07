@@ -30,26 +30,12 @@ pub enum FieldValue {
     Values(Vec<FieldValue>),
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ViewFile {
+    #[serde(deserialize_with = "yaml::project_schema")]
     schema: u32,
     pub entries: Vec<ViewEntry>,
-}
-
-impl Serialize for ViewFile {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let schema = if self.entries.iter().any(ViewEntry::requires_schema_two) {
-            2
-        } else {
-            self.schema
-        };
-        let mut file = serializer.serialize_struct("ViewFile", 2)?;
-        file.serialize_field("schema", &schema)?;
-        file.serialize_field("entries", &self.entries)?;
-        file.end()
-    }
 }
 
 impl Default for ViewFile {
@@ -74,11 +60,6 @@ impl ViewFile {
 
     pub fn from_yaml(text: &str) -> Result<Self, ReadError> {
         let view: Self = yaml::read_project_record(text)?;
-        if view.schema == 1 && view.entries.iter().any(ViewEntry::requires_schema_two) {
-            return Err(ReadError::Invalid(
-                "owned-empty and typed list declarations require view schema 2".into(),
-            ));
-        }
         for entry in &view.entries {
             entry.validate().map_err(|reason| {
                 ReadError::Invalid(format!(
@@ -142,20 +123,6 @@ impl PartialEq for ViewEntry {
 }
 
 impl ViewEntry {
-    fn requires_schema_two(&self) -> bool {
-        !self.owned_empty.is_empty()
-            || self.properties.values().any(|member| {
-                member
-                    .property_definition()
-                    .kind()
-                    .is_some_and(|kind| kind.item_type().is_some())
-            })
-            || self
-                .fields
-                .values()
-                .any(|value| matches!(value, FieldValue::Values(_)))
-    }
-
     fn validate(&self) -> Result<(), &'static str> {
         if self
             .id

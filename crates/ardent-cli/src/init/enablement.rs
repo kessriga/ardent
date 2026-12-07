@@ -24,6 +24,7 @@ pub(super) fn edit_with(
     let root = doc
         .as_mapping()
         .ok_or("expected a project configuration mapping")?;
+    crate::config_edit::set_project_schema(&doc)?;
     edit_section(&doc, &root, "formats", &before.formats, &after.formats)?;
     edit_section(&doc, &root, "views", &before.views, &after.views)?;
     let rendered = file.to_string();
@@ -168,6 +169,21 @@ fn materialize_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enabling_a_format_rewrites_the_old_project_header_and_keeps_its_alias_users()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = "schema: &old 2\ntag-definitions: {review: {properties: {count: integer}, fields: {review.count: *old}}}\n";
+        let before = Config::from_yaml(source)?;
+        let mut enabled = before.clone();
+        enabled
+            .formats
+            .insert("markdown".into(), Default::default());
+        let saved = edit(source, &before, &enabled)?;
+        yaml::read::<serde::de::IgnoredAny>(&saved, 1)?;
+        assert_eq!(Config::from_yaml(&saved)?, enabled);
+        Ok(())
+    }
 
     #[test]
     fn pruning_merge_operands_keeps_comments_and_sibling_indentation()

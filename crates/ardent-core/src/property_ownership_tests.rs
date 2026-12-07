@@ -3,9 +3,9 @@ use std::error::Error;
 
 use crate::config::Config;
 use crate::view::{FieldValue, ViewFile};
-use crate::yaml::{self, ReadError};
+use crate::yaml;
 
-const LEGACY_VIEW: &str = "schema: 1
+const VIEW: &str = "schema: 1
 entries:
   - id: 8m2tw4g6kp
     created: 2026-11-30T00:00:00Z
@@ -13,7 +13,7 @@ entries:
     fields: {review.score: 0}
 ";
 
-const PROJECT: &str = r##"schema: 2
+const PROJECT: &str = r##"schema: 1
 tag-definitions:
   base:
     color: "#4477aa"
@@ -28,17 +28,14 @@ tag-definitions:
 "##;
 
 #[test]
-fn owned_empty_survives_view_upgrade_node_remap_and_reopen() -> Result<(), Box<dyn Error>> {
-    let mut view = ViewFile::from_yaml(LEGACY_VIEW)?;
+fn owned_empty_survives_node_remap_and_reopen() -> Result<(), Box<dyn Error>> {
+    let mut view = ViewFile::from_yaml(VIEW)?;
     let original = yaml::to_string(&view)?;
     assert_eq!(view, yaml::read(&original, 1)?);
 
     view.entries[0].owned_empty.insert("review.priority".into());
     let encoded = yaml::to_string(&view)?;
-    assert!(matches!(
-        yaml::read::<ViewFile>(&encoded, 1),
-        Err(ReadError::UnknownSchema(Some(2)))
-    ));
+    assert_eq!(view, yaml::read(&encoded, 1)?);
     let mut reopened = ViewFile::from_yaml(&encoded)?;
     assert_eq!(view.entries, reopened.entries);
     let moves = BTreeMap::from([("a.rs#fn old".into(), "a.rs#fn new".into())]);
@@ -54,14 +51,13 @@ fn owned_empty_survives_view_upgrade_node_remap_and_reopen() -> Result<(), Box<d
 }
 
 #[test]
-fn view_rejects_conflicting_or_unversioned_empty_ownership() {
-    for (schema, keys) in [
-        (1, "[review.priority]"),
-        (2, "[review.score]"),
-        (2, "[review.priority, review.priority]"),
-        (2, "[priority]"),
+fn view_rejects_conflicting_and_invalid_empty_ownership() {
+    for keys in [
+        "[review.score]",
+        "[review.priority, review.priority]",
+        "[priority]",
     ] {
-        let mut text = LEGACY_VIEW.replace("schema: 1", &format!("schema: {schema}"));
+        let mut text = VIEW.to_owned();
         text.push_str(&format!("    owned-empty: {keys}\n"));
         assert!(ViewFile::from_yaml(&text).is_err(), "{text}");
     }
@@ -129,7 +125,7 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
         defs.tag_color("base").ok_or("missing color")?.to_string(),
         "#224466"
     );
-    let plain = Config::from_yaml("schema: 2\ntag-definitions: {plain: {}}\n")?.tag_definitions;
+    let plain = Config::from_yaml("schema: 1\ntag-definitions: {plain: {}}\n")?.tag_definitions;
     assert!(plain.contains_tag("plain"));
     assert_eq!(plain.tag_color("plain"), None);
     for key in [

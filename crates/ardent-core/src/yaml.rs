@@ -56,7 +56,17 @@ pub(crate) fn read_with_options<T: DeserializeOwned>(
         .map_err(|err| ReadError::Invalid(err.to_string()))
 }
 
-/// Read a project config or view that supports the legacy and owned-empty schemas.
+/// Keep the current schema in memory even when an editable pre-release record used header 2.
+pub(crate) fn project_schema<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u32, D::Error> {
+    match u32::deserialize(input)? {
+        1 | 2 => Ok(1),
+        version => Err(serde::de::Error::custom(format!(
+            "unknown schema {version}"
+        ))),
+    }
+}
+
+/// Read a project config or view, including records written with the pre-release schema 2 header.
 pub fn read_project_record<T: DeserializeOwned>(text: &str) -> Result<T, ReadError> {
     match read(text, 1) {
         Err(ReadError::UnknownSchema(Some(2))) => read(text, 2),

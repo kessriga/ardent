@@ -5,7 +5,7 @@ use crate::tags::ValueType;
 use crate::view::{FieldValue, ViewFile};
 use crate::yaml;
 
-const PROJECT: &str = r##"schema: 2
+const PROJECT: &str = r##"schema: 1
 tag-definitions:
   review:
     final: true
@@ -21,7 +21,7 @@ tag-definitions:
   sibling: {color: '#334455', tags: [review]}
 "##;
 
-const VIEW: &str = r#"schema: 2
+const VIEW: &str = r#"schema: 1
 entries:
   - anchor: {path: 'notes.md#item', fingerprint: '0000000000000001', status: confirmed}
     properties:
@@ -32,6 +32,22 @@ entries:
       review.label: 'x,y'
       '@self.labels': ['x,y', '@[literal]', 'x,y']
 "#;
+
+#[test]
+fn schema_two_project_and_view_keep_typed_values_when_reopened() -> Result<(), Box<dyn Error>> {
+    let old_project = PROJECT.replacen("schema: 1", "schema: 2", 1);
+    assert_eq!(
+        Config::from_yaml(&old_project)?,
+        Config::from_yaml(PROJECT)?
+    );
+    let old_view = VIEW.replacen("schema: 1", "schema: 2", 1);
+    let view = ViewFile::from_yaml(&old_view)?;
+    assert_eq!(view, ViewFile::from_yaml(VIEW)?);
+    let saved = yaml::to_string(&view)?;
+    assert!(saved.starts_with("schema: 1\n"));
+    assert_eq!(ViewFile::from_yaml(&saved)?, view);
+    Ok(())
+}
 
 fn integers(items: &[i64]) -> FieldValue {
     FieldValue::Values(items.iter().copied().map(FieldValue::Integer).collect())

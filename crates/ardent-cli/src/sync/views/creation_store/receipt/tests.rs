@@ -131,7 +131,7 @@ fn initialization_cannot_bind_to_the_new_occupant_of_a_numbered_path() -> io::Re
     });
     let after = Outline::build("demo", "a.md", b"newold", &[item(0..3), relocated_item]);
     let definitions = Config::from_yaml(
-        "schema: 2\ntag-definitions: {review: {properties: {links: list<reference>}}}",
+        "schema: 1\ntag-definitions: {review: {properties: {links: list<reference>}}}",
     )
     .map_err(io::Error::other)?
     .tag_definitions;
@@ -210,7 +210,7 @@ fn creation_checks_fixed_paths_and_instance_tags_after_a_numbered_target_moves()
         tag_view.as_bytes(),
     )?;
     let definitions = Config::from_yaml(
-        "schema: 2\ntag-definitions:\n  eligible: {}\n  review:\n    properties:\n      fixed: {value-type: list<reference>, allowed-values: ['@[a.md#item.2]']}\n      tagged: {value-type: list<reference>, target-tag: eligible}\n",
+        "schema: 1\ntag-definitions:\n  eligible: {}\n  review:\n    properties:\n      fixed: {value-type: list<reference>, allowed-values: ['@[a.md#item.2]']}\n      tagged: {value-type: list<reference>, target-tag: eligible}\n",
     ).map_err(io::Error::other)?.tag_definitions;
     let targets = CreationChoices::from_outlines(
         project.path(),
@@ -254,7 +254,7 @@ fn interrupted_creation_preserves_the_identity_of_repeated_reference_items() -> 
     fs::create_dir(&dir)?;
     fs::write(root.join(FILE), OLD)?;
     let definitions = Config::from_yaml(
-        "schema: 2\ntag-definitions: {review: {properties: {links: list<reference>, words: list<string>}}}",
+        "schema: 1\ntag-definitions: {review: {properties: {links: list<reference>, words: list<string>}}}",
     ).map_err(io::Error::other)?.tag_definitions;
     let target = Outline::build("demo", "before.md", b"target", &[]);
     let targets = CreationChoices::from_outlines(

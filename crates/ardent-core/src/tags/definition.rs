@@ -223,14 +223,6 @@ impl TagDefinitions {
             .collect()
     }
 
-    pub(crate) fn has_list_properties(&self) -> bool {
-        self.project_members().any(|(_, members)| {
-            members
-                .values()
-                .any(|member| member.settings().0.item_type().is_some())
-        })
-    }
-
     /// Includes declarations shown when inspecting another tag's named child defaults.
     pub fn reference_properties(&self) -> impl Iterator<Item = (String, PropertyDefinition)> {
         self.project_members().flat_map(|(owner, members)| {

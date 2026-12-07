@@ -278,7 +278,7 @@ fn cancellation_and_a_concurrent_off_node_edit_leave_all_authored_files_intact()
 #[test]
 fn adding_a_choice_rechecks_unchanged_reference_targets() -> TestResult {
     let fixture = Fixture::open()?;
-    let config = CONFIG.replacen("schema: 1", "schema: 2", 1).replacen(
+    let config = CONFIG.replacen(
         "    properties: {state:",
         "    properties: {links: {value-type: list<reference>, target-tag: review, allowed-values: ['@[other.md#list.1/item.2]']}, state:",
         1,
@@ -328,7 +328,6 @@ fn adding_a_choice_rechecks_unchanged_reference_targets() -> TestResult {
 fn replacing_a_repeated_list_item_preserves_order_and_literal_text() -> TestResult {
     let fixture = Fixture::open()?;
     let config = CONFIG
-        .replacen("schema: 1", "schema: 2", 1)
         .replacen("value-type: string", "value-type: list<string>", 1)
         .replace("review.state: done", "review.state: [done, open, done]")
         .replace("review.state: archived", "review.state: [archived]");
