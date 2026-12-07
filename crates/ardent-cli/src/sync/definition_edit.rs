@@ -39,7 +39,17 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
-    let edited = capture_new_references(root, report, edited, candidate)?;
+    let catalog = if edited != original {
+        views::reference_choices::declaration::validate(
+            root,
+            report,
+            &candidate.tag_definitions,
+            target,
+        )?
+    } else {
+        None
+    };
+    let edited = capture_new_references(root, report, edited, candidate, catalog)?;
     publish(root, &original, &edited, active)
 }
 
@@ -48,6 +58,7 @@ fn capture_new_references(
     report: &Report,
     text: String,
     config: Config,
+    catalog: Option<views::reference_choices::declaration::Catalog>,
 ) -> io::Result<String> {
     if !config_references::has_references(&config) {
         return Ok(text);
@@ -60,7 +71,10 @@ fn capture_new_references(
         .filter(|r| paths.contains(&r.path))
         .collect();
     if paths.len() > retained.len() {
-        return views::reference_choices::capture_config_references(root, report, &text);
+        return match catalog {
+            Some(catalog) => catalog.capture(&text),
+            None => views::reference_choices::capture_config_references(root, report, &text),
+        };
     }
     if retained.len() == recorded {
         return Ok(text);

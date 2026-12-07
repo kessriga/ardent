@@ -420,8 +420,10 @@ impl Page {
         let doc = &self.document;
         let (key, fallback): (Cow<'_, str>, _) = match &target.kind {
             EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
-            EditKind::Declaration { field, .. } => {
+            EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
+                    DeclarationField::PropertyRequired => "property.required",
+                    DeclarationField::PropertyInheritValue => "property.inherit-value",
                     DeclarationField::PropertyInline => "property.inline",
                     DeclarationField::PropertyShowWhenEmpty
                     | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
@@ -733,6 +735,7 @@ impl Page {
             && matches!(
                 draft.target.kind,
                 EditKind::Declaration { .. }
+                    | EditKind::LocalDeclaration { .. }
                     | EditKind::ChildDefault { .. }
                     | EditKind::TagField { .. }
             )
@@ -741,6 +744,10 @@ impl Page {
                     (
                         EditKind::Declaration { field: new, .. },
                         EditKind::Declaration { field: old, .. },
+                    )
+                    | (
+                        EditKind::LocalDeclaration { field: new, .. },
+                        EditKind::LocalDeclaration { field: old, .. },
                     ) => new == old,
                     (
                         EditKind::TagField { owner: new, .. },

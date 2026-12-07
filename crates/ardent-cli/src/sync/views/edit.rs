@@ -6,7 +6,7 @@ use std::path::Path;
 use ardent_core::actions::SourceActions;
 use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, SourceSyncFailure};
 use ardent_core::structure;
-use ardent_core::tags::TAG_VIEW;
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
@@ -23,7 +23,7 @@ pub(crate) fn save_edit(
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    save_edit_with_result(project, target, value, active).map(|_| ())
+    save_edit_with_result(project, target, value, active, |_| {}).map(|_| ())
 }
 
 pub(crate) fn save_edit_with_result(
@@ -31,6 +31,7 @@ pub(crate) fn save_edit_with_result(
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
+    saved_definitions: impl FnOnce(TagDefinitions),
 ) -> io::Result<Option<String>> {
     match &target.kind {
         EditKind::ActionEnabled { revision } => {
@@ -81,10 +82,14 @@ pub(crate) fn save_edit_with_result(
             active,
         },
     )
-    .map(|_| None)
+    .map(|report| {
+        saved_definitions(report.tag_definitions);
+        None
+    })
     .map_err(|err| io::Error::other(err.to_string()))
 }
 
+mod local_declaration;
 mod stored;
 mod unset;
 
@@ -171,7 +176,9 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    if target.plugin == TAG_VIEW {
+    if matches!(target.kind, EditKind::LocalDeclaration { .. }) {
+        local_declaration::replace(root, report, entry, target, draft, &index)?;
+    } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
@@ -205,7 +212,9 @@ pub(in crate::sync) fn commit(
             "The edit closed.",
         ));
     }
-    if first_save && read_regular(project, Path::new(&target.file))? != bytes {
+    if (first_save || matches!(target.kind, EditKind::LocalDeclaration { .. }))
+        && read_regular(project, Path::new(&target.file))? != bytes
+    {
         return Err(stale());
     }
     stored.save(root, &path, view)

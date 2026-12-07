@@ -31,3 +31,35 @@ saved row last in the owner's group, including when this is its first declaratio
 
 - **WHEN** the reader presses `o` with the outline focused on a node that supports child creation
 - **THEN** the outline opens its existing child creation draft
+
+### Requirement: Edit a project property declaration
+
+The property viewer SHALL let readers edit the description, inline visibility, empty visibility, required flag,
+inherit-value flag and allowed values of properties declared in project configuration or directly on a node. Reference
+properties SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner
+SHALL still permit changes to these settings.
+
+#### Scenario: Change inheritance from a function
+
+- **GIVEN** `review.priority` has the prototype value 3 and two functions carry `review`
+- **WHEN** a reader inspects that declaration from either function and changes `inherit-value` to false
+- **THEN** functions without a local value show an empty priority and a function's own priority remains visible
+- **AND** the review tag retains its value of 3
+
+#### Scenario: Change restrictions on a node-local Reference
+
+- **WHEN** a reader edits the allowed values or target tag on a node's own Reference property
+- **THEN** saving updates that declaration and subsequent pickers use the new restrictions
+- **AND** a restriction that excludes a saved value produces an error and preserves the previous declaration
+- **AND** clearing the restriction restores unrestricted choices for that setting
+
+### Requirement: Reveal reference addresses on focus
+
+The browser SHALL render references inside unfocused property values and picker choices as pink target names. Focusing a
+value or choice SHALL reveal its full stored reference, including its deletion ID when present.
+
+#### Scenario: Distinguish references with the same name
+
+- **GIVEN** two rows contain references whose node paths end in `item.1`
+- **WHEN** the cursor moves from the first row to the second
+- **THEN** the first shows the pink name `item.1` and the second shows its full `@[...]` address

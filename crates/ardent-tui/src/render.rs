@@ -7,6 +7,7 @@ mod formula;
 mod pane_hints;
 mod properties;
 mod property_style;
+pub(crate) use property_style::reference_preview_line;
 mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
@@ -23,7 +24,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::editor::{Draft, PropertyList};
+use crate::editor::{Draft, PropertyCursor, PropertyList};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Page, Screen};
 
@@ -209,15 +210,19 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         }
         return Paging::default();
     };
-    let choices = browser
-        .property_cursor()
-        .filter(|cursor| cursor.list != PropertyList::Modal && cursor.inspections.is_empty())
-        .and_then(|cursor| cursor.draft.as_ref()?.value_choices());
+    let outline_cursor = browser.property_cursor().filter(|cursor| {
+        cursor.list != PropertyList::Modal
+            && cursor.inspections.is_empty()
+            && browser
+                .dialog
+                .as_ref()
+                .is_none_or(|dialog| dialog.minimized)
+    });
     if area.height == 1 {
         if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
-        outline_rows(frame, area, open, &browser.theme.colors, choices);
+        outline_rows(frame, area, open, &browser.theme.colors, outline_cursor);
         return Paging::default();
     }
     let minimized = browser.minimized;
@@ -244,7 +249,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         } else {
             body
         };
-        outline_rows(frame, body, open, &browser.theme.colors, choices);
+        outline_rows(frame, body, open, &browser.theme.colors, outline_cursor);
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
@@ -300,7 +305,7 @@ fn outline_rows(
     nodes: Rect,
     open: &Page,
     theme: &Theme,
-    property_choices: Option<(&[String], usize)>,
+    outline_cursor: Option<&PropertyCursor>,
 ) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
@@ -311,6 +316,14 @@ fn outline_rows(
         })
     };
     let selected = open.tree.selected;
+    let focused_row = outline_cursor
+        .filter(|cursor| cursor.list == PropertyList::Inline)
+        .and_then(|cursor| {
+            let (row, _) = open
+                .property_rows(selected, PropertyList::Inline)
+                .nth(cursor.row)?;
+            Some((selected, row))
+        });
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
     if let Some(draft) = &open.create {
@@ -318,7 +331,9 @@ fn outline_rows(
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
         let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
-        let line = |(index, property)| outline_line(open, index, property, nodes.width, theme);
+        let line = |(index, property)| {
+            outline_line(open, index, property, nodes.width, theme, focused_row)
+        };
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(indent, usize::from(nodes.width).saturating_sub(2));
         // Finite-choice rows keep the field label in their first span.
@@ -342,7 +357,9 @@ fn outline_rows(
                 nodes,
                 position - start,
                 column,
-                types.iter().map(|kind| printable(&kind.child_type)),
+                types
+                    .iter()
+                    .map(|kind| Line::raw(printable(&kind.child_type))),
                 Some(chosen),
             );
         } else if let Some(choices) = draft.value_choices() {
@@ -369,12 +386,11 @@ fn outline_rows(
             node_position.saturating_sub(height.saturating_sub(block_height)),
         ),
     };
-    let visible = rows()
-        .skip(start)
-        .take(height)
-        .map(|(index, property)| outline_line(open, index, property, nodes.width, theme));
+    let visible = rows().skip(start).take(height).map(|(index, property)| {
+        outline_line(open, index, property, nodes.width, theme, focused_row)
+    });
     selected_list(frame, nodes, visible, position - start);
-    if let Some(values) = property_choices {
+    if let Some(values) = outline_cursor.and_then(|cursor| cursor.draft.as_ref()?.value_choices()) {
         let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
         let column = open
             .cursor
@@ -412,39 +428,38 @@ fn outline_line(
     property: Option<(usize, &Property)>,
     width: u16,
     theme: &Theme,
+    focused_row: Option<(usize, usize)>,
 ) -> Line<'static> {
     let (depth, marker) = open.tree.row_prefix(index);
     let width = usize::from(width);
     let node_indent = outline_indent(depth, width);
     if let Some((row, property)) = property {
         let prefix = inline_property_prefix(node_indent, width);
-        let cursor = open
+        let focused = focused_row == Some((index, row));
+        let draft = open
             .cursor
             .as_ref()
-            .filter(|c| c.list == PropertyList::Inline);
-        let draft = cursor.and_then(|cursor| {
-            let draft = cursor.draft.as_ref()?;
-            (index == open.tree.selected
-                && open
-                    .property_rows(index, PropertyList::Inline)
-                    .nth(cursor.row)?
-                    .0
-                    == row)
-                .then_some(draft)
-        });
+            .filter(|_| focused)
+            .and_then(|cursor| cursor.draft.as_ref());
         let read_only = !open.document.edits.contains_key(&(index, row));
         let declaration = open
             .document
             .declarations
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
-        let property = &property_style::display_property(property, declaration);
+        let mut display = property_style::display_property(property, declaration);
+        let colors = if focused {
+            Vec::new()
+        } else {
+            property_style::compact_references(&mut display)
+        };
+        let property = &display;
         let name_tag = declaration.and_then(|key| {
             open.document
                 .tag_definitions
                 .property_owner_color(key, &property.name)
         });
-        let style = PropertyStyle::new(read_only, &prefix, property, name_tag, vec![]);
+        let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
         if declaration.is_some_and(|id| id == "root.description") && draft.is_none() {
             return style.description_preview(
                 &format!("{prefix}{}", printable(&property.name)),
@@ -787,6 +802,7 @@ mod tests {
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tag_entries: Default::default(),
+            local_members: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
@@ -806,8 +822,9 @@ mod tests {
         };
         let theme = Theme::default();
         for (width, extra_indent) in [(40, 2), (7, 1)] {
-            let branch = outline_line(&page, 10, None, width, &theme).to_string();
-            let row = outline_line(&page, 10, Some((0, &property)), width, &theme).to_string();
+            let branch = outline_line(&page, 10, None, width, &theme, None).to_string();
+            let row =
+                outline_line(&page, 10, Some((0, &property)), width, &theme, None).to_string();
             let marker = branch.find('+').expect("collapsed branch");
             let bullet = row.find('⚬').expect("property marker");
             assert_eq!(bullet, marker + extra_indent);
@@ -912,6 +929,31 @@ mod tests {
     }
 
     #[test]
+    fn inline_reference_previews_follow_the_property_cursor() -> std::io::Result<()> {
+        let marker = r"@[list.md#list.1/item.1]";
+        let value = format!("See {marker}");
+        let mut page = Page::new(crate::tests::editing_document(&value)?)?;
+        page.tree.navigate(Action::Right);
+        page.tree.navigate(Action::ToggleProperties);
+        let (row, property) = page
+            .property_rows(1, PropertyList::Inline)
+            .find(|(_, p)| p.name == "deadline")
+            .expect("inline deadline");
+        let theme = Theme::default();
+        for focus in [None, Some((1, row - 1)), Some((1, row))] {
+            let line = outline_line(&page, 1, Some((row, property)), 80, &theme, focus);
+            if focus == Some((1, row)) {
+                assert!(line.to_string().ends_with(&value));
+            } else {
+                assert!(line.to_string().ends_with("See item.1"));
+                assert!(line.spans.iter().any(|span| span.content == "item.1"
+                    && span.style.fg == Some(rgb(&property_style::REFERENCE_COLOR))));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn opening_inline_properties_preserves_the_outline_label() -> std::io::Result<()> {
         use crate::tests::editing_document;
 
@@ -920,17 +962,23 @@ mod tests {
         let mut page = Page::new(document)?;
         page.tree.navigate(Action::Right);
         let theme = Theme::default();
-        let label = outline_line(&page, 1, None, 16, &theme).to_string();
+        let label = outline_line(&page, 1, None, 16, &theme, None).to_string();
         assert!(label.ends_with("ab界界界"));
         page.tree.navigate(Action::ToggleProperties);
         assert!(
             page.property_rows(1, PropertyList::Inline)
                 .any(|(_, p)| p.name == "deadline")
         );
-        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
+        assert_eq!(
+            outline_line(&page, 1, None, 16, &theme, None).to_string(),
+            label
+        );
         page.tree.navigate(Action::ToggleProperties);
         assert_eq!(page.property_rows(1, PropertyList::Inline).count(), 0);
-        assert_eq!(outline_line(&page, 1, None, 16, &theme).to_string(), label);
+        assert_eq!(
+            outline_line(&page, 1, None, 16, &theme, None).to_string(),
+            label
+        );
         Ok(())
     }
 
@@ -1139,6 +1187,7 @@ mod tests {
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tag_entries: Default::default(),
+                local_members: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
@@ -1186,6 +1235,7 @@ mod tests {
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
                 tag_entries: Default::default(),
+                local_members: Default::default(),
                 tags: Default::default(),
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
@@ -1232,6 +1282,7 @@ mod tests {
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tag_entries: Default::default(),
+            local_members: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),

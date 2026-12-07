@@ -19,6 +19,7 @@ mod edit;
 mod extensions;
 mod fields;
 mod local;
+mod member_edit;
 mod metadata;
 mod references;
 use child_defaults::ChildDefaults;

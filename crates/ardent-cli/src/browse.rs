@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::mpsc;
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
@@ -41,13 +42,18 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
     let observed = Cell::new(None);
     let save_project = project.clone();
+    let (saved_definitions, after_save) = mpsc::channel();
     let browse_conflicts = project.browse_conflicts.clone();
     ardent_tui::run_with_agent(
         None,
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
-            open_document(&root, path, &mut plugins.borrow_mut(), |preview| {
+            let mut plugins = plugins.borrow_mut();
+            if let Some(definitions) = after_save.try_iter().last() {
+                plugins.tag_definitions = definitions;
+            }
+            open_document(&root, path, &mut plugins, |preview| {
                 observed.set(Some(preview))
             })
         },
@@ -93,7 +99,15 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }))
         },
         move |target, value, active| {
-            sync::views::save_edit_with_result(&save_project, target, value, active)
+            sync::views::save_edit_with_result(
+                &save_project,
+                target,
+                value,
+                active,
+                |definitions| {
+                    let _ = saved_definitions.send(definitions);
+                },
+            )
         },
         (project.clone(), project),
     )?;
@@ -128,6 +142,9 @@ fn open_document(
     let config =
         sync::settings::project(&root.join(ARDENT_DIR), &text, sync::settings::Read::Browse)
             .map_err(io::Error::other)?;
+    let mut definitions = config.tag_definitions;
+    definitions.use_format_metadata(&plugins.tag_definitions);
+    plugins.tag_definitions = definitions;
     plugins.computed.configure(
         config.computed.unwrap_or_default(),
         plugins.compilation_dir.as_deref(),
@@ -286,6 +303,16 @@ fn load(
         tag_definitions,
         property_definitions,
         view_declarations: view.view_declarations,
+        local_members: tag_rows
+            .local
+            .into_iter()
+            .filter_map(|(node, members)| {
+                Some((
+                    tag_rows.writable_entries.get(&node)?.clone(),
+                    (node, members),
+                ))
+            })
+            .collect(),
         tag_entries: tag_rows.writable_entries,
         tags: tag_rows.labels,
         declarations: view.declarations,

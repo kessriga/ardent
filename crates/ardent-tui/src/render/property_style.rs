@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use ardent_core::outline;
 use ardent_core::properties::Property;
 use ardent_core::theme::Rgb;
+use ardent_core::view::{self, Reference};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
@@ -17,6 +19,71 @@ pub(super) fn display_property<'a>(
         display.to_mut().value.insert(0, '#');
     }
     display
+}
+
+pub(super) const REFERENCE_COLOR: Rgb = Rgb(244, 154, 193);
+
+pub(super) fn reference_name(path: &str) -> String {
+    let path = view::deleted_original_path(path).unwrap_or(path);
+    let segment = match outline::parent_path(path) {
+        Some(parent) => &path[parent.len() + 1..],
+        None => path.rsplit('/').next().unwrap_or(path),
+    };
+    let mut name = String::new();
+    let mut chars = segment.chars();
+    while let Some(ch) = chars.next() {
+        name.push(if ch == '\\' {
+            chars.next().unwrap_or(ch)
+        } else {
+            ch
+        });
+    }
+    name
+}
+
+pub(super) fn compact_references(property: &mut Cow<'_, Property>) -> Vec<(Range<usize>, Rgb)> {
+    let (preview, colors) = reference_preview(&property.value);
+    if let Cow::Owned(text) = preview {
+        property.to_mut().value = text;
+    }
+    colors
+}
+
+pub(super) fn reference_markers(value: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
+    view::reference_ranges(value).filter_map(|range| {
+        let marker = range.start - 2..range.end + 1;
+        let path = Reference::path_in_text(&value[marker.clone()])?;
+        Some((marker, path))
+    })
+}
+
+fn reference_preview(value: &str) -> (Cow<'_, str>, Vec<(Range<usize>, Rgb)>) {
+    let mut text = String::new();
+    let mut colors = Vec::new();
+    let mut copied = 0;
+    for (marker, path) in reference_markers(value) {
+        text.push_str(&value[copied..marker.start]);
+        let start = text.len();
+        text.push_str(&reference_name(path));
+        colors.push((start..text.len(), REFERENCE_COLOR));
+        copied = marker.end;
+    }
+    if copied == 0 {
+        return (Cow::Borrowed(value), colors);
+    }
+    text.push_str(&value[copied..]);
+    (Cow::Owned(text), colors)
+}
+
+/// Build a value line for unfocused fields and completion choices.
+pub(crate) fn reference_preview_line(value: &str) -> Option<Line<'static>> {
+    let (preview, colors) = reference_preview(value);
+    if colors.is_empty() {
+        return None;
+    }
+    let mut style = PropertyStyle::default();
+    style.add(0, &preview, colors);
+    Some(style.line(super::printable(&preview), 0))
 }
 
 #[derive(Default)]
@@ -74,13 +141,27 @@ impl PropertyStyle {
             .map_or(self.base, |(_, color)| self.base.fg(rgb(color)))
     }
 
+    pub fn with_description_preview(
+        mut self,
+        label: &str,
+        description: &str,
+        width: usize,
+    ) -> Line<'static> {
+        let (preview, colors) = reference_preview(description);
+        self.add(label.len() + ": ".len(), &preview, colors);
+        self.description_preview(label, &preview, width)
+    }
+
     pub fn description_preview(
         &self,
         label: &str,
         description: &str,
         width: usize,
     ) -> Line<'static> {
-        let preview = super::description_preview(label, description, width);
+        self.preview_line(super::description_preview(label, description, width))
+    }
+
+    pub fn preview_line(&self, preview: String) -> Line<'static> {
         if let Some(text) = preview.strip_suffix('…') {
             let mut line = self.line(text.into(), 0);
             line.spans.push(Span::raw("…"));
@@ -95,7 +176,11 @@ impl PropertyStyle {
         }
         let mut spans = Vec::new();
         let mut previous = 0;
-        for (range, color) in &self.tags {
+        let first = self.tags.partition_point(|(range, _)| range.end <= start);
+        for (range, color) in &self.tags[first..] {
+            if range.start >= start + text.len() {
+                break;
+            }
             let a = range.start.saturating_sub(start).min(text.len());
             let b = range.end.saturating_sub(start).min(text.len());
             if a >= b {
@@ -121,6 +206,31 @@ pub(super) fn tag_label(text: &str, tag: Option<(Range<usize>, Rgb)>) -> Line<'s
     style.line(super::printable(text), 0)
 }
 
-fn printable_len(text: &str) -> usize {
+pub(super) fn printable_len(text: &str) -> usize {
     text.chars().map(|ch| display(ch).len_utf8()).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_keep_filenames_ordinals_and_escaped_node_names() {
+        let property = Property {
+            name: "notes".into(),
+            value: r"@[dir/file.md] @[a.md#A\/B\]\#\..2] @[#deleted/0123456789abcdef0123456789abcdef/list.md#list.1/item.1] @[] @[unfinished".into(),
+            inline: false,
+        };
+        let mut display = Cow::Borrowed(&property);
+        let colors = compact_references(&mut display);
+        assert_eq!(display.value, "file.md A/B]#..2 item.1 @[] @[unfinished");
+        let labels: Vec<_> = colors
+            .into_iter()
+            .map(|(range, color)| {
+                assert_eq!(color, REFERENCE_COLOR);
+                &display.value[range]
+            })
+            .collect();
+        assert_eq!(labels, ["file.md", "A/B]#..2", "item.1"]);
+    }
 }

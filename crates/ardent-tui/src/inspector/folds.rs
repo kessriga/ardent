@@ -57,6 +57,7 @@ pub(crate) enum Contents {
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags,
+    PropertyTags(String),
     DeclaredTags(BTreeMap<String, bool>),
     Children(String),
 }
@@ -79,7 +80,7 @@ impl Items {
                 };
                 (format!("#{id}"), contents)
             }
-            Self::Tags => (format!("#{id}"), Contents::Tag(id.into())),
+            Self::Tags | Self::PropertyTags(_) => (format!("#{id}"), Contents::Tag(id.into())),
             Self::Children(owner) => (id.into(), Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property("", label), None, contents)
@@ -158,7 +159,10 @@ impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
-            Contents::TagField(_, tags::ValueType::Tag) if !self.property.value.is_empty() => {
+            Contents::TagField(_, tags::ValueType::Tag)
+            | Contents::Definition(_, DeclarationField::PropertyTargetTag)
+                if !self.property.value.is_empty() =>
+            {
                 Some(&self.property.value)
             }
             Contents::ChildDefault(_, _, field) if field.kind == tags::ValueType::Tag => {
@@ -263,10 +267,13 @@ impl Row<'_> {
     }
 
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
-        let Contents::Definition(owner, field) = &self.contents else {
-            return None;
-        };
-        Some((owner, *field))
+        match &self.contents {
+            Contents::Definition(owner, field) => Some((owner, *field)),
+            Contents::List(Items::PropertyTags(owner), _) => {
+                Some((owner, DeclarationField::PropertyAllowedValues))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn declaration_edit_target(
@@ -274,47 +281,51 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
-        let (kind, section, key, row_name, original) = match &self.contents {
-            Contents::Definition(key, field) => {
-                let edit = doc.tag_definitions.declaration_edit(key, *field)?;
-                (
-                    EditKind::Declaration {
-                        field: *field,
-                        local: edit.local,
-                    },
-                    edit.section,
-                    key,
-                    field.name(),
-                    edit.value,
-                )
-            }
-            Contents::TagField(owner, _) => {
-                let key = self.declaration.as_ref()?;
-                (
-                    EditKind::TagField {
+        let (kind, section, key, row_name, original) =
+            match (self.declaration_owner(), &self.contents) {
+                (Some((key, field)), _) if key.starts_with("@self:") => {
+                    return doc.local_declaration_target(key, field);
+                }
+                (Some((key, field)), _) => {
+                    let edit = doc.tag_definitions.declaration_edit(key, field)?;
+                    (
+                        EditKind::Declaration {
+                            field,
+                            local: edit.local,
+                        },
+                        edit.section,
+                        key,
+                        field.name(),
+                        edit.value,
+                    )
+                }
+                (_, Contents::TagField(owner, _)) => {
+                    let key = self.declaration.as_ref()?;
+                    (
+                        EditKind::TagField {
+                            owner: owner.clone(),
+                            local: doc.tag_definitions.local_tag_field(owner, key),
+                        },
+                        "tag-definitions",
+                        key.as_str(),
+                        key.as_str(),
+                        self.property.value.clone(),
+                    )
+                }
+                (_, Contents::ChildDefault(owner, child, field)) => (
+                    EditKind::ChildDefault {
                         owner: owner.clone(),
-                        local: doc.tag_definitions.local_tag_field(owner, key),
+                        child: child.clone(),
+                        declaration: field.kind,
+                        local: field.local.clone(),
                     },
-                    "tag-definitions",
-                    key,
-                    key.as_str(),
-                    self.property.value.clone(),
-                )
-            }
-            Contents::ChildDefault(owner, child, field) => (
-                EditKind::ChildDefault {
-                    owner: owner.clone(),
-                    child: child.clone(),
-                    declaration: field.kind,
-                    local: field.local.clone(),
-                },
-                field.section,
-                &field.key,
-                field.key.as_str(),
-                field.value.clone().unwrap_or_default(),
-            ),
-            _ => return None,
-        };
+                    field.section,
+                    field.key.as_str(),
+                    field.key.as_str(),
+                    field.value.clone().unwrap_or_default(),
+                ),
+                _ => return None,
+            };
         let plugin = if matches!(kind, EditKind::TagField { .. }) {
             tags::TAG_VIEW.into()
         } else {
@@ -326,7 +337,7 @@ impl Row<'_> {
             node: doc.outline.nodes.get(selected)?.path.clone(),
             plugin,
             entry: section.into(),
-            field: key.clone(),
+            field: key.to_owned(),
             row_name: row_name.into(),
             original,
         })
@@ -844,11 +855,11 @@ pub(super) fn property_fields(
             .filter_map(|v| kind?.display(v))
             .collect::<Vec<_>>()
     });
-    let description = definition.description.or_else(|| {
-        definitions
-            .project_property_source(owner)
-            .map(|_| String::new())
-    });
+    let editable =
+        owner.starts_with("@self:") || definitions.project_property_source(owner).is_some();
+    let description = definition
+        .description
+        .or_else(|| editable.then(String::new));
     let bindings = [
         ("root.description", description),
         ("property.value-type", Some(definition.value_type)),
@@ -858,10 +869,24 @@ pub(super) fn property_fields(
             Some(definition.inherit_value.to_string()),
         ),
         ("property.required", Some(definition.required.to_string())),
-        ("property.target-tag", definition.target_tag),
+        (
+            "property.target-tag",
+            definition.target_tag.or_else(|| {
+                (editable && kind == Some(tags::ValueType::Reference)).then(String::new)
+            }),
+        ),
         (
             "property.allowed-values",
-            allowed.as_ref().map(|values| values.join(", ")),
+            allowed
+                .as_ref()
+                .map(|values| {
+                    if values.is_empty() {
+                        "[]".into()
+                    } else {
+                        values.join(", ")
+                    }
+                })
+                .or_else(|| editable.then(String::new)),
         ),
         (
             "root.show-when-empty",
@@ -880,8 +905,14 @@ pub(super) fn property_fields(
     .into_iter()
     .filter_map(|(key, value)| {
         let field = property(key, value?);
-        let contents = if key == "property.allowed-values" && kind == Some(tags::ValueType::Tag) {
-            Contents::List(Items::Tags, allowed.clone().unwrap_or_default())
+        let contents = if key == "property.allowed-values"
+            && kind == Some(tags::ValueType::Tag)
+            && allowed.as_ref().is_some_and(|ids| !ids.is_empty())
+        {
+            Contents::List(
+                Items::PropertyTags(owner.into()),
+                allowed.clone().unwrap_or_default(),
+            )
         } else {
             metadata_contents(&field, Some(key), owner)
         };
@@ -893,12 +924,24 @@ pub(super) fn property_fields(
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
-        Some("root.type" | "property.target-tag") => Contents::Tag(field.value.clone()),
+        Some("root.type") => Contents::Tag(field.value.clone()),
         Some("root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
         }
         Some("property.inline") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInline)
+        }
+        Some("property.inherit-value") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyInheritValue)
+        }
+        Some("property.required") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyRequired)
+        }
+        Some("property.allowed-values") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyAllowedValues)
+        }
+        Some("property.target-tag") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyTargetTag)
         }
         Some("root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)

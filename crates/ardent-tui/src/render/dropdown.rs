@@ -1,14 +1,16 @@
 //! Draw completion choices at the edited value, opening upward near the bottom of the pane.
 
+use super::property_style::reference_markers;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListState};
 
 pub(crate) fn label(value: &str) -> String {
     match value {
         "" => "(empty)".into(),
+        text if reference_markers(text).next().is_some() => super::printable(text),
         text if text == "(empty)"
             || text.trim() != text
             || !text.escape_debug().eq(text.chars()) =>
@@ -17,6 +19,13 @@ pub(crate) fn label(value: &str) -> String {
         }
         text => text.to_owned(),
     }
+}
+
+pub(crate) fn choice_line(value: &str, focused: bool) -> Line<'static> {
+    if !focused && let Some(line) = super::reference_preview_line(value) {
+        return line;
+    }
+    Line::raw(label(value))
 }
 
 pub(super) fn values(
@@ -28,7 +37,8 @@ pub(super) fn values(
 ) {
     let labels = values
         .iter()
-        .map(|value| label(value))
+        .enumerate()
+        .map(|(index, value)| choice_line(value, index == chosen))
         .chain(values.is_empty().then(|| "No allowed values".into()));
     draw(
         frame,
@@ -45,18 +55,14 @@ pub(super) fn draw(
     pane: Rect,
     row: usize,
     column: usize,
-    labels: impl Iterator<Item = String>,
+    labels: impl Iterator<Item = Line<'static>>,
     chosen: Option<usize>,
 ) {
     if pane.is_empty() {
         return;
     }
     let labels: Vec<_> = labels.collect();
-    let longest = labels
-        .iter()
-        .map(|s| Line::from(s.as_str()).width())
-        .max()
-        .unwrap_or(0);
+    let longest = labels.iter().map(Line::width).max().unwrap_or(0);
     let width = (longest + 2).min(usize::from(pane.width)) as u16;
     let x = column
         .saturating_sub(1)
@@ -72,13 +78,11 @@ pub(super) fn draw(
     };
     let area = Rect::new(pane.x + x, pane.y + top, width, height);
     let pad = usize::from(width > 2);
-    let items = labels.iter().map(|label| {
-        let text = super::prefix(label, usize::from(width) - 2 * pad);
-        if pad == 0 {
-            text.to_owned()
-        } else {
-            format!(" {text}")
+    let items = labels.into_iter().map(|mut line| {
+        if pad != 0 {
+            line.spans.insert(0, Span::raw(" "));
         }
+        line
     });
     let list = List::new(items)
         .style(

@@ -2,8 +2,8 @@
 
 use std::ops::Range;
 
-use ardent_core::properties::EditKind;
-use ardent_core::tags::{PropertyDefinition, TagDefinitions};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::theme::Rgb;
 
 #[cfg(test)]
@@ -153,6 +153,30 @@ impl Inspection {
 }
 
 impl Document {
+    fn local_declaration(&self, key: &str) -> Option<(usize, &MemberDefinition)> {
+        let (entry, name) = key.strip_prefix("@self:")?.split_once('.')?;
+        let (node, members) = self.local_members.get(entry)?;
+        Some((*node, members.get(name)?))
+    }
+
+    fn local_declaration_target(&self, key: &str, field: DeclarationField) -> Option<EditTarget> {
+        let (node, member) = self.local_declaration(key)?;
+        let name = key.rsplit_once('.')?.1;
+        Some(EditTarget {
+            kind: EditKind::LocalDeclaration {
+                field,
+                member: member.clone(),
+            },
+            file: self.outline.nodes.first()?.label.clone(),
+            node: self.outline.nodes.get(node)?.path.clone(),
+            plugin: TAG_VIEW.into(),
+            entry: self.tag_entries.get(&node)?.clone(),
+            field: name.into(),
+            row_name: key.into(),
+            original: member.declaration_editor_value(field, &self.tag_definitions),
+        })
+    }
+
     fn property_owner_name(&self, node: usize) -> Option<&str> {
         let name = self
             .declarations
@@ -238,11 +262,24 @@ impl Page {
                 Vec::new(),
             ),
             (InspectionKind::Property, None) if let Some(key) = row.declaration.as_deref() => {
-                let definition = if let Some((node, index)) = row.node_property {
+                let mut definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
                 } else {
                     self.document.definition(key)?
                 };
+                if let Some(member) = self
+                    .document
+                    .local_declaration(key)
+                    .map(|(_, m)| m)
+                    .or_else(|| {
+                        self.document
+                            .tag_definitions
+                            .project_property_source(key)
+                            .map(|(_, m)| m)
+                    })
+                {
+                    definition.allowed_values = member.property_definition().allowed_values;
+                }
                 (
                     InspectionSubject::Property(key.into()),
                     folds::property_fields(definition, key, &self.document.tag_definitions),

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 11:26'
+updated_date: '2026-12-07 12:28'
 labels: []
 dependencies:
   - TASK-43
@@ -70,6 +70,9 @@ fingerprints with the project config and use the same path resolution and verifi
 
 Keep references on surviving siblings when a verified deletion changes their node paths. Exercise configured and stored
 references, source actions, repeat sync and the collision where a survivor occupies a deleted path.
+
+Verify compact reference labels on focus changes. Exercise declaration setting edits on project and node owners,
+including inheritance, fixed choices and target tags, with rejection of conflicting saved values.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -123,4 +126,10 @@ system. Deleted targets retain their former node paths and fingerprints across p
 In an interruption test, the process stopped after publishing the source and one of 120 views. With the cache cleared,
 sync recovered all 120 views with the same deletion ID. The previous binary rejected the new status and preserved
 affected files.
+
+The property viewer edits inheritance, required, inline and empty visibility, descriptions, fixed choices and reference
+target tags on project and node-local declarations. A terminal run changed inheritance on review.priority, saved and
+cleared fixed choices, and rejected a list excluding a prototype value without changing the config. On fn emit the
+viewer saved a local description and markdown.item as a reference target tag, rejected an incompatible tag, and showed
+the full address only on the focused row.
 <!-- SECTION:NOTES:END -->

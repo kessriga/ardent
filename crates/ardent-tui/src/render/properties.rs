@@ -10,7 +10,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
-use super::property_style::{PropertyStyle, display_property, tag_label};
+use super::property_style::{PropertyStyle, compact_references, display_property, tag_label};
 use super::source::{self, RowIndex};
 
 mod controls;
@@ -73,7 +73,9 @@ pub(super) fn draw(
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
-            Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
+            Some(
+                EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. },
+            ) if field.is_property() => Color::Yellow,
             Some(
                 EditKind::Declaration { .. }
                 | EditKind::ChildDefault { .. }
@@ -175,7 +177,13 @@ pub(super) fn draw(
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
-                let property = &display_property(&row.property, row.declaration.as_deref());
+                let mut display = display_property(&row.property, row.declaration.as_deref());
+                let reference_colors = if index == selected {
+                    Vec::new()
+                } else {
+                    compact_references(&mut display)
+                };
+                let property = &display;
                 let prefix = row.prefix(folds);
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
@@ -183,7 +191,9 @@ pub(super) fn draw(
                             || row.action_enabled_node().is_some())
                 });
                 let read_only = draft.is_none() && !writable(index);
-                let value_tags = if draft.is_none() {
+                let value_tags = if !reference_colors.is_empty() {
+                    reference_colors
+                } else if draft.is_none() {
                     row.value_tag_colors(&open.document, &property.value)
                 } else {
                     Vec::new()
@@ -201,35 +211,36 @@ pub(super) fn draw(
                     && let Some(description) = row.description().filter(|text| !text.is_empty())
                 {
                     let label = property_text(&prefix, &property.name, &property.value);
-                    return Text::from(style.description_preview(&label, description, cells));
+                    return Text::from(if index == selected {
+                        style.description_preview(&label, description, cells)
+                    } else {
+                        style.with_description_preview(&label, description, cells)
+                    });
                 }
                 if draft.is_none()
                     && !property.name.is_empty()
                     && row.declaration.as_deref() == Some("root.description")
                 {
                     let label = format!("{prefix}{}", printable(&property.name));
-                    if index == selected || row.nested() {
-                        let (lines, page) = if index == selected {
-                            value.description(&prefix, property, cells, height)
-                        } else {
-                            super::description_page(
-                                &format!("{label}: {}", property.value),
-                                cells,
-                                height,
-                                0,
-                            )
-                        };
-                        if index == selected {
-                            paging = page;
-                        }
+                    if index == selected {
+                        let (lines, page) = value.description(&prefix, property, cells, height);
+                        paging = page;
                         return Text::from(lines).style(style.at(0));
+                    }
+                    if row.nested() {
+                        return Text::from(super::description::styled_description_lines(
+                            &format!("{label}: {}", property.value),
+                            cells,
+                            height,
+                            &style,
+                        ));
                     }
                     return Text::from(style.description_preview(&label, &property.value, cells));
                 }
                 if let Some(expanded) = row.path_expanded(folds) {
                     if !expanded {
                         let label = property_text(&prefix, &property.name, &property.value);
-                        return Text::from(style.line(super::ellipsize(&label, cells), 0));
+                        return Text::from(style.preview_line(super::ellipsize(&label, cells)));
                     }
                     if index != selected {
                         return PropertyValue::default()
@@ -410,6 +421,31 @@ mod tests {
         assert_eq!(cells[(13, 2)].bg, selected);
         assert_eq!(cells[(13, 2)].symbol(), " ");
         assert_eq!(cells[(14, 2)].bg, Color::Reset);
+        Ok(())
+    }
+
+    #[test]
+    fn reference_choices_reveal_only_the_highlighted_address()
+    -> Result<(), std::convert::Infallible> {
+        let choices = [r"@[people.md#Ada]", r"@[other.md#A\/B\]]"].map(String::from);
+        let mut terminal = Terminal::new(TestBackend::new(40, 4))?;
+        let pink = super::super::rgb(&super::super::property_style::REFERENCE_COLOR);
+        for selected in 0..2 {
+            terminal.draw(|frame| {
+                super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, selected))
+            })?;
+            let buffer = terminal.backend().buffer();
+            for (index, short) in ["Ada", "A/B]"].into_iter().enumerate() {
+                let row = index as u16 + 1;
+                let text: String = (0..40).map(|x| buffer[(x, row)].symbol()).collect();
+                if index == selected {
+                    assert_eq!(text.trim(), choices[index]);
+                } else {
+                    assert_eq!(text.trim(), short);
+                    assert!((1..=short.len() as u16).all(|x| buffer[(x, row)].fg == pink));
+                }
+            }
+        }
         Ok(())
     }
 

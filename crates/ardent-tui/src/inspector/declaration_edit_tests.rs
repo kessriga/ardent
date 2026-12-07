@@ -894,7 +894,11 @@ tag-definitions:
     press(&mut browser, Char('p'));
     let declaration = screen(&browser);
     assert!(declaration.contains("target-tag: review"), "{declaration}");
-    assert!(!declaration.contains("allowed-values:"), "{declaration}");
+    browser.select_inspector_path(&["property.allowed-values"], &load);
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    assert!(!screen(&browser).contains("@[notes.md]"));
+    press(&mut browser, Esc);
     press(&mut browser, Esc);
     press(&mut browser, Char('e'));
     let choices = browser
@@ -907,4 +911,80 @@ tag-definitions:
         .expect("eligible references")
         .0;
     assert_eq!(choices, ["@[notes.md]", ""]);
+}
+
+#[test]
+fn edit_inheritance_and_constraints_on_project_and_node_properties() {
+    for local in [false, true] {
+        let key = if local {
+            "@self:entry.owner"
+        } else {
+            "review.owner"
+        };
+        let load = |_: &str| {
+            let mut doc = document(false)?;
+            let member = MemberDefinition::Type(ValueType::Reference);
+            if local {
+                doc.tag_entries.insert(1, "entry".into());
+                doc.local_members.insert(
+                    "entry".into(),
+                    (1, [("owner".into(), member.clone())].into_iter().collect()),
+                );
+            } else {
+                doc.tag_definitions
+                    .add_property("review", "owner", member.clone())
+                    .map_err(io::Error::other)?;
+            }
+            doc.property_definitions
+                .insert(key.into(), member.property_definition());
+            doc.declarations.insert((1, 2), key.into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&[key], &load);
+        press(&mut browser, Char('p'));
+        for (row, field, inputs, expected) in [
+            (
+                "property.inherit-value",
+                DeclarationField::PropertyInheritValue,
+                vec![KeyCode::Home],
+                "false",
+            ),
+            (
+                "property.target-tag",
+                DeclarationField::PropertyTargetTag,
+                "review".chars().map(Char).collect(),
+                "review",
+            ),
+            (
+                "property.allowed-values",
+                DeclarationField::PropertyAllowedValues,
+                r#"["@[notes.md]"]"#.chars().map(Char).collect(),
+                r#"["@[notes.md]"]"#,
+            ),
+        ] {
+            browser.select_inspector_path(&[row], &load);
+            press(&mut browser, Char('e'));
+            assert!(browser.typing());
+            for input in inputs {
+                press(&mut browser, input);
+            }
+            browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
+                assert_eq!(text, expected);
+                if local {
+                    assert!(matches!(target.kind, EditKind::LocalDeclaration {field: actual, ..} if actual == field));
+                    assert_eq!((&*target.entry, &*target.field, &*target.row_name), ("entry", "owner", key));
+                } else {
+                    assert!(matches!(target.kind, EditKind::Declaration {field: actual, ..} if actual == field));
+                    assert_eq!(target.field, key);
+                }
+                Err(io::Error::other("keep the draft open"))
+            });
+            press(&mut browser, Esc);
+        }
+    }
 }

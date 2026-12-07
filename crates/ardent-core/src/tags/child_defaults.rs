@@ -125,6 +125,32 @@ impl TagDefinitions {
         Ok(())
     }
 
+    /// All explicitly configured tag values and child defaults that use this declaration.
+    pub fn configured_property_values<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> impl Iterator<Item = (&'a str, FieldValue)> {
+        let fields = self
+            .custom
+            .iter()
+            .filter_map(move |(id, tag)| Some((id.as_str(), tag.fields.get(key)?.value())));
+        let defaults = self
+            .custom
+            .iter()
+            .map(|(id, tag)| (id, &tag.child_defaults))
+            .chain(
+                self.extensions
+                    .iter()
+                    .map(|(id, tag)| (id, &tag.child_defaults)),
+            )
+            .flat_map(move |(owner, children)| {
+                children
+                    .values()
+                    .filter_map(move |values| Some((owner.as_str(), values.get(key)?.value())))
+            });
+        fields.chain(defaults)
+    }
+
     fn declared_child_defaults(&self, owner: &str) -> impl Iterator<Item = &ChildDefaults> {
         self.custom
             .get(owner)

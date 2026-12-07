@@ -18,10 +18,14 @@ pub struct Property {
 /// Properties in display order, keyed by node index in the outline (including the file root).
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 
-/// A presentation field on an inspected property declaration or tag definition.
+/// An editable field on an inspected property declaration or tag definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationField {
     PropertyInline,
+    PropertyInheritValue,
+    PropertyRequired,
+    PropertyAllowedValues,
+    PropertyTargetTag,
     PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
@@ -33,16 +37,32 @@ impl DeclarationField {
     pub fn name(self) -> &'static str {
         match self {
             Self::PropertyInline => "inline",
+            Self::PropertyInheritValue => "inherit-value",
+            Self::PropertyRequired => "required",
+            Self::PropertyAllowedValues => "allowed-values",
+            Self::PropertyTargetTag => "target-tag",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
         }
     }
 
+    pub(crate) fn parse_boolean(self, draft: &str) -> Result<bool, String> {
+        draft
+            .parse()
+            .map_err(|_| format!("{}: expected true or false", self.name()))
+    }
+
     pub fn is_property(self) -> bool {
         matches!(
             self,
-            Self::PropertyInline | Self::PropertyShowWhenEmpty | Self::PropertyDescription
+            Self::PropertyInline
+                | Self::PropertyInheritValue
+                | Self::PropertyRequired
+                | Self::PropertyAllowedValues
+                | Self::PropertyTargetTag
+                | Self::PropertyShowWhenEmpty
+                | Self::PropertyDescription
         )
     }
 }
@@ -94,6 +114,10 @@ pub enum EditKind {
     Declaration {
         field: DeclarationField,
         local: Option<String>,
+    },
+    LocalDeclaration {
+        field: DeclarationField,
+        member: MemberDefinition,
     },
     ChildDefault {
         owner: String,

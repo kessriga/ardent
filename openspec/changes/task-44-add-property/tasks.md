@@ -39,6 +39,10 @@
 - [x] 3.3 Add the reader workflow to the README. Verify it in a terminal test that declares `review-note` on `parse`,
       reopens the project and confirms a sibling and the source bytes are unchanged.
 
+- [x] 3.4 Edit project and node-local declaration settings in the viewer. Preserve existing values when a proposed
+  restriction conflicts. Cover inheritance changes, fixed choices and reference target tags.
+- [x] 3.5 Show references as pink target names and reveal each selected address in the viewer and picker.
+
 ## 4. Integration checks
 
 - [x] Track project configuration Reference values and fixed choices, including unselected choices. Verify first save,

@@ -20,7 +20,7 @@ impl Row<'_> {
         let tag = |id: &str| definitions.tag_color(id).map(|color| (id.len(), color));
         let single = match &self.contents {
             Contents::Tag(id) => definitions.tag_color(id).map(|color| (value.len(), color)),
-            Contents::ChildDefault(..) | Contents::TagField(..)
+            Contents::ChildDefault(..) | Contents::TagField(..) | Contents::Definition(..)
                 if let Some(id) = self.tag_value() =>
             {
                 definitions.tag_color(id).map(|color| (value.len(), color))
@@ -28,7 +28,7 @@ impl Row<'_> {
             Contents::AllowedType(id, _) => {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
-            Contents::List(Items::Tags | Items::DeclaredTags(_), ids) => {
+            Contents::List(Items::Tags | Items::DeclaredTags(_) | Items::PropertyTags(_), ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
                     (" ", "#")
                 } else {

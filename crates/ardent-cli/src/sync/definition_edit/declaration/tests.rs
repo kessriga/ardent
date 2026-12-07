@@ -406,3 +406,213 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
     assert!(Config::browse_settings(&edited.replace("show-when-empty:", "inline:")).is_err());
     Ok(())
 }
+
+#[test]
+fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::Result<()> {
+    use DeclarationField::{PropertyInheritValue, PropertyRequired};
+    let formats = TagDefinitions::default();
+    for key in ["review.score", "rust.struct.note"] {
+        for (field, initial, changed) in [
+            (PropertyInheritValue, "true", "false"),
+            (PropertyRequired, "false", "true"),
+        ] {
+            let target = open_target(CONFIG, &formats, key, field)?;
+            assert_eq!(target.original, initial);
+            assert_eq!(
+                definition_edit::edit(CONFIG, &target, initial, &formats)?,
+                CONFIG
+            );
+            assert!(definition_edit::edit(CONFIG, &target, "yes", &formats).is_err());
+            let saved = definition_edit::edit(CONFIG, &target, changed, &formats)?;
+            assert_eq!(open_target(&saved, &formats, key, field)?.original, changed);
+            assert!(saved.contains("# scale of 1 to 5"));
+            assert!(saved.contains("description: 'structure notes'"));
+            assert!(definition_edit::edit(&saved, &target, initial, &formats).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn allowed_values_remain_typed_and_clearing_breaks_a_yaml_merge() -> io::Result<()> {
+    let source = r##"schema: 1
+tag-definitions:
+  review:
+    color: "#4477aa"
+    properties:
+      first: &base {value-type: string, allowed-values: [&choice '1', 'true']}
+      second: {<<: *base}
+      other: {value-type: string, allowed-values: [*choice]}
+"##;
+    let formats = TagDefinitions::default();
+    let field = DeclarationField::PropertyAllowedValues;
+    let original_choices = r#"["1","true"]"#;
+    let first = open_target(source, &formats, "review.first", field)?;
+    assert_eq!(first.original, original_choices);
+    let new_choices = r#"["1, 2","false","line\nbreak"]"#;
+    let saved = definition_edit::edit(source, &first, new_choices, &formats)?;
+    assert_eq!(
+        open_target(&saved, &formats, "review.first", field)?.original,
+        new_choices
+    );
+    assert_eq!(
+        open_target(&saved, &formats, "review.second", field)?.original,
+        original_choices
+    );
+    assert_eq!(
+        open_target(&saved, &formats, "review.other", field)?.original,
+        r#"["1"]"#
+    );
+    assert!(definition_edit::edit(&saved, &first, "", &formats).is_err());
+
+    let second = open_target(source, &formats, "review.second", field)?;
+    let cleared = definition_edit::edit(source, &second, "", &formats)?;
+    assert!(
+        open_target(&cleared, &formats, "review.second", field)?
+            .original
+            .is_empty()
+    );
+    assert_eq!(
+        open_target(&cleared, &formats, "review.first", field)?.original,
+        original_choices
+    );
+    let empty = definition_edit::edit(source, &second, "[]", &formats)?;
+    assert_eq!(
+        open_target(&empty, &formats, "review.second", field)?.original,
+        "[]"
+    );
+    Ok(())
+}
+
+#[test]
+fn restrictions_validate_the_kind_and_existing_tag_values() -> io::Result<()> {
+    use DeclarationField::{PropertyAllowedValues, PropertyTargetTag};
+    let source = r##"schema: 1
+tag-definitions:
+  review:
+    color: "#4477aa"
+    properties: {score: integer, peer: reference}
+    fields: {review.score: 3}
+"##;
+    let formats = TagDefinitions::default();
+    let config = Config::browse_settings(source).map_err(io::Error::other)?;
+    assert!(
+        config
+            .tag_definitions
+            .declaration_edit("review.score", PropertyTargetTag)
+            .is_none()
+    );
+    let score = open_target(source, &formats, "review.score", PropertyAllowedValues)?;
+    for invalid in ["3", "['3']", "[3, 3]", "[2]"] {
+        assert!(
+            definition_edit::edit(source, &score, invalid, &formats).is_err(),
+            "{invalid}"
+        );
+    }
+    let saved = definition_edit::edit(source, &score, "[2, 3]", &formats)?;
+    assert_eq!(
+        open_target(&saved, &formats, "review.score", PropertyAllowedValues)?.original,
+        "[2,3]"
+    );
+    let reference = open_target(source, &formats, "review.peer", PropertyTargetTag)?;
+    assert!(definition_edit::edit(source, &reference, "missing", &formats).is_err());
+    let saved = definition_edit::edit(source, &reference, "review", &formats)?;
+    let filled = open_target(&saved, &formats, "review.peer", PropertyTargetTag)?;
+    assert_eq!(filled.original, "review");
+    let cleared = definition_edit::edit(&saved, &filled, "", &formats)?;
+    assert!(
+        open_target(&cleared, &formats, "review.peer", PropertyTargetTag)?
+            .original
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn narrowing_choices_checks_assignments_in_other_files_before_publishing() -> io::Result<()> {
+    use ardent_core::{layout, outline::Outline};
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let config_file = root.join(ardent_core::config::FILE_NAME);
+    fs::write(&config_file, CONFIG)?;
+    let owner = Outline::build("demo", "other.md", b"", &[]);
+    let entry = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [review], review.score: 3}}\n",
+        owner.nodes[0].fingerprint
+    );
+    layout::write_atomic(root, "views/other.md/@tags.yaml", entry.as_bytes())?;
+    let report = Report {
+        tag_definitions: Config::browse_settings(CONFIG)
+            .map_err(io::Error::other)?
+            .tag_definitions,
+        ..Report::default()
+    };
+    let target = open_target(
+        CONFIG,
+        &report.tag_definitions,
+        "review.score",
+        DeclarationField::PropertyAllowedValues,
+    )?;
+    let reason = definition_edit::commit(root, &target, "[2]", &|| true, &report)
+        .expect_err("stored selection would become invalid");
+    assert!(reason.to_string().contains("other.md"), "{reason}");
+    assert_eq!(fs::read_to_string(&config_file)?, CONFIG);
+    definition_edit::commit(root, &target, "[2,3]", &|| true, &report)?;
+    Ok(())
+}
+
+#[test]
+fn target_tag_checks_explicit_tag_fields_and_named_child_defaults()
+-> Result<(), Box<dyn std::error::Error>> {
+    use ardent_core::{
+        layout,
+        outline::Outline,
+        structure::{Stamp, Structure},
+    };
+    use std::time::SystemTime;
+
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let config_file = root.join(ardent_core::config::FILE_NAME);
+    let structure = Structure::new(
+        Stamp {
+            size: 0,
+            mtime: SystemTime::UNIX_EPOCH,
+            hash: String::new(),
+            format: "demo".into(),
+            format_version: "1".into(),
+            format_hash: String::new(),
+        },
+        Outline::build("demo", "dest.md", b"", &[]),
+    );
+    layout::write_atomic(
+        root,
+        layout::structure_path("dest.md"),
+        structure.to_yaml()?.as_bytes(),
+    )?;
+    for setting in [
+        "fields: {review.peer: '@[dest.md]'}",
+        "child-defaults: {note: {review.peer: '@[dest.md]'}}",
+    ] {
+        let config = format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#123456'\n    properties: {{peer: reference}}\n    children: [note]\n    {setting}\n"
+        );
+        fs::write(&config_file, &config)?;
+        let report = Report {
+            tag_definitions: Config::browse_settings(&config)?.tag_definitions,
+            files: vec![("dest.md".into(), None)],
+            ..Report::default()
+        };
+        let target = open_target(
+            &config,
+            &report.tag_definitions,
+            "review.peer",
+            DeclarationField::PropertyTargetTag,
+        )?;
+        let error = definition_edit::commit(root, &target, "review", &|| true, &report)
+            .expect_err("dest.md does not carry #review");
+        assert!(error.to_string().contains("dest.md"), "{error}");
+        assert_eq!(fs::read_to_string(&config_file)?, config);
+    }
+    Ok(())
+}

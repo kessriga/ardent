@@ -426,7 +426,22 @@ fn run_with_lock(
     tag_definitions::resolve(
         &mut report.tag_definitions,
         match &mode {
-            Run::Edit { target, .. } if matches!(target.kind, EditKind::AddProperty { .. }) => {
+            Run::Edit { target, .. }
+                if matches!(
+                    target.kind,
+                    EditKind::AddProperty { .. }
+                        | EditKind::Declaration {
+                            field: DeclarationField::PropertyTargetTag
+                                | DeclarationField::PropertyAllowedValues,
+                            ..
+                        }
+                        | EditKind::LocalDeclaration {
+                            field: DeclarationField::PropertyTargetTag
+                                | DeclarationField::PropertyAllowedValues,
+                            ..
+                        }
+                ) =>
+            {
                 tag_definitions::Catalog::All
             }
             _ => tag_definitions::Catalog::Referenced(edited_format_tag),
@@ -469,6 +484,7 @@ fn run_with_lock(
             | EditKind::UnsetStored { .. }
             | EditKind::Tag { .. }
             | EditKind::UnsetTag { .. }
+            | EditKind::LocalDeclaration { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Node { .. },
                 ..

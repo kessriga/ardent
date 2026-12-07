@@ -5,6 +5,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use super::{TagDefinitions, ValueType};
+use crate::properties::DeclarationField;
 
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +110,14 @@ impl MemberDefinition {
         if allowed_values.is_none() && target_tag.is_none() {
             return Self::Type(kind);
         }
+        Self::detailed(kind, allowed_values, target_tag)
+    }
+
+    pub(super) fn detailed(
+        kind: ValueType,
+        allowed_values: Option<Vec<super::DeclarationValue>>,
+        target_tag: Option<String>,
+    ) -> Self {
         Self::Detailed {
             kind,
             allowed_values,
@@ -282,25 +291,12 @@ impl TagDefinitions {
         let Some(member) = self.project_member_mut(key) else {
             return false;
         };
-        match member {
-            MemberDefinition::Detailed {
-                inline: current, ..
-            } => *current = inline,
-            MemberDefinition::Type(kind) if inline => {
-                *member = MemberDefinition::Detailed {
-                    inherit_value: true,
-                    target_tag: None,
-                    kind: *kind,
-                    inline: true,
-                    required: false,
-                    allowed_values: None,
-                    show_when_empty: None,
-                    description: None,
-                };
-            }
-            MemberDefinition::Type(_) => {}
-        }
-        true
+        member
+            .set_declaration_field(
+                DeclarationField::PropertyInline,
+                if inline { "true" } else { "false" },
+            )
+            .is_ok()
     }
 }
 

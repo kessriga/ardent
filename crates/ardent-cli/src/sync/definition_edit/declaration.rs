@@ -3,7 +3,7 @@ use std::io;
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditTarget};
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
-use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
+use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 
 use super::{local_mapping, mapping_at, stale};
 use crate::config_edit;
@@ -56,18 +56,32 @@ pub(super) fn edit(
     if let Some(previous) = fields.get(key) {
         config_edit::detach_aliases(doc, &mapping, key, || Ok(previous.clone()))
             .map_err(io::Error::other)?;
+        if field == DeclarationField::PropertyAllowedValues
+            && let Some(sequence) = mapping.get_sequence(key)
+            && let Some(values) = previous.as_sequence()
+        {
+            for (index, value) in values.iter().enumerate() {
+                config_edit::detach_value_aliases(doc, sequence.get(index), || Ok(value.clone()))
+                    .map_err(io::Error::other)?;
+            }
+        }
     }
     match field {
         DeclarationField::PropertyInline
+        | DeclarationField::PropertyInheritValue
+        | DeclarationField::PropertyRequired
         | DeclarationField::PropertyShowWhenEmpty
         | DeclarationField::TagShowWhenEmpty => {
             mapping.set(key, draft.parse::<bool>().map_err(io::Error::other)?);
         }
-        DeclarationField::PropertyDescription | DeclarationField::TagDescription
-            if draft.is_empty() =>
+        DeclarationField::PropertyDescription
+        | DeclarationField::TagDescription
+        | DeclarationField::PropertyTargetTag
+        | DeclarationField::PropertyAllowedValues
+            if updated.local.is_none() =>
         {
             mapping.remove(key);
-            // An inherited description needs an explicit null to mask its merge source.
+            // An optional field needs an explicit null to mask its merge source.
             if mapping
                 .merged(&doc.build_anchor_registry())
                 .map_err(io::Error::other)?
@@ -76,6 +90,18 @@ pub(super) fn edit(
             {
                 mapping.set(key, ScalarValue::null());
             }
+        }
+        DeclarationField::PropertyAllowedValues => {
+            let values = updated.local.as_deref().ok_or_else(stale)?;
+            let sequence = format!("values: {values}")
+                .parse::<YamlFile>()
+                .map_err(io::Error::other)?;
+            let value = sequence
+                .document()
+                .and_then(|doc| doc.as_mapping())
+                .and_then(|fields| fields.get_sequence("values"))
+                .ok_or_else(stale)?;
+            mapping.set(key, value);
         }
         _ => mapping.set(key, ScalarValue::double_quoted(draft)),
     }
@@ -99,7 +125,7 @@ fn property_mapping(
         let detailed = Mapping::new_flow();
         detailed.set("value-type", &declaration);
         members.set(name, detailed);
-        // Only value-type existed; neither presentation field has aliases to detach.
+        // Only value-type existed; the other fields have no aliases to detach.
         return Ok((
             members.get_mapping(name).ok_or_else(stale)?,
             YamlValue::mapping(),

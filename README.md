@@ -447,7 +447,16 @@ it after a rename or move. If the node disappears, its orphaned entry retains bo
 
 Use `allowed-values` for fixed choices on either owner. A declaration such as
 `reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
-including nodes that inherit it through another tag. A selected reference is stored as `@[node path]`.
+including nodes that inherit it through another tag. In a property value or picker, a reference such as
+`@[list.md#list.1/item.1]` appears as `item.1` in pink. Move the cursor onto the row or picker choice to see the full
+stored address.
+
+To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
+by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`,
+`show-when-empty`, `description` and `allowed-values`. Reference properties also offer `target-tag`. For fixed choices,
+enter a YAML list such as `[1, 3, 5]` or `['@[people.md#Ada]', '@[people.md#Grace]']`. An empty draft removes the
+restriction. An empty list (`[]`) permits no choices. Enter a tag ID for `target-tag`, or clear the text to remove it.
+If a new restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in

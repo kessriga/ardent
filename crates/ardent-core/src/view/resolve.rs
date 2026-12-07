@@ -426,7 +426,8 @@ fn rewrite_paths(text: &mut String, mut target: impl FnMut(&str) -> Option<Strin
     true
 }
 
-fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+/// Byte ranges of node paths inside inline `@[...]` markers, excluding the delimiters.
+pub fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
     let mut scan = 0;
     std::iter::from_fn(move || {
         let start = scan + text[scan..].find("@[")? + 2;

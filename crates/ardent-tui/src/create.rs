@@ -233,7 +233,7 @@ impl Draft {
                 Span::raw(format!("{lead}child-type: ")),
                 Span::raw(render::printable(&self.types[self.chosen].child_type)),
             ])],
-            Step::Ready { node_path, .. } => {
+            Step::Ready { node_path, row, .. } => {
                 let mut rows = vec![Line::from(format!(
                     "{lead}{}  Enter to create",
                     render::printable(node_path)
@@ -248,13 +248,10 @@ impl Draft {
                             render::printable(&binding.owner)
                         )
                     };
-                    rows.extend(arguments::value_lines(
-                        label,
-                        &binding.value,
-                        None,
-                        false,
-                        width,
-                    ));
+                    for (i, line) in binding.value.split('\n').enumerate() {
+                        let prefix = if i == 0 { label.as_str() } else { "    " };
+                        rows.push(arguments::value_preview(prefix, line, rows.len() == *row));
+                    }
                 }
                 rows
             }
@@ -272,10 +269,11 @@ impl Draft {
                             } else {
                                 (!value.is_empty()).then_some(value.as_str())
                             };
-                            return vec![Line::from(vec![
-                                Span::raw(label),
-                                Span::raw(value.map(render::dropdown::label).unwrap_or_default()),
-                            ])];
+                            let mut line = value
+                                .map(|value| render::dropdown::choice_line(value, focused))
+                                .unwrap_or_default();
+                            line.spans.insert(0, Span::raw(label));
+                            return vec![line];
                         }
                         arguments::value_lines(
                             label,

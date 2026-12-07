@@ -13,7 +13,7 @@ use crate::outline::{Node, Outline};
 use crate::tags::Members;
 use crate::yaml::{self, ReadError};
 pub use deleted::{DeletedSubtree, deleted_original_path};
-pub use resolve::{AnchorIndex, ParentMoves};
+pub use resolve::{AnchorIndex, ParentMoves, reference_ranges};
 
 /// Field order is part of the view plugin interface.
 pub type Fields = IndexMap<String, FieldValue>;

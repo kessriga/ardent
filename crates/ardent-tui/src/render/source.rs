@@ -256,6 +256,7 @@ mod tests {
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tag_entries: Default::default(),
+            local_members: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),

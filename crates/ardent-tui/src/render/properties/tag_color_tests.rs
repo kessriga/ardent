@@ -264,3 +264,42 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
     assert_eq!(value_colors(&expanded, "▸ ", "#review"), vec![GREEN; 7]);
     Ok(())
 }
+
+#[test]
+fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io::Result<()> {
+    let source = r"See @[list.md#list.1/item.1] and @[other.md#案\/内\]]";
+    let load = |_: &str| {
+        let mut doc = document(Rgb(0, 0, 255));
+        let rows = Arc::make_mut(&mut doc.properties)
+            .get_mut(&0)
+            .expect("file properties");
+        rows[2].value = source.into();
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Char('p'), 5, false, &load);
+    let pink = super::super::rgb(&super::super::property_style::REFERENCE_COLOR);
+    let preview = modal(&browser, 110)?;
+    assert_eq!(
+        value_colors(&preview, "description: See ", "item.1"),
+        vec![pink; 6]
+    );
+    assert_eq!(value_colors(&preview, " and ", "案"), vec![pink]);
+    assert!(!value_colors(&preview, "description: ", "See ").contains(&pink));
+    browser.select_inspector_path(&["root.description"], &load);
+    assert!(
+        !value_colors(
+            &modal(&browser, 110)?,
+            "description: See ",
+            "@[list.md#list.1/item.1]"
+        )
+        .contains(&pink)
+    );
+    browser.select_inspector_path(&["root.tags"], &load);
+    assert_eq!(
+        value_colors(&modal(&browser, 110)?, "description: See ", "item.1"),
+        vec![pink; 6]
+    );
+    Ok(())
+}

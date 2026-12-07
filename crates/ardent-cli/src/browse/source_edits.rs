@@ -205,6 +205,7 @@ mod tests {
         let mut doc = Document {
             reference_choices: BTreeMap::new(),
             tag_entries: Default::default(),
+            local_members: Default::default(),
             node_edits: BTreeMap::new(),
             action_revision: String::new(),
             highlights: Default::default(),

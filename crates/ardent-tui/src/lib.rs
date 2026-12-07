@@ -10,7 +10,7 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::{PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{Members, PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Theme;
 use ardent_core::view::FieldValue;
 #[cfg(test)]
@@ -104,6 +104,8 @@ pub struct Document {
     pub names: BTreeMap<usize, String>,
     /// The project tag view entry anchored at each node, when one exists.
     pub tag_entries: BTreeMap<usize, String>,
+    /// Declarations authored directly on nodes with writable tag entries.
+    pub local_members: BTreeMap<String, (usize, Members)>,
     /// Additional tags in assignment order.
     pub tags: BTreeMap<usize, Vec<String>>,
     /// Row identities. Stored rows carry their entry identity across refreshes.
@@ -764,6 +766,7 @@ mod tests {
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
             tag_entries: Default::default(),
+            local_members: Default::default(),
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),

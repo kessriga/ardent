@@ -9,6 +9,8 @@ use ardent_core::outline::Outline;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::{FieldValue, Reference};
 
+pub(in crate::sync) mod declaration;
+
 use super::{Context, blocked, children, files, tags};
 use crate::sync::{CacheNames, Report, config_references};
 
@@ -79,10 +81,26 @@ impl Targets {
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
         let (files, unreadable) = project_children(root, &mut context, definitions)?;
+        Ok(Self::from_files(
+            root,
+            &context,
+            &files,
+            &unreadable,
+            definitions,
+        ))
+    }
+
+    fn from_files(
+        root: &Path,
+        context: &Context,
+        files: &files::Files,
+        unreadable: &HashSet<PathBuf>,
+        definitions: &TagDefinitions,
+    ) -> Self {
         let index = context.index();
         let mut assignments = BTreeMap::new();
-        for (file, stored) in &files {
-            if blocked(root, file, &unreadable) {
+        for (file, stored) in files {
+            if blocked(root, file, unreadable) {
                 continue;
             }
             for entry in &stored.view.entries {
@@ -112,7 +130,7 @@ impl Targets {
                 },
             );
         }
-        Ok(Self(targets))
+        Self(targets)
     }
 
     fn accepts(&self, path: &str, required: Option<&str>, definitions: &TagDefinitions) -> bool {
