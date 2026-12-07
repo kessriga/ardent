@@ -39,7 +39,16 @@ pub(super) fn validate(tags: &BTreeMap<String, ViewTag>) -> Result<(), String> {
                 return Err(format!("duplicate applies-to target {target:?} on {tag}"));
             }
         }
-        for property in declaration.properties.keys() {
+        for (property, member) in declaration.properties.iter() {
+            if member
+                .property_definition()
+                .kind()
+                .is_some_and(|kind| kind.item_type().is_some())
+            {
+                return Err(format!(
+                    "{tag}.{property}: the stored view interface requires a scalar property declaration"
+                ));
+            }
             if !crate::runtime::tag_segment(property) {
                 return Err(format!("invalid local property name {property:?} on {tag}"));
             }

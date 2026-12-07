@@ -67,6 +67,7 @@ pub(crate) enum Action {
     ToggleProperties,
     CreateChild,
     AddProperty,
+    UnsetValue,
     Delete,
     AskAgent,
     ShowProperties,
@@ -369,6 +370,7 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
+        "unset_value" => UnsetValue [key(Char('x'))],
         "add_property" => AddProperty [key(Char('o'))],
         "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],

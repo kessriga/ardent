@@ -199,11 +199,15 @@ impl Draft {
             "optional"
         };
         let mut help = format!(
-            "@create-node {}  {} ({:?}, {requirement})",
-            signature.child_type, argument.declaration, argument.value_type
+            "@create-node {}  {} ({}, {requirement})",
+            signature.child_type,
+            argument.declaration,
+            argument.value_type.type_name()
         );
         if self.value_choices().is_some() {
             help.push_str(" — j/k or ↑/↓ choose · Enter preview · Tab next field");
+        } else if argument.value_type.item_type().is_some() {
+            help.push_str(" — enter a JSON array");
         } else if argument.value_type == ValueType::String {
             help.push_str(" — Alt+Enter newline");
         }
@@ -214,7 +218,7 @@ impl Draft {
         if let Some(values) = &argument.allowed_values {
             let choices = values
                 .iter()
-                .filter_map(|value| argument.value_type.display(value))
+                .filter_map(|value| argument.value_type.choice_kind().display(value))
                 .collect::<Vec<_>>();
             help.push_str(" — allowed: ");
             help.push_str(&choices.join(", "));

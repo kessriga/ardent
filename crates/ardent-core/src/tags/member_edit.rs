@@ -73,7 +73,7 @@ impl MemberDefinition {
                 description,
                 ..
             } => match field {
-                PropertyTargetTag if *kind == ValueType::Reference => {
+                PropertyTargetTag if kind.choice_kind() == ValueType::Reference => {
                     *target_tag = (!draft.is_empty()).then(|| draft.to_owned())
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,

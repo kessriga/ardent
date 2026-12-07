@@ -5,7 +5,11 @@ pub mod config;
 pub mod highlight;
 pub mod layout;
 pub mod outline;
+#[cfg(test)]
+mod project_list_tests;
 pub mod properties;
+#[cfg(test)]
+mod property_ownership_tests;
 pub mod structure;
 pub mod tags;
 pub mod theme;

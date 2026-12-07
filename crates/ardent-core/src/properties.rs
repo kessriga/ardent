@@ -74,9 +74,49 @@ pub enum PropertyOwner {
     Tag(String),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InheritanceEffects {
+    pub revisions: BTreeMap<String, String>,
+    pub entities: Vec<String>,
+}
+
+/// Saved uses and their revisions at the time the list editor opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChoiceUses {
+    pub revisions: BTreeMap<String, String>,
+    pub values: Vec<FieldValue>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChoiceChanges {
+    pub uses: ChoiceUses,
+    pub baseline: Vec<FieldValue>,
+    pub items: Vec<(Option<usize>, FieldValue)>,
+    pub replacements: BTreeMap<usize, usize>,
+}
+
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    ChangeInheritance {
+        writer: Box<EditKind>,
+        effects: Box<InheritanceEffects>,
+    },
+    FixedChoices {
+        member: MemberDefinition,
+        changes: Option<Box<ChoiceChanges>>,
+    },
+    /// Clear the selected property through the writer that owns its edit target.
+    UnsetValue {
+        declaration: String,
+        writer: Box<EditKind>,
+    },
+    AssignedTags {
+        type_tag: String,
+        fingerprint: String,
+        original: Vec<String>,
+        tags: Vec<String>,
+    },
     TagField {
         owner: String,
         local: Option<String>,
@@ -133,6 +173,22 @@ pub enum EditKind {
     },
     String,
     Formula,
+}
+
+impl EditKind {
+    pub fn writer(&self) -> &Self {
+        match self {
+            Self::UnsetValue { writer, .. } | Self::ChangeInheritance { writer, .. } => writer,
+            kind => kind,
+        }
+    }
+
+    pub fn unset_declaration(&self) -> Option<&str> {
+        match self {
+            Self::UnsetValue { declaration, .. } => Some(declaration),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]

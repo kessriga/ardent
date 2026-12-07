@@ -79,6 +79,7 @@ pub(super) fn name<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> 
 
 pub(super) fn declared_type<'tree>(kind: &str, node: Node<'tree>) -> Option<Node<'tree>> {
     match kind {
+        "generic" if node.kind() == "type_parameter" => node.child_by_field_name("default_type"),
         "field" if node.kind() != "field_declaration" => Some(node),
         "parameter"
             if !matches!(

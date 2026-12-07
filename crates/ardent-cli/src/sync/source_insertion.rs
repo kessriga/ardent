@@ -339,7 +339,7 @@ struct Revision {
     metadata: windows_metadata::MetadataStamp,
 }
 
-struct Directory {
+pub(in crate::sync) struct Directory {
     #[cfg(unix)]
     file: File,
     #[cfg(windows)]
@@ -400,7 +400,7 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
 
 impl Directory {
     #[cfg(unix)]
-    fn open(root: &Path, relative: &Path) -> io::Result<Self> {
+    pub(in crate::sync) fn open(root: &Path, relative: &Path) -> io::Result<Self> {
         use rustix::fs::{self as posix, Mode, OFlags};
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let mut file = File::open(root)?;
@@ -416,7 +416,7 @@ impl Directory {
     }
 
     #[cfg(windows)]
-    fn open(root: &Path, relative: &Path) -> io::Result<Self> {
+    pub(in crate::sync) fn open(root: &Path, relative: &Path) -> io::Result<Self> {
         use std::os::windows::fs::MetadataExt;
         let mut path = root.to_owned();
         let mut pins = vec![crate::windows_access::pin_directory(root)?];
@@ -433,18 +433,18 @@ impl Directory {
 
     // Path-based staging and ACL APIs must address the same directory as renameat.
     #[cfg(target_os = "macos")]
-    fn pinned_path(&self) -> io::Result<PathBuf> {
+    pub(in crate::sync) fn pinned_path(&self) -> io::Result<PathBuf> {
         Ok(unix_metadata::inode_path(&self.file.metadata()?))
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    fn pinned_path(&self) -> io::Result<PathBuf> {
+    pub(in crate::sync) fn pinned_path(&self) -> io::Result<PathBuf> {
         use std::os::fd::AsRawFd;
         Ok(Path::new("/dev/fd").join(self.file.as_raw_fd().to_string()))
     }
 
     #[cfg(windows)]
-    fn pinned_path(&self) -> io::Result<PathBuf> {
+    pub(in crate::sync) fn pinned_path(&self) -> io::Result<PathBuf> {
         Ok(self.path.clone())
     }
 

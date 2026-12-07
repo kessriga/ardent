@@ -9,6 +9,59 @@ use crossterm::event::KeyCode;
 
 type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync;
 
+type LoadUses =
+    dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::ChoiceUses> + Send + Sync;
+
+type LoadInheritance = dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::InheritanceEffects>
+    + Send
+    + Sync;
+
+#[derive(Clone)]
+pub struct PropertyUses {
+    uses: Arc<LoadUses>,
+    inheritance: Arc<LoadInheritance>,
+}
+
+impl PropertyUses {
+    pub fn new(
+        uses: impl Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::ChoiceUses>
+        + Send
+        + Sync
+        + 'static,
+        inheritance: impl Fn(
+            &crate::EditTarget,
+        ) -> io::Result<ardent_core::properties::InheritanceEffects>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            uses: Arc::new(uses),
+            inheritance: Arc::new(inheritance),
+        }
+    }
+
+    pub(crate) fn load(
+        &self,
+        target: &crate::EditTarget,
+    ) -> io::Result<ardent_core::properties::ChoiceUses> {
+        (self.uses)(target)
+    }
+
+    pub(crate) fn inheritance(
+        &self,
+        target: &crate::EditTarget,
+    ) -> io::Result<ardent_core::properties::InheritanceEffects> {
+        (self.inheritance)(target)
+    }
+}
+
+impl Default for PropertyUses {
+    fn default() -> Self {
+        Self::new(|_| Ok(Default::default()), |_| Ok(Default::default()))
+    }
+}
+
 /// Supplies the eligible targets for a reference property in the current document snapshot.
 #[derive(Clone)]
 pub struct ReferenceChoices(Arc<LoadReferences>);
@@ -63,6 +116,11 @@ impl ValueChoices {
 
     pub fn from_values(values: Vec<String>, current: &str) -> Self {
         let selected = values.iter().position(|v| v == current).unwrap_or_default();
+        Self { values, selected }
+    }
+
+    pub fn at(values: Vec<String>, selected: usize) -> Self {
+        let selected = selected.min(values.len().saturating_sub(1));
         Self { values, selected }
     }
 

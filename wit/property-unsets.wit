@@ -1,0 +1,17 @@
+package ardent:format@0.1.0;
+
+interface property-unsets {
+    /// Removing the half-open byte range unsets the qualified property on this scan node.
+    record removal {
+        node: u32,
+        property: string,
+        start: u32,
+        end: u32,
+    }
+
+    discover: func(source: list<u8>) -> result<list<removal>, string>;
+}
+
+world source-property-unsets {
+    export property-unsets;
+}

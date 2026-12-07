@@ -32,6 +32,7 @@ impl<'a> Grant<'a> {
         // A saved restriction can outlive the project tag that granted the choice.
         let (name, target) = action.key.split_once(' ').unwrap_or((&action.key, ""));
         let verb = match name {
+            "unset-value" => ActionVerb::UnsetValue,
             "add-property" => ActionVerb::AddProperty,
             "set-property" => ActionVerb::SetProperty,
             "create-node" => ActionVerb::CreateNode,
@@ -154,7 +155,8 @@ fn rows(
             ActionVerb::SetProperty | ActionVerb::CreateNode => {
                 rows.push(group(&owner, verb, &grants, definitions));
             }
-            ActionVerb::AddProperty
+            ActionVerb::UnsetValue
+            | ActionVerb::AddProperty
             | ActionVerb::SetContents
             | ActionVerb::DeleteNode
             | ActionVerb::MoveNode => {
@@ -232,6 +234,7 @@ fn group(
 
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     let name = match grant.verb {
+        ActionVerb::UnsetValue => "unset-value",
         ActionVerb::AddProperty => "add-property",
         ActionVerb::SetContents => "set-contents",
         ActionVerb::MoveNode => "move-node",

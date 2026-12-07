@@ -138,6 +138,7 @@ pub(in crate::sync) fn prepare(
             anchor: Anchor::for_node(node),
             fields,
             properties: Default::default(),
+            owned_empty: Default::default(),
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });

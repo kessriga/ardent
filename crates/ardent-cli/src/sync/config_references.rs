@@ -24,7 +24,7 @@ fn metadata(text: &str) -> io::Result<Vec<Reference>> {
         #[serde(default)]
         refs: Vec<Reference>,
     }
-    ardent_core::yaml::read::<Metadata>(text, 1)
+    ardent_core::yaml::read_project_record::<Metadata>(text)
         .map(|config| config.refs)
         .map_err(io::Error::other)
 }

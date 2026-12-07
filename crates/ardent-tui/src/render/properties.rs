@@ -865,7 +865,7 @@ mod tests {
     #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x}}}",
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x, unset_value: z}}}",
         ).expect("test bindings");
         for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
             let value = RefCell::new(String::from("123"));

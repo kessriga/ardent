@@ -16,6 +16,12 @@ const KINDS: &[ValueType] = &[
     ValueType::Number,
     ValueType::Tag,
     ValueType::Reference,
+    ValueType::StringList,
+    ValueType::BooleanList,
+    ValueType::IntegerList,
+    ValueType::NumberList,
+    ValueType::TagList,
+    ValueType::ReferenceList,
 ];
 
 #[derive(Default, PartialEq)]
@@ -225,7 +231,7 @@ impl Draft {
             rows.push((
                 "property.value-type",
                 form.kind
-                    .map(|kind| format!("{kind:?}"))
+                    .map(|kind| kind.type_name().to_owned())
                     .unwrap_or_default(),
             ));
         }
@@ -236,7 +242,9 @@ impl Draft {
                 for option in &form.options {
                     rows.push((
                         "allowed value",
-                        kind.display(&option.clone().into()).unwrap_or_default(),
+                        kind.choice_kind()
+                            .display(&option.clone().into())
+                            .unwrap_or_default(),
                     ));
                 }
                 rows.push(("allowed value", String::new()));
@@ -276,7 +284,10 @@ impl Draft {
                 self.target.field = current.to_owned();
                 self.target.row_name = current.to_owned();
                 self.choices = Some(ValueChoices::from_values(
-                    KINDS.iter().map(|kind| format!("{kind:?}")).collect(),
+                    KINDS
+                        .iter()
+                        .map(|kind| kind.type_name().to_owned())
+                        .collect(),
                     "String",
                 ));
                 form.field = Field::Kind;
@@ -285,11 +296,11 @@ impl Draft {
                 let kind = KINDS
                     .iter()
                     .copied()
-                    .find(|kind| format!("{kind:?}") == current)
+                    .find(|kind| kind.type_name().to_owned() == current)
                     .ok_or("Choose a supported value type.")?;
                 form.kind = Some(kind);
                 let mut restrictions = vec!["Unrestricted".into(), "Fixed options".into()];
-                if kind == ValueType::Reference {
+                if kind.choice_kind() == ValueType::Reference {
                     restrictions.push("Target tag".into());
                 }
                 self.choices = Some(ValueChoices::from_values(restrictions, "Unrestricted"));
@@ -306,7 +317,7 @@ impl Draft {
             Field::Option if !current.is_empty() => {
                 let value = form
                     .kind
-                    .and_then(|kind| kind.parse(current))
+                    .and_then(|kind| kind.choice_kind().parse(current))
                     .ok_or("Enter a value of the declared type.")?;
                 let option = DeclarationValue::try_from(value)?;
                 if form.options.contains(&option) {

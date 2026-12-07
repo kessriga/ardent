@@ -347,13 +347,13 @@ node carrying that tag a `review` child. If no source child has that name, Arden
 leaves the source preview empty. A child required through more than one tag appears once.
 
 When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
-Enter to accept the selection and Esc to cancel. A property with `allowed-values` offers only its declared choices, in
-order. Required properties omit the empty string. The same choices appear when creating a node that requires the
-property.
+Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list offers its choices in declaration
+order. An empty list permits any otherwise valid value. Required properties omit the empty string, and a Reference still
+needs an eligible target. The same rules apply when creating a node that requires the property.
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
-you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` to choose from the project's known
-tags.
+you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
+project's known tags.
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
@@ -453,10 +453,47 @@ the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
 by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`, `show-when-empty`
-and `description`. The viewer shows `allowed-values` as a read-only list. Press `e` on the property value to choose from
-that list. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new
-restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration. If a target file
-fails to scan, fix it and retry the restriction change.
+and `description`. Press `e` on `allowed-values` to edit the list. Use `a` to add an item, `e` to change the selected
+item and `d` to remove it. Enter accepts an item and Enter on the list saves the draft. Esc discards it. A rename
+updates saved values of that qualified property. If a removed choice is still in use, the editor shows the count and
+asks you to choose its replacement. Removing the last choice allows any value of the declared type. Reference properties
+also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would exclude a saved
+value, Ardent reports the conflict and preserves the declaration. If a target file fails to scan, fix it and retry the
+restriction change.
+
+To declare a project list, use schema 2 and a type such as `list<integer>`. The item types are `string`, `boolean`,
+`integer`, `number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:
+
+```yaml
+schema: 2
+tag-definitions:
+  review:
+    color: "#4477aa"
+    properties:
+      scores: {value-type: list<integer>, allowed-values: [1, 2, 3]}
+    fields:
+      review.scores: [2, 1, 2]
+```
+
+Open the list with `e` to edit individual items. An edit on an inheriting node keeps its own copy of the sequence.
+Duplicates retain their positions. Each item must satisfy the property's choices and a required list needs at least one
+item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference list follows its targets when they
+move. A String list preserves marker-shaped text literally.
+
+Press `e` on a node's `tags` row to edit its directly assigned tags. Removing a tag hides the properties it alone
+provides. Reapplying it shows their saved values again. Required tags continue to come from the node's declarations.
+
+A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
+optional property in the viewer or inline to clear its value. Clearing an inherited value leaves the entity with its own
+empty value, even after its provider changes. When turning inheritance off, review the number of entities that will
+detach. Each required property keeps a local copy of its current value. Optional properties become empty. Turning
+inheritance on again lets new entities inherit. Previously detached entities keep their local ownership. Ardent writes
+these qualified keys under `owned-empty` in schema 2 of the affected view or project configuration. Existing schema 1
+files remain readable. Inside a text draft, the editor keeps its usual key bindings.
+
+A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
+choose a new RGB color. The Boolean declaration settings `required`, `inline` and `inherit-value` and the action setting
+`enabled` always have values.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in

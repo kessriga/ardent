@@ -147,6 +147,8 @@ type MemberKeys = BTreeMap<usize, Vec<String>>;
 #[derive(Default)]
 pub(crate) struct TagRows {
     pub labels: TagLabels,
+    pub authored: TagLabels,
+    pub owned_empty: BTreeMap<usize, BTreeSet<String>>,
     pub diagnostics: Vec<String>,
     pub members: MemberKeys,
     pub local: BTreeMap<usize, Members>,
@@ -287,12 +289,18 @@ pub(crate) fn tag_properties(
         if let Some(id) = &entry.id {
             result.writable_entries.insert(node, id.clone());
         }
+        if let Some(FieldValue::Texts(tags)) = entry.fields.get("tags") {
+            result.authored.insert(node, tags.clone());
+        }
         result.labels.insert(
             node,
             assignment.tags.into_iter().map(|(id, _)| id).collect(),
         );
         if !entry.properties.is_empty() {
             result.local.insert(node, entry.properties.clone());
+        }
+        if !entry.owned_empty.is_empty() {
+            result.owned_empty.insert(node, entry.owned_empty.clone());
         }
         result.members.insert(node, assignment.member_keys);
         for property in assignment.properties {

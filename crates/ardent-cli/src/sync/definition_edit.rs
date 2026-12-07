@@ -5,14 +5,16 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::config::{self, Config};
-use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::FieldValue;
 use ardent_core::{layout, yaml};
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 
 mod child_default;
+pub(in crate::sync) mod choice_yaml;
 mod declaration;
 
 use super::{Report, config_references, source, views};
@@ -39,6 +41,16 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
+    if !value.is_empty()
+        && target.kind.unset_declaration().is_none()
+        && matches!(
+            target.kind.writer(),
+            EditKind::TagField { .. } | EditKind::ChildDefault { .. }
+        )
+        && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
+    {
+        views::reference_choices::validate(root, report, &definition, value)?;
+    }
     let catalog = if edited != original {
         views::reference_choices::declaration::validate(
             root,
@@ -148,7 +160,7 @@ fn edit_with(
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
     let declaration = matches!(
-        target.kind,
+        target.kind.writer(),
         EditKind::Declaration { .. }
             | EditKind::TagField { .. }
             | EditKind::ChildDefault { .. }
@@ -157,7 +169,7 @@ fn edit_with(
     if declaration {
         expected.tag_definitions.use_format_metadata(resolved);
     }
-    match &target.kind {
+    match target.kind.writer() {
         EditKind::AddProperty {
             owner: PropertyOwner::Tag(owner),
             member,
@@ -178,9 +190,21 @@ fn edit_with(
                 .map_err(io::Error::other)?
                 .ok_or_else(stale)?;
             mapping.set(name.as_str(), field);
+            if member
+                .property_definition()
+                .kind()
+                .is_some_and(|kind| kind.item_type().is_some())
+            {
+                expected.use_schema_two();
+                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
+            }
         }
         EditKind::Declaration { field, local } => {
             declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+            if *field == DeclarationField::TagColor && value.is_empty() {
+                expected.use_schema_two();
+                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
+            }
         }
         EditKind::TagField { owner, local } => {
             let key = target.field.as_str();
@@ -192,9 +216,34 @@ fn edit_with(
             {
                 return Err(stale());
             }
-            let typed = defs
-                .set_tag_field(owner, key, value)
-                .map_err(io::Error::other)?;
+            let was_empty = defs
+                .owned_empty_tag_fields(owner)
+                .is_some_and(|keys| keys.contains(key));
+            let clearing = target.kind.unset_declaration();
+            let typed = if let Some(declaration) = clearing {
+                if declaration != key {
+                    return Err(stale());
+                }
+                defs.unset_tag_field(owner, key).map_err(io::Error::other)?;
+                None
+            } else {
+                defs.set_tag_field(owner, key, value)
+                    .map_err(io::Error::other)?
+            };
+            let keys = defs.owned_empty_tag_fields(owner).ok_or_else(stale)?;
+            if was_empty != keys.contains(key) {
+                let (mapping, _) = mapping_at(&doc, "tag-definitions", [owner.as_str()])?;
+                if keys.is_empty() {
+                    mapping.remove("owned-empty");
+                } else {
+                    mapping.set(
+                        "owned-empty",
+                        YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
+                    );
+                }
+                expected.use_schema_two();
+                doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
+            }
             if typed.is_some() || local.is_some() {
                 let (mapping, resolved) =
                     mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
@@ -217,6 +266,62 @@ fn edit_with(
         ));
     }
     Ok((rendered, candidate))
+}
+
+pub(in crate::sync) fn inheritance_config(
+    root: &Path,
+    original: &str,
+    target: &EditTarget,
+    value: &str,
+    defs: &TagDefinitions,
+    detached: &BTreeMap<String, Option<FieldValue>>,
+) -> io::Result<String> {
+    let parse = |text: &str| super::settings::project(root, text, super::settings::Read::Browse);
+    let mut edit = target.clone();
+    edit.kind = target.kind.writer().clone();
+    let (rendered, mut expected) = edit_with(original, &edit, value, defs, parse)?;
+    if detached.is_empty() {
+        return Ok(rendered);
+    }
+    let file = rendered.parse::<YamlFile>().map_err(io::Error::other)?;
+    let doc = file.document().ok_or_else(stale)?;
+    for (owner, copy) in detached {
+        let key = target.field.as_str();
+        if let Some(copy) = copy {
+            expected
+                .tag_definitions
+                .set_typed_tag_field(owner, key, copy.clone())
+                .map_err(io::Error::other)?;
+            let (fields, resolved) =
+                mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
+            child_default::set_value(&doc, &fields, &resolved, key, Some(copy.clone()))?;
+        } else {
+            expected
+                .tag_definitions
+                .unset_tag_field(owner, key)
+                .map_err(io::Error::other)?;
+            let keys = expected
+                .tag_definitions
+                .owned_empty_tag_fields(owner)
+                .ok_or_else(stale)?;
+            let (mapping, _) = mapping_at(&doc, "tag-definitions", [owner.as_str()])?;
+            mapping.set(
+                "owned-empty",
+                YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
+            );
+            expected.use_schema_two();
+            doc.as_mapping().ok_or_else(stale)?.set("schema", 2);
+        }
+    }
+    let text = file.to_string();
+    let mut parsed = parse(&text).map_err(io::Error::other)?;
+    parsed.tag_definitions.use_format_metadata(defs);
+    if parsed != expected {
+        return Err(io::Error::other(
+            "Changing inheritance would modify other settings.",
+        ));
+    }
+    Ok(text)
 }
 
 fn edit_computed(

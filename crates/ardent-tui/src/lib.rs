@@ -39,7 +39,7 @@ pub use project_dialog::{
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
-pub use value_choices::ReferenceChoices;
+pub use value_choices::{PropertyUses, ReferenceChoices};
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Default)]
@@ -118,6 +118,8 @@ pub struct Document {
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Supplies live targets when a reference picker opens or its document refreshes.
     pub reference_choices: ReferenceChoices,
+    pub property_uses: PropertyUses,
+    pub source_unsets: BTreeSet<(usize, String)>,
     /// Target paths marked orphaned by sync in view entries or project configuration.
     pub orphaned_references: Arc<BTreeSet<String>>,
     /// Formula and template diagnostics for this document revision.
@@ -775,6 +777,8 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

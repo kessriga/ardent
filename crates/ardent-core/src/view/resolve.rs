@@ -331,7 +331,7 @@ impl ViewEntry {
         }
         for member in self.properties.values() {
             if let MemberDefinition::Detailed {
-                kind: ValueType::Reference,
+                kind: ValueType::Reference | ValueType::ReferenceList,
                 allowed_values: Some(choices),
                 ..
             } = member
@@ -425,7 +425,7 @@ impl ViewEntry {
         }
         for member in self.properties.values_mut() {
             if let MemberDefinition::Detailed {
-                kind: ValueType::Reference,
+                kind: ValueType::Reference | ValueType::ReferenceList,
                 allowed_values: Some(choices),
                 ..
             } = member

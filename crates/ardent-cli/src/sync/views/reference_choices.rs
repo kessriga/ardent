@@ -21,7 +21,7 @@ struct Target {
     assigned: Vec<String>,
 }
 
-struct Targets(BTreeMap<String, Target>);
+pub(super) struct Targets(BTreeMap<String, Target>);
 
 /// A node's own reference properties can need format tags that do not appear in project config.
 pub(in crate::sync) fn needs_catalog(root: &Path) -> io::Result<bool> {
@@ -37,7 +37,8 @@ pub(in crate::sync) fn needs_catalog(root: &Path) -> io::Result<bool> {
         .any(|entry| {
             entry.properties.values().any(|member| {
                 let definition = member.property_definition();
-                definition.kind() == Some(ValueType::Tag) || definition.target_tag.is_some()
+                definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
+                    || definition.target_tag.is_some()
             })
         }))
 }
@@ -92,7 +93,7 @@ impl Targets {
         ))
     }
 
-    fn from_files(
+    pub(super) fn from_files(
         root: &Path,
         context: &Context,
         files: &files::Files,
@@ -135,7 +136,12 @@ impl Targets {
         Self(targets)
     }
 
-    fn accepts(&self, path: &str, required: Option<&str>, definitions: &TagDefinitions) -> bool {
+    pub(super) fn accepts(
+        &self,
+        path: &str,
+        required: Option<&str>,
+        definitions: &TagDefinitions,
+    ) -> bool {
         self.0.get(path).is_some_and(|target| {
             required
                 .is_none_or(|tag| definitions.matches_tag(&target.type_tag, &target.assigned, tag))
@@ -188,10 +194,9 @@ impl CreationChoices {
         fields: &mut [DraftProperty],
         definitions: &TagDefinitions,
     ) -> Result<(), String> {
-        for field in fields
-            .iter_mut()
-            .filter(|field| field.required && field.value_type == ValueType::Reference)
-        {
+        for field in fields.iter_mut().filter(|field| {
+            field.required && field.value_type.choice_kind() == ValueType::Reference
+        }) {
             let definition = definitions
                 .property_definition(&field.declaration)
                 .ok_or_else(|| format!("unknown reference declaration {}", field.declaration))?;
@@ -203,10 +208,11 @@ impl CreationChoices {
                 ));
             }
             if field.default_value.as_ref().is_some_and(|value| {
-                field
-                    .value_type
-                    .parse_allowed(value, Some(&choices))
-                    .is_none()
+                definition.parse(value).is_none()
+                    || field
+                        .value_type
+                        .parse_allowed(value, Some(&choices))
+                        .is_none()
             }) {
                 field.default_value = None;
             }
@@ -242,24 +248,73 @@ pub(in crate::sync) fn validate(
     definition: &PropertyDefinition,
     draft: &str,
 ) -> io::Result<()> {
-    if definition.kind() != Some(ValueType::Reference) {
+    let Some(kind) = definition
+        .kind()
+        .filter(|kind| kind.choice_kind() == ValueType::Reference)
+    else {
+        return Ok(());
+    };
+    if kind == ValueType::Reference {
+        return validate_choice(root, report, definition, draft);
+    }
+    let items = definition
+        .parse(draft)
+        .and_then(|value| kind.list_items(&value))
+        .ok_or_else(|| io::Error::other("expected a list of permitted node references"))?;
+    if items.is_empty() {
         return Ok(());
     }
-    let path = Reference::path_in_text(draft)
-        .ok_or_else(|| io::Error::other("expected a node reference in the form @[node path]"))?;
     let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
-    if definition.parse(draft).is_none()
-        || !targets.accepts(
-            path,
-            definition.target_tag.as_deref(),
-            &report.tag_definitions,
-        )
-    {
-        return Err(io::Error::other(format!(
-            "{draft}: reference target is unavailable or outside its declaration"
-        )));
+    for item in &items {
+        targets.require_current(item, definition, &report.tag_definitions)?;
     }
     Ok(())
+}
+
+/// Check a single newly selected item in the declaration's list of fixed choices.
+pub(in crate::sync) fn validate_choice(
+    root: &Path,
+    report: &Report,
+    definition: &PropertyDefinition,
+    draft: &str,
+) -> io::Result<()> {
+    let Some(kind) = definition
+        .kind()
+        .map(ValueType::choice_kind)
+        .filter(|k| *k == ValueType::Reference)
+    else {
+        return Ok(());
+    };
+    let value = kind
+        .parse_allowed(draft, definition.allowed_values.as_deref())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "{draft}: expected a permitted node reference in the form @[node path]"
+            ))
+        })?;
+    let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
+    targets.require_current(&value, definition, &report.tag_definitions)
+}
+
+impl Targets {
+    fn require_current(
+        &self,
+        value: &FieldValue,
+        definition: &PropertyDefinition,
+        defs: &TagDefinitions,
+    ) -> io::Result<()> {
+        let FieldValue::Text(marker) = value else {
+            return Err(io::Error::other("expected a node reference"));
+        };
+        if !Reference::path_in_text(marker)
+            .is_some_and(|p| self.accepts(p, definition.target_tag.as_deref(), defs))
+        {
+            return Err(io::Error::other(format!(
+                "{marker}: reference target is unavailable or outside its declaration"
+            )));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +399,18 @@ mod tests {
         assert!(validate(root, &report, &fixed, "@[b.md]").is_err());
         validate(root, &report, &member, "@[b.md]")?;
         assert!(validate(root, &report, &member, "@[c.md]").is_err());
+        let mut list = PropertyDefinition::new("List<Reference>", false);
+        list.target_tag = Some("review".into());
+        validate(root, &report, &list, r#"["@[b.md]","@[a.md]","@[b.md]"]"#)?;
+        validate(root, &report, &list, "[]")?;
+        assert!(validate(root, &report, &list, r#"["@[b.md]","@[c.md]"]"#).is_err());
+        assert!(validate(root, &report, &list, "@[a.md]").is_err());
+        list.required = true;
+        assert!(validate(root, &report, &list, "[]").is_err());
+        list.allowed_values = Some(vec![marker("a.md")]);
+        validate_choice(root, &report, &list, "@[a.md]")?;
+        assert!(validate_choice(root, &report, &list, "@[b.md]").is_err());
+        assert!(validate(root, &report, &list, r#"["@[b.md]"]"#).is_err());
         layout::write_atomic(
             root,
             super::super::view_path("b.md", TAG_VIEW),

@@ -27,13 +27,29 @@ pub enum FieldValue {
     Number(f64),
     Flag(bool),
     Texts(Vec<String>),
+    Values(Vec<FieldValue>),
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ViewFile {
     schema: u32,
     pub entries: Vec<ViewEntry>,
+}
+
+impl Serialize for ViewFile {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let schema = if self.entries.iter().any(ViewEntry::requires_schema_two) {
+            2
+        } else {
+            self.schema
+        };
+        let mut file = serializer.serialize_struct("ViewFile", 2)?;
+        file.serialize_field("schema", &schema)?;
+        file.serialize_field("entries", &self.entries)?;
+        file.end()
+    }
 }
 
 impl Default for ViewFile {
@@ -57,7 +73,12 @@ impl ViewFile {
     }
 
     pub fn from_yaml(text: &str) -> Result<Self, ReadError> {
-        let view: Self = yaml::read(text, 1)?;
+        let view: Self = yaml::read_project_record(text)?;
+        if view.schema == 1 && view.entries.iter().any(ViewEntry::requires_schema_two) {
+            return Err(ReadError::Invalid(
+                "owned-empty and typed list declarations require view schema 2".into(),
+            ));
+        }
         for entry in &view.entries {
             entry.validate().map_err(|reason| {
                 ReadError::Invalid(format!(
@@ -96,6 +117,13 @@ pub struct ViewEntry {
     #[serde(default, skip_serializing_if = "Members::is_empty")]
     pub properties: Members,
     pub fields: Fields,
+    #[serde(
+        default,
+        rename = "owned-empty",
+        skip_serializing_if = "BTreeSet::is_empty",
+        deserialize_with = "read_owned_empty"
+    )]
+    pub owned_empty: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<Reference>,
 }
@@ -108,11 +136,26 @@ impl PartialEq for ViewEntry {
             && self.disabled_action_candidates == other.disabled_action_candidates
             && self.properties == other.properties
             && self.fields.iter().eq(other.fields.iter())
+            && self.owned_empty == other.owned_empty
             && self.refs == other.refs
     }
 }
 
 impl ViewEntry {
+    fn requires_schema_two(&self) -> bool {
+        !self.owned_empty.is_empty()
+            || self.properties.values().any(|member| {
+                member
+                    .property_definition()
+                    .kind()
+                    .is_some_and(|kind| kind.item_type().is_some())
+            })
+            || self
+                .fields
+                .values()
+                .any(|value| matches!(value, FieldValue::Values(_)))
+    }
+
     fn validate(&self) -> Result<(), &'static str> {
         if self
             .id
@@ -131,12 +174,42 @@ impl ViewEntry {
         if self.disabled_action_candidates.contains("") {
             return Err("empty node path in disabled-action-candidates");
         }
+        if self
+            .owned_empty
+            .iter()
+            .any(|key| self.fields.contains_key(key))
+        {
+            return Err("a field cannot be both populated and owned-empty");
+        }
         self.anchor.validate()?;
         for reference in &self.refs {
             reference.validate()?;
         }
         Ok(())
     }
+}
+
+pub(crate) fn read_owned_empty<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<BTreeSet<String>, D::Error> {
+    use serde::de::Error;
+    let mut keys = BTreeSet::new();
+    for key in Vec::<String>::deserialize(input)? {
+        let qualified = key.rsplit_once('.').is_some_and(|(owner, name)| {
+            !owner.is_empty() && crate::config::valid_property_name(name)
+        });
+        if !qualified || !keys.insert(key) {
+            return Err(D::Error::custom(
+                "owned-empty requires distinct qualified property names",
+            ));
+        }
+    }
+    if keys.is_empty() {
+        return Err(D::Error::custom(
+            "omit owned-empty when no property is cleared",
+        ));
+    }
+    Ok(keys)
 }
 
 // A missing key can be repaired. A key with an invalid value must be diagnosed and preserved.
@@ -792,7 +865,7 @@ mod tests {
     #[test]
     fn rejects_invalid_schema_fields_and_anchor_metadata() {
         for (from, to) in [
-            ("schema: 1", "schema: 2"),
+            ("schema: 1", "schema: 3"),
             ("id: 4k2m9qx7tb", "id: null"),
             ("created: 2026-11-29T08:00:00Z", "created: null"),
             ("created: 2026-11-29T08:00:00Z", "created: yesterday"),

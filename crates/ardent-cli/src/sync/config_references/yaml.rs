@@ -2,8 +2,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+use ardent_core::tags::ValueType;
 use ardent_core::view::Reference;
 use ardent_core::yaml;
+use serde::Deserialize;
 use serde_json::Value;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, ScalarValue, YamlFile, YamlNode, YamlValue};
@@ -22,62 +24,70 @@ fn entries(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
     value.as_object().into_iter().flatten()
 }
 
-fn reference_kind(declaration: &Value) -> bool {
-    declaration.as_str().or_else(|| {
-        declaration
-            .get("value-type")
-            .or_else(|| declaration.get("type"))?
-            .as_str()
-    }) == Some("reference")
+fn reference_kind(declaration: &Value) -> Option<ValueType> {
+    let kind = declaration
+        .get("value-type")
+        .or_else(|| declaration.get("type"))
+        .unwrap_or(declaration);
+    let kind = ValueType::deserialize(kind).ok()?;
+    (kind.choice_kind() == ValueType::Reference).then_some(kind)
+}
+
+fn record(result: &mut Vec<Occurrence>, keys: &[&str], kind: ValueType, value: &Value) {
+    let mut visit = |index, item: &Value| {
+        if let Some(path) = item.as_str().and_then(Reference::path_in_text) {
+            result.push(Occurrence {
+                keys: keys.iter().map(|s| (*s).into()).collect(),
+                index,
+                path: path.into(),
+            });
+        }
+    };
+    if kind == ValueType::ReferenceList {
+        for (i, item) in value.as_array().into_iter().flatten().enumerate() {
+            visit(Some(i), item);
+        }
+    } else {
+        visit(None, value);
+    }
 }
 
 fn locations(config: &Value) -> Vec<Occurrence> {
-    let mut keys = BTreeSet::new();
+    let mut keys = BTreeMap::new();
+    let mut result = Vec::new();
     for section in SECTIONS {
         for (owner, tag) in entries(&config[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
-                if reference_kind(declaration) {
-                    keys.insert(format!("{owner}.{name}"));
+                if let Some(kind) = reference_kind(declaration) {
+                    keys.insert(format!("{owner}.{name}"), kind);
                 }
             }
         }
     }
-    let mut result = Vec::new();
-    let mut record = |keys: &[&str], index, value: &Value| {
-        if let Some(path) = value.as_str().and_then(Reference::path_in_text) {
-            result.push(Occurrence {
-                keys: keys.iter().map(|s| (*s).to_owned()).collect(),
-                index,
-                path: path.to_owned(),
-            });
-        }
-    };
     for section in SECTIONS {
         for (owner, tag) in entries(&config[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
-                if reference_kind(declaration)
-                    && let Some(values) = declaration["allowed-values"].as_array()
-                {
-                    for (i, value) in values.iter().enumerate() {
-                        record(
-                            &[section, owner, "properties", name, "allowed-values"],
-                            Some(i),
-                            value,
-                        );
-                    }
+                if reference_kind(declaration).is_some() {
+                    record(
+                        &mut result,
+                        &[section, owner, "properties", name, "allowed-values"],
+                        ValueType::ReferenceList,
+                        &declaration["allowed-values"],
+                    );
                 }
             }
             for (name, value) in entries(&tag["fields"]) {
-                if keys.contains(name) {
-                    record(&[section, owner, "fields", name], None, value);
+                if let Some(&kind) = keys.get(name) {
+                    record(&mut result, &[section, owner, "fields", name], kind, value);
                 }
             }
             for (child, defaults) in entries(&tag["child-defaults"]) {
                 for (name, value) in entries(defaults) {
-                    if keys.contains(name) {
+                    if let Some(&kind) = keys.get(name) {
                         record(
+                            &mut result,
                             &[section, owner, "child-defaults", child, name],
-                            None,
+                            kind,
                             value,
                         );
                     }
@@ -89,7 +99,7 @@ fn locations(config: &Value) -> Vec<Occurrence> {
 }
 
 fn read(text: &str) -> io::Result<Value> {
-    yaml::read(text, 1).map_err(io::Error::other)
+    yaml::read_project_record(text).map_err(io::Error::other)
 }
 
 pub(in crate::sync) fn occurrences(text: &str) -> io::Result<Vec<String>> {
@@ -201,7 +211,7 @@ fn preserve_string_choices(doc: &Document, actual: &Value, expected: &Value) -> 
         for (owner, tag) in entries(&expected[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
                 let choices = &declaration["allowed-values"];
-                if reference_kind(declaration)
+                if reference_kind(declaration).is_some()
                     || choices == &actual[section][owner]["properties"][name]["allowed-values"]
                 {
                     continue;
@@ -366,6 +376,94 @@ tag-extensions:
         assert_eq!(
             rewrite(&rewritten, &BTreeMap::new(), &metadata(new))?,
             rewritten
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn list_reference_occurrences_keep_order_duplicates_and_literal_string_lists() -> io::Result<()>
+    {
+        let config = r##"schema: 2
+tag-definitions:
+  review:
+    color: '#334455'
+    children: [note]
+    properties:
+      peers: {type: 'list<reference>', allowed-values: ['@[old]', '@[keep]']}
+      words: 'list<string>'
+    fields:
+      review.peers: ['@[old]', '@[keep]', '@[old]']
+      review.words: ['@[old]'] # literal list
+    child-defaults:
+      note: {review.peers: ['@[old]', '@[keep]'], review.words: ['@[old]']}
+tag-extensions:
+  review:
+    properties: {extra: 'list<reference>'}
+    child-defaults: {note: {review.extra: ['@[old]']}}
+"##;
+        assert_eq!(
+            occurrences(config)?.iter().filter(|p| *p == "old").count(),
+            5
+        );
+        let rewritten = rewrite(
+            config,
+            &[("old".into(), "new".into())].into(),
+            &metadata("new"),
+        )?;
+        let document = read(&rewritten)?;
+        let review = &document["tag-definitions"]["review"];
+        assert_eq!(
+            review["fields"]["review.peers"],
+            serde_json::json!(["@[new]", "@[keep]", "@[new]"])
+        );
+        assert_eq!(
+            review["fields"]["review.words"],
+            serde_json::json!(["@[old]"])
+        );
+        assert_eq!(
+            review["child-defaults"]["note"]["review.peers"],
+            serde_json::json!(["@[new]", "@[keep]"])
+        );
+        assert_eq!(
+            review["child-defaults"]["note"]["review.words"],
+            serde_json::json!(["@[old]"])
+        );
+        assert_eq!(
+            document["tag-extensions"]["review"]["child-defaults"]["note"]["review.extra"],
+            serde_json::json!(["@[new]"])
+        );
+        assert_eq!(
+            paths(&rewritten)?,
+            BTreeSet::from(["new".into(), "keep".into()])
+        );
+        assert!(rewritten.contains("# literal list"));
+        assert_eq!(
+            rewrite(&rewritten, &BTreeMap::new(), &metadata("new"))?,
+            rewritten
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_reference_list_shared_with_a_literal_field_detaches_before_rewriting() -> io::Result<()> {
+        let config = r##"schema: 2
+tag-definitions:
+  review:
+    color: '#334455'
+    properties: {peers: 'list<reference>', words: 'list<string>'}
+    fields:
+      review.peers: &links ['@[old]', '@[keep]']
+      review.words: *links
+"##;
+        let rewritten = rewrite(config, &[("old".into(), "new".into())].into(), &[])?;
+        let fields = &read(&rewritten)?["tag-definitions"]["review"]["fields"];
+        assert_eq!(
+            fields["review.peers"],
+            serde_json::json!(["@[new]", "@[keep]"])
+        );
+        assert_eq!(
+            fields["review.words"],
+            serde_json::json!(["@[old]", "@[keep]"])
         );
         Ok(())
     }

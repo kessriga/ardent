@@ -237,6 +237,7 @@ pub(in crate::sync) fn save_action_enabled(
         created: Some(view::creation_time()),
         fields: Fields::default(),
         properties: Default::default(),
+        owned_empty: Default::default(),
         disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     };
@@ -363,6 +364,7 @@ mod tests {
             id: None,
             created: None,
             properties: Default::default(),
+            owned_empty: Default::default(),
             disabled_action_candidates: Default::default(),
             refs: vec![],
             fields: Fields::from([(
@@ -403,6 +405,7 @@ mod tests {
             anchor: Anchor::for_node(node),
             fields: Fields::from([("root.description".into(), FieldValue::Text("keep".into()))]),
             properties: Default::default(),
+            owned_empty: Default::default(),
             disabled_action_candidates: Default::default(),
             refs: vec![],
         };

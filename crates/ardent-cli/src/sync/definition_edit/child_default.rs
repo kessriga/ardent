@@ -68,13 +68,23 @@ pub(super) fn set_value(
             .map_err(io::Error::other)?;
     }
     if let Some(value) = value {
+        if matches!(value, FieldValue::Texts(_) | FieldValue::Values(_)) {
+            let sequence = serde_json::to_string(&value)?
+                .parse::<yaml_edit::YamlFile>()
+                .map_err(io::Error::other)?
+                .document()
+                .and_then(|doc| doc.as_sequence())
+                .ok_or_else(stale)?;
+            mapping.set(key, sequence);
+            return Ok(());
+        }
         let scalar = match value {
             FieldValue::Flag(v) => ScalarValue::from(v),
             FieldValue::Text(v) => ScalarValue::double_quoted(v),
             FieldValue::Integer(v) => ScalarValue::from(v),
             FieldValue::Unsigned(v) => ScalarValue::parse(v.to_string()),
             FieldValue::Number(v) => ScalarValue::from(v),
-            FieldValue::Texts(_) => return Err(stale()),
+            FieldValue::Texts(_) | FieldValue::Values(_) => return Err(stale()),
         };
         mapping.set(key, scalar);
     } else {

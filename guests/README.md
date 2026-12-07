@@ -248,6 +248,11 @@ During preparation, return the requested text at that same range. The host check
 revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties
 such as a parameter’s `declared-type`.
 
+Export `source-property-unsets` when a source property can be removed. Its `discover` function returns the scan node
+index, qualified property key and half-open byte range to delete, including the surrounding syntax that belongs to the
+property. Rust includes the arrow when clearing a function return type. Omit an offer where the syntax requires the
+value, such as a Rust struct field's type.
+
 Export `primary-property-edits` to make the outline edit key open a source property. Each declaration pairs a local tag
 with the qualified property it owns or inherits. The normal property grant, per-node offer and revision checks still
 apply. For example, Rust pairs `receiver` with `rust.receiver.receiver-form`.

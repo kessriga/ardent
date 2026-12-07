@@ -311,6 +311,7 @@ impl Selection {
                 ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
                 ActionVerb::MoveNode => "move-node",
+                ActionVerb::UnsetValue => "unset-value",
                 ActionVerb::AddProperty => "add-property",
             },
             &request.arguments,

@@ -72,6 +72,12 @@ impl Browser {
             self.start_add_property();
             return false;
         }
+        if action == Some(Action::UnsetValue)
+            && matches!(context, Context::Properties | Context::Inspector)
+        {
+            self.edit_key(KeyCode::Char('x'), submit);
+            return false;
+        }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);

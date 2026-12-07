@@ -23,14 +23,14 @@ impl TagDefinitions {
         }
         let definition = member.property_definition();
         if let Some(tag) = &definition.target_tag {
-            if member.settings().0 != ValueType::Reference {
+            if member.settings().0.choice_kind() != ValueType::Reference {
                 return Err(format!("{name}: target-tag requires a reference property"));
             }
             if !self.contains_tag(tag) {
                 return Err(format!("{name}: unknown target tag {tag:?}"));
             }
         }
-        let kind = member.settings().0;
+        let kind = member.settings().0.choice_kind();
         if let Some(values) = &definition.allowed_values {
             for value in values {
                 let text = kind

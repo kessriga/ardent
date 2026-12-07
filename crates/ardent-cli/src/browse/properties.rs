@@ -145,7 +145,15 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), "root.show-when-empty".into());
             rows.push(Property {
                 name: "show-when-empty".into(),
-                value: defaults.show_when_empty(node, &item.type_tag).to_string(),
+                value: if tag_rows
+                    .owned_empty
+                    .get(&node)
+                    .is_some_and(|keys| keys.contains("root.show-when-empty"))
+                {
+                    String::new()
+                } else {
+                    defaults.show_when_empty(node, &item.type_tag).to_string()
+                },
                 inline: false,
             });
         }
@@ -175,7 +183,14 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), key.clone());
             rows.push(Property {
                 name: key.clone(),
-                value: if key == "root.name" {
+                value: if tag_rows
+                    .owned_empty
+                    .get(&node)
+                    .is_some_and(|keys| keys.contains(key))
+                    || view.unset.owns_empty(node, key)
+                {
+                    String::new()
+                } else if key == "root.name" {
                     item.name().to_owned()
                 } else {
                     defaults
@@ -237,6 +252,29 @@ pub(super) fn finish(
             let position = (node, rows.len());
             if let Some(key) = key {
                 let declaration = declared(&key);
+                if declaration == "root.tags"
+                    && let Some(entry) = tag_rows.writable_entries.get(&node)
+                {
+                    let tags = tag_rows.authored.get(&node).cloned().unwrap_or_default();
+                    edits.insert(
+                        position,
+                        EditTarget {
+                            kind: EditKind::AssignedTags {
+                                type_tag: item.type_tag.clone(),
+                                fingerprint: item.fingerprint.clone(),
+                                original: tags.clone(),
+                                tags,
+                            },
+                            file: structure.outline.nodes[0].label.clone(),
+                            node: item.path.clone(),
+                            plugin: tags::TAG_VIEW.into(),
+                            entry: entry.clone(),
+                            field: "root.tags".into(),
+                            row_name: "root.tags".into(),
+                            original: row.value.clone(),
+                        },
+                    );
+                }
                 let local_key = declaration.strip_prefix("@self.").and_then(|name| {
                     tag_rows
                         .writable_entries

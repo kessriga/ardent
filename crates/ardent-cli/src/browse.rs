@@ -289,7 +289,24 @@ fn load(
         plugins.sources.clone(),
         tag_definitions.clone(),
     );
+    let property_dir = root.join(ARDENT_DIR);
+    let inheritance_dir = property_dir.clone();
+    let choice_sources = plugins.sources.clone();
+    let inheritance_sources = plugins.sources.clone();
+    let inheritance_defs = tag_definitions.clone();
     let mut document = Document {
+        source_unsets: details.unsets,
+        property_uses: ardent_tui::PropertyUses::new(
+            move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
+            move |target| {
+                sync::views::inheritance::preview(
+                    &inheritance_dir,
+                    target,
+                    &inheritance_sources,
+                    &inheritance_defs,
+                )
+            },
+        ),
         reference_choices,
         orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),

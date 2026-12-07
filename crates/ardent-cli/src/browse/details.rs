@@ -36,6 +36,7 @@ pub(super) enum EditableProperties {
 }
 
 struct Cached {
+    unsets: Option<BTreeSet<(usize, String)>>,
     node_edits: Option<BTreeMap<usize, NodeEditRange>>,
     editable: Option<EditableProperties>,
     source_hash: String,
@@ -50,6 +51,7 @@ struct Cached {
 
 #[derive(Default)]
 pub(super) struct Details {
+    pub(super) unsets: BTreeSet<(usize, String)>,
     pub(super) highlights: Arc<[Highlight]>,
     pub(super) properties: Arc<NodeProperties>,
     pub(super) declarations: Arc<BTreeMap<(usize, usize), String>>,
@@ -66,6 +68,10 @@ impl Details {
             .iter()
             .enumerate()
             .filter_map(|(i, node)| node.source_range().map(|_| i))
+            .collect();
+        self.unsets = std::mem::take(&mut self.unsets)
+            .into_iter()
+            .filter_map(|(i, key)| Some((*indices.get(i)?, key)))
             .collect();
         self.properties = Arc::new(
             self.properties
@@ -218,6 +224,7 @@ impl DocumentPlugins {
             cached.source_hash != stamp.hash || cached.format_revision != plugin.revision_hash
         });
         let cached = self.cached.get_or_insert_with(|| Cached {
+            unsets: None,
             editable: None,
             node_edits: None,
             source_hash: stamp.hash.clone(),
@@ -236,6 +243,7 @@ impl DocumentPlugins {
             cached.definitions = Arc::default();
             cached.outline_len = outline_len;
             cached.editable = None;
+            cached.unsets = None;
             cached.node_edits = None;
         }
         if cached.highlights.is_none() {
@@ -263,7 +271,14 @@ impl DocumentPlugins {
                 }
             }
         }
+        if cached.unsets.is_none() && cached.editable.is_some() {
+            match plugin.property_unsets(bytes, outline) {
+                Ok(removals) => cached.unsets = Some(removals.into_keys().collect()),
+                Err(error) => edit_error = Some(format!("Source unset unavailable: {error}")),
+            }
+        }
         Details {
+            unsets: cached.unsets.clone().unwrap_or_default(),
             highlights: cached.highlights.clone().unwrap_or_default(),
             properties: cached.properties.clone().unwrap_or_default(),
             declarations: cached.declarations.clone(),

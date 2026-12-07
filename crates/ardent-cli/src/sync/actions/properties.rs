@@ -322,6 +322,20 @@ impl Project {
             .map(|(changed, revision, _)| (changed, revision))
     }
 
+    pub(crate) fn unset_source_field(
+        &self,
+        target: &EditTarget,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Created> {
+        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        selection
+            .commit(self, |selected| selected.prepare_unset(target, active))
+            .map(|(created, _, _)| created)
+    }
+
     pub(crate) fn set_source_field(
         &self,
         target: &EditTarget,
@@ -408,6 +422,83 @@ impl Project {
 }
 
 impl Selection {
+    fn prepare_unset(
+        &mut self,
+        target: &EditTarget,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedEdit> {
+        let stale =
+            || io::Error::other("This source property cannot be unset on the current revision.");
+        let index = self.index.ok_or_else(stale)?;
+        let key = target.kind.unset_declaration().ok_or_else(stale)?;
+        if key != target.row_name
+            || target.file != self.file
+            || target.plugin != self.plugin.name
+            || self
+                .definitions
+                .property_definition(key)
+                .is_none_or(|d| d.required)
+        {
+            return Err(stale());
+        }
+        let mut grants = self
+            .property_grants()?
+            .into_iter()
+            .filter(|g| g.target == index && g.edit.key() == key);
+        let mut grant = grants.next().ok_or_else(stale)?;
+        if grants.next().is_some() {
+            return Err(stale());
+        }
+        let range = self
+            .plugin
+            .property_unsets(&self.bytes, &self.outline)
+            .map_err(io::Error::other)?
+            .remove(&(index, key.to_owned()))
+            .ok_or_else(stale)?;
+        let value_range = grant.edit.range.clone();
+        let value = self.bytes.get(value_range.clone()).ok_or_else(stale)?;
+        if value.is_empty()
+            || value != target.original.as_bytes()
+            || value_range.start < range.start
+            || value_range.end > range.end
+        {
+            return Err(stale());
+        }
+        // Unset may remove the property's surrounding separator. Other source tokens belong to the author.
+        let separator = |byte: &u8| byte.is_ascii_whitespace() || b":=->".contains(byte);
+        if !self.bytes[range.start..value_range.start]
+            .iter()
+            .all(separator)
+            || !self.bytes[value_range.end..range.end].iter().all(separator)
+        {
+            return Err(stale());
+        }
+        let mut bytes = self.bytes.clone();
+        bytes.drain(range.clone());
+        let next = self
+            .plugin
+            .outline(&self.file, &bytes)
+            .map_err(io::Error::other)?;
+        grant.edit.range = range.clone();
+        let (node, displaced) =
+            grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
+        let rows = self
+            .plugin
+            .source_properties(&bytes, &next)
+            .map_err(io::Error::other)?;
+        if property_value(&rows, node, key).is_some() || !active() {
+            return Err(stale());
+        }
+        Ok(PreparedEdit {
+            stored: None,
+            deleted: None,
+            remapped: Default::default(),
+            bytes,
+            path: target.node.clone(),
+            displaced,
+        })
+    }
+
     pub(crate) fn prepare_property(
         &mut self,
         path: &str,

@@ -82,7 +82,7 @@ pub(in crate::sync) fn validate(
     let kind = property
         .kind()
         .ok_or_else(|| io::Error::other(format!("{key}: unknown value type")))?;
-    let catalog = (kind == ValueType::Reference && field != PropertyRequired)
+    let catalog = (kind.choice_kind() == ValueType::Reference && field != PropertyRequired)
         .then(|| Catalog::read(root, report, &files, &unreadable))
         .transpose()?;
     let targets = catalog.as_ref().map(|catalog| &catalog.targets);
@@ -90,6 +90,17 @@ pub(in crate::sync) fn validate(
         targets.validate_choices(key, &property, report)?;
     }
 
+    if field == PropertyRequired
+        && let Some(entry) = files
+            .values()
+            .flat_map(|file| &file.view.entries)
+            .find(|entry| entry.owned_empty.contains(key))
+    {
+        return Err(io::Error::other(format!(
+            "{} owns an empty {key}. Set a value before making it required.",
+            entry.anchor.link.path
+        )));
+    }
     let assignments = files
         .values()
         .flat_map(|file| &file.view.entries)
@@ -105,7 +116,7 @@ pub(in crate::sync) fn validate(
             )));
         }
         if let Some(targets) = targets {
-            targets.validate_reference(owner, value, &property, report)?;
+            targets.validate_saved_value(owner, value, &property, report)?;
         }
         Ok(())
     };
@@ -129,6 +140,25 @@ impl Targets {
             self.validate_reference(owner, value, property, report)?;
         }
         Ok(())
+    }
+
+    fn validate_saved_value(
+        &self,
+        owner: &str,
+        value: &FieldValue,
+        property: &PropertyDefinition,
+        report: &Report,
+    ) -> io::Result<()> {
+        if property.kind() == Some(ValueType::ReferenceList) {
+            let items = ValueType::ReferenceList.list_items(value).ok_or_else(|| {
+                io::Error::other(format!("{owner}: expected a list of node references"))
+            })?;
+            for item in &items {
+                self.validate_reference(owner, item, property, report)?;
+            }
+            return Ok(());
+        }
+        self.validate_reference(owner, value, property, report)
     }
 
     fn validate_reference(
@@ -179,7 +209,64 @@ pub(in crate::sync) fn validate_member_references(
     let targets = Targets::read(root, &report.files, definitions)?;
     targets.validate_choices("allowed-values", updated, report)?;
     if let Some(selected) = selected {
-        targets.validate_reference("saved value", selected, updated, report)?;
+        targets.validate_saved_value("saved value", selected, updated, report)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Target;
+    use super::*;
+    use ardent_core::config::Config;
+
+    #[test]
+    fn a_target_tag_edit_checks_each_saved_list_item_but_keeps_an_existing_orphan()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let report = Report {
+            tag_definitions: Config::from_yaml(
+                "schema: 1\ntag-definitions: {review: {color: '#123456'}}",
+            )?
+            .tag_definitions,
+            ..Default::default()
+        };
+        let targets = Targets(
+            [
+                (
+                    "a.md".into(),
+                    Target {
+                        type_tag: "node".into(),
+                        assigned: vec!["review".into()],
+                    },
+                ),
+                (
+                    "b.md".into(),
+                    Target {
+                        type_tag: "node".into(),
+                        assigned: vec![],
+                    },
+                ),
+            ]
+            .into(),
+        );
+        let mut list = PropertyDefinition::new("List<Reference>", false);
+        list.target_tag = Some("review".into());
+        let saved =
+            |paths: &[&str]| FieldValue::Texts(paths.iter().map(|p| format!("@[{p}]")).collect());
+        targets.validate_saved_value(
+            "owner",
+            &saved(&["a.md", "missing.md", "a.md"]),
+            &list,
+            &report,
+        )?;
+        let why = targets
+            .validate_saved_value("owner", &saved(&["a.md", "b.md"]), &list, &report)
+            .expect_err("b.md lacks the required tag");
+        assert!(why.to_string().contains("b.md"));
+        list.allowed_values = Some(vec![FieldValue::Text("@[a.md]".into())]);
+        targets.validate_choices("choices", &list, &report)?;
+        list.allowed_values = Some(vec![FieldValue::Text("@[b.md]".into())]);
+        assert!(targets.validate_choices("choices", &list, &report).is_err());
+        Ok(())
+    }
 }

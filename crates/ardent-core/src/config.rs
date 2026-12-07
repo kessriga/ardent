@@ -150,6 +150,11 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 impl Config {
+    /// Use the project schema for list declarations, explicit empty values and optional tag colors.
+    pub fn use_schema_two(&mut self) {
+        self.schema = 2;
+    }
+
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
         self.exclude = self.exclude.take().or(user.exclude);
@@ -240,11 +245,25 @@ impl<Selector: DeserializeOwned> Config<Selector> {
         scope: ConfigScope,
         namespace: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
-        let mut config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
+        let mut config: Self = match scope {
+            ConfigScope::User => yaml::read(text, SCHEMA),
+            ConfigScope::Project => yaml::read_project_record(text),
+        }
+        .map_err(ConfigError::Read)?;
+        if config.schema == 1 && config.tag_definitions.has_owned_empty() {
+            return Err(ConfigError::InvalidTags(
+                "owned-empty requires project schema 2".into(),
+            ));
+        }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
+        if config.schema == 1 && config.tag_definitions.has_list_properties() {
+            return Err(ConfigError::InvalidTags(
+                "list properties require project schema 2".into(),
+            ));
+        }
         if !config.tag_definitions.is_empty() {
             if scope == ConfigScope::User {
                 return Err(ConfigError::InvalidTags(
@@ -402,8 +421,8 @@ exclude: []
             assert!(config.formats.contains_key("markdown"));
         }
         assert!(matches!(
-            Config::browse_settings("schema: 2\ntheme: [daylight]"),
-            Err(ConfigError::Read(ReadError::UnknownSchema(Some(2))))
+            Config::browse_settings("schema: 3\ntheme: [daylight]"),
+            Err(ConfigError::Read(ReadError::UnknownSchema(Some(3))))
         ));
         Ok(())
     }
@@ -464,10 +483,10 @@ exclude: []
             Config::from_yaml(&missing),
             Err(ConfigError::Read(ReadError::UnknownSchema(None)))
         ));
-        let newer = INITIAL.replace("schema: 1", "schema: 2");
+        let newer = INITIAL.replace("schema: 1", "schema: 3");
         assert!(matches!(
             Config::from_yaml(&newer),
-            Err(ConfigError::Read(ReadError::UnknownSchema(Some(2))))
+            Err(ConfigError::Read(ReadError::UnknownSchema(Some(3))))
         ));
     }
 

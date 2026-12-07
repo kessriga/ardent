@@ -23,6 +23,9 @@ impl Arguments {
             .iter()
             .zip(&self.values)
             .map(|(property, value)| {
+                if property.value_type.item_type().is_some() {
+                    return None;
+                }
                 ValueChoices::new(
                     property.value_type,
                     property.allowed_values.as_deref(),
@@ -57,11 +60,7 @@ impl Arguments {
             if value.is_empty() || !include(property) {
                 continue;
             }
-            if property
-                .value_type
-                .parse_allowed(value, property.allowed_values.as_deref())
-                .is_none()
-            {
+            if property.parse_value(value).is_none() {
                 self.focus = index;
                 self.caret = value.len();
                 self.selected = true;

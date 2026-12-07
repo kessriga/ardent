@@ -67,6 +67,7 @@ pub(super) fn edit(
         }
         DeclarationField::PropertyDescription
         | DeclarationField::TagDescription
+        | DeclarationField::TagColor
         | DeclarationField::PropertyTargetTag
             if updated.local.is_none() =>
         {
@@ -86,7 +87,7 @@ pub(super) fn edit(
     Ok(())
 }
 
-fn property_mapping(
+pub(super) fn property_mapping(
     doc: &Document,
     section: &str,
     owner: &str,

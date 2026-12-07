@@ -70,6 +70,11 @@ pub mod boolean_markers {
     pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};
 }
 
+pub mod property_unsets {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-property-unsets", pub_export_macro: true });
+    pub use exports::ardent::format::property_unsets::{Guest, Removal};
+}
+
 pub mod editable_properties {
     wit_bindgen::generate!({ path: "../../wit", world: "editable-properties", pub_export_macro: true });
     pub use exports::ardent::format::editable_source_properties::{Group, Guest};

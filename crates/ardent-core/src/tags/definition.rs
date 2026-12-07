@@ -27,12 +27,26 @@ impl PropertyDefinition {
         if self.required && draft.is_empty() {
             return None;
         }
-        self.kind()?
-            .parse_allowed(draft, self.allowed_values.as_deref())
+        let kind = self.kind()?;
+        let value = kind.parse_allowed(draft, self.allowed_values.as_deref())?;
+        if self.required
+            && kind
+                .list_items(&value)
+                .is_some_and(|items| items.is_empty())
+        {
+            return None;
+        }
+        Some(value)
     }
 
     pub fn kind(&self) -> Option<ValueType> {
         match self.value_type.as_str() {
+            "List<String>" => Some(ValueType::StringList),
+            "List<Boolean>" => Some(ValueType::BooleanList),
+            "List<Integer>" => Some(ValueType::IntegerList),
+            "List<Number>" => Some(ValueType::NumberList),
+            "List<Tag>" => Some(ValueType::TagList),
+            "List<Reference>" => Some(ValueType::ReferenceList),
             "String" => Some(ValueType::String),
             "Boolean" => Some(ValueType::Boolean),
             "Number" => Some(ValueType::Number),
@@ -103,15 +117,26 @@ pub enum MemberDefinition {
 }
 
 impl MemberDefinition {
+    /// An empty authored list leaves membership unrestricted. Computed selectors can still have no candidates.
+    fn fixed_choices(&self) -> Option<&[super::DeclarationValue]> {
+        match self {
+            Self::Detailed { allowed_values, .. } => allowed_values
+                .as_deref()
+                .filter(|values| !values.is_empty()),
+            Self::Type(_) => None,
+        }
+    }
+
     pub(crate) fn is_fixed_string(&self) -> bool {
-        matches!(
-            self,
-            Self::Detailed {
-                kind: ValueType::String,
-                allowed_values: Some(_),
-                ..
-            }
-        )
+        self.settings().0 == ValueType::StringList
+            || matches!(
+                self,
+                Self::Detailed {
+                    kind: ValueType::String,
+                    allowed_values: Some(_),
+                    ..
+                }
+            )
     }
 
     pub fn draft(
@@ -151,13 +176,12 @@ impl MemberDefinition {
 
     pub fn property_definition(&self) -> PropertyDefinition {
         let (kind, inline) = self.settings();
-        let mut definition = PropertyDefinition::new(format!("{kind:?}"), inline);
+        let mut definition = PropertyDefinition::new(kind.type_name(), inline);
         if let Self::Detailed {
             description,
             required,
             inherit_value,
             target_tag,
-            allowed_values,
             show_when_empty,
             ..
         } = self
@@ -165,8 +189,8 @@ impl MemberDefinition {
             definition.required = *required;
             definition.inherit_value = *inherit_value;
             definition.target_tag.clone_from(target_tag);
-            definition.allowed_values = allowed_values
-                .as_ref()
+            definition.allowed_values = self
+                .fixed_choices()
                 .map(|values| values.iter().map(super::DeclarationValue::value).collect());
             definition.description.clone_from(description);
             definition.show_when_empty = *show_when_empty;
@@ -199,12 +223,20 @@ impl TagDefinitions {
             .collect()
     }
 
+    pub(crate) fn has_list_properties(&self) -> bool {
+        self.project_members().any(|(_, members)| {
+            members
+                .values()
+                .any(|member| member.settings().0.item_type().is_some())
+        })
+    }
+
     /// Includes declarations shown when inspecting another tag's named child defaults.
     pub fn reference_properties(&self) -> impl Iterator<Item = (String, PropertyDefinition)> {
         self.project_members().flat_map(|(owner, members)| {
             members
                 .iter()
-                .filter(|(_, member)| member.settings().0 == ValueType::Reference)
+                .filter(|(_, member)| member.settings().0.choice_kind() == ValueType::Reference)
                 .map(move |(name, member)| {
                     (format!("{owner}.{name}"), member.property_definition())
                 })
@@ -227,7 +259,9 @@ impl TagDefinitions {
                 .flat_map(|fields| fields.keys())
                 .any(|key| {
                     self.project_property_source(key)
-                        .is_some_and(|(_, member)| member.settings().0 == ValueType::Reference)
+                        .is_some_and(|(_, member)| {
+                            member.settings().0.choice_kind() == ValueType::Reference
+                        })
                 })
     }
 
@@ -237,18 +271,13 @@ impl TagDefinitions {
             members.values().any(|member| {
                 matches!(
                     member,
-                    MemberDefinition::Type(ValueType::Tag)
-                        | MemberDefinition::Detailed {
-                            kind: ValueType::Reference,
-                            target_tag: Some(_),
-                            ..
-                        }
-                        | MemberDefinition::Detailed {
-                            kind: ValueType::Tag,
-                            allowed_values: None,
-                            ..
-                        }
-                )
+                    MemberDefinition::Detailed {
+                        kind: ValueType::Reference | ValueType::ReferenceList,
+                        target_tag: Some(_),
+                        ..
+                    }
+                ) || (member.settings().0.choice_kind() == ValueType::Tag
+                    && member.fixed_choices().is_none())
             })
         })
     }
@@ -257,7 +286,7 @@ impl TagDefinitions {
         let choices = self.project_members().flat_map(|(_, members)| {
             members.iter().flat_map(|(_, member)| match member {
                 MemberDefinition::Detailed {
-                    kind: ValueType::Tag,
+                    kind: ValueType::Tag | ValueType::TagList,
                     allowed_values: Some(values),
                     ..
                 } => values.as_slice(),
@@ -274,12 +303,18 @@ impl TagDefinitions {
             .chain(self.custom.values().flat_map(|tag| &tag.fields))
             .filter_map(|(key, value)| {
                 let (_, member) = self.project_property_source(key)?;
-                (member.settings().0 == ValueType::Tag).then_some(value)
+                (member.settings().0.choice_kind() == ValueType::Tag).then_some(value)
             });
-        let literals = choices.chain(fields).filter_map(|value| match value {
-            super::DeclarationValue::Text(tag) => Some(tag.as_str()),
-            _ => None,
-        });
+        let literals = choices
+            .chain(fields)
+            .flat_map(|value| match value {
+                super::DeclarationValue::List(items) => items.as_slice(),
+                scalar => std::slice::from_ref(scalar),
+            })
+            .filter_map(|value| match value {
+                super::DeclarationValue::Text(tag) => Some(tag.as_str()),
+                _ => None,
+            });
         literals.chain(self.project_members().flat_map(|(_, members)| {
             members.values().filter_map(|member| match member {
                 MemberDefinition::Detailed { target_tag, .. } => target_tag.as_deref(),

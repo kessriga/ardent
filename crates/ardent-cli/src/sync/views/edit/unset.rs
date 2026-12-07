@@ -20,9 +20,6 @@ pub(super) fn save(
     draft: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    if matches!(target.kind, EditKind::UnsetTag { .. }) && draft == target.original {
-        return Ok(());
-    }
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let item = outline
         .nodes
@@ -57,6 +54,7 @@ pub(super) fn save(
             anchor: Anchor::for_node(item),
             fields: Fields::default(),
             properties: Default::default(),
+            owned_empty: Default::default(),
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });
@@ -92,7 +90,18 @@ fn apply_to_entry(
     entry: &mut ViewEntry,
 ) -> io::Result<()> {
     let definitions = &report.tag_definitions;
-    match &target.kind {
+    match target.kind.writer() {
+        EditKind::AssignedTags { tags, .. } => {
+            if tags.is_empty() || target.kind.unset_declaration().is_some() {
+                entry.fields.shift_remove("tags");
+                entry.owned_empty.insert("root.tags".into());
+            } else {
+                entry.owned_empty.remove("root.tags");
+                entry
+                    .fields
+                    .insert("tags".into(), FieldValue::Texts(tags.clone()));
+            }
+        }
         EditKind::AddProperty { member, .. } => {
             definitions
                 .validate_new_member(&target.field, member)
@@ -101,7 +110,7 @@ fn apply_to_entry(
                 .properties
                 .insert(target.field.clone(), member.clone());
             if matches!(member, MemberDefinition::Detailed {
-                kind: ValueType::Reference, allowed_values: Some(choices), ..
+                kind: ValueType::Reference | ValueType::ReferenceList, allowed_values: Some(choices), ..
             } if !choices.is_empty())
             {
                 context
@@ -113,6 +122,13 @@ fn apply_to_entry(
             let definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
+            if let Some(key) = target.kind.unset_declaration() {
+                if key != target.field || definition.required {
+                    return Err(stale());
+                }
+                entry.owned_empty.insert(key.into());
+                return Ok(());
+            }
             let value = definition.parse(draft).ok_or_else(|| {
                 io::Error::other(format!(
                     "{}: expected a permitted {} value",
@@ -120,6 +136,7 @@ fn apply_to_entry(
                 ))
             })?;
             super::super::reference_choices::validate(root, report, &definition, draft)?;
+            entry.owned_empty.remove(&target.field);
             entry.fields.insert(target.field.clone(), value);
             if draft.contains("@[") {
                 context
@@ -138,8 +155,13 @@ pub(super) fn validate(
     files: &files::Files,
     target: &EditTarget,
 ) -> io::Result<()> {
-    let (type_tag, fingerprint) = match &target.kind {
+    let (type_tag, fingerprint) = match target.kind.writer() {
         EditKind::UnsetTag {
+            type_tag,
+            fingerprint,
+            ..
+        }
+        | EditKind::AssignedTags {
             type_tag,
             fingerprint,
             ..
@@ -182,7 +204,21 @@ pub(super) fn validate(
     if target.entry.is_empty() && local.is_some() {
         return Err(stale());
     }
-    let EditKind::UnsetTag { declaration, .. } = &target.kind else {
+    if let EditKind::AssignedTags { original, tags, .. } = target.kind.writer() {
+        let saved = match local.and_then(|entry| entry.fields.get("tags")) {
+            Some(FieldValue::Texts(tags)) => tags.as_slice(),
+            None => &[],
+            _ => return Err(stale()),
+        };
+        if target.field != "root.tags"
+            || saved != original
+            || tags.iter().collect::<std::collections::BTreeSet<_>>().len() != tags.len()
+        {
+            return Err(stale());
+        }
+        return Ok(());
+    }
+    let EditKind::UnsetTag { declaration, .. } = target.kind.writer() else {
         return Ok(());
     };
     if local.is_some_and(|entry| entry.fields.contains_key(&target.field)) {
@@ -203,7 +239,9 @@ pub(super) fn validate(
     if kind != Some(*declaration) {
         return Err(stale());
     }
-    let current = if target.field == "root.show-when-empty" {
+    let current = if local.is_some_and(|entry| entry.owned_empty.contains(&target.field)) {
+        String::new()
+    } else if target.field == "root.show-when-empty" {
         defaults.show_when_empty(node, type_tag).to_string()
     } else {
         defaults
@@ -246,10 +284,12 @@ fn owner_assignments<'a>(
                 continue;
             }
             let owner = if link.path == target.node {
-                if matches!(target.kind, EditKind::AddProperty { .. })
-                    && (link.status != Status::Confirmed
-                        || entry.anchor.link.status != Status::Confirmed
-                        || entry.anchor.link.path != target.node)
+                if matches!(
+                    target.kind.writer(),
+                    EditKind::AddProperty { .. } | EditKind::AssignedTags { .. }
+                ) && (link.status != Status::Confirmed
+                    || entry.anchor.link.status != Status::Confirmed
+                    || entry.anchor.link.path != target.node)
                 {
                     return Err(io::Error::other(
                         "The property owner moved or has an unconfirmed anchor.",

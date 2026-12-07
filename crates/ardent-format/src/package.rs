@@ -619,6 +619,15 @@ impl FormatPlugin {
         })
     }
 
+    /// Source spans the component can remove to clear an optional property on this revision.
+    pub fn property_unsets(
+        &mut self,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<BTreeMap<(usize, String), Range<usize>>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.property_unsets(self.tag_namespace(), source, outline))
+    }
+
     /// Read all contextually editable declarations in one pass when the component supports it.
     pub fn editable_properties(
         &mut self,

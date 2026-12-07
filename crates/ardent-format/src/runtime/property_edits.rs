@@ -11,6 +11,10 @@ use ardent_core::tags::FormatTag;
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "property-actions" });
 
+mod unsets {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "source-property-unsets" });
+}
+
 mod batch {
     wasmtime::component::bindgen!({ path: "../../wit", world: "editable-properties" });
 }
@@ -36,6 +40,56 @@ impl Instance {
 }
 
 impl Runtime {
+    pub(crate) fn property_unsets(
+        &mut self,
+        names: TagNamespace<'_>,
+        source: &[u8],
+        outline: &Outline,
+    ) -> Result<BTreeMap<(usize, String), Range<usize>>, RuntimeError> {
+        if source.len() > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid("source exceeds action input limit"));
+        }
+        let removals = self
+            .call(|i| {
+                if i.component
+                    .get_export_index(&mut i.store, None, "ardent:format/property-unsets@0.1.0")
+                    .is_none()
+                {
+                    return Ok(Ok(Vec::new()));
+                }
+                let api = unsets::SourcePropertyUnsets::new(&mut i.store, &i.component)?;
+                i.prepare()?;
+                i.store.set_fuel(CALL_FUEL)?;
+                api.ardent_format_property_unsets()
+                    .call_discover(&mut i.store, source)
+            })?
+            .map_err(|why| RuntimeError::Action(diagnostic::summary(why)))?;
+        let mut result = BTreeMap::new();
+        for edit in removals {
+            let node = usize::try_from(edit.node)
+                .ok()
+                .and_then(|i| i.checked_add(1))
+                .ok_or(RuntimeError::Invalid("invalid unset node"))?;
+            let owner = outline
+                .nodes
+                .get(node)
+                .ok_or(RuntimeError::Invalid("unknown unset node"))?;
+            let range = checked_range(source, edit.start, edit.end)?;
+            if range.is_empty()
+                || range.start < owner.range.start
+                || range.end > owner.range.end
+                || result
+                    .insert((node, names.property(&edit.property)?), range)
+                    .is_some()
+            {
+                return Err(RuntimeError::Invalid(
+                    "duplicate or invalid source unset range",
+                ));
+            }
+        }
+        Ok(result)
+    }
+
     pub(crate) fn editable_properties(
         &mut self,
         names: TagNamespace<'_>,

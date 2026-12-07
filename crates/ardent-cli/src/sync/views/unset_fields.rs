@@ -15,6 +15,7 @@ pub(crate) struct UnsetFields {
 struct Entry {
     id: String,
     fields: BTreeSet<String>,
+    empty: BTreeSet<String>,
 }
 
 impl UnsetFields {
@@ -42,8 +43,16 @@ impl UnsetFields {
                 Some(Entry {
                     id: entry.id.as_ref().filter(|_| valid)?.clone(),
                     fields: entry.fields.keys().cloned().collect(),
+                    empty: entry.owned_empty.clone(),
                 })
             });
+    }
+
+    pub(crate) fn owns_empty(&self, node: usize, key: &str) -> bool {
+        self.fields
+            .get(key)
+            .and_then(|(plugin, _)| self.entries.get(plugin)?.get(&node)?.as_ref())
+            .is_some_and(|entry| entry.empty.contains(key))
     }
 
     pub(crate) fn target(

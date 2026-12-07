@@ -1,13 +1,16 @@
 ---
 id: TASK-48
 title: Edit list-valued properties in the property viewer
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-07 12:39'
+updated_date: '2026-12-07 17:59'
 labels: []
 dependencies: []
 references:
   - TASK-44
+  - openspec/changes/task-48-edit-list-properties
 type: feature
 ordinal: 48000
 ---
@@ -21,11 +24,19 @@ declaration’s allowed-values list is one such list on both project tags and ou
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Readers can add, edit and remove list items. Other items keep their values and order.
-- [ ] #2 Readers can add the first item to an empty list and remove the last item from a writable list.
-- [ ] #3 Editing allowed-values on a tag or node updates its picker and persists after reopening.
-- [ ] #4 Cancelling, entering an invalid item or excluding a saved value preserves the list and saved values.
-- [ ] #5 A final owner permits edits to an existing writable list.
+- [x] #1 Readers can add, edit and remove list items. Other items keep their values and order.
+- [x] #2 Readers can add the first item to an empty list and remove the last item from a writable list.
+- [x] #3 Editing allowed-values on a tag or node updates its picker and persists after reopening.
+- [x] #4 A final owner permits edits to an existing writable list.
+- [x] #5 Renaming a choice updates every saved use of that declaration, including hidden uses.
+- [x] #6 Removal that excludes saved uses offers replacement or cancellation. Invalid or cancelled edits preserve data.
+- [x] #7 Empty fixed choices allow any otherwise valid value.
+- [x] #8 Unset works on writable optional properties inline and in the viewer.
+- [x] #9 Editing assigned tags preserves qualified values through removal and reapplication.
+- [x] #10 Inherited values follow their provider until edited. Owned empty values survive reopening.
+- [x] #11 Disabling inheritance confirms the affected count. Enabling it again preserves existing owned values.
+- [x] #12 Lists preserve typed values, duplicates and item restrictions after reopening.
+- [x] #13 A cleared tag color uses default styling. Each required flag keeps a concrete Boolean.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -33,7 +44,28 @@ declaration’s allowed-values list is one such list on both project tags and ou
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow the linked OpenSpec change. Establish value ownership and membership, implement recoverable declaration edits,
+then connect list editing, unset and effect previews in the property controls.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented property lists and per-item restrictions for all six project scalar types. Browser checks covered
+project-wide rename, counted replacement and cancellation, two tag detach/reapply cycles, stored and Rust source unset,
+and required-value copies. Reopened sibling nodes verified copy-on-write lists, duplicate strings with commas, integer
+storage and owned empty lists. The maintainer will run the final just check.
+
+Verified required integer-list input during Rust node creation, edits on final owners, Reference-list duplicates and
+literal String lists after a rename, and schema 6 recovery after cache loss. Conflicting writes preserve the recovery
+receipt and external edits. Custom tags can clear and restore their color. The Boolean declaration settings required,
+inline, inherit-value and enabled retain concrete values.
+<!-- SECTION:NOTES:END -->

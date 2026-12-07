@@ -20,7 +20,9 @@ impl TagDefinitions {
             PropertyDescription | PropertyInline | PropertyRequired | PropertyInheritValue
             | PropertyTargetTag => {
                 let (section, member) = self.project_property_source(key)?;
-                if field == PropertyTargetTag && member.settings().0 != ValueType::Reference {
+                if field == PropertyTargetTag
+                    && member.settings().0.choice_kind() != ValueType::Reference
+                {
                     return None;
                 }
                 (section, member.local_declaration_value(field))
@@ -56,7 +58,7 @@ impl TagDefinitions {
             TagDescription => ("tag-definitions", self.custom.get(key)?.description.clone()),
             TagColor => (
                 "tag-definitions",
-                Some(self.custom.get(key)?.color.to_string()),
+                self.custom.get(key)?.color.map(|color| color.to_string()),
             ),
             TagShowWhenEmpty => {
                 let (section, local) = self.visibility_destination(key)?;
@@ -145,7 +147,10 @@ impl TagDefinitions {
                     .description = (!value.is_empty()).then(|| value.to_owned());
             }
             TagColor => {
-                let color = Rgb::try_from(value.to_owned()).map_err(|error| error.to_string())?;
+                let color = (!value.is_empty())
+                    .then(|| Rgb::try_from(value.to_owned()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
                 self.custom.get_mut(key).ok_or("missing custom tag")?.color = color;
             }
             TagShowWhenEmpty => {

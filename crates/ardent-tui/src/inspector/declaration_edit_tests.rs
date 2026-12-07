@@ -766,11 +766,17 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
     press(&mut browser, Char('t'));
     press(&mut browser, Char('o'));
     assert!(browser.typing());
-    for key in "next"
-        .chars()
-        .map(Char)
-        .chain([Enter, KeyCode::End, Enter, KeyCode::End, Enter])
-    {
+    for key in "next".chars().map(Char).chain([
+        Enter,
+        Down,
+        Down,
+        Down,
+        Down,
+        Down,
+        Enter,
+        KeyCode::End,
+        Enter,
+    ]) {
         press(&mut browser, key);
     }
     for ch in "rust.fn".chars() {
@@ -876,16 +882,14 @@ tag-definitions:
     assert!(screen(&browser).contains("team: core"));
     browser.select_inspector_path(&["audit.private"], &load);
     assert!(screen(&browser).contains("> ⚬ private: true"));
-    press(&mut browser, Char('e'));
-    assert!(browser.typing());
-    press(&mut browser, KeyCode::End);
-    browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
+    browser.handle_key(KeyEvent::from(Char('x')), &Paging::default(), &load, |target, text, _| {
         assert_eq!(target.plugin, TAG_VIEW);
         assert_eq!(target.entry, "tag-definitions");
         assert_eq!(target.field, "audit.private");
         assert_eq!(target.row_name, "audit.private");
         assert_eq!(target.original, "true");
-        assert!(matches!(&target.kind, EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
+        assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
+        assert_eq!(target.kind.unset_declaration(), Some("audit.private"));
         assert!(text.is_empty());
         cleared.set(true);
         let (sender, pending) = mpsc::channel();
@@ -902,8 +906,9 @@ tag-definitions:
     assert!(declaration.contains("target-tag: review"), "{declaration}");
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
-    assert!(!browser.typing());
+    assert!(browser.typing());
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
+    press(&mut browser, Esc);
     press(&mut browser, Esc);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
@@ -919,7 +924,7 @@ tag-definitions:
         .value_choices()
         .expect("eligible references")
         .0;
-    assert_eq!(choices, ["@[notes.md]", ""]);
+    assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
     assert_eq!(attempts.load(Ordering::Relaxed), 2);
     browser.refresh(files(None), &load);
@@ -970,7 +975,13 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&["property.allowed-values"], &load);
         press(&mut browser, Char('e'));
-        assert!(!browser.typing());
+        assert!(browser.typing());
+        browser.refresh(files(None), &load);
+        assert!(
+            browser.typing(),
+            "refresh must preserve the open list draft"
+        );
+        press(&mut browser, Esc);
         assert!(
             snapshot(&browser, 100, 40)
                 .0
@@ -1003,7 +1014,7 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
                     assert!(matches!(target.kind, EditKind::LocalDeclaration {field: actual, ..} if actual == field));
                     assert_eq!((&*target.entry, &*target.field, &*target.row_name), ("entry", "owner", key));
                 } else {
-                    assert!(matches!(target.kind, EditKind::Declaration {field: actual, ..} if actual == field));
+                    assert!(matches!(target.kind.writer(), EditKind::Declaration {field: actual, ..} if *actual == field));
                     assert_eq!(target.field, key);
                 }
                 Err(io::Error::other("keep the draft open"))
@@ -1011,4 +1022,48 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
             press(&mut browser, Esc);
         }
     }
+}
+
+#[test]
+fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_uses = crate::PropertyUses::new(
+            |_| Ok(Default::default()),
+            |_| {
+                Ok(ardent_core::properties::InheritanceEffects {
+                    entities: vec!["notes.md".into()],
+                    ..Default::default()
+                })
+            },
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Down, 5, false, &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["review.priority"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["property.inherit-value"], &load);
+    for key in [Char('e'), KeyCode::Home, Enter] {
+        browser.key(key, 5, false, &load);
+    }
+    assert!(
+        snapshot(&browser, 110, 40)
+            .0
+            .join("\n")
+            .contains("Unlink 1 entity")
+    );
+    let (_sender, pending) = mpsc::channel();
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |_, text, _| {
+            assert_eq!(text, "false");
+            Ok(pending)
+        },
+    );
+    assert!(snapshot(&browser, 110, 40).0.join("\n").contains("Saving"));
 }

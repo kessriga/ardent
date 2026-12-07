@@ -45,6 +45,7 @@ pub(crate) enum Contents {
     Fields(Vec<Field>),
     InheritedActions(String),
     Definition(String, DeclarationField),
+    FixedChoices(String, Vec<String>),
     TagField(String, tags::ValueType),
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
@@ -277,6 +278,34 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
+        if let Contents::FixedChoices(key, _) = &self.contents {
+            let (node, plugin, entry, field, member) =
+                if let Some((node, member)) = doc.local_declaration(key) {
+                    (
+                        node,
+                        tags::TAG_VIEW,
+                        doc.tag_entries.get(&node)?.as_str(),
+                        key.rsplit_once('.')?.1,
+                        member,
+                    )
+                } else {
+                    let (section, member) = doc.tag_definitions.project_property_source(key)?;
+                    (selected, "", section, key.as_str(), member)
+                };
+            return Some(EditTarget {
+                kind: EditKind::FixedChoices {
+                    member: member.clone(),
+                    changes: None,
+                },
+                file: doc.outline.nodes.first()?.label.clone(),
+                node: doc.outline.nodes.get(node)?.path.clone(),
+                plugin: plugin.into(),
+                entry: entry.into(),
+                field: field.into(),
+                row_name: key.clone(),
+                original: self.property.value.clone(),
+            });
+        }
         let (kind, section, key, row_name, original) =
             match (self.declaration_owner(), &self.contents) {
                 (Some((key, field)), _) if key.starts_with("@self:") => {
@@ -342,6 +371,9 @@ impl Row<'_> {
     fn expandable(&self) -> bool {
         if self.tag_value().is_some() {
             return !self.tag_leaf;
+        }
+        if let Contents::FixedChoices(_, tags) = &self.contents {
+            return !tags.is_empty();
         }
         !matches!(
             self.contents,
@@ -789,6 +821,9 @@ impl<'a> Projection<'a, '_> {
                     )
                 })
                 .collect(),
+            Contents::FixedChoices(_, entries) if open => {
+                entries.iter().map(|id| Items::Tags.field(id)).collect()
+            }
             Contents::List(kind, entries) if !entries.is_empty() => {
                 if open {
                     entries.iter().map(|id| kind.field(id)).collect()
@@ -844,7 +879,7 @@ pub(super) fn property_fields(
     owner: &str,
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
-    let kind = definition.kind();
+    let kind = definition.kind().map(tags::ValueType::choice_kind);
     let allowed = definition.allowed_values.as_ref().map(|values| {
         values
             .iter()
@@ -901,7 +936,15 @@ pub(super) fn property_fields(
     .into_iter()
     .filter_map(|(key, value)| {
         let field = property(key, value?);
-        let contents = if key == "property.allowed-values"
+        let contents = if editable && key == "property.allowed-values" {
+            Contents::FixedChoices(
+                owner.into(),
+                allowed
+                    .clone()
+                    .filter(|_| kind == Some(tags::ValueType::Tag))
+                    .unwrap_or_default(),
+            )
+        } else if key == "property.allowed-values"
             && kind == Some(tags::ValueType::Tag)
             && allowed.as_ref().is_some_and(|ids| !ids.is_empty())
         {
@@ -1135,10 +1178,15 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             meta.tags,
         ),
     );
-    if let Some(color) = meta.color {
+    if definitions
+        .declaration_edit(owner, DeclarationField::TagColor)
+        .is_some()
+    {
         add(
             "color",
-            color.to_string(),
+            meta.color
+                .map(|color| color.to_string())
+                .unwrap_or_default(),
             Some("tag.color"),
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );

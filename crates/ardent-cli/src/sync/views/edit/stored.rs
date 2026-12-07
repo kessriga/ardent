@@ -19,7 +19,7 @@ pub(super) fn candidate(
     let EditKind::UnsetStored {
         declaration,
         fingerprint,
-    } = &target.kind
+    } = target.kind.writer()
     else {
         return Err(stale());
     };
@@ -122,6 +122,7 @@ pub(super) fn candidate(
         anchor: Anchor::for_node(node),
         fields: Fields::default(),
         properties: Default::default(),
+        owned_empty: Default::default(),
         disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     }))
@@ -136,7 +137,7 @@ pub(super) fn apply(
     namespace: &str,
     properties: &[Property],
 ) -> io::Result<()> {
-    let first = matches!(target.kind, EditKind::UnsetStored { .. });
+    let first = matches!(target.kind.writer(), EditKind::UnsetStored { .. });
     let checked;
     let displayed = if first {
         if entry.fields.contains_key(&target.field) {
@@ -151,10 +152,19 @@ pub(super) fn apply(
                 return Err(stale());
             }
         }
+        if let Some(key) = target.kind.unset_declaration() {
+            if plugin.writable_property(key) != Some(&target.field) {
+                return Err(stale());
+            }
+            return clear(plugin, entry, key, index);
+        }
         entry
             .fields
             .insert(target.field.clone(), FieldValue::Text(String::new()));
         replace_field(plugin, entry, target, draft, index)?;
+        if let EditKind::UnsetStored { declaration, .. } = target.kind.writer() {
+            entry.owned_empty.remove(declaration);
+        }
         &entry.fields
     } else {
         checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
@@ -167,8 +177,31 @@ pub(super) fn apply(
     }) {
         return Err(stale());
     }
-    if !first {
+    if let Some(key) = target.kind.unset_declaration() {
+        if entry.fields.get(&target.field) != Some(&FieldValue::Text(target.original.clone())) {
+            return Err(stale());
+        }
+        entry.fields.shift_remove(&target.field);
+        return clear(plugin, entry, key, index);
+    } else if !first {
         replace_field(plugin, entry, target, draft, index)?;
     }
+    Ok(())
+}
+
+fn clear(
+    plugin: &mut ViewPlugin,
+    entry: &mut ViewEntry,
+    key: &str,
+    index: &AnchorIndex<'_>,
+) -> io::Result<()> {
+    let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
+    if !entry.fields.iter().eq(checked.iter()) {
+        return Err(io::Error::other(
+            "The view cannot clear this property without changing other fields.",
+        ));
+    }
+    entry.owned_empty.insert(key.into());
+    index.update_refs_after_edit(entry, None);
     Ok(())
 }

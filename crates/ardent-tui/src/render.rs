@@ -609,6 +609,7 @@ pub(super) fn editable_line(
     width: usize,
     style: impl FnOnce(String, usize) -> Line<'static>,
 ) -> Line<'static> {
+    let caret_index = text.floor_char_boundary(caret_index);
     let before = label + &printable(&text[..caret_index]);
     let after = printable(&text[caret_index..]);
     let mut tail = after.graphemes(true);
@@ -827,6 +828,8 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -1213,6 +1216,8 @@ mod tests {
                 view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                property_uses: Default::default(),
+                source_unsets: Default::default(),
                 orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1262,6 +1267,8 @@ mod tests {
                 view_declarations: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                property_uses: Default::default(),
+                source_unsets: Default::default(),
                 orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1310,6 +1317,8 @@ mod tests {
             view_declarations: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

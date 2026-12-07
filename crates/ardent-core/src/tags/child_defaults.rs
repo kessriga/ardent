@@ -17,6 +17,7 @@ pub enum DeclarationValue {
     Unsigned(u64),
     Number(u64),
     Flag(bool),
+    List(Vec<DeclarationValue>),
 }
 
 impl TryFrom<FieldValue> for DeclarationValue {
@@ -29,7 +30,18 @@ impl TryFrom<FieldValue> for DeclarationValue {
             FieldValue::Unsigned(v) => Ok(Self::Unsigned(v)),
             FieldValue::Number(v) if v.is_finite() => Ok(Self::Number(v.to_bits())),
             FieldValue::Flag(v) => Ok(Self::Flag(v)),
-            _ => Err("expected a string, Boolean or finite number"),
+            FieldValue::Texts(v) => Ok(Self::List(v.into_iter().map(Self::Text).collect())),
+            FieldValue::Values(v)
+                if !v
+                    .iter()
+                    .any(|item| matches!(item, FieldValue::Texts(_) | FieldValue::Values(_))) =>
+            {
+                v.into_iter()
+                    .map(Self::try_from)
+                    .collect::<Result<_, _>>()
+                    .map(Self::List)
+            }
+            _ => Err("expected a scalar or a flat list of finite scalar values"),
         }
     }
 }
@@ -48,6 +60,19 @@ impl DeclarationValue {
             Self::Unsigned(v) => FieldValue::Unsigned(*v),
             Self::Number(v) => FieldValue::Number(f64::from_bits(*v)),
             Self::Flag(v) => FieldValue::Flag(*v),
+            Self::List(items) => {
+                let texts: Option<Vec<_>> = items
+                    .iter()
+                    .map(|item| match item {
+                        Self::Text(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                match texts {
+                    Some(texts) => FieldValue::Texts(texts),
+                    None => FieldValue::Values(items.iter().map(Self::value).collect()),
+                }
+            }
         }
     }
 }

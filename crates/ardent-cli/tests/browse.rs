@@ -1002,7 +1002,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         .write_all(
             b"tag-definitions:
   issue: {color: '#888888', properties: {priority: integer}}
-  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer, blocked: {value-type: string, allowed-values: []}}}
+  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer, status: {value-type: string, allowed-values: []}}}
 ",
         )?;
     let source = include_str!("../../../examples/rust/gauge.rs");
@@ -1044,15 +1044,12 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
 
     {
         let mut session = open()?;
-        let before = fs::read(&tags)?;
-        session.select_lower_property_row("> ▸ type:", "⚬ blocked:")?;
-        session.keys(b"e")?;
-        session.wait_for("No allowed values")?;
-        session.keys(b"jx\r")?;
-        session.wait_for("No allowed values")?;
-        session.keys(b"\x1b")?;
-        session.wait_screen(&["⚬ blocked:"], &["No allowed values"])?;
-        assert_eq!(fs::read(&tags)?, before);
+        session.select_lower_property_row("> ▸ type:", "⚬ status:")?;
+        session.keys(b"epaused\r")?;
+        session.wait_screen(&["⚬ status: paused"], &["Editing", "Saving…"])?;
+        session.keys(b"qq")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
     }
     let mut session = open()?;
     let mut selected = "> ▸ type:".to_owned();
@@ -1080,6 +1077,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         ("issue.priority", FieldValue::Integer(3)),
         ("review.priority", FieldValue::Integer(1)),
         ("review.reviewer", FieldValue::Text("Ada".into())),
+        ("review.status", FieldValue::Text("paused".into())),
     ] {
         assert_eq!(fields.get(key), Some(&value));
     }
@@ -1410,7 +1408,7 @@ fn an_unsupported_config_schema_ends_a_live_browser() -> io::Result<()> {
         "schema: 1\nformats: {html: {}}\ntheme: [daylight]\n",
     )?;
     session.wait_screen(&["config.yaml", "has no plugin"], &[])?;
-    fs::write(&config, "schema: 2\n")?;
+    fs::write(&config, "schema: 3\n")?;
     session.wait_restored()?;
     assert!(!session.child.wait()?.success());
     Ok(())

@@ -13,11 +13,14 @@ use crate::view::{FieldValue, Fields, ViewEntry};
 
 mod builtins;
 mod child_defaults;
+mod choice_edit;
+pub use choice_edit::{ChoiceEdit, ChoiceRemapError};
 mod creation;
 mod definition;
 mod edit;
 mod extensions;
 mod fields;
+mod lists;
 mod local;
 mod member_edit;
 mod metadata;
@@ -200,6 +203,8 @@ pub enum ActionVerb {
     #[serde(skip)]
     AddProperty,
     #[serde(skip)]
+    UnsetValue,
+    #[serde(skip)]
     SetContents,
     #[serde(skip)]
     DeleteNode,
@@ -210,6 +215,9 @@ pub enum ActionVerb {
 impl ActionVerb {
     pub fn description(self) -> &'static str {
         match self {
+            Self::UnsetValue => {
+                "Clears the selected optional property and keeps its value empty on this entity."
+            }
             Self::AddProperty => "Declares a property on the inspected node or tag.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
@@ -235,7 +243,8 @@ struct CustomTag {
     show_when_empty: Option<bool>,
     #[serde(flatten, deserialize_with = "references::read_tags")]
     tags: Vec<TagReference>,
-    color: Rgb,
+    #[serde(default)]
+    color: Option<Rgb>,
     #[serde(default)]
     children: Vec<String>,
     #[serde(flatten, deserialize_with = "references::project_final")]
@@ -246,6 +255,12 @@ struct CustomTag {
     properties: Members,
     #[serde(default)]
     fields: BTreeMap<String, DeclarationValue>,
+    #[serde(
+        default,
+        rename = "owned-empty",
+        deserialize_with = "crate::view::read_owned_empty"
+    )]
+    owned_empty: BTreeSet<String>,
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -281,6 +296,18 @@ pub enum ValueType {
     Boolean,
     Integer,
     Number,
+    #[serde(rename = "list<string>")]
+    StringList,
+    #[serde(rename = "list<boolean>")]
+    BooleanList,
+    #[serde(rename = "list<integer>")]
+    IntegerList,
+    #[serde(rename = "list<number>")]
+    NumberList,
+    #[serde(rename = "list<tag>")]
+    TagList,
+    #[serde(rename = "list<reference>")]
+    ReferenceList,
     #[serde(skip)]
     TypeReference,
     Tag,
@@ -305,12 +332,20 @@ impl ValueType {
         "List<Value>",
         "List<Argument>",
         "List<Action>",
+        "List<String>",
+        "List<Boolean>",
+        "List<Integer>",
+        "List<Number>",
         "List<Tag>",
+        "List<Reference>",
         "Color",
         "Dyn",
     ];
 
     pub fn display(self, value: &FieldValue) -> Option<String> {
+        if self.item_type().is_some() {
+            return self.list_display(value);
+        }
         match (self, value) {
             (
                 Self::TypeReference | Self::Tag | Self::Reference | Self::Property | Self::NodePath,
@@ -331,6 +366,17 @@ impl ValueType {
         let Some(choices) = allowed else {
             return Some(value);
         };
+        if let Some(item) = self.item_type() {
+            let items = self.list_items(&value)?;
+            return items
+                .iter()
+                .all(|v| {
+                    item.display(v)
+                        .and_then(|s| item.parse_allowed(&s, allowed))
+                        .is_some()
+                })
+                .then_some(value);
+        }
         let spelling = self.display(&value)?;
         choices
             .iter()
@@ -360,6 +406,12 @@ impl ValueType {
                     .filter(|v| v.is_finite())
                     .map(FieldValue::Number)
             }),
+            Self::StringList
+            | Self::BooleanList
+            | Self::IntegerList
+            | Self::NumberList
+            | Self::TagList
+            | Self::ReferenceList => self.list_parse(draft),
             Self::TypeReference => Self::TYPE_NAMES
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(draft))
@@ -379,7 +431,7 @@ pub struct TagProperty {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TagAssignment {
-    pub tags: Vec<(String, Rgb)>,
+    pub tags: Vec<(String, Option<Rgb>)>,
     pub properties: Vec<TagProperty>,
     /// Includes inherited declarations whose values have not been set on this node.
     pub member_keys: Vec<String>,
@@ -591,6 +643,10 @@ impl TagDefinitions {
             .map(|tag| (tag.tags.as_slice(), &tag.properties))
     }
 
+    pub fn assignable_tags(&self) -> impl Iterator<Item = &str> {
+        self.custom.keys().map(String::as_str)
+    }
+
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
         [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION]
@@ -649,7 +705,7 @@ impl TagDefinitions {
     }
 
     pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
-        if definition.kind() == Some(ValueType::Tag) {
+        if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag) {
             match &mut definition.allowed_values {
                 Some(choices) => {
                     choices.retain(|v| matches!(v, FieldValue::Text(tag) if self.contains_tag(tag)))
@@ -805,6 +861,8 @@ impl TagDefinitions {
             visit(ActionVerb::SetProperty, "root.name");
         } else if owner == TAG {
             visit(ActionVerb::AddProperty, "");
+        } else if owner == PROPERTY {
+            visit(ActionVerb::UnsetValue, "");
         } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");
@@ -1007,6 +1065,19 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         entry: &ViewEntry,
     ) -> Result<TagAssignment, AssignmentError> {
+        if entry.fields.contains_key("tags") && entry.owned_empty.contains("root.tags") {
+            return Err(AssignmentError::Invalid(
+                "tags cannot be both populated and owned-empty".into(),
+            ));
+        }
+        for key in &entry.owned_empty {
+            if self
+                .entry_property_definition(entry, key)
+                .is_none_or(|definition| definition.required)
+            {
+                return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
+            }
+        }
         self.assignment_with_members(type_tag, &entry.fields, &entry.properties)
     }
 
@@ -1060,12 +1131,26 @@ impl TagDefinitions {
                 .map_err(AssignmentError::Invalid)?;
             declarations.insert(format!("@self.{name}"), member);
         }
-        if let Some(key) = fields.keys().find(|key| {
-            !matches!(key.as_str(), "tags" | DISABLED_ACTIONS) && !declarations.contains_key(*key)
-        }) {
-            return Err(AssignmentError::Invalid(format!(
-                "undeclared or read-only property {key:?}"
-            )));
+        for (key, value) in fields {
+            if matches!(key.as_str(), "tags" | DISABLED_ACTIONS) || declarations.contains_key(key) {
+                continue;
+            }
+            // An unassigned tag's saved fields remain typed and are hidden until it is applied again.
+            let member = key
+                .rsplit_once('.')
+                .filter(|(owner, _)| {
+                    self.custom.contains_key(*owner)
+                        || self
+                            .custom
+                            .keys()
+                            .any(|tag| self.matches_tag(tag, &[], owner))
+                })
+                .and_then(|_| self.project_property_source(key))
+                .map(|(_, member)| member)
+                .ok_or_else(|| {
+                    AssignmentError::Invalid(format!("undeclared or read-only property {key:?}"))
+                })?;
+            self.checked_assignment_value(local, key, member, value)?;
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
         label_keys.extend(["root.type", "root.tags", "root.name"].map(String::from));
@@ -1075,18 +1160,7 @@ impl TagDefinitions {
                 continue;
             };
             let (ty, inline) = declaration.settings();
-            let value = ty
-                .display(value)
-                .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
-            if self
-                .member_definition(local, key)
-                .and_then(|definition| definition.parse(&value))
-                .is_none()
-            {
-                return Err(AssignmentError::Invalid(format!(
-                    "{key}: value is outside its declaration"
-                )));
-            }
+            let value = self.checked_assignment_value(local, key, declaration, value)?;
             assignment.properties.push(TagProperty {
                 kind: ty,
                 inline,
@@ -1097,6 +1171,25 @@ impl TagDefinitions {
         }
         assignment.member_keys = declarations.into_keys().collect();
         Ok(assignment)
+    }
+
+    fn checked_assignment_value(
+        &self,
+        local: &Members,
+        key: &str,
+        member: &MemberDefinition,
+        value: &FieldValue,
+    ) -> Result<String, AssignmentError> {
+        let kind = member.settings().0;
+        let text = kind
+            .display(value)
+            .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {kind:?}")))?;
+        self.member_definition(local, key)
+            .and_then(|definition| definition.parse(&text))
+            .ok_or_else(|| {
+                AssignmentError::Invalid(format!("{key}: value is outside its declaration"))
+            })?;
+        Ok(text)
     }
 
     /// Validate a replacement against the current assignment and its declaration.

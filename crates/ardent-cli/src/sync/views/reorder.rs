@@ -17,6 +17,8 @@ use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, config_references, source, source_insertion};
 use ardent_core::tags::TagDefinitions;
 
+pub(in crate::sync) mod property;
+
 const RECORD: &str = ".pending-reorder.yaml";
 
 #[derive(Deserialize, Serialize)]
@@ -411,6 +413,7 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let receipt: Receipt = match yaml::read(text, 5) {
+        Err(yaml::ReadError::UnknownSchema(Some(6))) => return property::recover(&dir, text),
         Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=4))) => yaml::read(text, version),
         result => result,
     }

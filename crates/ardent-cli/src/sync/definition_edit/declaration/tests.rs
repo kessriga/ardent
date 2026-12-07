@@ -131,16 +131,16 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
         local: Some("3".into()),
     };
     field.original = "3".into();
+    field.kind = EditKind::UnsetValue {
+        declaration: field.field.clone(),
+        writer: Box::new(field.kind),
+    };
     let cleared = definition_edit::edit(&saved, &field, "", &resolved)?;
     let defs = Config::browse_settings(&cleared)
         .map_err(io::Error::other)?
         .tag_definitions;
     assert_eq!(defs.local_tag_field("review", "base.priority"), None);
-    assert_eq!(
-        defs.tag_property_value("review", "base.priority")
-            .as_deref(),
-        Some("1")
-    );
+    assert_eq!(defs.tag_property_value("review", "base.priority"), None);
     Ok(())
 }
 

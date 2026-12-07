@@ -319,8 +319,7 @@ impl ResolvedFields {
                 .find(|b| b.owner == field.owner && b.declaration == field.declaration)
             {
                 let value = field
-                    .value_type
-                    .parse_allowed(&binding.value, field.allowed_values.as_deref())
+                    .parse_value(&binding.value)
                     .ok_or_else(|| io::Error::other("Invalid stored initialization"))?;
                 stored.push((
                     self.paths[&field.owner].clone(),

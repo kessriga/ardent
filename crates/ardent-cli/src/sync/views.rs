@@ -17,8 +17,10 @@ use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
 mod action_overrides;
+pub(crate) mod choice_edit;
 pub(crate) mod creation_store;
 pub(crate) mod identity;
+pub(crate) mod inheritance;
 pub(super) mod reorder;
 pub(crate) use action_overrides::disabled_actions;
 pub(super) use action_overrides::save_action_enabled;
