@@ -112,6 +112,65 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 }
 
 #[test]
+fn required_reference_list_repair_checks_the_whole_draft_before_writing()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = sync::Project::new(root);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {links: {value-type: list<reference>, required: true, target-tag: markdown.file}}\n",
+    )?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry.properties.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let old_marker = "@[notes.md#list.1]";
+    let old = FieldValue::Texts(vec![old_marker.into(), old_marker.into()]);
+    entry.fields.insert("review.links".into(), old.clone());
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::ReferenceList,
+            original: old.clone(),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "review.links".into(),
+        row_name: "review.links".into(),
+        original: ValueType::ReferenceList
+            .display(&old)
+            .ok_or("invalid reference fixture")?,
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    sync::run_at(&session, Run::Browse { verify: None }).map_err(|why| why.to_string())?;
+    let saved = fs::read(dir.join(TAG_PATH))?;
+    for draft in ["[]", r#"["@[notes.md]","@[notes.md#list.1]"]"#] {
+        assert!(save_edit(&session, &target, draft, &|| true).is_err());
+        assert_eq!(fs::read(dir.join(TAG_PATH))?, saved);
+    }
+    save_edit(
+        &session,
+        &target,
+        r#"["@[notes.md]","@[notes.md]"]"#,
+        &|| true,
+    )?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["review.links"],
+        FieldValue::Texts(vec!["@[notes.md]".into(); 2])
+    );
+    assert_eq!(saved.entries[0].refs.len(), 1);
+    assert_eq!(saved.entries[0].refs[0].path, "notes.md");
+    Ok(())
+}
+
+#[test]
 fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();

@@ -156,6 +156,8 @@ impl ListDraft {
     }
 }
 
+const REMOVE_REFERENCE: &str = "Remove this occurrence";
+
 impl Draft {
     pub(super) fn begin_list_item(
         &mut self,
@@ -228,7 +230,36 @@ impl Draft {
                 Some(choices) => choices.value().ok_or("No eligible value.")?,
                 None => &self.text,
             };
-            list.accept_item(text)?;
+            if self.reference_repair.is_some() && text == REMOVE_REFERENCE {
+                list.remove_item(list.editing.ok_or("Select a reference to remove.")?)?;
+                list.editing = None;
+            } else {
+                list.accept_item(text)?;
+            }
+        }
+        self.reference_repair = None;
+        if let Some(definition) = self.ordinary_list.as_ref()
+            && list.kind == ValueType::Reference
+            && let Some(eligible) = &definition.allowed_values
+            && let Some(index) = list
+                .items
+                .iter()
+                .position(|(_, value)| !eligible.contains(value))
+        {
+            let stale = list.begin_item(Some(index))?;
+            let mut options: Vec<_> = eligible
+                .iter()
+                .filter_map(|v| list.kind.display(v))
+                .collect();
+            if !definition.required || list.items.len() > 1 {
+                options.push(REMOVE_REFERENCE.into());
+            }
+            self.reference_repair = Some(format!(
+                "Unavailable reference at item {}: {stale}",
+                index + 1
+            ));
+            self.choices = Some(ValueChoices::from_values(options, ""));
+            return Ok(false);
         }
         self.prepare_list_save(doc)
     }
@@ -265,6 +296,55 @@ mod tests {
 
     fn text(value: &str) -> FieldValue {
         FieldValue::Text(value.into())
+    }
+
+    #[test]
+    fn repairing_stale_references_preserves_positions_and_waits_for_every_occurrence()
+    -> io::Result<()> {
+        use ardent_core::tags::PropertyDefinition;
+
+        let doc = crate::tests::editing_document("")?;
+        let target = doc.edits.values().next().expect("editable fixture");
+        let mut draft = Draft::new(target, PropertyEditor::Standard, None);
+        let mut definition = PropertyDefinition::new(ValueType::ReferenceList.type_name(), false);
+        definition.required = true;
+        let old = text("@[old.md]");
+        let kept = text("@[kept.md]");
+        let new = text("@[new.md]");
+        definition.allowed_values = Some(vec![new.clone(), kept.clone()]);
+        draft.ordinary_list = Some(definition);
+        draft.list = Some(
+            ListDraft::ordinary(
+                ValueType::Reference,
+                vec![old.clone(), kept, old.clone(), old],
+            )
+            .map_err(io::Error::other)?,
+        );
+        draft
+            .begin_list_item(&doc, PropertyEditor::Standard, Some(2))
+            .map_err(io::Error::other)?;
+        assert!(!draft.confirm_list_item(&doc).map_err(io::Error::other)?);
+        assert!(
+            draft
+                .preview_status()
+                .is_some_and(|s| s.contains("item 1: @[old.md]"))
+        );
+        assert!(draft.ordinary_list_value().is_err());
+        let choices = draft.choices.as_mut().expect("repair options");
+        choices.navigate(KeyCode::End);
+        assert_eq!(choices.value(), Some(REMOVE_REFERENCE));
+        assert!(!draft.confirm_list_item(&doc).map_err(io::Error::other)?);
+        assert!(
+            draft
+                .preview_status()
+                .is_some_and(|s| s.contains("item 3: @[old.md]"))
+        );
+        assert!(draft.confirm_list_item(&doc).map_err(io::Error::other)?);
+        assert_eq!(
+            draft.ordinary_list_value().as_deref(),
+            Ok(r#"["@[kept.md]","@[new.md]","@[new.md]"]"#)
+        );
+        Ok(())
     }
 
     #[test]

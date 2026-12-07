@@ -154,6 +154,7 @@ pub(super) struct Draft {
     pub(crate) append_path: Option<Vec<String>>,
     ordinary_list: Option<ardent_core::tags::PropertyDefinition>,
     replacement: Option<(usize, String)>,
+    reference_repair: Option<String>,
     confirmation: Option<String>,
     add_property: Option<add_property::DeclarationForm>,
     body: Option<BodyText>,
@@ -188,6 +189,7 @@ impl Draft {
             append_path: None,
             ordinary_list: None,
             replacement: None,
+            reference_repair: None,
             confirmation: None,
             picker: None,
             choices: None,
@@ -319,6 +321,9 @@ impl Draft {
     }
 
     pub(super) fn preview_status(&self) -> Option<&str> {
+        if let Some(warning) = &self.reference_repair {
+            return Some(warning);
+        }
         if let Some((_, warning)) = &self.replacement {
             return Some(warning);
         }
