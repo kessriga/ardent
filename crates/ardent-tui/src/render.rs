@@ -84,7 +84,14 @@ fn delete_confirmation(
     cursor: &PropertyCursor,
 ) -> Paging {
     let width = screen.width.min(56);
-    let inner_width = usize::from(width.saturating_sub(2).max(1));
+    let border_width = if screen.height >= 5 && width >= 3 {
+        2
+    } else {
+        0
+    };
+    let content_width = width - border_width;
+    let left_padding = u16::from(content_width > 1);
+    let inner_width = usize::from((content_width - left_padding).max(1));
     let hint = if draft.saving() {
         "Deleting…"
     } else if screen.width < 26 && screen.height < 6 {
@@ -120,6 +127,11 @@ fn delete_confirmation(
         )
     } else {
         area
+    };
+    let body = Rect {
+        x: body.x + left_padding,
+        width: body.width - left_padding,
+        ..body
     };
     let footer_height = (hints.len() as u16).min(body.height.saturating_sub(1));
     let [message, footer] =

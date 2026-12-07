@@ -1430,8 +1430,8 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
         .position(|row| row.contains("Confirm deletion"))
         .expect("confirmation dialog");
     assert!(title > 0 && title < 15);
-    assert!(rows[title + 1].contains("Delete property words and its saved values?"));
-    assert!(rows[title + 3].contains("Enter confirm · Esc cancel"));
+    assert!(rows[title + 1].contains("│ Delete property words and its saved values?"));
+    assert!(rows[title + 3].contains("│ Enter confirm · Esc cancel"));
     assert!(
         !rows
             .last()
