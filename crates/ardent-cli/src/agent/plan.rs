@@ -283,7 +283,7 @@ impl Plan {
                 edit.bytes,
                 edit.stored,
                 &edit.remapped,
-                edit.deleted.as_ref(),
+                edit.deleted.as_deref(),
             );
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());

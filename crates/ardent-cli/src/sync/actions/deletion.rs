@@ -82,11 +82,11 @@ impl Selection {
             .collect();
         Ok(PreparedEdit {
             stored: None,
-            deleted: Some(DeletedSubtree {
+            deleted: Some(Box::new(DeletedSubtree {
                 root: deletion.root,
                 id: format!("{:032x}", u128::from_be_bytes(salt)),
                 fingerprints,
-            }),
+            })),
             bytes: deletion.bytes,
             path: deletion.survivors.parent,
             remapped: deletion.survivors.remapped,

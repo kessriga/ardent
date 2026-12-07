@@ -57,7 +57,7 @@ pub(crate) struct PreparedEdit {
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
     pub(crate) displaced: BTreeSet<String>,
-    pub(crate) deleted: Option<DeletedSubtree>,
+    pub(crate) deleted: Option<Box<DeletedSubtree>>,
     pub(crate) remapped: BTreeMap<String, String>,
 }
 
@@ -617,7 +617,7 @@ impl Selection {
             &self.file,
             &self.bytes,
             &edit.bytes,
-            (&edit.remapped, edit.deleted.as_ref()),
+            (&edit.remapped, edit.deleted.as_deref()),
             (approved, &self.definitions),
             (&target, replacement.as_ref()),
         )?;
