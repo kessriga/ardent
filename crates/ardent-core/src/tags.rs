@@ -205,6 +205,8 @@ pub enum ActionVerb {
     #[serde(skip)]
     UnsetValue,
     #[serde(skip)]
+    DeleteProperty,
+    #[serde(skip)]
     SetContents,
     #[serde(skip)]
     DeleteNode,
@@ -218,7 +220,10 @@ impl ActionVerb {
             Self::UnsetValue => {
                 "Clears the selected optional property and keeps its value empty on this entity."
             }
-            Self::AddProperty => "Declares a property on the inspected node or tag.",
+            Self::DeleteProperty => "Removes the selected item from a writable list.",
+            Self::AddProperty => {
+                "Appends an item to a writable list or declares a property on the inspected node or tag."
+            }
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
             Self::SetContents => "Replaces the editable contents of the selected node.",
@@ -864,6 +869,7 @@ impl TagDefinitions {
             visit(ActionVerb::AddProperty, "");
         } else if owner == PROPERTY {
             visit(ActionVerb::UnsetValue, "");
+            visit(ActionVerb::DeleteProperty, "");
         } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");

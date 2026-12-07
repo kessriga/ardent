@@ -466,6 +466,9 @@ fn outline_line(
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
         let mut display = property_style::display_property(property, declaration);
+        if draft.is_none() && !read_only {
+            property_style::show_choices(&mut display, &open.document, declaration);
+        }
         let colors = if focused {
             Vec::new()
         } else {

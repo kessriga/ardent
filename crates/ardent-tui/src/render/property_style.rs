@@ -22,6 +22,35 @@ pub(super) fn display_property<'a>(
     display
 }
 
+/// Show the available choices on an empty property without assigning one.
+pub(super) fn show_choices(
+    property: &mut Cow<'_, Property>,
+    doc: &crate::Document,
+    key: Option<&str>,
+) {
+    if !property.value.is_empty() {
+        return;
+    }
+    let Some(definition) = key.and_then(|key| doc.definition(key)) else {
+        return;
+    };
+    let Some(kind) = definition.kind().filter(|kind| kind.item_type().is_none()) else {
+        return;
+    };
+    let Some(choices) = definition.allowed_values else {
+        return;
+    };
+    let options = choices
+        .iter()
+        .filter_map(|value| kind.display(value))
+        .filter(|value| !definition.required || !value.is_empty())
+        .map(|value| super::dropdown::label(&value))
+        .collect::<Vec<_>>();
+    if !options.is_empty() {
+        property.to_mut().value = format!("(choose {})", options.join(" | "));
+    }
+}
+
 pub(super) const REFERENCE_COLOR: Rgb = Rgb(244, 154, 193);
 
 fn reference_name(path: &str, orphans: &BTreeSet<String>) -> String {

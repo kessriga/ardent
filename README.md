@@ -357,6 +357,8 @@ you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values`
 project's known tags. For `List<Tag>`, this rule applies to each item. For example, `root.tags` shows
 `allowed-values: []` and its editor offers the current tags.
 
+A newly declared constrained String starts empty. Its row shows the available choices. Press `e` to pick one.
+
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
 declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use the
@@ -454,14 +456,14 @@ including nodes that inherit it through another tag. In a property value or pick
 the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
-by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`, `show-when-empty`
-and `description`. Press `e` on `allowed-values` to edit the list. Use `a` to add an item, `e` to change the selected
-item and `d` to remove it. Enter accepts an item and Enter on the list saves the draft. Esc discards it. A rename
-updates saved values of that qualified property. If a removed choice is still in use, the editor shows the count and
-asks you to choose its replacement. Removing the last choice allows any value of the declared type. Reference properties
-also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would exclude a saved
-value, Ardent reports the conflict and preserves the declaration. If a target file fails to scan, fix it and retry the
-restriction change.
+by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
+`show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
+Right to see each choice. Press `o` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
+an item to remove it. Enter saves the item. Esc cancels an open edit. Renaming a choice updates its uses. If a removed
+choice is still in use, the editor shows the count and asks you to choose its replacement. Removing the last choice
+allows any value of the declared type. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to
+remove it. If a new restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration.
+If a target file fails to scan, fix it and retry the restriction change.
 
 To declare a project list, use schema 2 and a type such as `list<integer>`. The item types are `string`, `boolean`,
 `integer`, `number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:
@@ -477,13 +479,14 @@ tag-definitions:
       review.scores: [2, 1, 2]
 ```
 
-Open the list with `e` to edit individual items. An edit on an inheriting node keeps its own copy of the sequence.
-Duplicates retain their positions. Each item must satisfy the property's choices and a required list needs at least one
-item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference list follows its targets when they
-move. A String list preserves marker-shaped text literally.
+Unfold the list to select its items. Press `o` to add the first item to an empty list. An edit on an inheriting node
+keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and
+a required list needs at least one item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference
+list follows its targets when they move. A String list preserves marker-shaped text literally.
 
-Press `e` on a node's `tags` row to edit its directly assigned tags. Removing a tag hides the properties it alone
-provides. Reapplying it shows their saved values again. Required tags continue to come from the node's declarations.
+Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `o` on
+the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
+shows their saved values again. Required tags continue to come from the node's declarations.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
 optional property in the viewer or inline to clear its value. Clearing an inherited value leaves the entity with its own
@@ -568,7 +571,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
-| Property viewer for a node or tag | `o` | Declare a property on the inspected entity. |
+| Property viewer for a node or tag | `o` | Append to the selected or enclosing list if writable. Outside a list, declare a property on the inspected entity. |
+| Property viewer, writable list item | `e` / `d` | Edit or remove this item. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Property viewer | Tab / Shift+Tab | Toggle the selected group or the group containing the selected property / toggle all groups with separators. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |

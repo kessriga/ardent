@@ -114,6 +114,7 @@ impl<'a> Projection<'a, '_> {
                         label.clone()
                     }),
                     property: Cow::Owned(property("", String::new())),
+                    ordinary_list: None,
                     declaration: None,
                     contents: Contents::Scalar,
                     node_property: None,

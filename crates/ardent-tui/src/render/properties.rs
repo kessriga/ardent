@@ -63,6 +63,13 @@ pub(super) fn draw(
         };
         crate::inspector::append_declaration_rows(&mut rows, heading, label, fields);
         rows.len() - 1
+    } else if let Some(index) = cursor
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.append_path.as_deref())
+        .and_then(|parent| crate::inspector::append_list_draft_row(&mut rows, parent))
+    {
+        index
     } else {
         folds.position(&rows, root)
     };
@@ -127,6 +134,7 @@ pub(super) fn draw(
             body,
             cursor,
             &browser.keymap,
+            open.list_controls(&rows, selected),
             open.can_add_property(cursor),
             rows.get(selected)
                 .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -177,7 +185,20 @@ pub(super) fn draw(
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
+                let draft = cursor.draft.as_ref().filter(|draft| {
+                    index == selected
+                        && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                            || row.action_enabled_node().is_some())
+                });
+                let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
+                if draft.is_none() && !read_only {
+                    super::property_style::show_choices(
+                        &mut display,
+                        &open.document,
+                        row.declaration.as_deref(),
+                    );
+                }
                 let reference_colors = if index == selected {
                     Vec::new()
                 } else {
@@ -185,12 +206,6 @@ pub(super) fn draw(
                 };
                 let property = &display;
                 let prefix = row.prefix(folds);
-                let draft = cursor.draft.as_ref().filter(|draft| {
-                    index == selected
-                        && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
-                            || row.action_enabled_node().is_some())
-                });
-                let read_only = draft.is_none() && !writable(index);
                 let value_tags = if !reference_colors.is_empty() {
                     reference_colors
                 } else if draft.is_none() {

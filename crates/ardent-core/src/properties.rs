@@ -98,6 +98,9 @@ pub struct ChoiceChanges {
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    RenameProperty {
+        member: MemberDefinition,
+    },
     ChangeInheritance {
         writer: Box<EditKind>,
         effects: Box<InheritanceEffects>,

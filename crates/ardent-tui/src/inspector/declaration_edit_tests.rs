@@ -865,7 +865,7 @@ tag-definitions:
         let attempts = attempts.clone();
         doc.reference_choices = crate::ReferenceChoices::new(move |definition| {
             assert_eq!(definition.target_tag.as_deref(), Some("review"));
-            if attempts.fetch_add(1, Ordering::Relaxed) == 1 {
+            if matches!(attempts.fetch_add(1, Ordering::Relaxed), 0 | 2) {
                 return Ok(vec![FieldValue::Text("@[notes.md]".into())]);
             }
             Err(io::Error::other("Reference targets could not be loaded"))
@@ -906,14 +906,27 @@ tag-definitions:
     assert!(declaration.contains("target-tag: review"), "{declaration}");
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
-    assert!(browser.typing());
+    assert!(!browser.typing());
+    press(&mut browser, Right);
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
+    press(&mut browser, Char('o'));
+    let append = browser
+        .property_cursor()
+        .expect("viewer")
+        .draft
+        .as_ref()
+        .expect("reference item");
+    assert_eq!(
+        append.value_choices().expect("eligible items").0,
+        ["@[notes.md]"]
+    );
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
     press(&mut browser, Esc);
     press(&mut browser, Esc);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
     assert!(screen(&browser).contains("Reference targets could not be loaded"));
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
     press(&mut browser, Char('e'));
     let choices = browser
         .property_cursor()
@@ -926,16 +939,20 @@ tag-definitions:
         .0;
     assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
     browser.refresh(files(None), &load);
     assert!(!browser.typing());
     assert!(screen(&browser).contains("Reference targets could not be loaded"));
-    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    assert_eq!(attempts.load(Ordering::Relaxed), 4);
 }
 
 #[test]
 fn edit_inheritance_and_constraints_on_project_and_node_properties() {
+    use ardent_core::view::FieldValue;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     for local in [false, true] {
+        let lookups = Arc::new(AtomicUsize::new(0));
         let key = if local {
             "@self:entry.owner"
         } else {
@@ -943,6 +960,14 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         };
         let load = |_: &str| {
             let mut doc = document(false)?;
+            let lookups = lookups.clone();
+            doc.reference_choices = crate::ReferenceChoices::new(move |_| {
+                lookups.fetch_add(1, Ordering::Relaxed);
+                Ok(vec![
+                    FieldValue::Text("@[notes.md]".into()),
+                    FieldValue::Text("@[other.md]".into()),
+                ])
+            });
             let member = MemberDefinition::draft(
                 ValueType::Reference,
                 Some(vec![ardent_core::tags::DeclarationValue::Text(
@@ -975,19 +1000,44 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&["property.allowed-values"], &load);
         press(&mut browser, Char('e'));
+        assert!(!browser.typing());
+        press(&mut browser, Char('l'));
+        browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
+        assert_eq!(lookups.load(Ordering::Relaxed), 0);
+        press(&mut browser, Char('e'));
         assert!(browser.typing());
+        assert_eq!(lookups.load(Ordering::Relaxed), 1);
         browser.refresh(files(None), &load);
         assert!(
             browser.typing(),
             "refresh must preserve the open list draft"
         );
-        press(&mut browser, Esc);
-        assert!(
-            snapshot(&browser, 100, 40)
-                .0
-                .join("\n")
-                .contains("allowed-values: @[notes.md]")
+        press(&mut browser, Down);
+        let submitted = Cell::new(false);
+        browser.handle_key(
+            KeyEvent::from(Enter),
+            &Paging::default(),
+            &load,
+            |target, _, _| {
+                let EditKind::FixedChoices {
+                    changes: Some(changes),
+                    ..
+                } = &target.kind
+                else {
+                    return Err(io::Error::other("expected a direct item edit"));
+                };
+                assert_eq!(target.row_name, key);
+                assert_eq!(changes.baseline, [FieldValue::Text("@[notes.md]".into())]);
+                assert_eq!(
+                    changes.items,
+                    [(Some(0), FieldValue::Text("@[other.md]".into()))]
+                );
+                submitted.set(true);
+                Err(io::Error::other("keep the draft open"))
+            },
         );
+        assert!(submitted.get());
+        press(&mut browser, Esc);
         for (row, field, inputs, expected) in [
             (
                 "property.inherit-value",
@@ -1022,6 +1072,187 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
             press(&mut browser, Esc);
         }
     }
+}
+
+#[test]
+fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
+    use std::cell::RefCell;
+
+    use ardent_core::tags::DeclarationValue;
+    use ardent_core::view::FieldValue;
+
+    let saved = RefCell::new(vec!["first".to_owned(), "x,y".to_owned()]);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        let choices = saved
+            .borrow()
+            .iter()
+            .cloned()
+            .map(DeclarationValue::Text)
+            .collect();
+        let member = MemberDefinition::draft(ValueType::String, Some(choices), None);
+        doc.tag_definitions
+            .add_property("review", "state", member.clone())
+            .map_err(io::Error::other)?;
+        doc.declarations.insert((1, 2), "review.state".into());
+        doc.property_definitions
+            .insert("review.state".into(), member.property_definition());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["review.state"], &load);
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["property.allowed-values"], &load);
+    press(&mut browser, Char('e'));
+    assert!(!browser.typing());
+    press(&mut browser, Char('o'));
+    press(&mut browser, Char('z'));
+    press(&mut browser, Esc);
+    assert_eq!(*saved.borrow(), ["first", "x,y"]);
+
+    let submit = |browser: &mut Browser, key, expected: &[&str]| {
+        browser.handle_key(
+            KeyEvent::from(key),
+            &Paging::default(),
+            &load,
+            |target, _, _| {
+                let EditKind::FixedChoices {
+                    changes: Some(changes),
+                    ..
+                } = &target.kind
+                else {
+                    return Err(io::Error::other("expected a fixed-choice edit"));
+                };
+                let next: Vec<_> = changes
+                    .items
+                    .iter()
+                    .map(|(_, item)| {
+                        let FieldValue::Text(text) = item else {
+                            unreachable!("string item")
+                        };
+                        text.clone()
+                    })
+                    .collect();
+                assert_eq!(next, expected);
+                *saved.borrow_mut() = next;
+                let (sender, pending) = mpsc::channel();
+                sender.send(Ok(None)).expect("live receiver");
+                Ok(pending)
+            },
+        );
+        assert!(browser.poll_save(&load));
+        assert_eq!(*saved.borrow(), expected);
+    };
+    browser.select_inspector_path(&["property.allowed-values"], &load);
+    press(&mut browser, Char('o'));
+    press(&mut browser, Char('z'));
+    submit(&mut browser, Enter, &["first", "x,y", "z"]);
+    browser.select_inspector_path(&["property.allowed-values", "@item/1"], &load);
+    press(&mut browser, Char('e'));
+    press(&mut browser, Char('!'));
+    submit(&mut browser, Enter, &["first", "x,y!", "z"]);
+    browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
+    submit(&mut browser, Char('d'), &["x,y!", "z"]);
+}
+
+#[test]
+fn rename_a_project_or_local_declaration_from_its_name_row() {
+    for local in [false, true] {
+        let owner = if local { "@self:entry" } else { "review" };
+        let original_key = format!("{owner}.state");
+        let saved = Cell::new(false);
+        let load = |_: &str| {
+            let mut doc = document(false)?;
+            let name = if saved.get() { "status" } else { "state" };
+            let key = format!("{owner}.{name}");
+            let member = MemberDefinition::Type(ValueType::String);
+            if local {
+                doc.tag_entries.insert(1, "entry".into());
+                doc.local_members.insert(
+                    "entry".into(),
+                    (1, [(name.into(), member.clone())].into_iter().collect()),
+                );
+            } else {
+                doc.tag_definitions
+                    .add_property(owner, name, member.clone())
+                    .map_err(io::Error::other)?;
+            }
+            Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("properties")[2]
+                .name = name.into();
+            doc.property_definitions
+                .insert(key.clone(), member.property_definition());
+            doc.declarations.insert((1, 2), key);
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&[&original_key], &load);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&["root.name"], &load);
+        press(&mut browser, Char('e'));
+        assert!(browser.typing());
+        for key in [Backspace, Char('u'), Char('s')] {
+            press(&mut browser, key);
+        }
+        browser.handle_key(
+            KeyEvent::from(Enter),
+            &Paging::default(),
+            &load,
+            |target, text, _| {
+                assert_eq!(text, "status");
+                assert_eq!(
+                    target.kind,
+                    EditKind::RenameProperty {
+                        member: MemberDefinition::Type(ValueType::String)
+                    }
+                );
+                assert_eq!(target.row_name, original_key);
+                assert_eq!(target.original, "state");
+                if local {
+                    assert_eq!(
+                        (&*target.entry, &*target.field, &*target.plugin),
+                        ("entry", "state", TAG_VIEW)
+                    );
+                } else {
+                    assert_eq!(
+                        (&*target.entry, &*target.field, &*target.plugin),
+                        ("tag-definitions", "review.state", "")
+                    );
+                }
+                saved.set(true);
+                let (sender, pending) = mpsc::channel();
+                sender.send(Ok(None)).expect("live receiver");
+                Ok(pending)
+            },
+        );
+        assert!(browser.poll_save(&load));
+        assert!(saved.get());
+        let screen = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(screen.contains("> ⚬ name: status"), "{screen}");
+    }
+}
+
+#[test]
+fn the_builtin_property_name_has_no_rename_writer() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Down, 5, false, &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["root.type"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["root.name"], &load);
+    browser.key(Char('e'), 5, false, &load);
+    assert!(!browser.typing());
 }
 
 #[test]

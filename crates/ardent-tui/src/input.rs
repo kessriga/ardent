@@ -68,15 +68,17 @@ impl Browser {
             self.show_key_hints = !self.show_key_hints;
             return false;
         }
-        if action == Some(Action::AddProperty) && context == Context::Inspector {
-            self.start_add_property();
-            return false;
-        }
-        if action == Some(Action::UnsetValue)
-            && matches!(context, Context::Properties | Context::Inspector)
-        {
-            self.edit_key(KeyCode::Char('x'), submit);
-            return false;
+        if matches!(context, Context::Properties | Context::Inspector) {
+            let edit = match action {
+                Some(Action::AddProperty) => Some('o'),
+                Some(Action::DeleteProperty) => Some('d'),
+                Some(Action::UnsetValue) => Some('x'),
+                _ => None,
+            };
+            if let Some(key) = edit {
+                self.edit_key(KeyCode::Char(key), submit);
+                return false;
+            }
         }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());

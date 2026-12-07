@@ -8,7 +8,9 @@ but cannot rename that choice, see who uses it, or safely replace it.
 ## What Changes
 
 - Edit individual items in writable lists in the property viewer, including fixed choices on project-tag and node-local
-  declarations and assigned tags on a node. Save or cancel the whole draft.
+  declarations and assigned tags on a node. Append with `o`, edit with `e` on an item and remove the selected item with
+  `d`.
+- Rename a project or node-local property from its declaration and preserve values stored under its old name.
 - Declare ordered lists of String, Boolean, Integer, Number, Tag or Reference items on project tags and nodes. Keep
   typed YAML sequences and let an entity edit its inherited list as a local copy.
 - Rename a fixed choice everywhere that uses the same declaration. Removing a choice that would invalidate saved values

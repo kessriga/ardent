@@ -119,11 +119,6 @@ impl ValueChoices {
         Self { values, selected }
     }
 
-    pub fn at(values: Vec<String>, selected: usize) -> Self {
-        let selected = selected.min(values.len().saturating_sub(1));
-        Self { values, selected }
-    }
-
     pub fn options(&self) -> (&[String], usize) {
         (&self.values, self.selected)
     }

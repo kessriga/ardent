@@ -33,6 +33,7 @@ impl<'a> Grant<'a> {
         let (name, target) = action.key.split_once(' ').unwrap_or((&action.key, ""));
         let verb = match name {
             "unset-value" => ActionVerb::UnsetValue,
+            "delete-property" => ActionVerb::DeleteProperty,
             "add-property" => ActionVerb::AddProperty,
             "set-property" => ActionVerb::SetProperty,
             "create-node" => ActionVerb::CreateNode,
@@ -156,6 +157,7 @@ fn rows(
                 rows.push(group(&owner, verb, &grants, definitions));
             }
             ActionVerb::UnsetValue
+            | ActionVerb::DeleteProperty
             | ActionVerb::AddProperty
             | ActionVerb::SetContents
             | ActionVerb::DeleteNode
@@ -235,6 +237,7 @@ fn group(
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
     let name = match grant.verb {
         ActionVerb::UnsetValue => "unset-value",
+        ActionVerb::DeleteProperty => "delete-property",
         ActionVerb::AddProperty => "add-property",
         ActionVerb::SetContents => "set-contents",
         ActionVerb::MoveNode => "move-node",

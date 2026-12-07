@@ -30,13 +30,17 @@ the flag again, account for entities constructed while it was off. Reopening an 
 construct new entities for this purpose. Use anchors and fingerprints to carry ownership across sync (Decisions 1, 2 and
 4).
 
-### Edit typed items in one draft
+### Edit typed items in the property viewer
 
-`ardent-tui` opens the list with the existing edit binding and presents add, edit and remove controls with hints. Keep
-the original typed items and each edit's origin until save. Splitting a display string or diffing only the final labels
-would lose item identity during a rename. Resolve Tag and Reference items through their existing pickers. Changing a
-Reference choice selects a different target and updates uses of that choice. It does not rename the target node. Leave
-`o` for adding declarations and retain text-editor commands while focus is inside a draft.
+The viewer unfolds a writable list into typed rows. `o` appends at the bottom of the nearest enclosing list when used on
+its header or anywhere inside it. On a writable item, `e` edits and `d` removes it. Each save uses the existing list
+writer, with the original position of each item so duplicates retain their identity. Tag and Reference items use the
+existing pickers. Changing a Reference choice updates uses to point to the selected target. Outside a list, `o` still
+declares a property.
+
+The declaration's name is writable for project and node-local properties. A rename moves the key and its stored uses
+under the existing project write lock. Exact qualified keys distinguish project declarations. A node-local key also
+belongs to one entry ID. Reject a conflicting name before publication.
 
 `ardent-core` represents unset as a property action and checks the selected property's writability and required flag.
 Both TUI entry points dispatch the same action. `ardent-cli` routes it to the property's existing writer. Use the owning
@@ -63,9 +67,9 @@ Reference choices and compare typed literals for other choices. Inherited reader
 acquiring independent copies. Count stored uses for replacement and distinct linked entities for an inheritance warning.
 
 Keep fixed choices separate from computed target eligibility. A missing or empty fixed list adds no membership
-constraint. A computed selector with zero legal targets stays empty. Build a new restriction's draft from distinct saved
-values. Compute replacements against the whole draft so that editing multiple items never applies a rename twice.
-Validate the proposed declaration, surviving choices and replacements before publishing.
+constraint. A computed selector with zero legal targets stays empty. When adding the first fixed choice, use distinct
+saved values to identify which uses need a replacement. Preserve each remaining choice's origin when applying
+replacements. Validate the proposed declaration, surviving choices and replacements before publishing.
 
 The TUI displays the CLI's actual effects. The writer locks the project and rechecks the affected set, versions and
 values, including uses added since the preview. Require a fresh preview if those results changed. Reuse the repository's

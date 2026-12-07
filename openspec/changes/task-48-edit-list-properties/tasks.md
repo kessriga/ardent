@@ -25,11 +25,11 @@
 
 ## 3. Property controls
 
-- [x] 3.1 Connect a typed list draft to `e` on writable lists. Test project-tag and node-local declarations, a final
-      owner, ordering, invalid items, cancellation, first and last items and a picker after reopening. Document the
-      controls.
-- [x] 3.2 Edit a node's assigned tags through that draft. Test two removal and reapplication cycles, a second tag still
-      providing the declaration, and a choice renamed while its saved use is hidden.
+- [x] 3.1 Expose typed items in the viewer. Bind append to `o`, item edit to `e` and item deletion to `d`. Test
+      project-tag and node-local declarations, a final owner, ordering, invalid items, cancellation, first and last
+      items and a picker after reopening. Document the controls.
+- [x] 3.2 Edit a node's assigned tags through their item rows. Test two removal and reapplication cycles, a second tag
+      still providing the declaration, and a choice renamed while its saved use is hidden.
 - [x] 3.3 Declare `@unset-value`, bind `x` inline and in the viewer, and route both through the owning writer. Exercise
       a stored field, source-backed optional property, scalar, list, required and read-only rows and a text editor with
       focus. Document the binding.

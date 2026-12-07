@@ -18,14 +18,22 @@ text fields SHALL keep the text editor. These dropdowns SHALL use the same borde
 - **AND** inspecting `root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags, including
   newly declared ones
 - **AND** a required property omits the empty string even if it appears in the declared choices
+- **AND** an empty writable constrained String shows its choices. It stays empty until the reader chooses a value
 - **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
 
 ### Requirement: Edit a project property declaration
 
-The property viewer SHALL let readers edit the description, inline visibility, empty visibility, required flag, fixed
-choices and inherit-value flag of properties declared in project configuration or directly on a node. Reference
+The property viewer SHALL let readers edit the name, description, inline visibility, empty visibility, required flag,
+fixed choices and inherit-value flag of properties declared in project configuration or directly on a node. Reference
 properties SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner
 SHALL still permit changes to these settings.
+
+#### Scenario: Rename a property
+
+- **WHEN** a reader edits the name of a project or node-local declaration and saves a valid unused name
+- **THEN** the viewer follows the renamed declaration and existing values and ownership markers keep their meaning after
+  reopening
+- **AND** a name collision preserves both declarations and their values
 
 #### Scenario: Change inheritance from a function
 
@@ -50,7 +58,7 @@ SHALL still permit changes to these settings.
 
 #### Scenario: Inspect fixed choices
 
-- **WHEN** a reader opens `allowed-values` on a project tag or node-local declaration with `e`, adds a typed choice and
+- **WHEN** a reader presses `o` on `allowed-values` for a project or node-local declaration, enters a typed choice and
   saves
 - **THEN** the picker immediately offers the new choice in order and still offers it after reopening
 
@@ -197,18 +205,25 @@ Unfolding the row SHALL make the complete path available.
 
 ### Requirement: Edit a writable list in the property viewer
 
-The property viewer SHALL open a draft with the edit binding (default `e`) on a writable list, even when empty. Readers
-SHALL be able to append, edit and remove individual items. The viewer SHALL preserve the order and typed values of
-untouched items and commit the draft in one save. A final owner SHALL permit edits to existing writable lists. Derived
-lists such as an action's eligible targets SHALL retain their inspection behavior.
+The viewer SHALL unfold writable lists and fixed choices into typed rows. On an item, `e` SHALL edit that occurrence and
+`d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list header or
+anywhere inside a list, `o` SHALL append to the nearest enclosing writable list unless a nearer list is read-only. These
+bindings are defaults.
+
+#### Scenario: Select a list header
+
+- **WHEN** the reader presses `e` on a list header
+- **THEN** the header stays selected and no editor opens
+- **WHEN** the reader presses a list command on a derived list
+- **THEN** the underlying data stays unchanged
 
 #### Scenario: Edit a list on a final owner
 
 - **GIVEN** a final project tag declares the choices `todo`, `in review` and `done`
-- **WHEN** the reader edits the middle item, appends an item, and then cancels
-- **THEN** the picker and project files retain the three original choices in order
-- **WHEN** a draft contains an invalid typed item
-- **THEN** saving identifies the item and preserves the saved list and its uses
+- **WHEN** the reader unfolds the choices, edits the middle item and presses Esc
+- **THEN** reopening shows the original three choices in order
+- **WHEN** the reader enters an invalid typed item
+- **THEN** the editor identifies the item and preserves the saved list and its uses
 
 #### Scenario: Start or empty a list
 

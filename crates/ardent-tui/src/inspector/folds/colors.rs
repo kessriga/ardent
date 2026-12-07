@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_core::theme::Rgb;
 
 use super::{Contents, Items, Row};
@@ -29,7 +29,7 @@ impl Row<'_> {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
             Contents::List(Items::Tags | Items::DeclaredTags(_), ids)
-            | Contents::FixedChoices(_, ids) => {
+            | Contents::FixedChoices(_, ValueType::Tag, ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
                     (" ", "#")
                 } else {
@@ -43,12 +43,14 @@ impl Row<'_> {
                 );
             }
             Contents::Children(_)
+            | Contents::FixedChoices(..)
             | Contents::Node(_)
             | Contents::List(Items::Children(_), _)
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
             | Contents::TagField(..)
             | Contents::Definition(..)
+            | Contents::PropertyName(_)
             | Contents::Action(..)
             | Contents::Argument(..)
             | Contents::Fields(_)

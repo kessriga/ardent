@@ -9,7 +9,7 @@ use ardent_core::theme::Rgb;
 #[cfg(test)]
 mod declaration_edit_tests;
 mod folds;
-pub(crate) use folds::{Folds, append_declaration_rows};
+pub(crate) use folds::{Folds, ListControls, append_declaration_rows, append_list_draft_row};
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
@@ -148,6 +148,27 @@ impl Inspection {
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
             }
+        }
+    }
+}
+
+impl PropertyCursor {
+    pub(super) fn follow_declaration_rename(&mut self, old: &str, new: &str) {
+        let rename = |key: &mut String| {
+            if key == old {
+                new.clone_into(key);
+            }
+        };
+        self.folds.selected.iter_mut().for_each(rename);
+        for inspection in &mut self.inspections {
+            if let InspectionSubject::Property(key) = &mut inspection.subject {
+                rename(key);
+            }
+            match &mut inspection.origin {
+                InspectionOrigin::NodeProperty { key, .. } => rename(key),
+                InspectionOrigin::Fold(path) => path.iter_mut().for_each(rename),
+            }
+            inspection.folds.selected.iter_mut().for_each(rename);
         }
     }
 }

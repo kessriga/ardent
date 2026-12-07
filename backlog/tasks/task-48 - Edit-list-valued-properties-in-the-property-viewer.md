@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 18:16'
+updated_date: '2026-12-07 18:53'
 labels: []
 dependencies: []
 references:
@@ -71,4 +71,8 @@ inline, inherit-value and enabled retain concrete values.
 
 Property rows now occupy one line in the viewer and inline. A terminal check on root.tags showed its description ending
 in three dots, allowed-values: [], and a project tag in the assignment picker.
+
+The property viewer now supports renaming project and node-local declarations. Terminal checks covered renaming a
+property with a saved value, selecting a constrained String, editing its choices, and appending and deleting individual
+tags and typed list items. An unset constrained scalar shows the available choices until the reader selects a value.
 <!-- SECTION:NOTES:END -->

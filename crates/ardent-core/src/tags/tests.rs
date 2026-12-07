@@ -464,6 +464,7 @@ tag-definitions:
         let mut expected = vec![SetProperty, AddProperty];
         if id == "property" {
             expected.push(ActionVerb::UnsetValue);
+            expected.push(ActionVerb::DeleteProperty);
         }
         assert_eq!(defs.action_verbs(id, &[])?, expected);
         let keys = defs.property_keys(id, &[])?;

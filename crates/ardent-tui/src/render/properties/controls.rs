@@ -3,6 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::editor::PropertyCursor;
+use crate::inspector::ListControls;
 use crate::keymap::{Action, Keymap};
 
 pub(super) fn draw(
@@ -10,6 +11,7 @@ pub(super) fn draw(
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
+    list: ListControls,
     can_add_property: bool,
     can_edit_action: bool,
 ) -> Rect {
@@ -31,7 +33,15 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
-        if can_add_property {
+        if let Some(can_append) = list.can_append {
+            if can_append {
+                actions.push((Action::AddProperty, "add item"));
+                if list.can_edit_item {
+                    actions.push((Action::Edit, "edit item"));
+                    actions.push((Action::DeleteProperty, "delete item"));
+                }
+            }
+        } else if can_add_property {
             actions.push((Action::AddProperty, "add property"));
         }
         if can_edit_action {

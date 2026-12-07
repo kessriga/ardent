@@ -373,6 +373,14 @@ impl Members {
         self.0.insert(name, member)
     }
 
+    /// Move an authored key in place while preserving declaration order.
+    pub fn rename(&mut self, old: &str, new: &str) -> bool {
+        let Some(index) = self.0.get_index_of(old) else {
+            return false;
+        };
+        self.0.replace_index(index, new.into()).is_ok()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

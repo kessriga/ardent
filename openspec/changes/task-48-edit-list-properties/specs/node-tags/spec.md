@@ -133,8 +133,8 @@ before publication.
 
 #### Scenario: Restrict a previously unrestricted declaration
 
-- **WHEN** a reader opens an unrestricted declaration to create fixed choices
-- **THEN** the draft offers its distinct saved values, including any hidden uses
+- **WHEN** a reader appends the first choice to a previously unrestricted declaration
+- **THEN** the replacement check includes distinct saved values and their hidden uses
 - **AND** saving a nonempty restriction that excludes a saved value requires an eligible replacement or cancellation
 
 

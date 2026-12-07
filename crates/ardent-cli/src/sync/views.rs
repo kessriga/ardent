@@ -21,6 +21,7 @@ pub(crate) mod choice_edit;
 pub(crate) mod creation_store;
 pub(crate) mod identity;
 pub(crate) mod inheritance;
+pub(in crate::sync) mod rename;
 pub(super) mod reorder;
 pub(crate) use action_overrides::disabled_actions;
 pub(super) use action_overrides::save_action_enabled;

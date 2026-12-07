@@ -47,6 +47,7 @@ pub(super) enum PropertyList {
 
 #[derive(Default)]
 pub(super) struct PropertyCursor {
+    pub(super) renamed_declaration: Option<(String, String)>,
     pub inspections: Vec<Inspection>,
     pub folds: Folds,
     pub list: PropertyList,
@@ -141,6 +142,7 @@ pub(super) struct Draft {
     mode: Mode,
     target: EditTarget,
     list: Option<ListDraft>,
+    pub(crate) append_path: Option<Vec<String>>,
     ordinary_list: Option<ardent_core::tags::PropertyDefinition>,
     replacement: Option<(usize, String)>,
     confirm_inheritance: Option<String>,
@@ -177,6 +179,7 @@ impl Draft {
             lifetime: Arc::new(()),
             add_property: None,
             list: None,
+            append_path: None,
             ordinary_list: None,
             replacement: None,
             confirm_inheritance: None,
@@ -187,12 +190,6 @@ impl Draft {
     }
 
     fn prepare_list_save(&mut self, document: &Document) -> Result<bool, String> {
-        if self.ordinary_list.is_some() {
-            self.text = self.ordinary_list_value()?;
-            self.caret = self.text.len();
-            self.choices = None;
-            return Ok(true);
-        }
         let list = self.list.as_ref().ok_or("List editor closed.")?;
         if let EditKind::AssignedTags { tags, .. } = &mut self.target.kind {
             *tags = list.rows().collect();
@@ -259,18 +256,7 @@ impl Draft {
                 return Ok(false);
             }
         }
-        self.choices = None;
         Ok(true)
-    }
-
-    fn show_list(&mut self) {
-        if let Some(list) = &self.list {
-            let mut rows: Vec<_> = list.rows().collect();
-            if rows.is_empty() {
-                rows.push("(empty list)".into());
-            }
-            self.choices = Some(ValueChoices::at(rows, list.selected()));
-        }
     }
 
     fn source_value(&self) -> Cow<'_, str> {
@@ -354,9 +340,6 @@ impl Draft {
         }
         if let Some((_, hint)) = &self.replacement {
             return hint.clone();
-        }
-        if self.list.as_ref().is_some_and(|list| !list.editing_item()) {
-            return "a add · e edit · d remove · Enter save · Esc cancel".into();
         }
         if let Some(hint) = self.declaration_hint() {
             return hint.into();
@@ -548,16 +531,18 @@ impl Page {
                 .kind()
                 .map(ValueType::choice_kind)
                 .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-            let baseline = match def.allowed_values {
-                Some(values) => values,
-                None => ListDraft::from_suggestions(kind, uses.values.clone())
+            let items = def.allowed_values.unwrap_or_default();
+            let baseline = if items.is_empty() {
+                ListDraft::from_suggestions(kind, uses.values.clone())
                     .map_err(io::Error::other)?
                     .items()
                     .iter()
                     .map(|(_, v)| v.clone())
-                    .collect(),
+                    .collect()
+            } else {
+                items.clone()
             };
-            draft.list = Some(ListDraft::new(kind, baseline.clone()).map_err(io::Error::other)?);
+            draft.list = Some(ListDraft::new(kind, items).map_err(io::Error::other)?);
             draft.target.kind = EditKind::FixedChoices {
                 member: member.clone(),
                 changes: Some(Box::new(ChoiceChanges {
@@ -566,7 +551,6 @@ impl Page {
                     ..Default::default()
                 })),
             };
-            draft.show_list();
         } else if let EditKind::AssignedTags { original, .. } = &target.kind {
             draft.list = Some(
                 ListDraft::new(
@@ -575,11 +559,9 @@ impl Page {
                 )
                 .map_err(io::Error::other)?,
             );
-            draft.show_list();
         } else if let Some((list, definition)) = self.ordinary_list(target)? {
             draft.list = Some(list);
             draft.ordinary_list = Some(definition);
-            draft.show_list();
         } else {
             draft.choices = self.edit_choices(target)?;
         }
@@ -914,7 +896,30 @@ impl Page {
         let selected = self.tree.selected;
         let concrete = previous.selected_node_property(&cursor);
         let selected_field = concrete.filter(|&(node, _)| node == previous.tree.selected);
-        if let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected) {
+        let renamed_root = cursor.renamed_declaration.take().and_then(|(old, new)| {
+            cursor.follow_declaration_rename(&old, &new);
+            let position = concrete?;
+            (previous.document.declarations.get(&position) == Some(&old))
+                .then_some((position.0, new))
+        });
+        if let Some((old_node, new_key)) = renamed_root {
+            let path = &previous.document.outline.nodes[old_node].path;
+            let restored = if cursor.list == PropertyList::Inline {
+                self.property_rows(selected, cursor.list)
+                    .position(|(index, _)| {
+                        self.document.declarations.get(&(selected, index)) == Some(&new_key)
+                    })
+                    .map(|index| self.select_node_property(&mut cursor, index))
+            } else {
+                self.restore_child_property(&mut cursor, path, |pos| {
+                    self.document.declarations.get(&pos) == Some(&new_key)
+                })
+            };
+            if restored.is_none() {
+                cursor.field_unavailable();
+            }
+        } else if let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected)
+        {
             let path = &previous.document.outline.nodes[position.0].path;
             let target = previous.document.edits.get(&position);
             let restored = self.restore_child_property(&mut cursor, path, |new| {
@@ -978,6 +983,21 @@ impl Page {
     }
 
     fn check_property_draft(&self, cursor: &mut PropertyCursor) {
+        if let Some(draft) = cursor.draft.as_ref().filter(|draft| draft.list.is_some()) {
+            let owner = if draft.append_path.is_some() {
+                self.list_for_append(cursor).flatten()
+            } else {
+                self.list_row(cursor).and_then(|(target, _)| target)
+            };
+            if !draft.saving()
+                && !owner.is_some_and(|target| {
+                    same_field(&draft.target, &target) && draft.target.original == target.original
+                })
+            {
+                cursor.field_unavailable();
+            }
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.kind(),
@@ -1261,6 +1281,14 @@ impl Browser {
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
+            if matches!(draft.target.kind, EditKind::RenameProperty { .. })
+                && let Some((owner, _)) = draft.target.row_name.rsplit_once('.')
+            {
+                cursor.renamed_declaration = Some((
+                    draft.target.row_name.clone(),
+                    format!("{owner}.{}", draft.text),
+                ));
+            }
             let added = draft.add_property.as_ref().map(|_| draft.target.clone());
             let saved = result.ok().flatten().map(|node| super::SavedSelection {
                 node,
@@ -1353,7 +1381,7 @@ impl Browser {
                 _ if draft.confirm_inheritance.is_some()
                     && !matches!(key, KeyCode::Enter | KeyCode::Esc) => {}
                 KeyCode::Enter => {
-                    if draft.value_choices().is_some() {
+                    if draft.list.is_none() && draft.value_choices().is_some() {
                         let Some(value) = draft.choices.as_ref().and_then(ValueChoices::value)
                         else {
                             page.cursor = Some(cursor);
@@ -1448,11 +1476,19 @@ impl Browser {
                         }
                         _ => {}
                     }
-                    match submit(
-                        &target,
-                        &draft.source_value(),
-                        Arc::downgrade(&draft.lifetime),
-                    ) {
+                    let value = if draft.ordinary_list.is_some() {
+                        match draft.ordinary_list_value() {
+                            Ok(value) => Cow::Owned(value),
+                            Err(error) => {
+                                cursor.error = Some(error);
+                                page.cursor = Some(cursor);
+                                return true;
+                            }
+                        }
+                    } else {
+                        draft.source_value()
+                    };
+                    match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
                         Ok(pending) => {
                             draft.pending = Some(pending);
                             cursor.error = None;
@@ -1502,6 +1538,11 @@ impl Browser {
             if cursor.error.is_some() && page.property_rows(node, cursor.list).next().is_some() {
                 cursor.error = None;
             }
+            let list_selection = match key {
+                KeyCode::Char('o') => page.list_for_append(&cursor).map(|target| (target, None)),
+                KeyCode::Char('e' | 'd') => page.list_row(&cursor),
+                _ => None,
+            };
             let old_row = cursor.row;
             match key {
                 KeyCode::Up => cursor.row = cursor.row.saturating_sub(1),
@@ -1540,6 +1581,36 @@ impl Browser {
                             Ok(None) => {}
                         }
                     }
+                }
+                KeyCode::Char('o' | 'e' | 'd') if let Some((target, index)) = list_selection => {
+                    let operation = match (key, index) {
+                        (KeyCode::Char('o'), _) => Some(list::ItemEdit::Append),
+                        (KeyCode::Char('e'), Some(i)) => Some(list::ItemEdit::Replace(i)),
+                        (KeyCode::Char('d'), Some(i)) => Some(list::ItemEdit::Remove(i)),
+                        _ => None,
+                    };
+                    if let (Some(target), Some(operation)) = (target, operation) {
+                        let draft = page.list_item_draft(&target, self.property_editor, operation);
+                        cursor.start_draft(draft);
+                        if cursor.draft.is_some() {
+                            if operation == list::ItemEdit::Append {
+                                let path = page.open_list_for_insert(&mut cursor);
+                                if let Some(draft) = &mut cursor.draft {
+                                    draft.append_path = path;
+                                }
+                            } else if matches!(operation, list::ItemEdit::Remove(_)) {
+                                page.cursor = Some(cursor);
+                                return self.edit_key(KeyCode::Enter, submit);
+                            }
+                        }
+                    }
+                }
+                KeyCode::Char('o')
+                    if cursor.list == PropertyList::Modal || !cursor.inspections.is_empty() =>
+                {
+                    page.cursor = Some(cursor);
+                    self.start_add_property();
+                    return true;
                 }
                 KeyCode::Char('e') => {
                     if let Some(target) = page.row_target(&cursor) {

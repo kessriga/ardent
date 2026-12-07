@@ -335,6 +335,7 @@ fn inherited_grants(
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
                     ActionVerb::UnsetValue => Some("unset-value".into()),
+                    ActionVerb::DeleteProperty => Some("delete-property".into()),
                     ActionVerb::AddProperty => Some("add-property".into()),
                     ActionVerb::MoveNode => Some("move-node".into()),
                     ActionVerb::DeleteNode => Some("delete-node".into()),
