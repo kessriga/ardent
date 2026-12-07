@@ -533,7 +533,8 @@ impl TagDefinitions {
             .map(String::as_str)
     }
 
-    fn property_view(&self, key: &str) -> Option<&str> {
+    /// The view plugin that supplies this property, if it has one.
+    pub fn property_view(&self, key: &str) -> Option<&str> {
         let (owner, name) = key.rsplit_once('.')?;
         let tag = self.formats.get(owner)?;
         tag.properties.get(name)?;

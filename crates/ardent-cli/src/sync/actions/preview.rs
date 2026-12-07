@@ -372,7 +372,7 @@ impl Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        self.select(path, Some(revision), None)?
+        self.select_browser_action(path, revision)?
             .commit(self, |selected| {
                 selected.confirmed_action(path, request, digest, &|| true)
             })

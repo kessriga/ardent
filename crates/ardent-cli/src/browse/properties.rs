@@ -184,17 +184,18 @@ pub(super) fn finish(
         for (index, row) in rows.drain(..).enumerate() {
             let position = (node, index);
             let key = declarations.remove(&position);
-            let rank = key
+            let declaration = key.as_ref().map(&declared);
+            let rank = declaration.as_ref().and_then(|key| order.get(key)).copied();
+            let from_view = declaration
                 .as_ref()
-                .and_then(|key| order.get(&declared(key)))
-                .copied();
+                .is_some_and(|key| schema.property_view(key).is_some());
             if let Some(key) = &key
                 && (rank.is_none() || repeated.contains(&declared(key)))
             {
                 local_names.insert(key.clone(), row.name.clone());
             }
             entries.push((
-                rank.unwrap_or(usize::MAX),
+                (from_view, rank.unwrap_or(usize::MAX)),
                 row,
                 key,
                 edits.remove(&position),

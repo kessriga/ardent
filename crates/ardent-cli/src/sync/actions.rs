@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ardent_core::actions::{
     ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
@@ -317,6 +318,24 @@ impl Project {
         self.select_locked(parent, revision, hosted, lock)
     }
 
+    fn select_browser_action(&self, node: &str, revision: &str) -> io::Result<Selection> {
+        let dir = self.root.join(ARDENT_DIR);
+        // A preceding action can wake the watcher just before the next key reaches the worker.
+        let start = Instant::now();
+        let lock = loop {
+            match try_project_lock(&dir) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => break result?,
+            }
+        };
+        self.select_locked(node, Some(revision), None, lock)
+    }
+
     fn inspect_browser<T>(
         &self,
         path: &str,
@@ -628,7 +647,8 @@ impl SourceActions for Project {
         revision: &str,
         request: &PreviewRequest,
     ) -> io::Result<ActionPreview> {
-        self.preview_action_at(node, Some(revision), request, None)
+        self.select_browser_action(node, revision)?
+            .public_preview(node, request, &|| true)
     }
 
     fn execute_preview(

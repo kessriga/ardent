@@ -115,7 +115,8 @@ impl Session {
             }
             self.keys(b"j")?;
             view = self.wait_until(target, |screen| {
-                selected_property_row(&screen.contents()).is_some_and(|row| row != current)
+                selected_property_row(&screen.contents())
+                    .is_some_and(|row| property_row_label(row) != property_row_label(current))
             })?;
         }
         Err(io::Error::other(format!(
@@ -213,12 +214,18 @@ impl Session {
     }
 }
 
+// Action discovery can replace a row's marker and value before the terminal handles the next key.
+fn property_row_label(row: &str) -> &str {
+    let name = row.trim_start_matches(['▸', '▾', '⚬']).trim_start();
+    name.split_once(':').map_or(name, |(label, _)| label)
+}
+
 fn selected_property_row(view: &str) -> Option<&str> {
     view.lines()
         .flat_map(|line| line.split('│'))
         .filter_map(|cell| cell.trim().strip_prefix("> "))
         .map(str::trim_start)
-        .find(|row| row.starts_with(['▸', '▾', '⚬']))
+        .find(|row| row.starts_with(['▸', '▾', '⚬', '┄']))
 }
 
 fn set_terminal_size(terminal: &mut Parser, slave: &File) -> io::Result<()> {
@@ -267,13 +274,18 @@ fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io:
         session.keys(keys)?;
         session.wait_until("show the moved module selected", |screen| {
             let view = screen.contents();
-            let mut rows = view
+            let rows = view
                 .lines()
-                .filter_map(|row| row.split_once("││").map(|(_, outline)| outline));
+                .skip_while(|line| !line.contains("┌─Outline"))
+                .skip(1)
+                .map_while(|line| line.split_once("││").map(|(_, outline)| outline))
+                .filter_map(|outline| outline.split('│').next());
             let selected = rows
                 .clone()
                 .any(|row| row.trim_start().starts_with("> ") && row.contains("mod topic"));
-            let last = rows.rfind(|row| row.contains("mod topic") || row.contains("struct Last"));
+            let last = rows
+                .filter(|row| row.contains("mod topic") || row.contains("struct Last"))
+                .last();
             selected
                 && last.is_some_and(|row| row.contains(last_label))
                 && !view.contains("Actions:")
@@ -318,6 +330,17 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"ljl")?;
     session.select_lower_property_row("▾ child-type", "▸ allowed-values:")?;
     session.keys(b"ljp")?;
+    session.wait_screen(
+        &[
+            "#rust.fn reference properties",
+            "enabled: true",
+            "granted-by: rust.inherent-impl",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_selected_property("▸ rust.fn")?;
+    session.keys(b"t")?;
     session.wait_screen(&["#rust.fn properties", "name: rust.fn"], &[])?;
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ rust.fn")?;
@@ -409,7 +432,11 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
         session.keys(b"\r")?;
-        let initial = if format == "rust" { "name:" } else { "text:" };
+        let initial = if format == "rust" {
+            "name:"
+        } else {
+            "content:"
+        };
         session.wait_screen(&[child, &format!("⚬ {initial}")], &[])?;
         if format == "rust" {
             session.keys(b"count\r")?;
@@ -459,7 +486,7 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         ),
         (
             "markdown.front_matter",
-            "text",
+            "content",
             &b"first: one\x1b\rsecond: two"[..],
             "---\nfirst: one\nsecond: two\n---",
         ),
@@ -557,7 +584,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "#rust.fn properties",
             "▸ actions:",
-            "│ jk move · hl fold · p property · t tag · q/Esc close",
+            "│ jk move · hl fold · p property · t tag · Tab group · Shift+Tab all groups · q/Esc close",
         ],
         &["Tag definition:", "set-property declared-type", " › "],
     )?;
@@ -645,6 +672,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
     let open = || -> io::Result<Session> {
         let (master, slave) = pty::open_terminal(42)?;
         let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 42, 110)?;
         session.wait_for("lib.rs")?;
         session.open_selected_file()?;
         session.keys(b"jp")?;
@@ -952,6 +980,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     let open = || -> io::Result<Session> {
         let (master, slave) = pty::open_terminal(42)?;
         let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 70, 110)?;
         session.wait_for("gauge.rs")?;
         session.open_selected_file()?;
         session.keys(b"jjl")?;
@@ -1125,10 +1154,8 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     )?;
     session.keys(b"\tkpt")?;
     session.wait_screen(&["#rust.fn properties", "▸ children:", "▸ actions:"], &[])?;
-    session.select_lower_property_row("> ▸ type:", "▸ properties:")?;
-    session.keys(b"l")?;
-    session.select_lower_property_row("> ▾ properties:", "▸ rust.vis-item.visibility")?;
-    session.wait_for(">   ▸ rust.vis-item.visibility")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ visibility:")?;
+    session.wait_for("> ⚬ visibility:")?;
     session.keys(b"p")?;
     session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
@@ -1944,14 +1971,13 @@ fn conflicting_personal_bindings_leave_the_narrow_browser_usable() -> io::Result
     let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
     command.env("XDG_CONFIG_HOME", user.path());
     let mut session = Session::open_command(command, root, &slave, master)?;
-    session.wait_screen(
-        &["Ctrl+h", "focus.explorer", "focus.source", "notes.md"],
-        &[],
-    )?;
+    session.wait_for("notes.md")?;
+    session.wait_status_text("Ctrl+h conflicts in outline: focus.explorer and focus.source")?;
     session.open_selected_file()?;
     session.keys(b"\x0a")?;
     session.wait_focused_pane("Source")?;
-    session.wait_screen(&["# Notes"], &["focus.explorer"])?;
+    session.wait_for("# Notes")?;
+    session.wait_status_text("Ctrl+h conflicts in outline: focus.explorer and focus.source")?;
     session.keys(b"\x08")?;
     session.wait_screen(&["┌─Explorer", "Ctrl+h", "notes.md"], &["# Notes"])?;
     session.keys(b"q")?;
@@ -1976,7 +2002,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
         session.open_selected_file()?;
-        session.keys(b"lll")?;
+        session.keys(b"\x1b[C\x1b[C\x1b[C")?;
         session.wait_for("item.1")?;
         session.keys(b"p")?;
         session.wait_for("type: #markdown.checkbox")?;
@@ -1990,15 +2016,18 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.keys(b"t")?;
     session.wait_for("tags: #markdown.task")?;
     session.keys(b"\x1b")?;
-    session.select_lower_property_row("▸ type:", "⚬ deadline:")?;
+    session.wait_for("item.1 properties")?;
+    session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ deadline:")?;
     session.keys(b"p")?;
     session.wait_for("markdown.task.deadline properties")?;
     session.keys(b"\x1b")?;
+    session.wait_selected_property("⚬ deadline:")?;
     let stored = root.join(".ardent/views/notes.md/markdown-task.yaml");
     assert!(!stored.exists());
     session.keys(b"einvalid\r")?;
-    session.wait_status_text("YYYY-MM-DD")?;
+    session.wait_for("Enter a valid date")?;
     session.keys(b"\x1b")?;
+    session.wait_screen(&["> ⚬ deadline:"], &["Editing", "YYYY-MM-DD"])?;
     assert!(!stored.exists());
     session.keys(b"e2028-02-29\r")?;
     session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
@@ -2175,15 +2204,25 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_for("final: false")?;
         session.keys(b"\x1b")?;
         session.wait_for(">   ▸ #review")?;
-        session.keys(b"ljj")?;
-        session.wait_for(">     ⚬ review.priority:")?;
+        session.keys(b"l")?;
+        let definition = session.wait_for("      ⚬ review.priority:")?;
+        assert!(definition.lines().any(|line| {
+            line.split('│')
+                .any(|cell| cell.trim() == "⚬ review.priority:")
+        }));
+        session.keys(b"hhh")?;
+        session.select_lower_property_row("▸ tags:", "⚬ review.priority:")?;
         Ok(session)
     };
     let mut session = open()?;
-    session.wait_until("show both copies of the review priority", |screen| {
-        screen.contents().matches("⚬ review.priority: 1").count() == 2
-    })?;
-    session.wait_for(">     ⚬ review.priority: 1")?;
+    assert_eq!(
+        session
+            .wait_for("> ⚬ review.priority: 1")?
+            .matches("⚬ review.priority: 1")
+            .count(),
+        1
+    );
+    session.wait_for("> ⚬ review.priority: 1")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
@@ -2195,7 +2234,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         &[],
     )?;
     session.keys(b"\x1b")?;
-    session.wait_for(">     ⚬ review.priority: 1")?;
+    session.wait_for("> ⚬ review.priority: 1")?;
     session.keys(b"e\x1b[F\x7f2\r")?;
     session.wait_until("save the new review priority", |_| {
         fs::read_to_string(&tags).is_ok_and(|text| {
@@ -2206,7 +2245,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     let mut reopened = open()?;
-    reopened.wait_for(">     ⚬ review.priority: 2")?;
+    reopened.wait_for("> ⚬ review.priority: 2")?;
     reopened.keys(b"p")?;
     reopened.select_lower_property_row("▸ type:", "⚬ inline: true")?;
     reopened.keys(b"ek\r")?;
@@ -2323,16 +2362,16 @@ fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
         session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
         session.wait_screen(&["item.2 #urgent #review", "Send the report"], &[])?;
         session.keys(b"p")?;
-        session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ route:")?;
+        session.select_lower_property_row("▸ type: #markdown.checkbox", "▸ route:")?;
         Ok(session)
     };
     let mut session = open()?;
     session.keys(b"e")?;
-    session.wait_screen(&["Editing", "⚬ route: urgent", "markdown.heading"], &[])?;
+    session.wait_screen(&["Editing", "▸ route: urgent", "markdown.heading"], &[])?;
     session.keys(b"j\x1b")?;
-    session.wait_screen(&["⚬ route: urgent"], &["Editing"])?;
+    session.wait_screen(&["▸ route: urgent"], &["Editing"])?;
     session.keys(b"ej\r")?;
-    session.wait_screen(&["⚬ route: markdown.heading"], &["Editing", "Saving…"])?;
+    session.wait_screen(&["▸ route: markdown.heading"], &["Editing", "Saving…"])?;
     session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -2342,7 +2381,7 @@ fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
         FieldValue::Text("markdown.heading".into())
     );
     let mut reopened = open()?;
-    reopened.wait_selected_property("⚬ route: markdown.heading")?;
+    reopened.wait_selected_property("▸ route: markdown.heading")?;
     reopened.keys(b"qq")?;
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());

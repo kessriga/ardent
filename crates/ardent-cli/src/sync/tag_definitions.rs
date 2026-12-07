@@ -102,11 +102,7 @@ impl ViewDeclarations {
         self,
         package: &str,
         formats: &mut BTreeMap<String, FormatTag>,
-        outline: &Outline,
     ) -> Result<(), String> {
-        for node in &outline.nodes {
-            formats.entry(node.type_tag.clone()).or_default();
-        }
         for id in formats.keys() {
             self.check(id, package)?;
         }

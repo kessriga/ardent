@@ -101,30 +101,28 @@ impl DocumentPlugins {
     ) -> io::Result<TagDefinitions> {
         let mut definitions = self.tag_definitions.clone();
         let views = ViewDeclarations::from_views(&self.views).map_err(io::Error::other)?;
-        let Some(plugin) = self.formats.iter_mut().find(|p| {
+        let mut formats = BTreeMap::new();
+        if let Some(plugin) = self.formats.iter_mut().find(|p| {
             p.name == stamp.format
                 && p.format_hash == stamp.format_hash
                 && outline.format_namespace() == Some(p.namespace.as_str())
-        }) else {
-            let mut formats = BTreeMap::new();
-            views
-                .include_in_document(&stamp.format, &mut formats, outline)
-                .map_err(io::Error::other)?;
-            definitions.extend_format_metadata(formats);
-            return Ok(definitions);
-        };
-        let formats = match self
-            .format_metadata
-            .entry((stamp.format.clone(), plugin.revision_hash.clone()))
-        {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                entry.insert(plugin.tag_definitions().map_err(io::Error::other)?)
+        }) {
+            let metadata = match self
+                .format_metadata
+                .entry((stamp.format.clone(), plugin.revision_hash.clone()))
+            {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    entry.insert(plugin.tag_definitions().map_err(io::Error::other)?)
+                }
+            };
+            formats.clone_from(metadata);
+            for node in &outline.nodes {
+                formats.entry(node.type_tag.clone()).or_default();
             }
-        };
-        let mut formats = formats.clone();
+        }
         views
-            .include_in_document(&stamp.format, &mut formats, outline)
+            .include_in_document(&stamp.format, &mut formats)
             .map_err(io::Error::other)?;
         definitions.extend_format_metadata(formats);
         Ok(definitions)
