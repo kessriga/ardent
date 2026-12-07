@@ -59,7 +59,7 @@ pub(super) fn display_empty_value(
     if property.value.is_empty()
         && key
             .and_then(|key| doc.definition(key))
-            .is_some_and(|definition| definition.value_type.starts_with("List<"))
+            .is_some_and(|definition| definition.value_type.as_str().starts_with("List<"))
         && !property.name.is_empty()
     {
         property.to_mut().value = "[]".into();

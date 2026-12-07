@@ -1128,6 +1128,137 @@ tag-definitions:
 }
 
 #[test]
+fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> {
+    for (key, kind) in [
+        ("review.limit", ValueType::Integer),
+        ("@self:entry.limit", ValueType::IntegerList),
+    ] {
+        let local = key.starts_with("@self:");
+        let min = kind.setting_fields()[0];
+        let configured = kind.with_setting(min, "-5").map_err(io::Error::other)?;
+        let member = MemberDefinition::Type(configured);
+        let load = |_: &str| {
+            let mut doc = document(false)?;
+            if local {
+                doc.tag_entries.insert(1, "entry".into());
+                doc.local_members.insert(
+                    "entry".into(),
+                    (1, [("limit".into(), member.clone())].into_iter().collect()),
+                );
+            } else {
+                doc.tag_definitions
+                    .add_property("review", "limit", member.clone())
+                    .map_err(io::Error::other)?;
+            }
+            doc.property_definitions
+                .insert(key.into(), member.property_definition());
+            doc.declarations.insert((1, 2), key.into());
+            Ok(doc)
+        };
+        for (setting, action, expected) in [
+            (min, Char('x'), ""),
+            (kind.setting_fields()[1], Char('e'), "9"),
+        ] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Char('p')] {
+                browser.key(key, 5, false, &load);
+            }
+            browser.select_inspector_path(&[key], &load);
+            browser.key(Char('p'), 5, false, &load);
+            browser.select_inspector_path(&["property.value-type"], &load);
+            browser.key(Right, 5, false, &load);
+            let screen = snapshot(&browser, 110, 50).0.join("\n");
+            assert!(
+                screen.contains(&format!("value-type: {}", kind.type_name()))
+                    && screen.contains("min: -5")
+                    && screen.contains("max:"),
+                "{screen}"
+            );
+            browser.select_inspector_path(&["property.value-type", setting.name], &load);
+            let submit = if action == Char('e') {
+                browser.key(action, 5, false, &load);
+                assert!(browser.typing());
+                browser.key(Char('9'), 5, false, &load);
+                Enter
+            } else {
+                action
+            };
+            let submitted = Cell::new(false);
+            browser.handle_key(
+                KeyEvent::from(submit),
+                &Paging::default(),
+                &load,
+                |target, draft, _| {
+                    submitted.set(true);
+                    assert_eq!(draft, expected);
+                    assert_eq!(target.original, if action == Char('x') { "-5" } else { "" });
+                    match &target.kind {
+                        EditKind::LocalDeclaration {
+                            field,
+                            member: saved,
+                        } if local => {
+                            assert_eq!(
+                                (*field, saved),
+                                (DeclarationField::type_setting(kind, setting), &member)
+                            );
+                            assert_eq!((&*target.entry, &*target.field), ("entry", "limit"));
+                        }
+                        EditKind::Declaration { field, .. } if !local => {
+                            assert_eq!(*field, DeclarationField::type_setting(kind, setting));
+                            assert_eq!(
+                                (&*target.entry, &*target.field),
+                                ("tag-definitions", "review.limit")
+                            );
+                        }
+                        _ => unreachable!("unexpected setting writer"),
+                    }
+                    Err(io::Error::other("keep the draft open"))
+                },
+            );
+            assert!(submitted.get());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn provider_owned_integer_bound_rows_are_visible_and_read_only() {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_definitions.insert(
+            "format.rank".into(),
+            MemberDefinition::Type(ValueType::Integer).property_definition(),
+        );
+        doc.declarations.insert((1, 2), "format.rank".into());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, Char('p')] {
+        browser.key(key, 5, false, &load);
+    }
+    browser.select_inspector_path(&["format.rank"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["property.value-type"], &load);
+    browser.key(Right, 5, false, &load);
+    browser.select_inspector_path(&["property.value-type", "min"], &load);
+    browser.key(Char('e'), 5, false, &load);
+    assert!(!browser.typing());
+    let saved = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Char('x')),
+        &Paging::default(),
+        &load,
+        |_, _, _| {
+            saved.set(true);
+            Err(io::Error::other("no writable bound"))
+        },
+    );
+    assert!(!saved.get());
+}
+
+#[test]
 fn edit_inheritance_and_constraints_on_project_and_node_properties() {
     use ardent_core::view::FieldValue;
     use std::sync::atomic::{AtomicUsize, Ordering};

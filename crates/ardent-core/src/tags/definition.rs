@@ -8,10 +8,99 @@ use serde::{Deserialize, Serialize};
 use super::{TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
 
+impl std::fmt::Display for ValueType {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.type_name())?;
+        let mut settings = self.setting_fields().iter().filter_map(|&setting| {
+            self.setting_value(setting)
+                .map(|value| (setting.name, value))
+        });
+        if let Some((name, value)) = settings.next() {
+            write!(out, " ({name} {value}")?;
+            for (name, value) in settings {
+                write!(out, ", {name} {value}")?;
+            }
+            out.write_str(")")?;
+        }
+        Ok(())
+    }
+}
+
+/// A property's configured value type, or a display name supplied by a read-only provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropertyType {
+    Typed(ValueType),
+    Named(String),
+}
+
+impl PropertyType {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Typed(kind) => kind.type_name(),
+            Self::Named(name) => name,
+        }
+    }
+}
+
+impl From<ValueType> for PropertyType {
+    fn from(kind: ValueType) -> Self {
+        Self::Typed(kind)
+    }
+}
+
+impl From<&str> for PropertyType {
+    fn from(name: &str) -> Self {
+        let kind = match name {
+            "List<String>" => Some(ValueType::StringList),
+            "List<Boolean>" => Some(ValueType::BooleanList),
+            "List<Integer>" => Some(ValueType::IntegerList),
+            "List<Number>" => Some(ValueType::NumberList),
+            "List<Tag>" => Some(ValueType::TagList),
+            "List<Reference>" => Some(ValueType::ReferenceList),
+            "String" => Some(ValueType::String),
+            "Boolean" => Some(ValueType::Boolean),
+            "Number" => Some(ValueType::Number),
+            "Integer" => Some(ValueType::Integer),
+            "Tag" => Some(ValueType::Tag),
+            "Reference" => Some(ValueType::Reference),
+            "Property" => Some(ValueType::Property),
+            "NodePath" => Some(ValueType::NodePath),
+            "TypeReference" => Some(ValueType::TypeReference),
+            _ => None,
+        };
+        kind.map(Self::Typed)
+            .unwrap_or_else(|| Self::Named(name.into()))
+    }
+}
+
+impl From<String> for PropertyType {
+    fn from(name: String) -> Self {
+        Self::from(name.as_str())
+    }
+}
+
+impl From<&String> for PropertyType {
+    fn from(name: &String) -> Self {
+        Self::from(name.as_str())
+    }
+}
+
+impl std::fmt::Display for PropertyType {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for PropertyType {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
-    pub value_type: String,
+    pub value_type: PropertyType,
     pub allowed_values: Option<Vec<crate::view::FieldValue>>,
     pub inherit_value: bool,
     pub target_tag: Option<String>,
@@ -44,7 +133,7 @@ impl PropertyDefinition {
         if self.required {
             return Err(format!("{key} is required"));
         }
-        let value = match self.kind() {
+        let value = match self.kind().map(ValueType::unconfigured) {
             Some(ValueType::String) => "",
             Some(ValueType::Boolean) if key == "root.show-when-empty" => "true",
             Some(ValueType::Boolean) => "false",
@@ -60,27 +149,14 @@ impl PropertyDefinition {
     }
 
     pub fn kind(&self) -> Option<ValueType> {
-        match self.value_type.as_str() {
-            "List<String>" => Some(ValueType::StringList),
-            "List<Boolean>" => Some(ValueType::BooleanList),
-            "List<Integer>" => Some(ValueType::IntegerList),
-            "List<Number>" => Some(ValueType::NumberList),
-            "List<Tag>" => Some(ValueType::TagList),
-            "List<Reference>" => Some(ValueType::ReferenceList),
-            "String" => Some(ValueType::String),
-            "Boolean" => Some(ValueType::Boolean),
-            "Number" => Some(ValueType::Number),
-            "Integer" => Some(ValueType::Integer),
-            "Tag" => Some(ValueType::Tag),
-            "Reference" => Some(ValueType::Reference),
-            "Property" => Some(ValueType::Property),
-            "NodePath" => Some(ValueType::NodePath),
-            "ValueType" | "TypeReference" => Some(ValueType::TypeReference),
-            _ => None,
+        match &self.value_type {
+            PropertyType::Typed(kind) => Some(*kind),
+            PropertyType::Named(name) if name == "ValueType" => Some(ValueType::TypeReference),
+            PropertyType::Named(_) => None,
         }
     }
 
-    pub fn new(value_type: impl Into<String>, inline: bool) -> Self {
+    pub fn new(value_type: impl Into<PropertyType>, inline: bool) -> Self {
         Self {
             value_type: value_type.into(),
             inline,
@@ -97,7 +173,7 @@ impl PropertyDefinition {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum MemberDefinition {
-    Type(ValueType),
+    Type(#[serde(with = "member_shorthand")] ValueType),
     Detailed {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         required: bool,
@@ -136,6 +212,27 @@ pub enum MemberDefinition {
     },
 }
 
+// A bare member declaration is a type name. Configured types belong under `value-type`.
+mod member_shorthand {
+    use serde::de::IntoDeserializer;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::ValueType;
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<ValueType, D::Error> {
+        let name = String::deserialize(input)?;
+        ValueType::deserialize(name.into_deserializer())
+    }
+
+    pub(super) fn serialize<S: Serializer>(kind: &ValueType, out: S) -> Result<S::Ok, S::Error> {
+        if *kind == kind.unconfigured() {
+            kind.serialize(out)
+        } else {
+            std::collections::BTreeMap::from([("value-type", kind)]).serialize(out)
+        }
+    }
+}
+
 impl MemberDefinition {
     /// An empty authored list leaves membership unrestricted. Computed selectors can still have no candidates.
     fn fixed_choices(&self) -> Option<&[super::DeclarationValue]> {
@@ -164,7 +261,7 @@ impl MemberDefinition {
         allowed_values: Option<Vec<super::DeclarationValue>>,
         target_tag: Option<String>,
     ) -> Self {
-        if allowed_values.is_none() && target_tag.is_none() {
+        if kind == kind.unconfigured() && allowed_values.is_none() && target_tag.is_none() {
             return Self::Type(kind);
         }
         Self::detailed(kind, allowed_values, target_tag)
@@ -203,7 +300,7 @@ impl MemberDefinition {
 
     pub fn property_definition(&self) -> PropertyDefinition {
         let (kind, inline) = self.settings();
-        let mut definition = PropertyDefinition::new(kind.type_name(), inline);
+        let mut definition = PropertyDefinition::new(kind, inline);
         if let Self::Detailed {
             description,
             required,

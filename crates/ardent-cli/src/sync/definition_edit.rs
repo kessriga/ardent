@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::config::{self, Config};
-use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::FieldValue;
 use ardent_core::{layout, yaml};
@@ -46,7 +46,7 @@ pub(super) fn commit(
             &member.property_definition(),
         )?;
     }
-    let (edited, candidate) =
+    let (edited, mut candidate) =
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
@@ -60,7 +60,14 @@ pub(super) fn commit(
     {
         views::reference_choices::validate(root, report, &definition, value)?;
     }
-    let catalog = if edited != original {
+    let type_setting = matches!(
+        target.kind.writer(),
+        EditKind::Declaration {
+            field: DeclarationField::ValueTypeSetting { .. },
+            ..
+        }
+    );
+    let catalog = if edited != original && !type_setting {
         views::reference_choices::declaration::validate(
             root,
             report,
@@ -70,24 +77,39 @@ pub(super) fn commit(
     } else {
         None
     };
-    let edited = capture_new_references(root, report, edited, candidate, catalog)?;
-    publish(root, &original, &edited, active)
+    let edited = capture_new_references(root, report, edited, &mut candidate, catalog)?;
+    publish(root, &original, &edited, || {
+        if !active() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "The edit closed.",
+            ));
+        }
+        if type_setting && edited != original {
+            views::reference_choices::declaration::validate(
+                root,
+                report,
+                &candidate.tag_definitions,
+                target,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 fn capture_new_references(
     root: &Path,
     report: &Report,
     text: String,
-    config: Config,
+    config: &mut Config,
     catalog: Option<views::reference_choices::declaration::Catalog>,
 ) -> io::Result<String> {
-    if !config_references::has_references(&config) {
+    if !config_references::has_references(config) {
         return Ok(text);
     }
     let paths = config_references::yaml::paths(&text)?;
     let recorded = config.refs.len();
-    let retained: Vec<_> = config
-        .refs
+    let retained: Vec<_> = std::mem::take(&mut config.refs)
         .into_iter()
         .filter(|r| paths.contains(&r.path))
         .collect();
@@ -107,7 +129,7 @@ pub(super) fn publish(
     root: &Path,
     original: &str,
     edited: &str,
-    active: &dyn Fn() -> bool,
+    before_write: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let path = root.join(config::FILE_NAME);
     let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
@@ -121,12 +143,7 @@ pub(super) fn publish(
             Ok(candidate)
         },
         || {
-            if !active() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "The edit closed.",
-                ));
-            }
+            before_write()?;
             if read_config(&path)? != original {
                 return Err(stale());
             }
@@ -274,6 +291,16 @@ fn edit_with(
             child_default::edit(&mut expected.tag_definitions, &doc, target, value)?
         }
         _ => edit_computed(&mut expected, &doc, target, value)?,
+    }
+    if matches!(
+        target.kind.writer(),
+        EditKind::Declaration {
+            field: DeclarationField::ValueTypeSetting { .. },
+            ..
+        }
+    ) && (original.contains(['&', '*']) || original.contains("<<"))
+    {
+        member_order::restore(&doc, &member_order::read(original)?)?;
     }
     let rendered = file.to_string();
     let mut candidate = parse(&rendered).map_err(io::Error::other)?;

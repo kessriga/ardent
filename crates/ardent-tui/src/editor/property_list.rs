@@ -25,7 +25,7 @@ impl Page {
         let doc = &self.document;
         let Some(definition) = doc
             .definition(&key)
-            .or_else(|| fallback.map(|kind| PropertyDefinition::new(kind.type_name(), false)))
+            .or_else(|| fallback.map(|kind| PropertyDefinition::new(kind, false)))
         else {
             return Ok(None);
         };

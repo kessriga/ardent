@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::{ActionVerb, TagDefinitions};
+use ardent_core::tags::{ActionVerb, PropertyDefinition, TagDefinitions};
 use ardent_format::SourceRows;
 
 use ardent_core::actions::{
@@ -548,14 +548,7 @@ impl Selection {
         }
         let key = grant.edit.key();
         if let Some(definition) = self.definitions.property_definition(&key) {
-            if definition.required && value.is_empty() {
-                return Err(io::Error::other(format!("{key} is required")));
-            }
-            if definition.allowed_values.is_some() && definition.parse(value).is_none() {
-                return Err(io::Error::other(format!(
-                    "{value:?} is not an allowed value of {key}"
-                )));
-            }
+            validate_source_property(&definition, &key, value)?;
         }
         let (range, replacement) = self
             .plugin
@@ -676,6 +669,25 @@ fn matches_property_edit(
     original.is_empty() && (payload == value || payload.strip_suffix(b" ") == Some(value))
 }
 
+fn validate_source_property(
+    definition: &PropertyDefinition,
+    key: &str,
+    value: &str,
+) -> io::Result<()> {
+    if definition.required && value.is_empty() {
+        return Err(io::Error::other(format!("{key} is required")));
+    }
+    let constrained = definition
+        .kind()
+        .is_some_and(|kind| kind != kind.unconfigured());
+    if (constrained || definition.allowed_values.is_some()) && definition.parse(value).is_none() {
+        return Err(io::Error::other(format!(
+            "{value:?} is not an allowed value of {key}"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&'a str> {
     rows.properties
         .get(&index)?
@@ -770,6 +782,23 @@ fn check_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_property_bounds_intersect_with_the_plugin_editor() -> Result<(), String> {
+        use ardent_core::tags::ValueType;
+        for (kind, accepted, rejected) in [
+            (ValueType::Integer, "5", "6"),
+            (ValueType::IntegerList, "[1,5]", "[1,6]"),
+        ] {
+            let maximum = kind.setting_fields()[1];
+            let definition = PropertyDefinition::new(kind.with_setting(maximum, "5")?, false);
+            assert!(validate_source_property(&definition, "demo.score", accepted).is_ok());
+            assert!(validate_source_property(&definition, "demo.score", rejected).is_err());
+        }
+        let unconfigured = PropertyDefinition::new(ValueType::Integer, false);
+        assert!(validate_source_property(&unconfigured, "demo.score", "plugin syntax").is_ok());
+        Ok(())
+    }
 
     #[test]
     fn missing_property_accepts_its_delimiter_but_no_other_tokens() {

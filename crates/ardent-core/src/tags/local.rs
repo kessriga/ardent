@@ -46,9 +46,12 @@ impl TagDefinitions {
         let kind = member.settings().0.choice_kind();
         if let Some(values) = &definition.allowed_values {
             for value in values {
-                let text = kind
-                    .display(value)
-                    .ok_or_else(|| format!("{name}: allowed value has the wrong type"))?;
+                let text = kind.display(value).ok_or_else(|| {
+                    format!(
+                        "{name}: allowed value {value:?} is outside its {} declaration",
+                        kind.type_name()
+                    )
+                })?;
                 if kind == ValueType::Tag && !self.contains_tag(&text) {
                     return Err(format!("{name}: unknown tag {text:?}"));
                 }

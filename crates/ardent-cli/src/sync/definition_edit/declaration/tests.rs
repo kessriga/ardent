@@ -606,6 +606,189 @@ tag-definitions:
     Ok(())
 }
 
+fn integer_setting(kind: ValueType, name: &str) -> DeclarationField {
+    let setting = kind
+        .setting_fields()
+        .iter()
+        .find(|setting| setting.name == name)
+        .expect("known Integer setting");
+    DeclarationField::type_setting(kind, *setting)
+}
+
+#[test]
+fn edits_and_clears_one_type_setting_through_the_authored_yaml_key() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  review: {properties: &p {z: string, score: {type: list<integer>, description: keep}, a: integer}}\n  other: {properties: *p}\n";
+    let resolved = TagDefinitions::default();
+    let key = "review.score";
+    let min = integer_setting(ValueType::IntegerList, "min");
+    let max = integer_setting(ValueType::IntegerList, "max");
+    let apply = |text: &str, field, draft: &str| {
+        let target = open_target(text, &resolved, key, field)?;
+        definition_edit::edit(text, &target, draft, &resolved)
+    };
+    let saved = apply(source, min, "-2")?;
+    let saved = apply(&saved, max, "18446744073709551615")?;
+    let saved = apply(&saved, min, "")?;
+    assert_eq!(open_target(&saved, &resolved, key, min)?.original, "");
+    assert_eq!(
+        open_target(&saved, &resolved, key, max)?.original,
+        u64::MAX.to_string()
+    );
+    assert_eq!(
+        open_target(&saved, &resolved, "other.score", max)?.original,
+        ""
+    );
+    let data: serde_json::Value =
+        ardent_core::yaml::read_project_record(&saved).map_err(io::Error::other)?;
+    let score = &data["tag-definitions"]["review"]["properties"]["score"];
+    assert_eq!(score["description"], "keep");
+    assert!(score.get("type").is_some());
+    assert!(score.get("value-type").is_none());
+    assert_eq!(
+        super::super::member_order::read(&saved)?,
+        super::super::member_order::read(source)?
+    );
+    let plain = apply(&saved, max, "")?;
+    assert!(plain.contains("list<integer>"));
+    Ok(())
+}
+
+#[test]
+fn a_bound_draft_rejects_replacement_of_its_scalar_or_list_declaration() -> io::Result<()> {
+    let formats = TagDefinitions::default();
+    let scalar = "schema: 1\ntag-definitions:\n  review: {properties: {score: integer}}\n";
+    let list = scalar.replace("score: integer", "score: list<integer>");
+    for (before, after, kind) in [
+        (scalar, list.as_str(), ValueType::Integer),
+        (list.as_str(), scalar, ValueType::IntegerList),
+    ] {
+        let target = open_target(
+            before,
+            &formats,
+            "review.score",
+            integer_setting(kind, "max"),
+        )?;
+        let error = definition_edit::edit(after, &target, "4", &formats).expect_err("stale type");
+        assert!(error.to_string().contains("changed"), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_integer_bound_draft_preserves_independent_edits_and_rejects_conflicts() -> io::Result<()> {
+    use ardent_core::tags::ValueType;
+    let formats = TagDefinitions::default();
+    let min = integer_setting(ValueType::Integer, "min");
+    let max = integer_setting(ValueType::Integer, "max");
+    let DeclarationField::ValueTypeSetting { setting: lower, .. } = min else {
+        return Err(stale());
+    };
+    let restricted = ValueType::Integer
+        .with_setting(lower, "1")
+        .map_err(io::Error::other)?;
+    let encoded = serde_json::to_string(&restricted)?.replace(":1", ": &low 1");
+    assert!(encoded.contains("&low"));
+    let source = format!(
+        "schema: 1\ntag-definitions:\n  review:\n    properties: {{score: {{type: {encoded}}}, other: integer}}\n    fields: {{review.other: *low}}\n"
+    );
+    let key = "review.score";
+    let lower = open_target(&source, &formats, key, min)?;
+    let upper = open_target(&source, &formats, key, max)?;
+    let capped = definition_edit::edit(&source, &upper, "5", &formats)?;
+    assert!(definition_edit::edit(&capped, &upper, "4", &formats).is_err());
+    assert!(definition_edit::edit(&capped, &lower, "6", &formats).is_err());
+    let saved = definition_edit::edit(&capped, &lower, "3", &formats)?;
+    assert_eq!(open_target(&saved, &formats, key, max)?.original, "5");
+    assert_eq!(open_target(&saved, &formats, key, min)?.original, "3");
+    let clear = definition_edit::edit(&source, &lower, "", &formats)?;
+    assert_eq!(open_target(&clear, &formats, key, min)?.original, "");
+    for text in [saved, clear] {
+        let config = Config::browse_settings(&text).map_err(io::Error::other)?;
+        assert_eq!(
+            config
+                .tag_definitions
+                .tag_property_value("review", "review.other")
+                .as_deref(),
+            Some("1")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn project_bounds_recheck_detached_and_orphaned_values_during_publication() -> io::Result<()> {
+    use ardent_core::{config, layout};
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let path = root.join(config::FILE_NAME);
+    let source = "schema: 1\ntag-definitions:\n  review: {properties: {score: list<integer>}}\n";
+    fs::write(&path, source)?;
+    let target = open_target(
+        source,
+        &TagDefinitions::default(),
+        "review.score",
+        integer_setting(ValueType::IntegerList, "max"),
+    )?;
+    let side = "views/untracked.md/@tags.yaml";
+    let entry = "schema: 1\nentries:\n  - anchor: {path: 'untracked.md', fingerprint: '0000000000000000', status: orphan}\n    fields: {review.score: [1, 7]}\n";
+    let error = definition_edit::commit(
+        root,
+        &target,
+        "6",
+        &|| {
+            layout::write_atomic(root, side, entry.as_bytes()).expect("external tag view save");
+            true
+        },
+        &Report::default(),
+    )
+    .expect_err("the newly saved list exceeds the bound");
+    assert!(error.to_string().contains("untracked.md"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, source);
+    assert_eq!(fs::read_to_string(root.join(side))?, entry);
+    definition_edit::commit(root, &target, "7", &|| true, &Report::default())?;
+    let saved = fs::read_to_string(&path)?;
+    assert_eq!(
+        open_target(
+            &saved,
+            &TagDefinitions::default(),
+            "review.score",
+            integer_setting(ValueType::IntegerList, "max")
+        )?
+        .original,
+        "7"
+    );
+    Ok(())
+}
+
+#[test]
+fn project_bounds_preserve_excluded_choices_defaults_and_tag_values() -> io::Result<()> {
+    let formats = TagDefinitions::default();
+    for (kind, config) in [
+        (
+            ValueType::Integer,
+            "properties: {score: {type: integer, allowed-values: [1, 5]}}",
+        ),
+        (
+            ValueType::IntegerList,
+            "properties: {score: 'list<integer>'}, fields: {review.score: [1, 5]}",
+        ),
+        (
+            ValueType::Integer,
+            "properties: {score: integer}, children: [note], child-defaults: {note: {review.score: 5}}",
+        ),
+    ] {
+        let source = format!("schema: 1\ntag-definitions:\n  review: {{{config}}}\n");
+        let target = open_target(
+            &source,
+            &formats,
+            "review.score",
+            integer_setting(kind, "max"),
+        )?;
+        assert!(definition_edit::edit(&source, &target, "4", &formats).is_err());
+    }
+    Ok(())
+}
+
 #[test]
 fn making_a_string_required_checks_assignments_in_other_files_before_publishing() -> io::Result<()>
 {

@@ -380,11 +380,13 @@ fn argument(
         &arg.required.to_string(),
         Some("argument.required"),
     ));
-    fields.push(scalar(
+    let mut value_type = scalar(
         "value-type",
-        &format!("{:?}", arg.value_type),
+        arg.value_type.type_name(),
         Some("argument.value-type"),
-    ));
+    );
+    value_type.3 = super::type_contents(arg.value_type, None);
+    fields.push(value_type);
     if let Some(constraint) = &arg.constraint {
         fields.push(scalar("constraint", constraint, None));
     }

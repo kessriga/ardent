@@ -17,9 +17,19 @@ impl TagDefinitions {
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
         let (section, local) = match field {
-            PropertyDescription | PropertyInline | PropertyRequired | PropertyInheritValue
-            | PropertyTargetTag => {
+            PropertyDescription
+            | PropertyInline
+            | PropertyRequired
+            | PropertyInheritValue
+            | PropertyTargetTag
+            | ValueTypeSetting { .. } => {
                 let (section, member) = self.project_property_source(key)?;
+                if let ValueTypeSetting { owner, setting } = field
+                    && (owner != member.settings().0.unconfigured()
+                        || !owner.setting_fields().contains(&setting))
+                {
+                    return None;
+                }
                 if field == PropertyTargetTag
                     && member.settings().0.choice_kind() != ValueType::Reference
                 {
@@ -148,13 +158,14 @@ impl TagDefinitions {
             | PropertyDescription
             | PropertyRequired
             | PropertyInheritValue
-            | PropertyTargetTag => {
+            | PropertyTargetTag
+            | ValueTypeSetting { .. } => {
                 let (_, member) = self
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(field, value)?;
-                if field == PropertyTargetTag {
+                if matches!(field, PropertyTargetTag | ValueTypeSetting { .. }) {
                     let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
                     self.validate_member(name, &updated)?;
                 }

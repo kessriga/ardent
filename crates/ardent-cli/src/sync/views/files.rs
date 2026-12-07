@@ -134,7 +134,7 @@ pub(super) fn visit(
 impl Stored {
     /// Editors do not take Ardent's lock, so recheck their input before replacing it.
     pub fn save(&mut self, root: &Path, path: &Path, view: ViewFile) -> io::Result<()> {
-        self.save_with_limit(root, path, view, path, MAX_SOURCE_BYTES)
+        self.save_checked(root, path, view, MAX_SOURCE_BYTES, || Ok(()))
     }
 
     fn check_revision(&self, root: &Path, path: &Path) -> io::Result<()> {
@@ -152,16 +152,16 @@ impl Stored {
         Ok(())
     }
 
-    fn save_with_limit(
+    pub(super) fn save_checked(
         &mut self,
         root: &Path,
         path: &Path,
         view: ViewFile,
-        source: &Path,
         limit: usize,
+        before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let text = serialize(&view, limit)?;
-        self.publish(root, path, view, source, &text)
+        self.publish(root, path, view, path, &text, before_write)
     }
 
     /// Exercise the destination's creation and replacement access before a paired source write.
@@ -227,8 +227,10 @@ impl Stored {
         view: ViewFile,
         source: &Path,
         text: &str,
+        before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         if view.entries.is_empty() {
+            before_write()?;
             self.check_revision(root, path)?;
             if self.digest.is_some() {
                 fs::remove_file(root.join(path))?;
@@ -252,7 +254,11 @@ impl Stored {
                     root.join(path).display()
                 )));
             }
-            Target::open(root, path, &bytes)?.replace(&bytes, text.as_bytes())?;
+            Target::open(root, path, &bytes)?.replace_checked(
+                &bytes,
+                text.as_bytes(),
+                before_write,
+            )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));
         } else {
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
@@ -261,7 +267,10 @@ impl Stored {
                 path,
                 text.as_bytes(),
                 |_| Self::stage_new_file(stage.path(), root, path, source),
-                || self.check_revision(root, path),
+                || {
+                    before_write()?;
+                    self.check_revision(root, path)
+                },
             )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));
         }

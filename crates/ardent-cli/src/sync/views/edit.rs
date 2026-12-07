@@ -8,7 +8,7 @@ use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, Sourc
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, ViewPlugin};
 
 use super::{
     Context, Contribution, SourceInputs, context, files, identity, read_regular, resolve, tags,
@@ -248,18 +248,20 @@ pub(in crate::sync) fn commit(
             &properties,
         )?;
     }
-    if !active() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "The edit closed.",
-        ));
-    }
-    if (first_save || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
-        && read_regular(project, Path::new(&target.file))? != bytes
-    {
-        return Err(stale());
-    }
-    stored.save(root, &path, view)
+    stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
+        if !active() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "The edit closed.",
+            ));
+        }
+        if (first_save || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
+            && read_regular(project, Path::new(&target.file))? != bytes
+        {
+            return Err(stale());
+        }
+        Ok(())
+    })
 }
 
 fn snapshot(
@@ -381,7 +383,7 @@ fn replace_tag_field(
             io::Error::other(format!("{} is required", target.field))
         } else {
             io::Error::other(format!(
-                "{}: expected a permitted {declaration:?} value",
+                "{}: expected a permitted {declaration} value",
                 target.field
             ))
         }

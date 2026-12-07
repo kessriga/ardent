@@ -74,12 +74,15 @@ impl TagDefinitions {
                             "{owner}.{name}: target-tag requires a reference property"
                         ));
                     }
+                    let kind = member.settings().0.choice_kind();
                     if let Some(choices) = definition.allowed_values
-                        && choices
-                            .iter()
-                            .any(|v| member.settings().0.choice_kind().display(v).is_none())
+                        && let Some(value) =
+                            choices.iter().find(|value| kind.display(value).is_none())
                     {
-                        return Err(format!("{owner}.{name}: allowed value has the wrong type"));
+                        return Err(format!(
+                            "{owner}.{name}: allowed value {value:?} is outside its {} declaration",
+                            kind.type_name()
+                        ));
                     }
                 }
             }
@@ -326,15 +329,22 @@ impl TagDefinitions {
         let kind = definition
             .kind()
             .ok_or_else(|| format!("unsupported value type for {key}"))?;
-        if field.value_type != kind {
+        let offered = field.value_type;
+        if offered != kind && offered != kind.unconfigured() {
             return Err(format!("value type mismatch for {key} on {}", node.owner));
         }
+        field.value_type = kind;
         if field.allowed_values.as_ref().is_some_and(|choices| {
             choices
                 .iter()
-                .any(|choice| kind.choice_kind().display(choice).is_none())
+                .any(|choice| offered.choice_kind().display(choice).is_none())
         }) {
             return Err(format!("invalid contextual allowed value for {key}"));
+        }
+        if offered != kind
+            && let Some(choices) = &mut field.allowed_values
+        {
+            choices.retain(|choice| kind.choice_kind().display(choice).is_some());
         }
         if let Some(restriction) = definition.allowed_values {
             if let Some(choices) = &mut field.allowed_values {

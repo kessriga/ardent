@@ -1734,3 +1734,39 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         assert!(kind.parse_allowed("other.name", choices).is_none());
     }
 }
+
+#[test]
+fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: {value-type: {integer: {min: 1, max: 5}}}\n      scores: {value-type: {list: {integer: {min: 1, max: 5}}}}\n    fields: {review.score: 1, review.scores: [5, 1, 5]}\n";
+    let config = Config::from_yaml(source)?;
+    let defs = &config.tag_definitions;
+    let scalar = defs
+        .property_definition("review.score")
+        .ok_or("missing scalar")?;
+    let list = defs
+        .property_definition("review.scores")
+        .ok_or("missing list")?;
+    let kind = scalar.kind().ok_or("no scalar type")?;
+    assert_eq!(list.kind().and_then(ValueType::item_type), Some(kind));
+    assert_eq!(kind.to_string(), "Integer (min 1, max 5)");
+    assert!(scalar.reset_value("review.score").is_err());
+    assert_eq!(list.reset_value("review.scores")?, Some("[]"));
+    let wire = serde_json::to_value(MemberDefinition::Type(kind))?;
+    assert_eq!(
+        wire,
+        serde_json::json!({"value-type": {"integer": {"min": 1, "max": 5}}})
+    );
+    let restored: MemberDefinition = serde_json::from_value(wire)?;
+    assert_eq!(restored.property_definition(), scalar);
+    assert!(Config::from_yaml(&source.replace("review.score: 1", "review.score: 0")).is_err());
+    assert!(Config::from_yaml(&source.replace("[5, 1, 5]", "[5, 6, 5]")).is_err());
+    assert!(
+        Config::from_yaml(&source.replace(
+            "{value-type: {integer: {min: 1, max: 5}}}",
+            "{integer: {min: 1, max: 5}}"
+        ))
+        .is_err()
+    );
+    Ok(())
+}

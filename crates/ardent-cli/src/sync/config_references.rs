@@ -170,7 +170,7 @@ impl Repair {
     }
 
     pub(super) fn publish(self, root: &Path, original: &str) -> io::Result<(String, Config)> {
-        definition_edit::publish(root, original, &self.text, &|| true)?;
+        definition_edit::publish(root, original, &self.text, || Ok(()))?;
         Ok((self.text, self.config))
     }
 }

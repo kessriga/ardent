@@ -66,6 +66,74 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 }
 
 #[test]
+fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Result<(), String> {
+    let source = CONFIG
+        .replace(
+            "priority: {value-type: string, required: true, allowed-values: [low, high]}",
+            "priority: {value-type: integer, required: true}",
+        )
+        .replace("review.priority: high", "review.priority: 4");
+    let mut defs = Config::from_yaml(&source)
+        .map_err(|why| why.to_string())?
+        .tag_definitions;
+    let mut section = FormatTag::default();
+    section.children.push("slot".into());
+    section
+        .child_types
+        .insert("slot".into(), "demo.part".into());
+    let min = ValueType::Integer.setting_fields()[0];
+    let mut format = FormatTag::default();
+    let kind = ValueType::Integer.with_setting(min, "2")?;
+    format.properties.insert(
+        "level".into(),
+        crate::tags::MemberDefinition::draft(kind, None, None),
+    );
+    defs.resolve_formats(
+        BTreeMap::from([
+            ("demo.section".into(), section),
+            ("demo.part".into(), format),
+        ]),
+        BTreeSet::new(),
+    )?;
+    defs.set_declaration_field(
+        "tag-definitions",
+        "review.priority",
+        crate::properties::DeclarationField::type_setting(ValueType::Integer, min),
+        "2",
+    )?;
+    let mut draft = signature("demo.part");
+    let mut offered = field(".", "demo.part.level");
+    offered.value_type = ValueType::Integer;
+    offered.allowed_values = Some(vec![FieldValue::Integer(1), FieldValue::Integer(2)]);
+    draft.properties.push(offered);
+    defs.resolve_creation(&mut draft)?;
+    let resolved = &draft.properties[0];
+    assert_eq!(resolved.allowed_values, Some(vec![FieldValue::Integer(2)]));
+    assert!(resolved.parse_value("1").is_none());
+    assert_eq!(resolved.parse_value("2"), Some(FieldValue::Integer(2)));
+    let mut stored = signature("demo.part");
+    defs.resolve_creation(&mut stored)?;
+    assert!(stored.properties[0].parse_value("1").is_none());
+    let mut definition = defs
+        .property_definition("review.priority")
+        .ok_or("missing property")?;
+    definition.required = false;
+    assert!(definition.reset_value("review.priority").is_err());
+    defs.set_declaration_field(
+        "tag-definitions",
+        "review.priority",
+        crate::properties::DeclarationField::type_setting(ValueType::Integer, min),
+        "",
+    )?;
+    let mut unbounded = defs
+        .property_definition("review.priority")
+        .ok_or("missing property")?;
+    unbounded.required = false;
+    assert_eq!(unbounded.reset_value("review.priority")?, Some("0"));
+    Ok(())
+}
+
+#[test]
 fn creation_accepts_inherited_node_content_as_a_source_binding() -> Result<(), String> {
     let defs = schema()?;
     let mut draft = signature("demo.other");

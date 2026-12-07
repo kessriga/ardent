@@ -7,6 +7,11 @@ impl MemberDefinition {
     pub fn local_declaration_value(&self, field: DeclarationField) -> Option<String> {
         use DeclarationField::*;
         match (field, self) {
+            (ValueTypeSetting { owner, setting }, member)
+                if owner == member.settings().0.unconfigured() =>
+            {
+                member.settings().0.setting_value(setting)
+            }
             (PropertyTargetTag, Self::Detailed { target_tag, .. }) => target_tag.clone(),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
@@ -82,6 +87,9 @@ impl MemberDefinition {
                 description,
                 ..
             } => match field {
+                ValueTypeSetting { owner, setting } if owner == kind.unconfigured() => {
+                    *kind = kind.with_setting(setting, draft)?
+                }
                 PropertyTargetTag if kind.choice_kind() == ValueType::Reference => {
                     *target_tag = (!draft.is_empty()).then(|| draft.to_owned())
                 }

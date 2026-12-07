@@ -48,10 +48,13 @@ pub(in crate::sync) fn validate(
     target: &EditTarget,
 ) -> io::Result<Option<Catalog>> {
     use DeclarationField::*;
-    let EditKind::Declaration { field, .. } = target.kind else {
+    let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if !matches!(field, PropertyRequired | PropertyTargetTag) {
+    if !matches!(
+        field,
+        PropertyRequired | PropertyTargetTag | ValueTypeSetting { .. }
+    ) {
         return Ok(None);
     }
     let key = target.field.as_str();

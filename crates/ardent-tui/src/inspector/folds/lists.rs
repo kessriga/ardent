@@ -64,7 +64,7 @@ impl Row<'_> {
                 .declaration
                 .as_deref()
                 .and_then(|id| doc.definition(id))
-                .is_some_and(|definition| definition.value_type.starts_with("List<"))
+                .is_some_and(|definition| definition.value_type.as_str().starts_with("List<"))
     }
 
     fn list_target(&self, page: &Page) -> Option<EditTarget> {

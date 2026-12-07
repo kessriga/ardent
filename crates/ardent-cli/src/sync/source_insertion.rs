@@ -254,7 +254,18 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
-        self.stage(candidate)?.publish(self, original)?;
+        self.replace_checked(original, candidate, || Ok(()))
+    }
+
+    pub(super) fn replace_checked(
+        &self,
+        original: &[u8],
+        candidate: &[u8],
+        before_write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let staged = self.stage(candidate)?;
+        before_write()?;
+        staged.publish(self, original)?;
         layout::sync_dir(&self.directory.pinned_path()?)
     }
 

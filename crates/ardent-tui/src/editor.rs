@@ -632,7 +632,9 @@ impl Page {
                         };
                         ""
                     }
-                    DeclarationField::TagColor | DeclarationField::PropertyTargetTag => "",
+                    DeclarationField::TagColor
+                    | DeclarationField::PropertyTargetTag
+                    | DeclarationField::ValueTypeSetting { .. } => "",
                     _ => return Ok(None),
                 }
             }
@@ -761,6 +763,18 @@ impl Page {
 
     fn edit_choices(&self, target: &EditTarget) -> io::Result<Option<ValueChoices>> {
         let doc = &self.document;
+        if let EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } =
+            target.kind
+            && let DeclarationField::ValueTypeSetting { setting, .. } = field
+        {
+            return Ok(ValueChoices::new(
+                setting.value_type,
+                None,
+                false,
+                &doc.tag_definitions,
+                &target.original,
+            ));
+        }
         let Some((key, fallback)) = self.choice_declaration(target) else {
             return Ok(None);
         };

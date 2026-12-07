@@ -1066,6 +1066,12 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let link = MemberDefinition::Type(ValueType::Reference);
     owner.properties.insert("note".into(), note.clone());
     owner.properties.insert("link".into(), link.clone());
+    let scores = MemberDefinition::Type(ValueType::IntegerList);
+    owner.properties.insert("scores".into(), scores.clone());
+    owner.fields.insert(
+        "@self.scores".into(),
+        FieldValue::Values(vec![FieldValue::Integer(3), FieldValue::Integer(5)]),
+    );
     let id = owner.id.clone().ok_or("missing test entry ID")?;
     let node = owner.anchor.link.path.clone();
     let target = |name: &str, member: &MemberDefinition, field, original: &str| EditTarget {
@@ -1105,6 +1111,65 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let restriction = target("link", &link, PropertyTargetTag, "");
     assert!(save_edit(&session, &restriction, "markdown.checkbox", &|| true).is_err());
     assert_eq!(fs::read(&path)?, previous);
+
+    let max = ValueType::Integer
+        .setting_fields()
+        .iter()
+        .find(|setting| setting.name == "max")
+        .copied()
+        .ok_or("missing Integer max")?;
+    let setting =
+        ardent_core::properties::DeclarationField::type_setting(ValueType::IntegerList, max);
+    let bound = target("scores", &scores, setting, "");
+    assert!(save_edit(&session, &bound, "4", &|| true).is_err());
+    assert_eq!(fs::read(&path)?, previous);
+    save_edit(&session, &bound, "5", &|| true)?;
+    assert!(save_edit(&session, &bound, "9", &|| true).is_err());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let configured = &saved.entries[0].properties["scores"];
+    let kind = configured
+        .property_definition()
+        .kind()
+        .ok_or("missing type")?;
+    assert_eq!(kind.setting_value(max).as_deref(), Some("5"));
+    assert_eq!(saved.entries[0].fields, current.fields);
+    save_edit(
+        &session,
+        &target("scores", configured, setting, "5"),
+        "",
+        &|| true,
+    )?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(
+        saved.entries[0].properties["scores"]
+            .property_definition()
+            .kind(),
+        Some(ValueType::IntegerList)
+    );
+    let after_clear = fs::read(&path)?;
+    let owner = &saved.entries[0].properties["scores"];
+    let result = save_edit(
+        &session,
+        &target("scores", owner, setting, ""),
+        "8",
+        &|| {
+            let staged = fs::read_dir(path.parent().expect("view directory"))
+                .expect("list staging directory")
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(".ardent-"));
+            if staged {
+                fs::write(root.join("notes.md"), "# Replaced owner\n")
+                    .expect("external source edit");
+            }
+            true
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("notes.md"))?,
+        "# Replaced owner\n"
+    );
+    assert_eq!(fs::read(&path)?, after_clear);
     Ok(())
 }
 

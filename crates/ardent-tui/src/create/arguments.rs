@@ -65,7 +65,7 @@ impl Arguments {
                 self.caret = value.len();
                 self.selected = true;
                 return Err(format!(
-                    "{} expects a permitted {:?} value",
+                    "{} expects a permitted {} value",
                     property.label(),
                     property.value_type
                 ));

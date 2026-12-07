@@ -70,8 +70,9 @@ impl ListDraft {
             .position(|(_, value)| kind.display(value).is_none())
         {
             return Err(format!(
-                "List item {} is not a valid {kind:?}.",
-                position + 1
+                "List item {} is not a valid {}.",
+                position + 1,
+                kind.type_name()
             ));
         }
         Ok(Self {
@@ -120,10 +121,13 @@ impl ListDraft {
 
     pub(super) fn accept_item(&mut self, text: &str) -> Result<(), String> {
         let index = self.editing.ok_or("Select a list item to edit.")?;
-        let value = self
-            .kind
-            .parse(text)
-            .ok_or_else(|| format!("Item {} must be a valid {:?}.", index + 1, self.kind))?;
+        let value = self.kind.parse(text).ok_or_else(|| {
+            format!(
+                "Item {} must be a valid {}.",
+                index + 1,
+                self.kind.type_name()
+            )
+        })?;
         let key = self.kind.choice_key(&value);
         if self.unique
             && self
@@ -351,6 +355,24 @@ mod tests {
         );
         draft.accept_item("corrected")?;
         assert_eq!(draft.items()[1], (None, text("corrected")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_item_editor_keeps_its_inclusive_integer_bounds() -> Result<(), String> {
+        let kind = ValueType::IntegerList;
+        let item = kind
+            .with_setting(kind.setting_fields()[1], "3")?
+            .item_type()
+            .ok_or("missing item type")?;
+        let mut list = ListDraft::ordinary(item, vec![])?;
+        list.begin_item(None)?;
+        assert_eq!(
+            list.accept_item("4").expect_err("outside the range"),
+            "Item 1 must be a valid Integer."
+        );
+        list.accept_item("3")?;
+        assert_eq!(list.items(), &[(None, FieldValue::Integer(3))]);
         Ok(())
     }
 

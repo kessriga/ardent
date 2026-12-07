@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::{ArgumentEditor, NodeAction};
-use crate::tags::{MemberDefinition, ValueType};
+use crate::tags::{MemberDefinition, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -21,6 +21,10 @@ pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 /// An editable field on an inspected property declaration or tag definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationField {
+    ValueTypeSetting {
+        owner: ValueType,
+        setting: TypeSetting,
+    },
     PropertyInline,
     PropertyInheritValue,
     PropertyRequired,
@@ -33,8 +37,16 @@ pub enum DeclarationField {
 }
 
 impl DeclarationField {
+    pub fn type_setting(kind: ValueType, setting: TypeSetting) -> Self {
+        Self::ValueTypeSetting {
+            owner: kind.unconfigured(),
+            setting,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
+            Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
             Self::PropertyRequired => "required",
@@ -54,7 +66,8 @@ impl DeclarationField {
     pub fn is_property(self) -> bool {
         matches!(
             self,
-            Self::PropertyInline
+            Self::ValueTypeSetting { .. }
+                | Self::PropertyInline
                 | Self::PropertyInheritValue
                 | Self::PropertyRequired
                 | Self::PropertyTargetTag

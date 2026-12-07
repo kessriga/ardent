@@ -1,7 +1,8 @@
-use std::io;
+use std::{collections::BTreeMap, io};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditTarget};
+use ardent_core::tags::ValueType;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 
@@ -57,6 +58,13 @@ pub(super) fn edit(
         mapping_at(doc, current.section, [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
+    if matches!(field, DeclarationField::ValueTypeSetting { .. }) {
+        let kind = definitions
+            .project_property_source(&target.field)
+            .and_then(|(_, member)| member.property_definition().kind())
+            .ok_or_else(stale)?;
+        return set_value_type(doc, &mapping, &resolved, kind);
+    }
     let key = if field == DeclarationField::PropertyInline && fields.contains_key("visible") {
         "visible"
     } else {
@@ -92,6 +100,79 @@ pub(super) fn edit(
             }
         }
         _ => mapping.set(key, ScalarValue::double_quoted(draft)),
+    }
+    Ok(())
+}
+
+fn set_value_type(
+    doc: &Document,
+    mapping: &Mapping,
+    original: &YamlValue,
+    kind: ValueType,
+) -> io::Result<()> {
+    let fields = original.as_mapping().ok_or_else(stale)?;
+    let key = if fields.contains_key("type") {
+        "type"
+    } else {
+        "value-type"
+    };
+    let encoded = serde_json::to_string(&kind)?;
+    let value = YamlValue::parse_raw(&encoded).map_err(io::Error::other)?;
+    edit_type_value(doc, mapping, key, fields.get(key), Some(&value))
+}
+
+fn edit_type_value(
+    doc: &Document,
+    parent: &Mapping,
+    key: &str,
+    original: Option<&YamlValue>,
+    updated: Option<&YamlValue>,
+) -> io::Result<()> {
+    if original == updated {
+        return Ok(());
+    }
+    if let Some(original) = original {
+        config_edit::detach_aliases(doc, parent, key, || Ok(original.clone()))
+            .map_err(io::Error::other)?;
+    }
+    if let Some((mapping, old)) = parent
+        .get_mapping(key)
+        .zip(original.and_then(YamlValue::as_mapping))
+    {
+        let new = updated.and_then(YamlValue::as_mapping);
+        if let Some(new) = new
+            && (!mapping.contains_key("<<") || old.keys().all(|key| new.contains_key(key)))
+        {
+            for (name, value) in old {
+                edit_type_value(doc, &mapping, name, Some(value), new.get(name))?;
+            }
+            for (name, value) in new.iter().filter(|(name, _)| !old.contains_key(*name)) {
+                mapping.set(name.as_str(), value);
+            }
+            return Ok(());
+        }
+        detach_nested_aliases(doc, &mapping, old)?;
+    }
+    if let Some(value) = updated {
+        parent.set(key, value);
+    } else {
+        parent.remove(key);
+    }
+    Ok(())
+}
+
+// Replacing a whole type can remove anchors nested inside it. Preserve their readers first.
+fn detach_nested_aliases(
+    doc: &Document,
+    mapping: &Mapping,
+    original: &BTreeMap<String, YamlValue>,
+) -> io::Result<()> {
+    for (name, value) in original {
+        config_edit::detach_aliases(doc, mapping, name, || Ok(value.clone()))
+            .map_err(io::Error::other)?;
+        if let Some((child, fields)) = mapping.get_mapping(name).zip(value.as_mapping()) {
+            detach_nested_aliases(doc, &child, fields)?;
+        }
     }
     Ok(())
 }

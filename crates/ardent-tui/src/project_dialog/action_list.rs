@@ -69,7 +69,7 @@ impl Entry {
             row,
             Self::detail(child, format!("name: {}", parameter.name)),
             Self::detail(child, format!("required: {}", parameter.required)),
-            Self::detail(child, format!("value-type: {:?}", parameter.value_type)),
+            Self::detail(child, format!("value-type: {}", parameter.value_type)),
         ];
         if let Some(constraint) = &parameter.constraint {
             rows.push(Self::detail(child, format!("constraint: {constraint}")));

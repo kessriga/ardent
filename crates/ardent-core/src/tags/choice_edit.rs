@@ -169,7 +169,7 @@ impl ChoiceEdit {
 
 fn spelling(kind: ValueType, value: &FieldValue) -> Result<String, String> {
     kind.choice_key(value)
-        .ok_or_else(|| format!("Expected a {kind:?} choice."))
+        .ok_or_else(|| format!("Expected a permitted {} choice.", kind.type_name()))
 }
 
 fn positions(

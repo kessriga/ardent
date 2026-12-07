@@ -159,7 +159,8 @@ impl TagDefinitions {
                             .is_none()
                     {
                         return Err(format!(
-                            "{owner}: {child:?} default {key:?} must have type {kind:?}"
+                            "{owner}: {child:?} default {key:?} must be a permitted {}",
+                            kind.type_name()
                         ));
                     }
                 }

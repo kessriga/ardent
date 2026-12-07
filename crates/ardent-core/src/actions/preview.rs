@@ -152,7 +152,7 @@ impl CreateSignature {
                 }
                 if property.parse_value(value).is_none() {
                     return Err(format!(
-                        "{} expects a permitted {:?} value",
+                        "{} expects a permitted {} value",
                         property.label(),
                         property.value_type
                     ));

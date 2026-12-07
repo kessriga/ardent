@@ -15,6 +15,7 @@ mod builtins;
 mod child_defaults;
 mod choice_edit;
 pub use choice_edit::{ChoiceEdit, ChoiceRemapError};
+mod composite;
 mod creation;
 mod definition;
 mod edit;
@@ -27,8 +28,9 @@ mod metadata;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
+pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use definition::{MemberDefinition, Members, PropertyDefinition, PropertyType};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
@@ -291,32 +293,24 @@ fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
     String,
     Boolean,
     Integer,
+    BoundedInteger(IntegerBounds),
     Number,
-    #[serde(rename = "list<string>")]
     StringList,
-    #[serde(rename = "list<boolean>")]
     BooleanList,
-    #[serde(rename = "list<integer>")]
     IntegerList,
-    #[serde(rename = "list<number>")]
+    BoundedIntegerList(IntegerBounds),
     NumberList,
-    #[serde(rename = "list<tag>")]
     TagList,
-    #[serde(rename = "list<reference>")]
     ReferenceList,
-    #[serde(skip)]
     TypeReference,
     Tag,
     Reference,
-    #[serde(skip)]
     Property,
-    #[serde(skip)]
     NodePath,
 }
 
@@ -355,6 +349,9 @@ impl ValueType {
             ) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
+            (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
+                Self::Integer.display(value)
+            }
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Unsigned(v)) => Some(v.to_string()),
             (Self::Number, FieldValue::Number(v)) if v.fract() == 0.0 => Some(format!("{v:.0}")),
@@ -378,7 +375,7 @@ impl ValueType {
         for value in values {
             let key = self
                 .choice_key(value)
-                .ok_or_else(|| format!("Expected a {self:?} choice."))?;
+                .ok_or_else(|| format!("Expected a permitted {} choice.", self.type_name()))?;
             if seen.insert(key) {
                 distinct.push(value.clone());
             }
@@ -427,6 +424,9 @@ impl ValueType {
                 .ok()
                 .map(FieldValue::Integer)
                 .or_else(|| draft.parse().ok().map(FieldValue::Unsigned)),
+            Self::BoundedInteger(bounds) => {
+                Self::Integer.parse(draft).filter(|v| bounds.contains(v))
+            }
             Self::Number => Self::Integer.parse(draft).or_else(|| {
                 draft
                     .parse::<f64>()
@@ -437,6 +437,7 @@ impl ValueType {
             Self::StringList
             | Self::BooleanList
             | Self::IntegerList
+            | Self::BoundedIntegerList(_)
             | Self::NumberList
             | Self::TagList
             | Self::ReferenceList => self.list_parse(draft),
@@ -1212,9 +1213,9 @@ impl TagDefinitions {
         value: &FieldValue,
     ) -> Result<String, AssignmentError> {
         let kind = member.settings().0;
-        let text = kind
-            .display(value)
-            .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {kind:?}")))?;
+        let text = kind.display(value).ok_or_else(|| {
+            AssignmentError::Invalid(format!("{key}: expected a permitted {}", kind.type_name()))
+        })?;
         self.member_definition(local, key)
             .and_then(|definition| definition.parse(&text))
             .ok_or_else(|| {
@@ -1242,7 +1243,7 @@ impl TagDefinitions {
             .ok_or_else(|| format!("unknown declaration {key}"))?;
         definition
             .parse(draft)
-            .ok_or_else(|| format!("{key}: expected {ty:?}"))
+            .ok_or_else(|| format!("{key}: expected {ty}"))
     }
 }
 

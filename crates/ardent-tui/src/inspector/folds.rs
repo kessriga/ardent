@@ -50,6 +50,7 @@ pub(crate) enum Contents {
     Fields(Vec<Field>),
     InheritedActions(String),
     Definition(String, DeclarationField),
+    ValueType(tags::ValueType, Option<String>),
     PropertyName(String),
     FixedChoices(String, tags::ValueType, Vec<String>),
     TagField(String, tags::ValueType),
@@ -957,6 +958,27 @@ impl<'a> Projection<'a, '_> {
                 lists::ordinary_fields(kind, &row.property.value)
             }
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
+            Contents::ValueType(kind, owner) if open => kind
+                .setting_fields()
+                .iter()
+                .map(|&setting| {
+                    let contents = owner.as_ref().map_or(Contents::Scalar, |key| {
+                        Contents::Definition(
+                            key.clone(),
+                            DeclarationField::type_setting(*kind, setting),
+                        )
+                    });
+                    (
+                        setting.name.into(),
+                        property(
+                            setting.name,
+                            kind.setting_value(setting).unwrap_or_default(),
+                        ),
+                        None,
+                        contents,
+                    )
+                })
+                .collect(),
             Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Children(nodes) if open => nodes
                 .iter()
@@ -1019,12 +1041,21 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
+fn type_contents(kind: tags::ValueType, owner: Option<&str>) -> Contents {
+    if kind.setting_fields().is_empty() {
+        Contents::Scalar
+    } else {
+        Contents::ValueType(kind, owner.map(str::to_owned))
+    }
+}
+
 pub(super) fn property_fields(
     definition: PropertyDefinition,
     owner: &str,
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
-    let kind = definition.kind().map(tags::ValueType::choice_kind);
+    let declared = definition.kind();
+    let kind = declared.map(tags::ValueType::choice_kind);
     let allowed = definition.allowed_values.as_ref().map(|values| {
         values
             .iter()
@@ -1038,7 +1069,10 @@ pub(super) fn property_fields(
         .or_else(|| editable.then(String::new));
     let bindings = [
         ("root.description", description),
-        ("property.value-type", Some(definition.value_type)),
+        (
+            "property.value-type",
+            Some(definition.value_type.to_string()),
+        ),
         ("property.inline", Some(definition.inline.to_string())),
         (
             "property.inherit-value",
@@ -1084,6 +1118,10 @@ pub(super) fn property_fields(
                 kind.unwrap_or(tags::ValueType::String),
                 allowed.clone().unwrap_or_default(),
             )
+        } else if key == "property.value-type"
+            && let Some(declared) = declared
+        {
+            type_contents(declared, editable.then_some(owner))
         } else {
             metadata_contents(&field, Some(key), owner)
         };

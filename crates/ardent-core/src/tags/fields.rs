@@ -208,7 +208,8 @@ impl TagDefinitions {
                     .is_none()
                 {
                     return Err(format!(
-                        "{id}: field {key:?} must have a permitted {kind:?} value"
+                        "{id}: field {key:?} must have a permitted {} value",
+                        kind.type_name()
                     ));
                 }
             }
