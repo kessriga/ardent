@@ -542,6 +542,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
             action: step,
             path: path.into(),
             hash: String::new(),
+            deletion_id: None,
         }],
     };
     assert!(plan.descriptions()[0].contains("demo.item.visibility"));

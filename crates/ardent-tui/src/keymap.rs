@@ -66,6 +66,7 @@ pub(crate) enum Action {
     FirstChild,
     ToggleProperties,
     CreateChild,
+    AddProperty,
     Delete,
     AskAgent,
     ShowProperties,
@@ -273,7 +274,7 @@ impl Command {
                     && matches!(self.action, ShowProperties | PageUp | PageDown));
         }
         match self.action {
-            ToggleGroup | ToggleGroups => false,
+            ToggleGroup | ToggleGroups | AddProperty => false,
             ToggleHints => context != Context::Editor,
             FocusExplorer => context != Context::Explorer,
             FocusLastRight => context == Context::Explorer,
@@ -368,6 +369,7 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
+        "add_property" => AddProperty [key(Char('o'))],
         "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],
         "unfold" => Unfold [key(Char('l')), key(ArrowRight)],

@@ -1,19 +1,21 @@
-//! Preserve the identities of authored entries while a verified permutation changes their paths.
+//! Keep view entries and project references attached to their nodes during verified path changes.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::{outline, structure, yaml};
+use ardent_core::{config, outline, structure, view::DeletedSubtree, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::{files, parse, read_regular};
+use super::{files, parse, parse_view, read_regular, tags};
 use crate::staging::Stage;
+use crate::sync::settings;
 use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
-use crate::sync::{actions, source, source_insertion};
+use crate::sync::{actions, config_references, source, source_insertion};
+use ardent_core::tags::TagDefinitions;
 
 const RECORD: &str = ".pending-reorder.yaml";
 
@@ -33,6 +35,16 @@ pub(in crate::sync) struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identities: Option<Revisions<FileIdentity>>,
     paths: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted: Option<DeletedSubtree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    config: Option<Revisions<String>>,
+    #[serde(
+        default,
+        rename = "fixed-string-fields",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
 }
 
@@ -51,11 +63,11 @@ pub(in crate::sync) fn stage(
     file: &str,
     original: &[u8],
     candidate: &[u8],
-    paths: &BTreeMap<String, String>,
-    approved: &actions::TagRevisions,
+    (paths, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
+    (approved, definitions): (&actions::TagRevisions, &TagDefinitions),
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
-    if paths.is_empty() {
+    if paths.is_empty() && deleted.is_none() {
         return Ok(None);
     }
     let dir = root.join(ARDENT_DIR);
@@ -68,9 +80,33 @@ pub(in crate::sync) fn stage(
         )));
     }
     let mut views = BTreeMap::new();
+    let mut used = BTreeSet::new();
+    let fixed_strings = definitions.fixed_string_fields();
+    let mut recorded_strings = None;
     for (path, mut stored) in all {
-        if !stored.view.remap_node_paths(paths) {
+        let project = tags::is_tag_file(&path).then_some(&fixed_strings);
+        if let Some(deleted) = deleted {
+            for entry in &stored.view.entries {
+                entry.visit_node_paths(project, |p| {
+                    if deleted.fingerprints.contains_key(p) {
+                        used.insert(p.to_owned());
+                    }
+                });
+            }
+        }
+        if !stored.view.remap_after_deletion(paths, deleted, project) {
             continue;
+        }
+        if let Some(project_fields) = project {
+            recorded_strings.get_or_insert_with(BTreeSet::new).extend(
+                stored
+                    .view
+                    .entries
+                    .iter()
+                    .flat_map(|entry| entry.fields.keys())
+                    .filter(|key| project_fields.contains(*key))
+                    .cloned(),
+            );
         }
         let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
         parse(encoded.as_bytes())?;
@@ -88,7 +124,8 @@ pub(in crate::sync) fn stage(
         let after = structure::content_hash(encoded.as_bytes());
         views.insert(path, Revisions { before, after });
     }
-    if views.is_empty() {
+    let config = stage_config(&dir, paths, deleted, &mut used)?;
+    if views.is_empty() && config.is_none() {
         return Ok(None);
     }
     if files::pending_endpoints(&dir)?
@@ -101,7 +138,15 @@ pub(in crate::sync) fn stage(
     }
     let before = target.identity()?;
     let receipt = Receipt {
-        schema: 2,
+        schema: if recorded_strings.is_some() {
+            5
+        } else if deleted.is_some() {
+            4
+        } else if config.is_some() {
+            3
+        } else {
+            2
+        },
         identities: Some(Revisions {
             before,
             after: replacement.map_or(before, |staged| staged.identity),
@@ -112,6 +157,19 @@ pub(in crate::sync) fn stage(
             after: structure::content_hash(candidate),
         },
         paths: paths.clone(),
+        deleted: deleted.map(|original| DeletedSubtree {
+            root: original.root.clone(),
+            id: original.id.clone(),
+            fingerprints: used
+                .into_iter()
+                .filter_map(|path| {
+                    let fingerprint = original.fingerprints.get(&path)?.clone();
+                    Some((path, fingerprint))
+                })
+                .collect(),
+        }),
+        config,
+        fixed_string_fields: recorded_strings,
         views,
     };
     receipt.validate()?;
@@ -126,7 +184,7 @@ pub(in crate::sync) fn stage(
     record.write_all(encoded.as_bytes())?;
     record.as_file().sync_all()?;
     require_settled(root)?;
-    receipt.check_original_views(&dir)?;
+    receipt.check_original_files(&dir)?;
     target.verify(original)?;
     record
         .persist_noclobber(dir.join(RECORD))
@@ -137,6 +195,33 @@ pub(in crate::sync) fn stage(
         layout::sync_dir(&dir)?;
     }
     Ok(Some(receipt))
+}
+
+fn stage_config(
+    dir: &Path,
+    paths: &BTreeMap<String, String>,
+    deleted: Option<&DeletedSubtree>,
+    used: &mut BTreeSet<String>,
+) -> io::Result<Option<Revisions<String>>> {
+    let path = Path::new(config::FILE_NAME);
+    let bytes = read_regular(dir, path)?;
+    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    let updated = config_references::remap(text, paths, deleted)?;
+    if text == updated {
+        return Ok(None);
+    }
+    if let Some(deleted) = deleted {
+        used.extend(
+            config_references::yaml::paths(text)?
+                .into_iter()
+                .filter(|path| deleted.fingerprints.contains_key(path)),
+        );
+    }
+    Target::open(dir, path, &bytes)?.stage(updated.as_bytes())?;
+    Ok(Some(Revisions {
+        before: structure::content_hash(&bytes),
+        after: structure::content_hash(updated.as_bytes()),
+    }))
 }
 
 fn conflict(path: &Path) -> io::Error {
@@ -153,11 +238,24 @@ impl Receipt {
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
         };
         let destinations: BTreeSet<_> = self.paths.values().collect();
-        if (self.schema == 2) != self.identities.is_some()
+        if (self.schema >= 2) != self.identities.is_some()
+            || (self.schema < 3 && self.config.is_some())
+            || (self.schema == 3 && self.config.is_none())
+            || (self.schema < 4 && self.deleted.is_some())
+            || (self.schema == 4 && self.deleted.is_none())
+            || (self.schema == 5) != self.fixed_string_fields.is_some()
+            || (self.schema == 5 && !self.views.keys().any(|path| tags::is_tag_file(path)))
+            || self.deleted.as_ref().is_some_and(|deleted| {
+                !deleted.is_valid()
+                    || outline::parent_path(&deleted.root).is_none()
+                    || actions::source_file(&deleted.root) != self.file
+                    || self.source.before == self.source.after
+                    || self.paths.keys().any(|path| deleted.contains(path))
+            })
             || self.file.is_empty()
             || !normal(Path::new(&self.file))
-            || self.paths.is_empty()
-            || self.views.is_empty()
+            || (self.paths.is_empty() && self.deleted.is_none())
+            || (self.views.is_empty() && self.config.is_none())
             || destinations.len() != self.paths.len()
             || self.paths.iter().any(|(old, new)| {
                 old == new
@@ -177,8 +275,19 @@ impl Receipt {
         Ok(())
     }
 
-    fn check_original_views(&self, dir: &Path) -> io::Result<()> {
-        for (path, rev) in &self.views {
+    fn files(&self) -> impl Iterator<Item = (&Path, &Revisions<String>)> {
+        self.config
+            .iter()
+            .map(|revision| (Path::new(config::FILE_NAME), revision))
+            .chain(
+                self.views
+                    .iter()
+                    .map(|(path, revision)| (path.as_path(), revision)),
+            )
+    }
+
+    fn check_original_files(&self, dir: &Path) -> io::Result<()> {
+        for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
             if structure::content_hash(&bytes) != rev.before {
@@ -225,7 +334,7 @@ impl Receipt {
         if let Some(parent) = root.join(&self.file).parent() {
             layout::sync_dir(parent)?;
         }
-        for (path, rev) in &self.views {
+        for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
             let digest = structure::content_hash(&bytes);
@@ -238,15 +347,45 @@ impl Receipt {
             if digest != rev.before {
                 return Err(conflict(path));
             }
-            let mut view = parse(&bytes)?;
-            view.remap_node_paths(&self.paths);
-            let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
+            let encoded = if path == Path::new(config::FILE_NAME) {
+                let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+                config_references::remap(text, &self.paths, self.deleted.as_ref())?
+            } else {
+                self.remap_view(&dir, path, &bytes, &rev.after)?
+            };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));
             }
             Target::open(&dir, path, &bytes)?.replace(&bytes, encoded.as_bytes())?;
         }
         self.discard(root)
+    }
+
+    fn remap_view(&self, dir: &Path, path: &Path, bytes: &[u8], after: &str) -> io::Result<String> {
+        let remap = |fields| {
+            let mut view = parse_view(path, bytes)?;
+            view.remap_after_deletion(&self.paths, self.deleted.as_ref(), fields);
+            files::serialize(&view, MAX_SOURCE_BYTES)
+        };
+        if !tags::is_tag_file(path) {
+            return remap(None);
+        }
+        if let Some(fields) = &self.fixed_string_fields {
+            return remap(Some(fields));
+        }
+        // Older writers used both interpretations without recording which one they staged.
+        let generic = remap(None);
+        if generic
+            .as_ref()
+            .is_ok_and(|text| structure::content_hash(text.as_bytes()) == after)
+        {
+            return generic;
+        }
+        let config = read_regular(dir, Path::new(config::FILE_NAME))?;
+        let text = std::str::from_utf8(&config).map_err(io::Error::other)?;
+        let config =
+            settings::project(dir, text, settings::Read::Browse).map_err(io::Error::other)?;
+        remap(Some(&config.tag_definitions.fixed_string_fields()))
     }
 
     pub(in crate::sync) fn track(&self, approved: &mut actions::TagRevisions) {
@@ -271,8 +410,8 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let receipt: Receipt = match yaml::read(text, 2) {
-        Err(yaml::ReadError::UnknownSchema(Some(1))) => yaml::read(text, 1),
+    let receipt: Receipt = match yaml::read(text, 5) {
+        Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=4))) => yaml::read(text, version),
         result => result,
     }
     .map_err(io::Error::other)?;
@@ -290,7 +429,7 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     {
         return Err(conflict(Path::new(&receipt.file)));
     }
-    receipt.check_original_views(&dir)?;
+    receipt.check_original_files(&dir)?;
     receipt.discard(root)
 }
 

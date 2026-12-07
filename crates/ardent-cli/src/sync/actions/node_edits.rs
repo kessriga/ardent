@@ -178,6 +178,7 @@ impl Selection {
         }
         Ok(PreparedEdit {
             stored: None,
+            deleted: None,
             remapped: Default::default(),
             bytes: candidate,
             path: target.path.clone(),

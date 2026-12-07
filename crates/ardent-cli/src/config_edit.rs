@@ -9,7 +9,15 @@ pub(crate) fn detach_aliases(
     key: &str,
     resolved: impl FnOnce() -> Result<YamlValue, String>,
 ) -> Result<(), String> {
-    let Some(section) = root.get(key) else {
+    detach_value_aliases(doc, root.get(key), resolved)
+}
+
+pub(crate) fn detach_value_aliases(
+    doc: &Document,
+    section: Option<YamlNode>,
+    resolved: impl FnOnce() -> Result<YamlValue, String>,
+) -> Result<(), String> {
+    let Some(section) = section else {
         return Ok(());
     };
     let anchors = doc.build_anchor_registry();

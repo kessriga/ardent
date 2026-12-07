@@ -1,5 +1,7 @@
 #[path = "deletion_boundaries.rs"]
 mod boundaries;
+#[path = "deletion_references.rs"]
+mod references;
 
 use std::fs;
 use std::io;

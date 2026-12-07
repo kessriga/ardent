@@ -1,12 +1,13 @@
 //! Save a project property declaration or computed rule while the project edit lock is held.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
 use ardent_core::config::{self, Config};
-use ardent_core::layout;
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::{layout, yaml};
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
@@ -14,7 +15,7 @@ use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlValue};
 mod child_default;
 mod declaration;
 
-use super::source;
+use super::{Report, config_references, source, views};
 use crate::staging::Stage;
 use crate::update;
 
@@ -23,13 +24,71 @@ pub(super) fn commit(
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
-    resolved: &TagDefinitions,
+    report: &Report,
 ) -> io::Result<()> {
     let path = root.join(config::FILE_NAME);
     let original = read_config(&path)?;
-    let edited = edit_with(&original, target, value, resolved, |text| {
-        super::settings::project(root, text, super::settings::Read::Browse)
-    })?;
+    if report
+        .config_reference_source
+        .as_ref()
+        .is_some_and(|snapshot| snapshot != &original)
+    {
+        return Err(stale());
+    }
+    let (edited, candidate) =
+        edit_with(&original, target, value, &report.tag_definitions, |text| {
+            super::settings::project(root, text, super::settings::Read::Browse)
+        })?;
+    let catalog = if edited != original {
+        views::reference_choices::declaration::validate(
+            root,
+            report,
+            &candidate.tag_definitions,
+            target,
+        )?
+    } else {
+        None
+    };
+    let edited = capture_new_references(root, report, edited, candidate, catalog)?;
+    publish(root, &original, &edited, active)
+}
+
+fn capture_new_references(
+    root: &Path,
+    report: &Report,
+    text: String,
+    config: Config,
+    catalog: Option<views::reference_choices::declaration::Catalog>,
+) -> io::Result<String> {
+    if !config_references::has_references(&config) {
+        return Ok(text);
+    }
+    let paths = config_references::yaml::paths(&text)?;
+    let recorded = config.refs.len();
+    let retained: Vec<_> = config
+        .refs
+        .into_iter()
+        .filter(|r| paths.contains(&r.path))
+        .collect();
+    if paths.len() > retained.len() {
+        return match catalog {
+            Some(catalog) => catalog.capture(&text),
+            None => views::reference_choices::capture_config_references(root, report, &text),
+        };
+    }
+    if retained.len() == recorded {
+        return Ok(text);
+    }
+    config_references::yaml::rewrite(&text, &BTreeMap::new(), &retained)
+}
+
+pub(super) fn publish(
+    root: &Path,
+    original: &str,
+    edited: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let path = root.join(config::FILE_NAME);
     let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
     layout::write_atomic_checked(
         root,
@@ -55,7 +114,7 @@ pub(super) fn commit(
     )
 }
 
-fn read_config(path: &Path) -> io::Result<String> {
+pub(super) fn read_config(path: &Path) -> io::Result<String> {
     if !path.symlink_metadata()?.is_file() {
         return Err(io::Error::other(
             "expected a regular project configuration file",
@@ -75,7 +134,7 @@ fn edit(
     value: &str,
     resolved: &TagDefinitions,
 ) -> io::Result<String> {
-    edit_with(original, target, value, resolved, Config::browse_settings)
+    edit_with(original, target, value, resolved, Config::browse_settings).map(|(text, _)| text)
 }
 
 fn edit_with(
@@ -84,20 +143,63 @@ fn edit_with(
     value: &str,
     resolved: &TagDefinitions,
     parse: impl Fn(&str) -> Result<Config, config::ConfigError>,
-) -> io::Result<String> {
+) -> io::Result<(String, Config)> {
     let mut expected = parse(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
     let declaration = matches!(
         target.kind,
-        EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+        EditKind::Declaration { .. }
+            | EditKind::TagField { .. }
+            | EditKind::ChildDefault { .. }
+            | EditKind::AddProperty { .. }
     );
     if declaration {
         expected.tag_definitions.use_format_metadata(resolved);
     }
     match &target.kind {
+        EditKind::AddProperty {
+            owner: PropertyOwner::Tag(owner),
+            member,
+        } => {
+            let name = &target.field;
+            let section = expected
+                .tag_definitions
+                .add_property(owner, name, member.clone())
+                .map_err(io::Error::other)?;
+            let (mapping, _) = mapping_at(&doc, section, [owner.as_str(), "properties"])?;
+            let fields = BTreeMap::from([(name, member)]);
+            let serialized = yaml::to_string(&fields)?;
+            let field_file = serialized.parse::<YamlFile>().map_err(io::Error::other)?;
+            let field = field_file
+                .document()
+                .ok_or_else(stale)?
+                .get_resolved(name)
+                .map_err(io::Error::other)?
+                .ok_or_else(stale)?;
+            mapping.set(name.as_str(), field);
+        }
         EditKind::Declaration { field, local } => {
             declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+        }
+        EditKind::TagField { owner, local } => {
+            let key = target.field.as_str();
+            let defs = &mut expected.tag_definitions;
+            if target.entry != "tag-definitions"
+                || target.row_name != key
+                || defs.local_tag_field(owner, key).as_ref() != local.as_ref()
+                || defs.tag_property_value(owner, key).unwrap_or_default() != target.original
+            {
+                return Err(stale());
+            }
+            let typed = defs
+                .set_tag_field(owner, key, value)
+                .map_err(io::Error::other)?;
+            if typed.is_some() || local.is_some() {
+                let (mapping, resolved) =
+                    mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
+                child_default::set_value(&doc, &mapping, &resolved, key, typed)?;
+            }
         }
         EditKind::ChildDefault { .. } => {
             child_default::edit(&mut expected.tag_definitions, &doc, target, value)?
@@ -114,7 +216,7 @@ fn edit_with(
             "Editing this YAML definition would change other settings.",
         ));
     }
-    Ok(rendered)
+    Ok((rendered, candidate))
 }
 
 fn edit_computed(
@@ -219,7 +321,7 @@ mod tests {
         value: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        super::commit(root, target, value, active, &TagDefinitions::default())
+        super::commit(root, target, value, active, &Report::default())
     }
 
     const EVENING: &str = "notes.md#Evening/East ladder";

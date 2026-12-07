@@ -401,3 +401,84 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn required_reference_uses_other_formats_before_sync_and_rechecks_at_submission() -> TestResult {
+    let project = Project::new()?;
+    let config = r##"schema: 1
+formats: {rust: {}, markdown: {}}
+tag-definitions:
+  approved: {color: '#112233'}
+  urgent: {color: '#112233', tags: [approved]}
+  review:
+    color: '#112233'
+    properties:
+      source: {value-type: reference, required: true, target-tag: approved, allowed-values: ['@[state.rs]', '@[guide.md]']}
+tag-extensions:
+  rust.field: {tags: [review]}
+  markdown.file: {tags: [urgent]}
+"##;
+    let settings = ".ardent/config.yaml";
+    project.write(settings, config)?;
+    project.write(FILE, SOURCE)?;
+    project.write("guide.md", "# Guide\n")?;
+    let start = json_preview(create(&project, "preview", None, &[], None)?)?;
+    let scope = Some(start["scope"].as_str().ok_or("missing scope")?);
+    let name = binding("root.name", "count");
+    let ty = binding("rust.field.declared-type", "u32");
+    let partial = json_preview(create(&project, "preview", scope, &[&name, &ty], None)?)?;
+    assert_eq!(partial["properties"][0]["declaration"], "review.source");
+    assert_eq!(
+        partial["properties"][0]["allowed_values"],
+        json!(["@[guide.md]"])
+    );
+    let invalid = binding("review.source", "@[state.rs]");
+    rejected(create(
+        &project,
+        "preview",
+        scope,
+        &[&name, &ty, &invalid],
+        None,
+    )?);
+    let valid = binding("review.source", "@[guide.md]");
+    let values = [name.as_str(), ty.as_str(), valid.as_str()];
+    let ready = json_preview(create(&project, "preview", scope, &values, None)?)?;
+    let digest = Some(ready["digest"].as_str().ok_or("missing digest")?);
+    project.write(
+        settings,
+        &config.replace("  markdown.file: {tags: [urgent]}\n", ""),
+    )?;
+    rejected(create(&project, "run", scope, &values, digest)?);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    let inherited = config.replace(
+        "    properties:",
+        "    fields: {review.source: '@[guide.md]'}\n    properties:",
+    );
+    let preview_without_reference =
+        |configuration: &str| -> Result<Value, Box<dyn std::error::Error>> {
+            project.write(settings, configuration)?;
+            let start = json_preview(create(&project, "preview", None, &[], None)?)?;
+            let current = Some(start["scope"].as_str().ok_or("missing scope")?);
+            Ok(json_preview(create(
+                &project,
+                "preview",
+                current,
+                &[&name, &ty],
+                None,
+            )?)?)
+        };
+    assert_eq!(preview_without_reference(&inherited)?["status"], "complete");
+    let stale = inherited.replace(
+        "fields: {review.source: '@[guide.md]'}",
+        "fields: {review.source: '@[state.rs]'}",
+    );
+    let missing = preview_without_reference(&stale)?;
+    assert_eq!(missing["status"], "outstanding");
+    assert_eq!(
+        missing["properties"][0]["allowed_values"],
+        json!(["@[guide.md]"])
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, stale);
+    Ok(())
+}

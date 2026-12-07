@@ -86,12 +86,12 @@ impl Walk {
 }
 
 /// The compiled patterns of `config.yaml`: the `files` patterns of each enabled format, and the `exclude` patterns.
-pub struct Patterns<'a> {
-    formats: Vec<(&'a str, Gitignore)>,
+pub struct Patterns {
+    formats: Vec<(String, Gitignore)>,
     exclude: Gitignore,
 }
 
-impl<'a> Patterns<'a> {
+impl Patterns {
     /// Fails when a pattern is not valid gitignore syntax.
     pub fn new(root: &Path, exclude: &[String]) -> Result<Self, PatternError> {
         Ok(Self {
@@ -100,8 +100,8 @@ impl<'a> Patterns<'a> {
         })
     }
 
-    pub fn add(&mut self, name: &'a str, files: Gitignore) {
-        self.formats.push((name, files));
+    pub fn add(&mut self, name: &str, files: Gitignore) {
+        self.formats.push((name.to_owned(), files));
     }
 
     pub(crate) fn readable_walk(
@@ -172,7 +172,7 @@ pub fn walk(root: &Path, patterns: &Patterns) -> Walk {
                 path,
                 formats: matching
                     .iter()
-                    .map(|&i| patterns.formats[i].0.to_string())
+                    .map(|&i| patterns.formats[i].0.clone())
                     .collect(),
             }),
         }

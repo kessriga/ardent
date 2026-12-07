@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::structure;
-use ardent_core::tags::TAG_VIEW;
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
@@ -41,11 +41,13 @@ pub(super) fn entries(
     root: &Path,
     files: &Files,
     context: &Context,
-    index: &AnchorIndex<'_>,
+    resolution: (&AnchorIndex<'_>, &TagDefinitions),
     complete: bool,
     unreadable: &mut HashSet<PathBuf>,
     errors: &mut Vec<String>,
 ) -> io::Result<Candidates> {
+    let (index, definitions) = resolution;
+    let fixed_strings = definitions.fixed_string_fields();
     let mut quotes = Quotes {
         project: root
             .parent()
@@ -59,10 +61,11 @@ pub(super) fn entries(
             continue;
         }
         let plugin = plugin_name(path)?;
+        let project = (plugin == TAG_VIEW).then_some(&fixed_strings);
         let mut entries = Vec::new();
         for original in &file.view.entries {
             let mut entry = original.clone();
-            resolve_refs(index, &mut entry, complete);
+            resolve_refs(index, &mut entry, complete, project);
             let target = anchor(index, &mut entry.anchor.link, complete);
             if plugin == TAG_VIEW {
                 super::action_overrides::record_candidates(index, original, &mut entry, complete);
@@ -128,11 +131,16 @@ pub(super) fn anchor<'a>(
     }
 }
 
-fn resolve_refs(index: &AnchorIndex<'_>, entry: &mut ViewEntry, complete: bool) {
+fn resolve_refs(
+    index: &AnchorIndex<'_>,
+    entry: &mut ViewEntry,
+    complete: bool,
+    project: Option<&BTreeSet<String>>,
+) {
     if complete {
-        index.resolve_refs(entry);
+        index.resolve_refs(entry, project);
     } else {
-        index.resolve_exact_refs(entry);
+        index.resolve_exact_refs(entry, project);
     }
 }
 
@@ -166,7 +174,7 @@ pub(super) fn normalize(
                         if !entry.fields.iter().eq(fields.iter()) {
                             let previous = entry.clone();
                             entry.fields = fields;
-                            resolve_refs(index, entry, complete);
+                            resolve_refs(index, entry, complete, None);
                             changed |= *entry != previous;
                         }
                     }

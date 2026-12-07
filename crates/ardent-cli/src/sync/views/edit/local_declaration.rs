@@ -1,0 +1,62 @@
+//! Change one setting on a node's own property declaration under the view write lock.
+
+use std::{io, path::Path};
+
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::tags::TAG_VIEW;
+use ardent_core::view::{AnchorIndex, Status, ViewEntry};
+
+use super::{Report, stale, tags};
+use crate::sync::views::reference_choices;
+
+pub(super) fn replace(
+    root: &Path,
+    report: &Report,
+    entry: &mut ViewEntry,
+    target: &EditTarget,
+    draft: &str,
+    index: &AnchorIndex<'_>,
+) -> io::Result<()> {
+    let EditKind::LocalDeclaration { field, member } = &target.kind else {
+        return Err(stale());
+    };
+    let link = &entry.anchor.link;
+    if target.plugin != TAG_VIEW
+        || target.row_name != format!("@self:{}.{}", target.entry, target.field)
+        || link.path != target.node
+        || link.status != Status::Confirmed
+        || index
+            .reference(&target.node)
+            .is_none_or(|current| current.fingerprint != link.fingerprint)
+    {
+        return Err(stale());
+    }
+
+    let definitions = &report.tag_definitions;
+    let current = entry.properties.get(&target.field).ok_or_else(stale)?;
+    let value = current.declaration_editor_value(*field, definitions);
+    if current != member || value != target.original {
+        return Err(stale());
+    }
+    let mut updated = current.clone();
+    updated
+        .set_declaration_field(*field, draft)
+        .map_err(io::Error::other)?;
+    entry.properties.insert(target.field.clone(), updated);
+    tags::assignment(definitions, index.node_type(&target.node), entry)
+        .map_err(io::Error::other)?;
+
+    if *field == DeclarationField::PropertyTargetTag {
+        let key = format!("@self.{}", target.field);
+        let definition = definitions
+            .entry_property_definition(entry, &key)
+            .ok_or_else(stale)?;
+        reference_choices::declaration::validate_member_references(
+            root,
+            report,
+            &definition,
+            entry.fields.get(&key),
+        )?;
+    }
+    Ok(())
+}

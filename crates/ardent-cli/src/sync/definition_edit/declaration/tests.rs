@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::Report;
 use crate::sync::definition_edit;
 use ardent_core::properties::EditKind;
 use ardent_core::tags::TagDefinitions;
@@ -45,6 +46,105 @@ fn target(section: &str, key: &str) -> EditTarget {
 }
 
 #[test]
+fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Result<()> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+
+    let original = "schema: 1\nformats: {rust: {}} # enabled\ntag-definitions:\n  review: {color: '#888888', properties: &shared {score: integer}}\n  issue: {color: '#008888', properties: *shared}\n";
+    let mut formats = TagDefinitions::default();
+    formats.extend_format_metadata(
+        [(
+            "rust.struct".into(),
+            FormatTag {
+                is_final: false,
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+
+    let extended =
+        format!("{original}tag-extensions:\n  review: {{properties: {{extra: boolean}}}}\n");
+    for (source, owner, section) in [
+        (original, "review", "tag-definitions"),
+        (extended.as_str(), "review", "tag-extensions"),
+        (original, "rust.struct", "tag-extensions"),
+    ] {
+        let mut add = target(section, "note");
+        add.kind = EditKind::AddProperty {
+            owner: PropertyOwner::Tag(owner.into()),
+            member: MemberDefinition::Type(ValueType::String),
+        };
+        let saved = definition_edit::edit(source, &add, "", &formats)?;
+        let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
+        let (saved_section, note) = config
+            .tag_definitions
+            .project_property_source(&format!("{owner}.note"))
+            .ok_or_else(stale)?;
+        assert_eq!(saved_section, section);
+        if source == extended {
+            let properties = config
+                .tag_definitions
+                .property_keys(owner, &[])
+                .map_err(io::Error::other)?;
+            assert!(properties.ends_with(&[
+                "review.score".into(),
+                "review.extra".into(),
+                "review.note".into()
+            ]));
+        }
+        assert_eq!(note.property_definition().value_type, "String");
+        assert!(
+            config
+                .tag_definitions
+                .project_property_source("issue.note")
+                .is_none()
+        );
+        assert!(saved.contains("# enabled"));
+        assert!(definition_edit::edit(&saved, &add, "", &formats).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  base: {color: '#112233', properties: {priority: integer}, fields: {base.priority: 1}}\n  review: {color: '#abcdef', tags: [base], final: true}\n";
+    let resolved = TagDefinitions::default();
+    let mut field = target("tag-definitions", "base.priority");
+    field.kind = EditKind::TagField {
+        owner: "review".into(),
+        local: None,
+    };
+    field.row_name.clone_from(&field.field);
+    field.original = "1".into();
+    let saved = definition_edit::edit(source, &field, "3", &resolved)?;
+    assert!(definition_edit::edit(&saved, &field, "4", &resolved).is_err());
+    let defs = Config::browse_settings(&saved)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(
+        defs.local_tag_field("review", "base.priority").as_deref(),
+        Some("3")
+    );
+    field.kind = EditKind::TagField {
+        owner: "review".into(),
+        local: Some("3".into()),
+    };
+    field.original = "3".into();
+    let cleared = definition_edit::edit(&saved, &field, "", &resolved)?;
+    let defs = Config::browse_settings(&cleared)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(defs.local_tag_field("review", "base.priority"), None);
+    assert_eq!(
+        defs.tag_property_value("review", "base.priority")
+            .as_deref(),
+        Some("1")
+    );
+    Ok(())
+}
+
+#[test]
 fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(ardent_core::config::FILE_NAME);
@@ -55,25 +155,13 @@ fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() ->
         ("tag-extensions", "rust.struct.note"),
     ] {
         let target = target(section, key);
-        definition_edit::commit(
-            dir.path(),
-            &target,
-            "true",
-            &|| true,
-            &TagDefinitions::default(),
-        )?;
+        definition_edit::commit(dir.path(), &target, "true", &|| true, &Report::default())?;
         let saved = fs::read_to_string(&path)?;
         let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
         assert_eq!(visible(&config.tag_definitions, key), Some(true));
         assert!(
-            definition_edit::commit(
-                dir.path(),
-                &target,
-                "false",
-                &|| true,
-                &TagDefinitions::default()
-            )
-            .is_err()
+            definition_edit::commit(dir.path(), &target, "false", &|| true, &Report::default())
+                .is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, saved);
     }
@@ -117,14 +205,8 @@ fn invalid_or_moved_declarations_and_non_booleans_leave_configuration_intact() -
     ] {
         let target = target(section, key);
         assert!(
-            definition_edit::commit(
-                dir.path(),
-                &target,
-                draft,
-                &|| true,
-                &TagDefinitions::default()
-            )
-            .is_err()
+            definition_edit::commit(dir.path(), &target, draft, &|| true, &Report::default())
+                .is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, CONFIG);
     }
@@ -322,5 +404,153 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
         .tag_definitions;
     assert!(missing.resolve_formats(schema, Default::default()).is_err());
     assert!(Config::browse_settings(&edited.replace("show-when-empty:", "inline:")).is_err());
+    Ok(())
+}
+
+#[test]
+fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::Result<()> {
+    use DeclarationField::{PropertyInheritValue, PropertyRequired};
+    let formats = TagDefinitions::default();
+    for key in ["review.score", "rust.struct.note"] {
+        for (field, initial, changed) in [
+            (PropertyInheritValue, "true", "false"),
+            (PropertyRequired, "false", "true"),
+        ] {
+            let target = open_target(CONFIG, &formats, key, field)?;
+            assert_eq!(target.original, initial);
+            assert_eq!(
+                definition_edit::edit(CONFIG, &target, initial, &formats)?,
+                CONFIG
+            );
+            assert!(definition_edit::edit(CONFIG, &target, "yes", &formats).is_err());
+            let saved = definition_edit::edit(CONFIG, &target, changed, &formats)?;
+            assert_eq!(open_target(&saved, &formats, key, field)?.original, changed);
+            assert!(saved.contains("# scale of 1 to 5"));
+            assert!(saved.contains("description: 'structure notes'"));
+            assert!(definition_edit::edit(&saved, &target, initial, &formats).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn target_tag_requires_a_reference_and_a_known_tag() -> io::Result<()> {
+    use DeclarationField::PropertyTargetTag;
+    let source = r##"schema: 1
+tag-definitions:
+  review:
+    color: "#4477aa"
+    properties: {score: integer, peer: reference}
+    fields: {review.score: 3}
+"##;
+    let formats = TagDefinitions::default();
+    let config = Config::browse_settings(source).map_err(io::Error::other)?;
+    assert!(
+        config
+            .tag_definitions
+            .declaration_edit("review.score", PropertyTargetTag)
+            .is_none()
+    );
+    let reference = open_target(source, &formats, "review.peer", PropertyTargetTag)?;
+    assert!(definition_edit::edit(source, &reference, "missing", &formats).is_err());
+    let saved = definition_edit::edit(source, &reference, "review", &formats)?;
+    let filled = open_target(&saved, &formats, "review.peer", PropertyTargetTag)?;
+    assert_eq!(filled.original, "review");
+    let cleared = definition_edit::edit(&saved, &filled, "", &formats)?;
+    assert!(
+        open_target(&cleared, &formats, "review.peer", PropertyTargetTag)?
+            .original
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn making_a_string_required_checks_assignments_in_other_files_before_publishing() -> io::Result<()>
+{
+    use ardent_core::{layout, outline::Outline};
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let config_file = root.join(ardent_core::config::FILE_NAME);
+    fs::write(&config_file, CONFIG)?;
+    let owner = Outline::build("demo", "other.md", b"", &[]);
+    let entry = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [review], review.message: ''}}\n",
+        owner.nodes[0].fingerprint
+    );
+    layout::write_atomic(root, "views/other.md/@tags.yaml", entry.as_bytes())?;
+    let report = Report {
+        tag_definitions: Config::browse_settings(CONFIG)
+            .map_err(io::Error::other)?
+            .tag_definitions,
+        ..Report::default()
+    };
+    let target = open_target(
+        CONFIG,
+        &report.tag_definitions,
+        "review.message",
+        DeclarationField::PropertyRequired,
+    )?;
+    let reason = definition_edit::commit(root, &target, "true", &|| true, &report)
+        .expect_err("stored selection would become invalid");
+    assert!(reason.to_string().contains("other.md"), "{reason}");
+    assert_eq!(fs::read_to_string(&config_file)?, CONFIG);
+    definition_edit::commit(root, &target, "false", &|| true, &report)?;
+    Ok(())
+}
+
+#[test]
+fn target_tag_checks_explicit_tag_fields_and_named_child_defaults()
+-> Result<(), Box<dyn std::error::Error>> {
+    use ardent_core::{
+        layout,
+        outline::Outline,
+        structure::{Stamp, Structure},
+    };
+    use std::time::SystemTime;
+
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let config_file = root.join(ardent_core::config::FILE_NAME);
+    let structure = Structure::new(
+        Stamp {
+            size: 0,
+            mtime: SystemTime::UNIX_EPOCH,
+            hash: String::new(),
+            format: "demo".into(),
+            format_version: "1".into(),
+            format_hash: String::new(),
+        },
+        Outline::build("demo", "dest.md", b"", &[]),
+    );
+    layout::write_atomic(
+        root,
+        layout::structure_path("dest.md"),
+        structure.to_yaml()?.as_bytes(),
+    )?;
+    for setting in [
+        "fields: {review.peer: '@[dest.md]'}",
+        "child-defaults: {note: {review.peer: '@[dest.md]'}}",
+    ] {
+        let config = format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#123456'\n    properties: {{peer: reference}}\n    children: [note]\n    {setting}\n"
+        );
+        fs::write(&config_file, &config)?;
+        let report = Report {
+            tag_definitions: Config::browse_settings(&config)?.tag_definitions,
+            files: vec![("dest.md".into(), None)],
+            ..Report::default()
+        };
+        let target = open_target(
+            &config,
+            &report.tag_definitions,
+            "review.peer",
+            DeclarationField::PropertyTargetTag,
+        )?;
+        let error = definition_edit::commit(root, &target, "review", &|| true, &report)
+            .expect_err("dest.md does not carry #review");
+        assert!(error.to_string().contains("dest.md"), "{error}");
+        assert_eq!(fs::read_to_string(&config_file)?, config);
+    }
     Ok(())
 }

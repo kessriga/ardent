@@ -5,12 +5,11 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{AssignmentError, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::view::ViewFile;
-use ardent_core::view::{AnchorIndex, Fields, ViewEntry};
+use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
+use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -21,9 +20,9 @@ pub(super) fn is_tag_file(path: &Path) -> bool {
 pub(super) fn assignment(
     definitions: &TagDefinitions,
     type_tag: Option<&str>,
-    fields: &Fields,
+    entry: &ViewEntry,
 ) -> Result<TagAssignment, AssignmentError> {
-    definitions.assignment_for_type(type_tag, fields)
+    definitions.assignment_for_entry(type_tag, entry)
 }
 
 pub(super) fn validate(
@@ -45,7 +44,12 @@ pub(super) fn validate(
         for candidate in entries {
             let entry = &candidate.entry;
             let node = &entry.anchor.link.path;
-            if let Err(error) = assignment(definitions, index.node_type(node), &entry.fields) {
+            let type_tag = index.node_type(node);
+            // An orphan retains values contributed by its missing type until the anchor resolves.
+            if type_tag.is_none() && entry.anchor.link.status.is_orphan() {
+                continue;
+            }
+            if let Err(error) = assignment(definitions, type_tag, entry) {
                 candidate.valid = false;
                 // Sync already reports the missing package or failed scan that prevents validation.
                 if matches!(error, AssignmentError::UnavailableTag(_)) {
@@ -74,6 +78,64 @@ pub(super) fn validate(
     conflicts
 }
 
+/// Check project configuration against the same snapshot used to reconcile tag assignments.
+pub(super) fn validate_config_references(
+    candidates: &Candidates,
+    definitions: &TagDefinitions,
+    index: &AnchorIndex<'_>,
+    stored: &[Reference],
+) -> io::Result<()> {
+    let mut references = definitions.tag_field_references().peekable();
+    if references.peek().is_none() {
+        return Ok(());
+    }
+    let entries: BTreeMap<_, _> = candidates
+        .iter()
+        .filter(|(path, _)| is_tag_file(path))
+        .flat_map(|(_, entries)| entries)
+        .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
+        .collect();
+    let orphans: BTreeSet<_> = stored
+        .iter()
+        .filter(|reference| reference.status.is_orphan())
+        .map(|reference| reference.path.as_str())
+        .collect();
+    for (owner, key, path, required) in references {
+        let reason = match index.node_type(path) {
+            None if orphans.contains(path) => continue,
+            None => {
+                // A failed assignment can be the only declaration of this named child.
+                let mut ancestors = std::iter::successors(outline::parent_path(path), |parent| {
+                    outline::parent_path(parent)
+                });
+                if ancestors.any(|parent| entries.get(parent).is_some_and(|entry| !entry.valid)) {
+                    continue;
+                }
+                "target is unavailable".to_owned()
+            }
+            Some(type_tag) => {
+                let Some(required) = required else { continue };
+                let assigned = match entries.get(path) {
+                    Some(candidate) if !candidate.valid => continue,
+                    Some(candidate) => match candidate.entry.fields.get("tags") {
+                        Some(FieldValue::Texts(tags)) => tags.as_slice(),
+                        _ => &[],
+                    },
+                    None => &[],
+                };
+                if definitions.matches_tag(type_tag, assigned, required) {
+                    continue;
+                }
+                format!("target does not carry #{required}")
+            }
+        };
+        return Err(io::Error::other(format!(
+            "config.yaml: tag-definitions.{owner}.fields.{key}: @[{path}]: {reason}"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn duplicate(node: &str) -> String {
     format!("Multiple @tags.yaml entries assign tags to {node}")
 }
@@ -87,6 +149,7 @@ pub(crate) struct TagRows {
     pub labels: TagLabels,
     pub diagnostics: Vec<String>,
     pub members: MemberKeys,
+    pub local: BTreeMap<usize, Members>,
     pub writable_entries: BTreeMap<usize, String>,
 }
 
@@ -197,7 +260,7 @@ pub(crate) fn tag_properties(
             result.diagnostics.push(duplicate(node_path));
             continue;
         };
-        let assignment = match assignment(definitions, Some(&target.type_tag), &entry.fields) {
+        let assignment = match assignment(definitions, Some(&target.type_tag), entry) {
             Ok(assignment) => assignment,
             Err(error) => {
                 result
@@ -228,6 +291,9 @@ pub(crate) fn tag_properties(
             node,
             assignment.tags.into_iter().map(|(id, _)| id).collect(),
         );
+        if !entry.properties.is_empty() {
+            result.local.insert(node, entry.properties.clone());
+        }
         result.members.insert(node, assignment.member_keys);
         for property in assignment.properties {
             declarations.insert((node, rows.len()), property.key.clone());
@@ -257,4 +323,36 @@ pub(crate) fn tag_properties(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::config::Config;
+    use ardent_core::view::Status;
+
+    #[test]
+    fn a_deleted_tag_field_requires_matching_stored_metadata() -> io::Result<()> {
+        let path = "#deleted/0123456789abcdef0123456789abcdef/notes.md#item.1";
+        let text = format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{target: reference}}\n    fields: {{review.target: '@[{path}]'}}\n"
+        );
+        let config = Config::from_yaml(&text).map_err(io::Error::other)?;
+        let candidates = Candidates::new();
+        let index = AnchorIndex::new([]);
+        let check = |refs: &[Reference]| {
+            validate_config_references(&candidates, &config.tag_definitions, &index, refs)
+        };
+        let mut saved = Reference {
+            path: path.into(),
+            fingerprint: "1234567890abcdef".into(),
+            status: Status::Deleted,
+            was: None,
+        };
+        check(std::slice::from_ref(&saved))?;
+        assert!(check(&[]).is_err());
+        saved.path.push_str("/another");
+        assert!(check(&[saved]).is_err());
+        Ok(())
+    }
 }

@@ -320,3 +320,113 @@ fn an_incoming_reference_invalidates_a_stale_move_of_identical_checkboxes() -> T
     }
     Ok(())
 }
+
+fn project_references(first: &str, second: &str) -> String {
+    format!(
+        "schema: 1\nformats: {{markdown: {{}}, rust: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      target: {{value-type: reference, allowed-values: ['@[{first}]', '@[{second}]']}}\n    fields: {{review.target: '@[{first}]'}}\n"
+    )
+}
+
+fn assert_project_references(project: &Project, first: &str, second: &str) -> TestResult {
+    use ardent_core::config::Config;
+    use ardent_core::view::FieldValue;
+
+    let config = Config::from_yaml(&fs::read_to_string(project.path(".ardent/config.yaml"))?)?;
+    assert_eq!(
+        config
+            .tag_definitions
+            .tag_property_value("review", "review.target"),
+        Some(format!("@[{first}]"))
+    );
+    let declaration = config
+        .tag_definitions
+        .property_definition("review.target")
+        .ok_or("missing review.target")?;
+    assert_eq!(
+        declaration.allowed_values,
+        Some(vec![
+            FieldValue::Text(format!("@[{first}]")),
+            FieldValue::Text(format!("@[{second}]"))
+        ])
+    );
+    assert_eq!(config.refs.len(), 2);
+    for path in [first, second] {
+        assert!(
+            config
+                .refs
+                .iter()
+                .any(|r| r.path == path && r.status == ardent_core::view::Status::Confirmed),
+            "{:?}",
+            config.refs
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_config_only_swap_of_identical_siblings_moves_references_and_invalidates_the_review()
+-> TestResult {
+    let project = Project::new()?;
+    let source = "- [ ] Same\n- [ ] Same\n";
+    let first = "twins.md#list.1/item.1";
+    let second = "twins.md#list.1/item.2";
+    project.write("twins.md", source)?;
+    project.write(".ardent/config.yaml", &project_references(first, second))?;
+    project.sync()?.assert_success();
+
+    let list = action(&project, &["list", "--with-revision", first])?;
+    let listing = String::from_utf8(list.stdout)?;
+    let revision = listing
+        .lines()
+        .find_map(|line| line.strip_prefix("revision "))
+        .ok_or("missing revision")?;
+    run(&project, first, "after", second)?;
+    assert_eq!(fs::read_to_string(project.path("twins.md"))?, source);
+    assert_project_references(&project, second, first)?;
+    let stale = action(
+        &project,
+        &[
+            "run",
+            "--revision",
+            revision,
+            first,
+            "move-node",
+            "after",
+            second,
+        ],
+    )?;
+    assert!(!stale.status.success());
+    project.sync()?.assert_success();
+    assert_project_references(&project, second, first)
+}
+
+#[test]
+fn a_verified_name_edit_moves_project_references_to_the_renamed_subtree() -> TestResult {
+    let project = Project::new()?;
+    let old = "sample.rs#fn parse";
+    let other = "sample.rs#fn keep";
+    let new = "sample.rs#fn renamed";
+    project.write(
+        "sample.rs",
+        "fn parse(input: u8) {}\nfn keep(input: u8) {}\n",
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        &project_references(
+            &format!("{old}/params/input"),
+            &format!("{other}/params/input"),
+        ),
+    )?;
+    let renamed = action(&project, &["run", old, "set-property", "name", "renamed"])?;
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    project.sync()?.assert_success();
+    assert_project_references(
+        &project,
+        &format!("{new}/params/input"),
+        &format!("{other}/params/input"),
+    )
+}

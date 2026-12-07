@@ -269,3 +269,43 @@ fn action_revision_detects_new_incoming_references_in_an_unrelated_view() -> Tes
     assert_eq!(original, revision()?);
     Ok(())
 }
+
+#[test]
+fn recover_an_older_reorder_that_treated_a_fixed_string_as_a_reference() -> TestResult {
+    use ardent_core::{structure, yaml};
+
+    let project = Project::new()?;
+    let first = "list.md#list.1/item.1";
+    let second = "list.md#list.1/item.2";
+    let file = "list.md";
+    let after = "- Second\n- First\n";
+    project.write(file, after)?;
+    project.write(".ardent/config.yaml", &format!(
+        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      label: {{value-type: string, allowed-values: ['@[{first}]', '@[{second}]']}}\n"
+    ))?;
+    let sidecar = "views/README.md/@tags.yaml";
+    let path = format!(".ardent/{sidecar}");
+    let before = format!(
+        "schema: 1\nentries:\n- anchor: {{path: 'README.md#Readme', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{tags: [review], review.label: '@[{first}]'}}\n"
+    );
+    project.write(&path, &before)?;
+    let mut expected = ViewFile::from_yaml(&before)?;
+    let saved = FieldValue::Text(format!("@[{second}]"));
+    expected.entries[0]
+        .fields
+        .insert("review.label".into(), saved.clone());
+    let hash = structure::content_hash;
+    let journal = ".ardent/.pending-reorder.yaml";
+    let record = serde_json::json!({
+        "schema": 1, "file": file,
+        "source": {"before": hash(b"- First\n- Second\n"), "after": hash(after.as_bytes())},
+        "paths": {(first): second, (second): first},
+        "views": {(sidecar): {"before": hash(before.as_bytes()), "after": hash(yaml::to_string(&expected)?.as_bytes())}}
+    });
+    project.write(journal, &record.to_string())?;
+    project.sync()?.assert_success();
+    assert!(!project.path(journal).exists());
+    let recovered = ViewFile::from_yaml(&fs::read_to_string(project.path(&path))?)?;
+    assert_eq!(recovered.entries[0].fields["review.label"], saved);
+    Ok(())
+}

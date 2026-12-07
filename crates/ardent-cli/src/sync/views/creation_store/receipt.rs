@@ -156,6 +156,7 @@ impl Receipt {
                 || outline::parent_path(&entry.anchor.link.path).is_none()
                 || entry.id.is_none()
                 || entry.created.is_none()
+                || !entry.properties.is_empty()
                 || entry.fields.is_empty()
                 || !entry.refs.is_empty()
                 || entry.anchor.has_quote()

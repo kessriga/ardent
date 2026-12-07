@@ -67,6 +67,13 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
+                    if definition.target_tag.is_some()
+                        && member.settings().0 != super::ValueType::Reference
+                    {
+                        return Err(format!(
+                            "{owner}.{name}: target-tag requires a reference property"
+                        ));
+                    }
                     if let Some(choices) = definition.allowed_values
                         && choices
                             .iter()
@@ -233,6 +240,7 @@ impl TagDefinitions {
                 &node.owner,
                 key,
                 definition,
+                None,
             )?);
         }
         Ok(())
@@ -260,11 +268,13 @@ impl TagDefinitions {
             {
                 continue;
             }
-            let default =
-                child_default(&key).filter(|v| !v.is_empty() && definition.parse(v).is_some());
-            let mut field = self.stored_creation_field(node_type, owner, &key, definition)?;
-            field.default_value = default.map(str::to_owned);
-            fields.push(field);
+            fields.push(self.stored_creation_field(
+                node_type,
+                owner,
+                &key,
+                definition,
+                child_default(&key),
+            )?);
         }
         Ok(fields)
     }
@@ -275,6 +285,7 @@ impl TagDefinitions {
         owner: &str,
         key: &str,
         definition: PropertyDefinition,
+        child_default: Option<&str>,
     ) -> Result<DraftProperty, String> {
         let kind = self
             .writable_child_property(node_type, &[], key)
@@ -283,6 +294,10 @@ impl TagDefinitions {
             .ok_or_else(|| {
                 format!("required declaration {key} on {owner} has no value or creation binding")
             })?;
+        let default_value = child_default
+            .map(str::to_owned)
+            .or_else(|| self.prototype_value(node_type, &[], key))
+            .filter(|value| !value.is_empty() && definition.parse(value).is_some());
         let field = DraftProperty {
             owner: owner.into(),
             declaration: key.into(),
@@ -290,7 +305,7 @@ impl TagDefinitions {
             value_type: kind,
             allowed_values: definition.allowed_values,
             constraint: None,
-            default_value: None,
+            default_value,
             required: true,
             stored: true,
         };

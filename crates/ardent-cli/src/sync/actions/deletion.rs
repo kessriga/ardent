@@ -1,16 +1,23 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::ops::Range;
 
 use ardent_core::actions::Created;
 use ardent_core::highlight::{Category, Highlight};
 use ardent_core::outline::{self, Outline};
+use ardent_core::view::DeletedSubtree;
 use ardent_format::RuntimeError;
 
 use super::{PreparedEdit, Project, Selection};
 
+pub(super) struct VerifiedDeletion {
+    root: String,
+    bytes: Vec<u8>,
+    survivors: Survivors,
+}
+
 impl Selection {
-    pub(super) fn deletion(&mut self) -> io::Result<Option<PreparedEdit>> {
+    pub(super) fn deletion(&mut self) -> io::Result<Option<VerifiedDeletion>> {
         let Some(index) = self.index.filter(|index| *index != 0) else {
             return Ok(None);
         };
@@ -52,18 +59,39 @@ impl Selection {
                         .is_ok_and(|spans| only_comments_and_space(&self.bytes, gap, &spans))
             })
         })
-        .map(|(parent, displaced)| PreparedEdit {
-            stored: None,
-            remapped: Default::default(),
+        .map(|survivors| VerifiedDeletion {
+            root: node.path.clone(),
             bytes: candidate,
-            path: parent,
-            displaced,
+            survivors,
         }))
     }
 
     pub(crate) fn prepare_delete(&mut self) -> io::Result<PreparedEdit> {
-        self.deletion()?
-            .ok_or_else(|| io::Error::other("The selected subtree cannot be deleted."))
+        let deletion = self
+            .deletion()?
+            .ok_or_else(|| io::Error::other("The selected subtree cannot be deleted."))?;
+        let mut salt = [0; 16];
+        getrandom::fill(&mut salt).map_err(io::Error::other)?;
+        let prefix = format!("{}/", deletion.root);
+        let fingerprints = self
+            .tag_outline()
+            .nodes
+            .iter()
+            .filter(|node| node.path == deletion.root || node.path.starts_with(&prefix))
+            .map(|node| (node.path.clone(), node.fingerprint.clone()))
+            .collect();
+        Ok(PreparedEdit {
+            stored: None,
+            deleted: Some(Box::new(DeletedSubtree {
+                root: deletion.root,
+                id: format!("{:032x}", u128::from_be_bytes(salt)),
+                fingerprints,
+            })),
+            bytes: deletion.bytes,
+            path: deletion.survivors.parent,
+            remapped: deletion.survivors.remapped,
+            displaced: deletion.survivors.displaced,
+        })
     }
 }
 
@@ -87,6 +115,12 @@ fn only_comments_and_space(source: &[u8], gap: Range<usize>, highlights: &[Highl
     source[end..gap.end].iter().all(u8::is_ascii_whitespace)
 }
 
+struct Survivors {
+    parent: String,
+    remapped: BTreeMap<String, String>,
+    displaced: BTreeSet<String>,
+}
+
 /// Match by original order and parent correspondence. A sibling can inherit the deleted node's path.
 fn survivors(
     before: &Outline,
@@ -94,7 +128,7 @@ fn survivors(
     range: &Range<usize>,
     after: &Outline,
     mut is_trivia: impl FnMut(Range<usize>) -> bool,
-) -> Option<(String, BTreeSet<String>)> {
+) -> Option<Survivors> {
     let node = before.nodes.get(index)?;
     let target = &node.path;
     let parent = outline::parent_path(target)?;
@@ -152,14 +186,22 @@ fn survivors(
             return None;
         }
         paths.insert(old.path.as_str(), new.path.as_str());
-        if old.path != new.path {
-            displaced.insert(old.path.clone());
-        }
     }
     if remaining.next().is_some() {
         return None;
     }
-    Some((paths.get(parent)?.to_string(), displaced))
+    let parent = paths.get(parent)?.to_string();
+    let remapped: BTreeMap<_, _> = paths
+        .into_iter()
+        .filter(|(old, new)| old != new)
+        .map(|(old, new)| (old.to_owned(), new.to_owned()))
+        .collect();
+    displaced.extend(remapped.keys().cloned());
+    Some(Survivors {
+        parent,
+        remapped,
+        displaced,
+    })
 }
 
 impl Project {
@@ -210,6 +252,36 @@ mod tests {
     }
 
     #[test]
+    fn surviving_siblings_keep_their_identity_when_deleted_positions_are_reused() {
+        let duplicates = |count| {
+            (0..count)
+                .map(|i| item("same", i..i + 1, vec![]))
+                .collect::<Vec<_>>()
+        };
+        let before = Outline::build("demo", "doc", b"aaa", &duplicates(3));
+        let after = Outline::build("demo", "doc", b"aa", &duplicates(2));
+        let kept = survivors(&before, 1, &(0..1), &after, |_| false).expect("valid deletion");
+        assert_eq!(kept.parent, "doc");
+        assert_eq!(
+            kept.remapped,
+            [
+                ("doc#same.2".into(), "doc#same.1".into()),
+                ("doc#same.3".into(), "doc#same.2".into()),
+            ]
+            .into()
+        );
+        assert_eq!(
+            kept.displaced,
+            [
+                "doc#same.1".into(),
+                "doc#same.2".into(),
+                "doc#same.3".into()
+            ]
+            .into()
+        );
+    }
+
+    #[test]
     fn only_removing_the_selected_subtree_preserves_parent_correspondence() {
         let before = Outline::build(
             "demo",
@@ -226,10 +298,10 @@ mod tests {
         }
         let last = item("last", 2..3, vec![]);
         let valid = build(&[item("outer", 0..5, vec![last.clone()])]);
-        assert_eq!(
-            survivors(&before, 2, &(1..2), &valid, |_| false),
-            Some(("doc#outer".into(), ["doc#outer/first".into()].into()))
-        );
+        let kept = survivors(&before, 2, &(1..2), &valid, |_| false).expect("valid deletion");
+        assert_eq!(kept.parent, "doc#outer");
+        assert_eq!(kept.displaced, ["doc#outer/first".to_owned()].into());
+        assert!(kept.remapped.is_empty());
         for invalid in [
             build(&[item("outer", 0..5, vec![])]),
             build(&[item("outer", 0..5, vec![]), last]),

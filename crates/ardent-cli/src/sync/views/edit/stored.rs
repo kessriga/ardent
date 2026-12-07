@@ -53,7 +53,7 @@ pub(super) fn candidate(
             if stored_path != &tag_path || assigned.is_some() {
                 return Err(io::Error::other(tags::duplicate(&target.node)));
             }
-            let assignment = tags::assignment(definitions, Some(&node.type_tag), &entry.fields)
+            let assignment = tags::assignment(definitions, Some(&node.type_tag), entry)
                 .map_err(io::Error::other)?;
             assigned = Some(
                 assignment
@@ -121,6 +121,7 @@ pub(super) fn candidate(
         created: Some(view::creation_time()),
         anchor: Anchor::for_node(node),
         fields: Fields::default(),
+        properties: Default::default(),
         disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     }))

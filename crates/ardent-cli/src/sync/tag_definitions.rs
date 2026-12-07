@@ -20,6 +20,11 @@ pub(super) enum Sources<'a> {
     Live(&'a Path, &'a dyn Fn() -> bool),
 }
 
+pub(super) enum Catalog<'a> {
+    Referenced(Option<&'a str>),
+    All,
+}
+
 #[derive(Default)]
 pub(crate) struct ViewDeclarations {
     namespaces: BTreeSet<String>,
@@ -124,7 +129,7 @@ pub(super) struct Packages<'a> {
 /// Resolve referenced tags from enabled format components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
-    edited_format_tag: Option<&str>,
+    request: Catalog<'_>,
     packages: Packages,
     dir: &Path,
     walk: &Walk,
@@ -132,8 +137,13 @@ pub(super) fn resolve(
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
     let mut required = definitions.referenced_format_tags();
-    required.extend(edited_format_tag);
-    let catalog = definitions.needs_tag_catalog();
+    if let Catalog::Referenced(edited) = request {
+        required.extend(edited);
+    }
+    let catalog = matches!(request, Catalog::All)
+        || definitions.needs_tag_catalog()
+        || super::views::reference_choices::needs_catalog(dir)
+            .map_err(|error| error.to_string())?;
     let views = packages.views;
     let mut format_namespaces = BTreeMap::new();
     for plugin in packages.formats.iter() {

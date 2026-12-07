@@ -1,6 +1,5 @@
 //! Display every property of the selected node in its document order.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 
 use ardent_core::properties::{DeclarationField, EditKind, Property};
@@ -11,7 +10,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
-use super::property_style::{PropertyStyle, display_property, tag_label};
+use super::property_style::{PropertyStyle, compact_references, display_property, tag_label};
 use super::source::{self, RowIndex};
 
 mod controls;
@@ -44,21 +43,29 @@ pub(super) fn draw(
     let node = open.tree.selected;
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (
-            entry.subject.title(&open.document),
-            entry.row,
-            &entry.value,
-            &entry.folds,
-        ),
+        Some(entry) => (entry.title.as_str(), entry.row, &entry.value, &entry.folds),
         None => (
-            Cow::Borrowed(open.document.node_label(node)),
+            open.document.node_label(node),
             cursor.row,
             &cursor.value,
             &cursor.folds,
         ),
     };
-    let rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
-    let selected = folds.position(&rows, root);
+    let mut rows = open.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
+    let selected = if let Some(fields) = cursor
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.declaration_rows())
+    {
+        let (heading, label) = match inspection.map(|entry| &entry.subject) {
+            Some(InspectionSubject::Tag(id)) => (format!("@group/#{id}"), format!("#{id}")),
+            _ => ("@group/entity".into(), title.to_string()),
+        };
+        crate::inspector::append_declaration_rows(&mut rows, heading, label, fields);
+        rows.len() - 1
+    } else {
+        folds.position(&rows, root)
+    };
     let error = cursor.row_error();
     let body = if error.is_some() && area.height < 4 {
         area
@@ -66,8 +73,14 @@ pub(super) fn draw(
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
-            Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
-            Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::LightBlue,
+            Some(
+                EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. },
+            ) if field.is_property() => Color::Yellow,
+            Some(
+                EditKind::Declaration { .. }
+                | EditKind::ChildDefault { .. }
+                | EditKind::TagField { .. },
+            ) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
                 Some(InspectionSubject::Property(_) | InspectionSubject::Reference(_)) => {
                     Color::Yellow
@@ -114,6 +127,7 @@ pub(super) fn draw(
             body,
             cursor,
             &browser.keymap,
+            open.can_add_property(cursor),
             rows.get(selected)
                 .is_some_and(|row| row.action_enabled_node().is_some()),
         )
@@ -163,15 +177,23 @@ pub(super) fn draw(
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
-                let property = &display_property(&row.property, row.declaration.as_deref());
+                let mut display = display_property(&row.property, row.declaration.as_deref());
+                let reference_colors = if index == selected {
+                    Vec::new()
+                } else {
+                    compact_references(&mut display, &open.document.orphaned_references)
+                };
+                let property = &display;
                 let prefix = row.prefix(folds);
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
                         && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
                             || row.action_enabled_node().is_some())
                 });
-                let read_only = !writable(index);
-                let value_tags = if draft.is_none() {
+                let read_only = draft.is_none() && !writable(index);
+                let value_tags = if !reference_colors.is_empty() {
+                    reference_colors
+                } else if draft.is_none() {
                     row.value_tag_colors(&open.document, &property.value)
                 } else {
                     Vec::new()
@@ -189,35 +211,41 @@ pub(super) fn draw(
                     && let Some(description) = row.description().filter(|text| !text.is_empty())
                 {
                     let label = property_text(&prefix, &property.name, &property.value);
-                    return Text::from(style.description_preview(&label, description, cells));
+                    return Text::from(if index == selected {
+                        style.description_preview(&label, description, cells)
+                    } else {
+                        style.with_description_preview(
+                            &label,
+                            description,
+                            cells,
+                            &open.document.orphaned_references,
+                        )
+                    });
                 }
                 if draft.is_none()
                     && !property.name.is_empty()
                     && row.declaration.as_deref() == Some("root.description")
                 {
                     let label = format!("{prefix}{}", printable(&property.name));
-                    if index == selected || row.nested() {
-                        let (lines, page) = if index == selected {
-                            value.description(&prefix, property, cells, height)
-                        } else {
-                            super::description_page(
-                                &format!("{label}: {}", property.value),
-                                cells,
-                                height,
-                                0,
-                            )
-                        };
-                        if index == selected {
-                            paging = page;
-                        }
+                    if index == selected {
+                        let (lines, page) = value.description(&prefix, property, cells, height);
+                        paging = page;
                         return Text::from(lines).style(style.at(0));
+                    }
+                    if row.nested() {
+                        return Text::from(super::description::styled_description_lines(
+                            &format!("{label}: {}", property.value),
+                            cells,
+                            height,
+                            &style,
+                        ));
                     }
                     return Text::from(style.description_preview(&label, &property.value, cells));
                 }
                 if let Some(expanded) = row.path_expanded(folds) {
                     if !expanded {
                         let label = property_text(&prefix, &property.name, &property.value);
-                        return Text::from(style.line(super::ellipsize(&label, cells), 0));
+                        return Text::from(style.preview_line(super::ellipsize(&label, cells)));
                     }
                     if index != selected {
                         return PropertyValue::default()
@@ -250,7 +278,14 @@ pub(super) fn draw(
             let row = &rows[selected];
             let column =
                 2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
-            super::dropdown::values(frame, list, anchor, column, choices);
+            super::dropdown::values(
+                frame,
+                list,
+                anchor,
+                column,
+                choices,
+                &open.document.orphaned_references,
+            );
         }
     }
     paging
@@ -365,8 +400,9 @@ mod tests {
     fn empty_lists_and_special_values_have_distinct_dropdown_labels()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
-        terminal
-            .draw(|frame| super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0)))?;
+        terminal.draw(|frame| {
+            super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0), &Default::default())
+        })?;
         let cells = terminal.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
         assert!(text.contains("No allowed values"));
@@ -377,7 +413,14 @@ mod tests {
         );
         let choices = ["", "(empty)", "two\nlines"].map(String::from);
         terminal.draw(|frame| {
-            super::super::dropdown::values(frame, frame.area(), 0, 0, (&choices, 1))
+            super::super::dropdown::values(
+                frame,
+                frame.area(),
+                0,
+                0,
+                (&choices, 1),
+                &Default::default(),
+            )
         })?;
         let text: String = terminal
             .backend()
@@ -398,6 +441,38 @@ mod tests {
         assert_eq!(cells[(13, 2)].bg, selected);
         assert_eq!(cells[(13, 2)].symbol(), " ");
         assert_eq!(cells[(14, 2)].bg, Color::Reset);
+        Ok(())
+    }
+
+    #[test]
+    fn reference_choices_reveal_only_the_highlighted_address()
+    -> Result<(), std::convert::Infallible> {
+        let choices = [r"@[people.md#Ada]", r"@[other.md#A\/B\]]"].map(String::from);
+        let mut terminal = Terminal::new(TestBackend::new(40, 4))?;
+        let pink = super::super::rgb(&super::super::property_style::REFERENCE_COLOR);
+        for selected in 0..2 {
+            terminal.draw(|frame| {
+                super::super::dropdown::values(
+                    frame,
+                    frame.area(),
+                    0,
+                    0,
+                    (&choices, selected),
+                    &Default::default(),
+                )
+            })?;
+            let buffer = terminal.backend().buffer();
+            for (index, short) in ["Ada", "A/B]"].into_iter().enumerate() {
+                let row = index as u16 + 1;
+                let text: String = (0..40).map(|x| buffer[(x, row)].symbol()).collect();
+                if index == selected {
+                    assert_eq!(text.trim(), choices[index]);
+                } else {
+                    assert_eq!(text.trim(), short);
+                    assert!((1..=short.len() as u16).all(|x| buffer[(x, row)].fg == pink));
+                }
+            }
+        }
         Ok(())
     }
 

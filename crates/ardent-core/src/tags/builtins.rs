@@ -19,6 +19,10 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
                 "property.inline",
                 MemberDefinition::Type(ValueType::Boolean),
             ),
+            (
+                "property.inherit-value",
+                MemberDefinition::Type(ValueType::Boolean),
+            ),
         ],
         _ => &[],
     }
@@ -125,6 +129,16 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Whether this property appears inline in the outline.",
             ),
             (
+                "property.inherit-value",
+                "Boolean",
+                "Whether prototypes supply this property's value.",
+            ),
+            (
+                "property.target-tag",
+                "Tag",
+                "The tag that a reference target must have.",
+            ),
+            (
                 "property.allowed-values",
                 "List<Value>",
                 "The values permitted in this context.",
@@ -151,12 +165,21 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
     }
 }
 
+pub(super) fn default_value(key: &str) -> Option<&'static str> {
+    match key {
+        "tag.final" => Some("false"),
+        "property.inherit-value" => Some("true"),
+        _ => None,
+    }
+}
+
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (owner, _) = key.rsplit_once('.')?;
     let (_, kind, description) = properties(owner).iter().find(|(id, _, _)| *id == key)?;
     Some(PropertyDefinition {
         description: Some((*description).into()),
-        required: key == "root.name",
+        required: matches!(key, "root.name" | "property.value-type"),
+        inherit_value: !matches!(key, "tag.final" | "root.description"),
         ..PropertyDefinition::new(*kind, false)
     })
 }

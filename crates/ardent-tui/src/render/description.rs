@@ -31,17 +31,19 @@ pub(crate) fn description_preview(label: &str, description: &str, width: usize) 
     preview
 }
 
-fn wrapped_line(mut rest: &str, width: usize) -> impl Iterator<Item = String> + '_ {
+fn wrapped_line(mut rest: &str, width: usize) -> impl Iterator<Item = (usize, String)> + '_ {
+    let len = rest.len();
     let mut blank = rest.is_empty();
     std::iter::from_fn(move || {
+        let start = len - rest.len();
         if width == 0 || rest.is_empty() {
-            return std::mem::take(&mut blank).then(String::new);
+            return std::mem::take(&mut blank).then(|| (start, String::new()));
         }
         let head = prefix(rest, width);
         if head.is_empty() {
             // A wide grapheme cannot fit in a one-cell pane.
             rest = &rest[rest.graphemes(true).next()?.len()..];
-            return Some("�".into());
+            return Some((start, "�".into()));
         }
         let end = if head.len() == rest.len() || rest[head.len()..].starts_with(char::is_whitespace)
         {
@@ -53,7 +55,40 @@ fn wrapped_line(mut rest: &str, width: usize) -> impl Iterator<Item = String> + 
         };
         let row = printable(rest[..end].trim_end());
         rest = rest[end..].trim_start();
-        Some(row)
+        Some((start, row))
+    })
+}
+
+pub(super) fn styled_description_lines(
+    text: &str,
+    width: usize,
+    height: usize,
+    style: &super::property_style::PropertyStyle,
+) -> Vec<Line<'static>> {
+    let mut last_byte = 0;
+    let mut printable_byte = 0;
+    description_rows(text, width)
+        .take(height)
+        .map(|(byte, row)| {
+            printable_byte += super::property_style::printable_len(&text[last_byte..byte]);
+            last_byte = byte;
+            // A replacement for a wide glyph in a one-cell pane can differ in UTF-8 length.
+            if row == "�" {
+                Line::styled(row, style.at(printable_byte))
+            } else {
+                style.line(row, printable_byte)
+            }
+        })
+        .collect()
+}
+
+fn description_rows(text: &str, width: usize) -> impl Iterator<Item = (usize, String)> + '_ {
+    let mut start = 0;
+    text.split('\n').flat_map(move |line| {
+        let offset = start;
+        start += line.len() + 1;
+        wrapped_line(line.trim_end_matches('\r'), width)
+            .map(move |(column, row)| (offset + column, row))
     })
 }
 
@@ -63,17 +98,18 @@ pub(crate) fn description_page(
     height: usize,
     scroll: usize,
 ) -> (Vec<Line<'static>>, Paging) {
-    let rows = || {
-        text.split('\n')
-            .flat_map(|line| wrapped_line(line.trim_end_matches('\r'), width))
-    };
+    let rows = || description_rows(text, width);
     let mut start = scroll;
     let mut visible = rows().skip(start).peekable();
     if start > 0 && visible.peek().is_none() {
         start = rows().count().saturating_sub(height);
         visible = rows().skip(start).peekable();
     }
-    let lines = visible.by_ref().take(height).map(Line::from).collect();
+    let lines = visible
+        .by_ref()
+        .take(height)
+        .map(|(_, row)| Line::from(row))
+        .collect();
     (
         lines,
         Paging {

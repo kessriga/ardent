@@ -1,5 +1,6 @@
 //! Reconcile stored view entries against the completed source scan under the project lock.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::io;
 use std::ops::Range;
@@ -33,6 +34,7 @@ pub(super) use edit::commit;
 pub(crate) use edit::save_edit;
 pub(crate) use edit::save_edit_with_result;
 mod files;
+pub(crate) mod reference_choices;
 mod source_inputs;
 mod tags;
 mod unset_fields;
@@ -90,6 +92,7 @@ pub(super) fn sync(
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
     invalid_views: &HashSet<String>,
+    config_refs: &[view::Reference],
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
@@ -111,7 +114,7 @@ pub(super) fn sync(
             )));
         }
     }
-    if files.is_empty() {
+    if files.is_empty() && report.config_reference_source.is_none() {
         return Ok(());
     }
     let mut signature = context::signature(report, plugins, complete, &files);
@@ -132,24 +135,70 @@ pub(super) fn sync(
         complete,
     )?;
     let index = context.index();
+    let mut repair = if !verified && let Some(original) = &report.config_reference_source {
+        super::config_references::Repair::prepare(
+            root,
+            original,
+            &report.tag_definitions,
+            &index,
+            complete,
+            files
+                .values()
+                .flat_map(|file| &file.view.entries)
+                .flat_map(|entry| &entry.refs),
+        )?
+    } else {
+        None
+    };
+    let mut config_refs = Cow::Borrowed(config_refs);
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {
         let mut candidates = resolve::entries(
             root,
             &files,
             &context,
-            &index,
+            (&index, &report.tag_definitions),
             complete,
             &mut unreadable,
             &mut report.errors,
         )?;
         if !verified {
-            report.conflicting_tag_nodes = tags::validate(
-                &mut candidates,
-                &report.tag_definitions,
-                &index,
-                &mut report.errors,
-            );
+            let definitions = repair
+                .as_ref()
+                .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
+            report.conflicting_tag_nodes =
+                tags::validate(&mut candidates, definitions, &index, &mut report.errors);
+            let reference_error = if complete && unreadable.is_empty() {
+                tags::validate_config_references(
+                    &candidates,
+                    definitions,
+                    &index,
+                    repair
+                        .as_ref()
+                        .map_or(config_refs.as_ref(), |r| &r.config.refs),
+                )
+                .err()
+            } else {
+                None
+            };
+            let valid = reference_error.is_none();
+            if let Some(error) = reference_error {
+                let message = error.to_string();
+                if !report.errors.contains(&message) {
+                    report.errors.push(message);
+                }
+            }
+            // Existing anchors still follow targets when another configured value has become invalid.
+            if let Some(repair) = repair
+                .take()
+                .filter(|repair| valid || repair.recovers_existing)
+                && let Some(original) = &report.config_reference_source
+            {
+                let (text, config) = repair.publish(root, original)?;
+                report.tag_definitions = config.tag_definitions;
+                config_refs = Cow::Owned(config.refs);
+                report.config_reference_source = Some(text);
+            }
             resolve::normalize(
                 &context,
                 &index,
@@ -160,6 +209,14 @@ pub(super) fn sync(
             )?;
         }
         if matches!(mode, super::Run::Browse { .. }) {
+            report.orphaned_references = candidates
+                .iter()
+                .flat_map(|(_, entries)| entries)
+                .flat_map(|candidate| &candidate.entry.refs)
+                .chain(config_refs.iter())
+                .filter(|reference| reference.status.is_orphan())
+                .map(|reference| reference.path.clone())
+                .collect();
             report.authored_view_nodes = candidates
                 .iter()
                 .filter(|(path, _)| !tags::is_tag_file(path))
@@ -167,14 +224,14 @@ pub(super) fn sync(
                 .filter(|candidate| {
                     candidate.valid
                         && !candidate.entry.fields.is_empty()
-                        && candidate.entry.anchor.link.status != view::Status::Orphan
+                        && !candidate.entry.anchor.link.status.is_orphan()
                 })
                 .map(|candidate| candidate.entry.anchor.link.path.clone())
                 .collect();
         }
         if verified {
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(&files);
+                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
@@ -190,7 +247,7 @@ pub(super) fn sync(
         if next == signature {
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(&files);
+                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
                 context::save(root, &next)?;
@@ -338,6 +395,21 @@ fn parse(bytes: &[u8]) -> io::Result<ViewFile> {
     ViewFile::from_yaml(text).map_err(io::Error::other)
 }
 
+fn parse_view(path: &Path, bytes: &[u8]) -> io::Result<ViewFile> {
+    let view = parse(bytes)?;
+    if !tags::is_tag_file(path)
+        && view
+            .entries
+            .iter()
+            .any(|entry| !entry.properties.is_empty())
+    {
+        return Err(io::Error::other(
+            "Only @tags.yaml entries can declare properties",
+        ));
+    }
+    Ok(view)
+}
+
 struct Contribution {
     rows: Vec<Property>,
     bindings: BTreeMap<usize, String>,
@@ -423,19 +495,19 @@ pub(crate) fn properties(
     let mut combined = Arc::clone(&source.rows);
     let mut edits = EditTargets::new();
     for plugin in views {
-        let file = match read_regular(root, &view_path(path, &plugin.name))
-            .and_then(|bytes| parse(&bytes))
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
-            Err(error) => {
-                if let Some(inputs) = stored.as_deref_mut() {
-                    inputs.errors.entry(plugin.name.clone()).or_default().file =
-                        Some(error.to_string());
+        let relative = view_path(path, &plugin.name);
+        let file =
+            match read_regular(root, &relative).and_then(|bytes| parse_view(&relative, &bytes)) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
+                Err(error) => {
+                    if let Some(inputs) = stored.as_deref_mut() {
+                        inputs.errors.entry(plugin.name.clone()).or_default().file =
+                            Some(error.to_string());
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         unset.provider(plugin);
         for entry in file.entries {
             let Some(index) = entry.anchor.target(&structure.outline) else {

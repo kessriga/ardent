@@ -757,6 +757,45 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
 }
 
 #[test]
+fn declares_an_empty_property_on_one_function_and_reopens_it() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let source = "fn parse() {}\nfn sibling() {}\n";
+    let path = root.join("engine.rs");
+    fs::write(&path, source)?;
+    for first_open in [true, false] {
+        let (master, slave) = pty::open_terminal(52)?;
+        let mut session = Session::open(root, &slave, master)?;
+        session.resize(&slave, 52, 120)?;
+        session.wait_for("engine.rs")?;
+        session.open_selected_file()?;
+        session.keys(b"jp")?;
+        session.wait_for("fn parse properties")?;
+        if first_open {
+            session.keys(b"o")?;
+            session.wait_for("root.name")?;
+            session.keys(b"review-note\r")?;
+            session.wait_for("property.value-type")?;
+            session.keys(b"\r")?;
+            session.wait_for("Unrestricted")?;
+            session.keys(b"\r")?;
+        }
+        session.wait_screen(
+            &["fn parse properties", "review-note:"],
+            &["Saving…", "Unrestricted"],
+        )?;
+        session.keys(b"q]p")?;
+        session.wait_screen(&["fn sibling properties"], &["review-note:"])?;
+        session.keys(b"qq")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+    }
+    assert_eq!(fs::read_to_string(path)?, source);
+    Ok(())
+}
+
+#[test]
 fn edits_rust_function_properties_inline_and_in_the_full_list() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2201,9 +2240,9 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"jljj")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"t")?;
-        session.wait_for("final: false")?;
+        session.wait_screen(&["#review properties", "final: false"], &[])?;
         session.keys(b"\x1b")?;
-        session.wait_for(">   ▸ #review")?;
+        session.wait_screen(&[">   ▸ #review"], &["#review properties"])?;
         session.keys(b"l")?;
         let definition = session.wait_for("      ⚬ review.priority:")?;
         assert!(definition.lines().any(|line| {

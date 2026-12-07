@@ -8,6 +8,7 @@ use ardent_core::view::Fields;
 pub(crate) struct Defaults<'a> {
     pub(crate) schema: &'a TagDefinitions,
     children: BTreeMap<usize, BTreeMap<String, String>>,
+    visibility: BTreeMap<usize, bool>,
 }
 
 impl<'a> Defaults<'a> {
@@ -19,6 +20,18 @@ impl<'a> Defaults<'a> {
         let mut defaults = Self {
             schema,
             children: BTreeMap::new(),
+            visibility: tags
+                .iter()
+                .filter(|(_, assigned)| !assigned.is_empty())
+                .map(|(&index, assigned)| {
+                    (
+                        index,
+                        schema
+                            .visibility_from(&outline.nodes[index].type_tag, assigned)
+                            .value,
+                    )
+                })
+                .collect(),
         };
         if !schema.has_child_defaults() {
             return defaults;
@@ -79,7 +92,12 @@ impl<'a> Defaults<'a> {
 
     pub(crate) fn show_when_empty(&self, node: usize, type_tag: &str) -> bool {
         self.value(node, "root.show-when-empty").map_or_else(
-            || self.schema.show_when_empty(type_tag),
+            || {
+                self.visibility
+                    .get(&node)
+                    .copied()
+                    .unwrap_or_else(|| self.schema.show_when_empty(type_tag))
+            },
             |setting| setting == "true",
         )
     }

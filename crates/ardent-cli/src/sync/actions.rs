@@ -15,7 +15,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{DeletedSubtree, ViewFile};
 use ardent_format::{CreationOffers, FormatPlugin};
 
 mod choices;
@@ -29,6 +29,7 @@ pub(crate) use properties::{owner_grants, unambiguous};
 
 use super::creation_store::StoredInitialization;
 use super::{Project, Report, Run, source, source_insertion, views};
+use discovery::ReferenceSources;
 
 pub(crate) struct Selection {
     action_revision: String,
@@ -41,6 +42,7 @@ pub(crate) struct Selection {
     index: Option<usize>,
     plugin: FormatPlugin,
     creations: CreationOffers,
+    reference_sources: ReferenceSources,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
 }
@@ -55,6 +57,7 @@ pub(crate) struct PreparedEdit {
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
     pub(crate) displaced: BTreeSet<String>,
+    pub(crate) deleted: Option<Box<DeletedSubtree>>,
     pub(crate) remapped: BTreeMap<String, String>,
 }
 
@@ -92,6 +95,7 @@ impl Selection {
         bytes: Vec<u8>,
         stored: Option<StoredInitialization>,
         remapped: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
     ) -> StagedSource {
         StagedSource {
             bytes,
@@ -99,7 +103,11 @@ impl Selection {
                 .map(StoredInitialization::into_view)
                 .or_else(|| self.tags.local_view().cloned())
                 .map(|mut view| {
-                    view.remap_node_paths(remapped);
+                    view.remap_after_deletion(
+                        remapped,
+                        deleted,
+                        Some(&self.definitions.fixed_string_fields()),
+                    );
                     (self.tags.disk_revision.clone(), view)
                 }),
         }
@@ -113,14 +121,39 @@ impl Selection {
         self.tag_outline.as_ref().unwrap_or(&self.outline)
     }
 
-    fn create_offers(&self) -> impl Iterator<Item = &CreateSignature> {
+    fn create_offers(
+        &mut self,
+        child: Option<&str>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<CreationOffers> {
         let disabled = self
             .index
             .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
-        self.creations.signatures.iter().filter(move |signature| {
-            disabled
-                .is_none_or(|keys| !keys.contains(&format!("create-node {}", signature.child_type)))
-        })
+        let mut offers = CreationOffers {
+            signatures: Vec::new(),
+            rejected: self.creations.rejected.clone(),
+        };
+        for signature in &self.creations.signatures {
+            if child.is_some_and(|id| id != signature.child_type)
+                || disabled.is_some_and(|keys| {
+                    keys.contains(&format!("create-node {}", signature.child_type))
+                })
+            {
+                continue;
+            }
+            let mut signature = signature.clone();
+            if let Some(choices) = self.reference_sources.for_fields(
+                &signature.properties,
+                &self.definitions,
+                active,
+            )? && let Err(error) = choices.apply(&mut signature.properties, &self.definitions)
+            {
+                offers.rejected.insert(signature.child_type, error);
+                continue;
+            }
+            offers.signatures.push(signature);
+        }
+        Ok(offers)
     }
 }
 
@@ -130,7 +163,7 @@ fn bundled_declaration(plugin: &FormatPlugin, id: &str, package: &str, local: &s
         && id.split_once('.') == Some((plugin.namespace.as_str(), local))
 }
 
-fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
+pub(super) fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
     structure::namespaced_action_revision(
         hash,
         &plugin.name,
@@ -281,7 +314,7 @@ impl Project {
         bytes: &[u8],
         active: &dyn Fn() -> bool,
     ) -> io::Result<(Outline, String)> {
-        let (mut plugin, mut definitions) = discovery::format(self, file, Some(active))?;
+        let (mut plugin, mut definitions, _) = discovery::format(self, file, Some(active))?;
         let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, formats, &outline);
@@ -407,7 +440,8 @@ impl Project {
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
-        let (mut plugin, mut definitions) = discovery::format(self, &file, hosted)?;
+        let (mut plugin, mut definitions, reference_sources) =
+            discovery::format(self, &file, hosted)?;
         let bytes = match hosted {
             Some(active) => self.outline_source(&file, active)?,
             None => source::read_relative(&self.root, Path::new(&file))?,
@@ -471,6 +505,7 @@ impl Project {
                 index,
                 plugin,
                 creations,
+                reference_sources,
                 definitions,
             },
             disk_revision,
@@ -521,9 +556,8 @@ impl Project {
     ) -> io::Result<Vec<CreateSignature>> {
         Ok(self
             .select(parent, revision, None)?
-            .create_offers()
-            .cloned()
-            .collect())
+            .create_offers(None, &|| true)?
+            .signatures)
     }
 
     pub(crate) fn execute(
@@ -583,8 +617,8 @@ impl Selection {
             &self.file,
             &self.bytes,
             &edit.bytes,
-            &edit.remapped,
-            approved,
+            (&edit.remapped, edit.deleted.as_deref()),
+            (approved, &self.definitions),
             (&target, replacement.as_ref()),
         )?;
         let publish = match replacement {

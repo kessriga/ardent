@@ -10,6 +10,7 @@ pub(super) fn draw(
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
+    can_add_property: bool,
     can_edit_action: bool,
 ) -> Rect {
     if body.height <= 3 || body.width == 0 {
@@ -30,6 +31,9 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
+        if can_add_property {
+            actions.push((Action::AddProperty, "add property"));
+        }
         if can_edit_action {
             actions.push((Action::Edit, "edit"));
         }

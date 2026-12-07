@@ -1,5 +1,6 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
+mod add_property;
 #[cfg(test)]
 mod node_tests;
 mod preview;
@@ -64,6 +65,20 @@ impl PropertyCursor {
             .then(|| folds.selected_action_child().unwrap_or(owner))
     }
 
+    fn start_draft(&mut self, result: io::Result<Draft>) {
+        match result {
+            Ok(draft) => {
+                self.draft = Some(draft);
+                self.error = None;
+            }
+            Err(error) => {
+                self.draft = None;
+                self.error = Some(error.to_string());
+            }
+        }
+        self.error_scroll = 0;
+    }
+
     fn field_unavailable(&mut self) {
         self.draft = None;
         self.error = Some("The selected field is no longer available.".into());
@@ -120,6 +135,7 @@ pub(super) struct Draft {
     pub caret: usize,
     mode: Mode,
     target: EditTarget,
+    add_property: Option<add_property::DeclarationForm>,
     body: Option<BodyText>,
     editor: ArgumentEditor,
     lifetime: Arc<()>,
@@ -150,6 +166,7 @@ impl Draft {
                 _ => ArgumentEditor::SingleLine,
             },
             lifetime: Arc::new(()),
+            add_property: None,
             picker: None,
             choices: None,
             pending: None,
@@ -225,6 +242,9 @@ impl Draft {
     pub(super) fn edit_status(&self, width: usize) -> String {
         if self.saving() {
             return String::new();
+        }
+        if let Some(hint) = self.declaration_hint() {
+            return hint.into();
         }
         let hints: &[&str] = match self.mode {
             _ if self.value_choices().is_some() => {
@@ -404,31 +424,39 @@ impl Page {
         target: &EditTarget,
         preset: PropertyEditor,
         body: Option<BodyText>,
-    ) -> Draft {
+    ) -> io::Result<Draft> {
         let mut draft = Draft::new(target, preset, body);
-        draft.choices = self.edit_choices(target);
-        draft
+        draft.choices = self.edit_choices(target)?;
+        Ok(draft)
     }
 
-    fn edit_choices(&self, target: &EditTarget) -> Option<ValueChoices> {
+    fn choice_declaration<'a>(
+        &'a self,
+        target: &'a EditTarget,
+    ) -> Option<(Cow<'a, str>, Option<ValueType>)> {
         let doc = &self.document;
-        let (definition, fallback) = match &target.kind {
-            EditKind::ActionEnabled { .. } => {
-                (doc.definition("action.enabled"), Some(ValueType::Boolean))
-            }
-            EditKind::Declaration { field, .. } => {
+        Some(match &target.kind {
+            EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
+            EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
+                    DeclarationField::PropertyRequired => "property.required",
+                    DeclarationField::PropertyInheritValue => "property.inherit-value",
                     DeclarationField::PropertyInline => "property.inline",
                     DeclarationField::PropertyShowWhenEmpty
                     | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
                     _ => return None,
                 };
-                (doc.definition(key), Some(ValueType::Boolean))
+                (key.into(), Some(ValueType::Boolean))
             }
+            EditKind::TagField { .. } => (target.field.as_str().into(), None),
             EditKind::ChildDefault { declaration, .. }
             | EditKind::Tag { declaration, .. }
             | EditKind::UnsetTag { declaration, .. } => {
-                (doc.definition(&target.field), Some(*declaration))
+                let key = match target.field.strip_prefix("@self.") {
+                    Some(name) => Cow::Owned(format!("@self:{}.{}", target.entry, name)),
+                    None => Cow::Borrowed(target.field.as_str()),
+                };
+                (key, Some(*declaration))
             }
             EditKind::Source { .. }
             | EditKind::Stored
@@ -447,26 +475,59 @@ impl Page {
                     .edits
                     .range((node, 0)..=(node, usize::MAX))
                     .find(|(_, candidate)| same_field(target, candidate))?;
-                (doc.definition(doc.declarations.get(position)?), None)
+                (doc.declarations.get(position)?.as_str().into(), None)
             }
             _ => return None,
+        })
+    }
+
+    fn edit_choices(&self, target: &EditTarget) -> io::Result<Option<ValueChoices>> {
+        let doc = &self.document;
+        let Some((key, fallback)) = self.choice_declaration(target) else {
+            return Ok(None);
         };
-        let kind = definition.as_ref().and_then(|d| d.kind()).or(fallback)?;
-        let allowed = definition
-            .as_ref()
-            .and_then(|d| d.allowed_values.as_deref());
+        let definition = doc.definition(&key);
+        let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
+            return Ok(None);
+        };
+        let references;
+        let allowed = if kind == ValueType::Reference {
+            references = definition
+                .as_ref()
+                .map(|d| doc.reference_choices.load(d))
+                .transpose()?
+                .unwrap_or_default();
+            Some(references.as_slice())
+        } else {
+            definition
+                .as_ref()
+                .and_then(|d| d.allowed_values.as_deref())
+        };
         let required = definition.as_ref().is_some_and(|d| d.required);
-        let mut choices = ValueChoices::new(
+        let Some(mut choices) = ValueChoices::new(
             kind,
             allowed,
             required,
             &doc.tag_definitions,
             &target.original,
-        )?;
-        if matches!(target.kind, EditKind::ChildDefault { .. }) {
+        ) else {
+            return Ok(None);
+        };
+        if matches!(
+            target.kind,
+            EditKind::TagField { local: Some(_), .. }
+                | EditKind::ChildDefault { local: Some(_), .. }
+        ) && choices.options().0.is_empty()
+        {
+            return Ok(Some(ValueChoices::from_values(vec![String::new()], "")));
+        }
+        if matches!(
+            target.kind,
+            EditKind::ChildDefault { .. } | EditKind::TagField { .. }
+        ) {
             choices.allow_clear(&target.original);
         }
-        Some(choices)
+        Ok(Some(choices))
     }
 
     pub(super) fn toggle_inline(&mut self) {
@@ -537,13 +598,14 @@ impl Page {
         }) else {
             return false;
         };
-        let mut draft = self.property_draft(target, preset, None);
-        draft.picker = Some(PickerPreview::Editing);
         let mut cursor = PropertyCursor {
             list: PropertyList::Modal,
-            draft: Some(draft),
             ..PropertyCursor::default()
         };
+        cursor.start_draft(self.property_draft(target, preset, None));
+        if let Some(draft) = &mut cursor.draft {
+            draft.picker = Some(PickerPreview::Editing);
+        }
         self.select_node_property(&mut cursor, *row);
         self.cursor = Some(cursor);
         true
@@ -576,19 +638,34 @@ impl Page {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
+        if cursor
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.add_property.is_some())
+        {
+            self.restore_declaration_draft(&mut cursor);
+            self.cursor = Some(cursor);
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref()
             && !draft.saving()
             && draft.target.kind != EditKind::RefreshSource
-            && self
-                .edit_choices(&draft.target)
-                .as_ref()
-                .map(|choices| choices.options().0)
-                != draft.choices.as_ref().map(|choices| choices.options().0)
         {
-            cursor.draft = None;
-            cursor.error =
-                Some("Allowed values changed. Reopen the property to choose again.".into());
-            cursor.error_scroll = 0;
+            let error = match self.edit_choices(&draft.target) {
+                Err(error) => Some(error.to_string()),
+                Ok(choices)
+                    if choices.as_ref().map(|c| c.options().0)
+                        != draft.choices.as_ref().map(|c| c.options().0) =>
+                {
+                    Some("Allowed values changed. Reopen the property to choose again.".into())
+                }
+                Ok(_) => None,
+            };
+            if error.is_some() {
+                cursor.draft = None;
+                cursor.error = error;
+                cursor.error_scroll = 0;
+            }
         }
         if cursor.list == PropertyList::Node || cursor.saving_name() {
             self.cursor = Some(cursor);
@@ -692,13 +769,24 @@ impl Page {
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.target.kind,
-                EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
+                EditKind::Declaration { .. }
+                    | EditKind::LocalDeclaration { .. }
+                    | EditKind::ChildDefault { .. }
+                    | EditKind::TagField { .. }
             )
             && !self.row_target(cursor).is_some_and(|target| {
                 let same_subject = match (&target.kind, &draft.target.kind) {
                     (
                         EditKind::Declaration { field: new, .. },
                         EditKind::Declaration { field: old, .. },
+                    )
+                    | (
+                        EditKind::LocalDeclaration { field: new, .. },
+                        EditKind::LocalDeclaration { field: old, .. },
+                    ) => new == old,
+                    (
+                        EditKind::TagField { owner: new, .. },
+                        EditKind::TagField { owner: old, .. },
                     ) => new == old,
                     (
                         EditKind::ChildDefault {
@@ -753,7 +841,11 @@ impl Page {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };
-        if cursor.list == PropertyList::Modal
+        if cursor
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.add_property.is_none())
+            && cursor.list == PropertyList::Modal
             && cursor
                 .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
                 .is_some()
@@ -939,6 +1031,7 @@ impl Browser {
             cursor.error = Some(error.to_string());
             cursor.error_scroll = 0;
         } else {
+            let added = draft.add_property.as_ref().map(|_| draft.target.clone());
             let saved = result.ok().flatten().map(|node| super::SavedSelection {
                 node,
                 property: (cursor.list != PropertyList::Node)
@@ -952,6 +1045,12 @@ impl Browser {
             }
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);
+            }
+            if let Some(target) = added
+                && let Some(Screen::Outline(page)) =
+                    self.opened.as_mut().map(|file| &mut file.screen)
+            {
+                page.select_added_declaration(&target);
             }
         }
         true
@@ -1002,11 +1101,12 @@ impl Browser {
                 }),
                 _ => None,
             };
-            page.cursor = Some(PropertyCursor {
+            let mut cursor = PropertyCursor {
                 list: PropertyList::Node,
-                draft: Some(page.property_draft(&target, self.property_editor, body)),
                 ..PropertyCursor::default()
-            });
+            };
+            cursor.start_draft(page.property_draft(&target, self.property_editor, body));
+            page.cursor = Some(cursor);
             return true;
         };
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
@@ -1028,6 +1128,15 @@ impl Browser {
                     }
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
+                    }
+                    match draft.advance_declaration() {
+                        Ok(true) => {}
+                        result => {
+                            cursor.error = result.err();
+                            cursor.error_scroll = 0;
+                            page.cursor = Some(cursor);
+                            return true;
+                        }
                     }
                     let mut target = draft.target.clone();
                     match (&draft.picker, &target.kind) {
@@ -1085,6 +1194,7 @@ impl Browser {
                 }
                 KeyCode::Esc
                     if draft.target.kind == EditKind::RefreshSource
+                        || draft.add_property.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {
@@ -1132,9 +1242,13 @@ impl Browser {
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
                 KeyCode::Char('e') => {
-                    cursor.draft = page
-                        .row_target(&cursor)
-                        .map(|target| page.property_draft(&target, self.property_editor, None));
+                    if let Some(target) = page.row_target(&cursor) {
+                        cursor.start_draft(page.property_draft(
+                            &target,
+                            self.property_editor,
+                            None,
+                        ));
+                    }
                 }
                 KeyCode::Esc => return true,
                 _ => {}

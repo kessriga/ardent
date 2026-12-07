@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use ardent_core::outline;
-use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::tags::TAG_VIEW;
-use ardent_core::view::{self, Anchor, Fields, ViewEntry};
+use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
+use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::view::{self, Anchor, FieldValue, Fields, Status, ViewEntry};
+use ardent_core::{outline, structure};
 
 use super::{Context, Report, files, resolve, stale, tags, view_path};
 use crate::sync::views::Defaults;
@@ -20,15 +20,9 @@ pub(super) fn save(
     draft: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let EditKind::UnsetTag { declaration, .. } = &target.kind else {
-        return Err(stale());
-    };
-    if draft == target.original {
+    if matches!(target.kind, EditKind::UnsetTag { .. }) && draft == target.original {
         return Ok(());
     }
-    let value = declaration
-        .parse(draft)
-        .ok_or_else(|| io::Error::other(format!("{}: expected {declaration:?}", target.field)))?;
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let item = outline
         .nodes
@@ -62,6 +56,7 @@ pub(super) fn save(
             created: Some(view::creation_time()),
             anchor: Anchor::for_node(item),
             fields: Fields::default(),
+            properties: Default::default(),
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });
@@ -71,19 +66,70 @@ pub(super) fn save(
         .iter_mut()
         .find(|e| e.id.as_deref() == Some(&id))
         .ok_or_else(stale)?;
-    entry.fields.insert(target.field.clone(), value);
-    tags::assignment(&report.tag_definitions, Some(&item.type_tag), &entry.fields)
+    apply_to_entry(root, report, context, target, draft, entry)?;
+    tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
-    if draft.contains("@[") {
-        context.index().update_refs_after_edit(entry);
-    }
     if !active() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "The edit closed.",
         ));
     }
+    let project = root.parent().ok_or_else(stale)?;
+    let source = super::read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&source)) {
+        return Err(stale());
+    }
     stored.save(root, &path, view)
+}
+
+fn apply_to_entry(
+    root: &Path,
+    report: &Report,
+    context: &Context,
+    target: &EditTarget,
+    draft: &str,
+    entry: &mut ViewEntry,
+) -> io::Result<()> {
+    let definitions = &report.tag_definitions;
+    match &target.kind {
+        EditKind::AddProperty { member, .. } => {
+            definitions
+                .validate_new_member(&target.field, member)
+                .map_err(io::Error::other)?;
+            entry
+                .properties
+                .insert(target.field.clone(), member.clone());
+            if matches!(member, MemberDefinition::Detailed {
+                kind: ValueType::Reference, allowed_values: Some(choices), ..
+            } if !choices.is_empty())
+            {
+                context
+                    .index()
+                    .update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+            }
+        }
+        EditKind::UnsetTag { .. } => {
+            let definition = definitions
+                .entry_property_definition(entry, &target.field)
+                .ok_or_else(stale)?;
+            let value = definition.parse(draft).ok_or_else(|| {
+                io::Error::other(format!(
+                    "{}: expected a permitted {} value",
+                    target.field, definition.value_type
+                ))
+            })?;
+            super::super::reference_choices::validate(root, report, &definition, draft)?;
+            entry.fields.insert(target.field.clone(), value);
+            if draft.contains("@[") {
+                context
+                    .index()
+                    .update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+            }
+        }
+        _ => return Err(stale()),
+    }
+    Ok(())
 }
 
 pub(super) fn validate(
@@ -92,13 +138,21 @@ pub(super) fn validate(
     files: &files::Files,
     target: &EditTarget,
 ) -> io::Result<()> {
-    let EditKind::UnsetTag {
-        declaration,
-        type_tag,
-        fingerprint,
-    } = &target.kind
-    else {
-        return Err(stale());
+    let (type_tag, fingerprint) = match &target.kind {
+        EditKind::UnsetTag {
+            type_tag,
+            fingerprint,
+            ..
+        }
+        | EditKind::AddProperty {
+            owner:
+                PropertyOwner::Node {
+                    type_tag,
+                    fingerprint,
+                },
+            ..
+        } => (type_tag, fingerprint),
+        _ => return Err(stale()),
     };
     if target.plugin != TAG_VIEW || target.row_name != target.field {
         return Err(stale());
@@ -112,12 +166,79 @@ pub(super) fn validate(
         })
         .ok_or_else(stale)?;
     let schema = &report.tag_definitions;
+    let OwnerAssignments {
+        local,
+        tags: labels,
+    } = owner_assignments(report, context, outline, node, files, target)?;
+    if !target.entry.is_empty()
+        && local.and_then(|entry| entry.id.as_deref()) != Some(target.entry.as_str())
+    {
+        return Err(stale());
+    }
+    let defaults = Defaults::resolve(schema, outline, &labels);
+    if matches!(target.kind, EditKind::AddProperty { .. }) {
+        validate_declaration_owner(target, local, &defaults, node, type_tag)?;
+    }
+    if target.entry.is_empty() && local.is_some() {
+        return Err(stale());
+    }
+    let EditKind::UnsetTag { declaration, .. } = &target.kind else {
+        return Ok(());
+    };
+    if local.is_some_and(|entry| entry.fields.contains_key(&target.field)) {
+        return Err(stale());
+    }
+    let assigned = labels.get(&node).map(Vec::as_slice).unwrap_or_default();
+    let kind = if target.field.starts_with("@self.") {
+        local
+            .and_then(|entry| schema.entry_property_definition(entry, &target.field))
+            .and_then(|def| def.kind())
+    } else {
+        schema
+            .writable_instance_members(type_tag, assigned)
+            .map_err(io::Error::other)?
+            .get(&target.field)
+            .copied()
+    };
+    if kind != Some(*declaration) {
+        return Err(stale());
+    }
+    let current = if target.field == "root.show-when-empty" {
+        defaults.show_when_empty(node, type_tag).to_string()
+    } else {
+        defaults
+            .value(node, &target.field)
+            .map(str::to_owned)
+            .or_else(|| schema.prototype_value(type_tag, assigned, &target.field))
+            .unwrap_or_default()
+    };
+    if target.original != current {
+        return Err(stale());
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct OwnerAssignments<'a> {
+    local: Option<&'a ViewEntry>,
+    tags: BTreeMap<usize, Vec<String>>,
+}
+
+fn owner_assignments<'a>(
+    report: &Report,
+    context: &Context,
+    outline: &outline::Outline,
+    node: usize,
+    files: &'a files::Files,
+    target: &EditTarget,
+) -> io::Result<OwnerAssignments<'a>> {
+    let schema = &report.tag_definitions;
     let parent = outline::parent_path(&target.node)
         .filter(|_| schema.has_child_defaults())
         .and_then(|path| outline.nodes.iter().position(|n| n.path == path));
     let path = view_path(&target.file, TAG_VIEW);
     let index = context.index();
-    let mut labels = BTreeMap::new();
+    let mut assignments = OwnerAssignments::default();
     for (stored_path, stored) in files.iter().filter(|(p, _)| tags::is_tag_file(p)) {
         for entry in &stored.view.entries {
             let mut link = entry.anchor.link.clone();
@@ -125,11 +246,16 @@ pub(super) fn validate(
                 continue;
             }
             let owner = if link.path == target.node {
-                if entry.id.as_deref() != Some(&target.entry)
-                    || entry.fields.contains_key(&target.field)
+                if matches!(target.kind, EditKind::AddProperty { .. })
+                    && (link.status != Status::Confirmed
+                        || entry.anchor.link.status != Status::Confirmed
+                        || entry.anchor.link.path != target.node)
                 {
-                    return Err(stale());
+                    return Err(io::Error::other(
+                        "The property owner moved or has an unconfirmed anchor.",
+                    ));
                 }
+                assignments.local = Some(entry);
                 node
             } else if let Some(parent) = parent.filter(|&p| outline.nodes[p].path == link.path) {
                 parent
@@ -139,40 +265,52 @@ pub(super) fn validate(
             if stored_path != &path {
                 return Err(stale());
             }
-            let assigned =
-                tags::assignment(schema, Some(&outline.nodes[owner].type_tag), &entry.fields)
-                    .map_err(io::Error::other)?;
+            let assigned = tags::assignment(schema, Some(&outline.nodes[owner].type_tag), entry)
+                .map_err(io::Error::other)?;
             let ids = assigned
                 .tags
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>();
-            if labels.insert(owner, ids).is_some() {
+            if assignments.tags.insert(owner, ids).is_some() {
                 return Err(io::Error::other(tags::duplicate(&link.path)));
             }
         }
     }
-    if labels.contains_key(&node) == target.entry.is_empty() {
-        return Err(stale());
+    Ok(assignments)
+}
+
+fn validate_declaration_owner(
+    target: &EditTarget,
+    local: Option<&ViewEntry>,
+    defaults: &Defaults<'_>,
+    node: usize,
+    type_tag: &str,
+) -> io::Result<()> {
+    if local.is_some_and(|entry| entry.properties.contains_key(&target.field)) {
+        return Err(io::Error::other(format!(
+            "{}: property {:?} is already declared",
+            target.node, target.field
+        )));
     }
-    let assigned = labels.get(&node).map(Vec::as_slice).unwrap_or_default();
-    let members = schema
-        .writable_instance_members(type_tag, assigned)
-        .map_err(io::Error::other)?;
-    if members.get(&target.field) != Some(declaration) {
-        return Err(stale());
-    }
-    let defaults = Defaults::resolve(schema, outline, &labels);
-    let current = if target.field == "root.show-when-empty" {
-        defaults.show_when_empty(node, type_tag).to_string()
-    } else {
-        defaults
-            .value(node, &target.field)
-            .unwrap_or_default()
-            .into()
+    let local_final = local.and_then(|entry| entry.fields.get("tag.final"));
+    let is_final = match local_final {
+        Some(FieldValue::Flag(flag)) => *flag,
+        Some(_) => return Err(stale()),
+        None => {
+            defaults
+                .value(node, "tag.final")
+                .map(str::to_owned)
+                .or_else(|| defaults.schema.prototype_value(type_tag, &[], "tag.final"))
+                .as_deref()
+                == Some("true")
+        }
     };
-    if target.original != current {
-        return Err(stale());
+    if is_final {
+        return Err(io::Error::other(format!(
+            "{} is final and cannot declare another property",
+            target.node
+        )));
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ use ardent_core::{layout, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
-use super::{Files, Stored, parse, read_regular, serialize};
+use super::{Files, Stored, parse_view, read_regular, serialize};
 
 const RECEIPTS: &str = ".view-moves";
 const LEGACY: &str = "cache/view-move.yaml";
@@ -224,7 +224,7 @@ fn recover_one(root: &Path, movement: &Move) -> io::Result<()> {
                 files.insert(
                     path.clone(),
                     Stored {
-                        view: parse(&bytes)?,
+                        view: parse_view(path, &bytes)?,
                         digest: Some(structure::content_hash(&bytes)),
                     },
                 );

@@ -59,15 +59,19 @@ pub(super) fn edit(
     }
     match field {
         DeclarationField::PropertyInline
+        | DeclarationField::PropertyInheritValue
+        | DeclarationField::PropertyRequired
         | DeclarationField::PropertyShowWhenEmpty
         | DeclarationField::TagShowWhenEmpty => {
             mapping.set(key, draft.parse::<bool>().map_err(io::Error::other)?);
         }
-        DeclarationField::PropertyDescription | DeclarationField::TagDescription
-            if draft.is_empty() =>
+        DeclarationField::PropertyDescription
+        | DeclarationField::TagDescription
+        | DeclarationField::PropertyTargetTag
+            if updated.local.is_none() =>
         {
             mapping.remove(key);
-            // An inherited description needs an explicit null to mask its merge source.
+            // An optional field needs an explicit null to mask its merge source.
             if mapping
                 .merged(&doc.build_anchor_registry())
                 .map_err(io::Error::other)?
@@ -99,7 +103,7 @@ fn property_mapping(
         let detailed = Mapping::new_flow();
         detailed.set("value-type", &declaration);
         members.set(name, detailed);
-        // Only value-type existed; neither presentation field has aliases to detach.
+        // Only value-type existed; the other fields have no aliases to detach.
         return Ok((
             members.get_mapping(name).ok_or_else(stale)?,
             YamlValue::mapping(),

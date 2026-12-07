@@ -3,8 +3,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ardent_core::layout::ARDENT_DIR;
-use ardent_core::view::FieldValue;
+use ardent_core::view::{DeletedSubtree, FieldValue, Status};
+use ardent_core::{config, layout::ARDENT_DIR};
 
 use super::{RECORD, Target, parse, recover, require_settled, stage};
 
@@ -22,11 +22,26 @@ enum Interruption {
 }
 
 fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> {
+    let paths = BTreeMap::from([(ONE.into(), TWO.into()), (TWO.into(), ONE.into())]);
+    interrupted_change(after, at, (&paths, None))
+}
+
+fn interrupted_change(
+    after: &[u8],
+    at: Interruption,
+    change: (&BTreeMap<String, String>, Option<&DeletedSubtree>),
+) -> io::Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
     fs::create_dir_all(metadata.join("views/notes.md"))?;
     fs::create_dir_all(metadata.join("views/other.md"))?;
+    fs::write(
+        metadata.join(config::FILE_NAME),
+        format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{target: reference}}\n    fields: {{review.target: '@[{ONE}/child]'}}\n"
+        ),
+    )?;
     fs::write(root.join(SOURCE), OLD)?;
     fs::write(
         metadata.join(VIEW),
@@ -40,7 +55,6 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
             "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{note: 'See @[{ONE}/child] and @[{TWO}].'}}\n"
         ),
     )?;
-    let paths = BTreeMap::from([(ONE.into(), TWO.into()), (TWO.into(), ONE.into())]);
     let target = Target::open(root, Path::new(SOURCE), OLD)?;
     let replacement = (after != OLD).then(|| target.stage(after)).transpose()?;
     assert!(
@@ -49,8 +63,8 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
             SOURCE,
             OLD,
             after,
-            &paths,
-            &BTreeMap::new(),
+            change,
+            (&BTreeMap::new(), &Default::default()),
             (&target, replacement.as_ref())
         )?
         .is_some()
@@ -59,6 +73,84 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
         candidate.publish(&target, OLD)?;
     }
     Ok(dir)
+}
+
+#[test]
+fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Result<()> {
+    for fixed_before in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let metadata = root.join(ARDENT_DIR);
+        let tag_view = metadata.join("views/notes.md/@tags.yaml");
+        fs::create_dir_all(metadata.join("views/notes.md"))?;
+        fs::write(root.join(SOURCE), OLD)?;
+        let config_path = metadata.join(config::FILE_NAME);
+        let config_text = |fixed| {
+            let options =
+                format!("{{value-type: string, allowed-values: ['@[{ONE}]', '@[{TWO}]']}}");
+            let label = if fixed { options.as_str() } else { "string" };
+            format!(
+                "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{label: {label}, unused: {options}, target: reference}}\n"
+            )
+        };
+        let original_config = config_text(fixed_before);
+        fs::write(&config_path, &original_config)?;
+        let project = config::Config::from_yaml(&original_config).map_err(io::Error::other)?;
+        fs::write(
+            &tag_view,
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{ONE}', fingerprint: '0123456789abcdef', status: confirmed}}\n  fields: {{tags: [review], review.label: '@[{ONE}]', review.target: '@[{ONE}]'}}\n"
+            ),
+        )?;
+        let paths = [
+            (ONE.to_owned(), TWO.to_owned()),
+            (TWO.to_owned(), ONE.to_owned()),
+        ]
+        .into();
+        let target = Target::open(root, Path::new(SOURCE), OLD)?;
+        let replacement = target.stage(NEW)?;
+        let record = stage(
+            root,
+            SOURCE,
+            OLD,
+            NEW,
+            (&paths, None),
+            (&BTreeMap::new(), &project.tag_definitions),
+            (&target, Some(&replacement)),
+        )?
+        .expect("affected tag view");
+        assert_eq!(record.schema, 5);
+        let fields = record.fixed_string_fields.expect("snapshot for tag views");
+        assert_eq!(
+            fields.into_iter().collect::<Vec<_>>(),
+            if fixed_before {
+                vec!["review.label"]
+            } else {
+                vec![]
+            }
+        );
+        replacement.publish(&target, OLD)?;
+
+        let edited = config_text(!fixed_before);
+        fs::write(&config_path, &edited)?;
+        fs::remove_dir_all(metadata.join("cache"))?;
+        recover(root)?;
+        recover(root)?;
+        let view = parse(&fs::read(tag_view)?)?;
+        let entry = &view.entries[0];
+        let label = if fixed_before { ONE } else { TWO };
+        assert_eq!(
+            entry.fields["review.label"],
+            FieldValue::Text(format!("@[{label}]"))
+        );
+        assert_eq!(
+            entry.fields["review.target"],
+            FieldValue::Text(format!("@[{TWO}]"))
+        );
+        assert_eq!(fs::read_to_string(config_path)?, edited);
+        require_settled(root)?;
+    }
+    Ok(())
 }
 
 fn assert_swapped(root: &Path) -> io::Result<()> {
@@ -78,6 +170,14 @@ fn assert_swapped(root: &Path) -> io::Result<()> {
     assert_eq!(
         incoming.entries[0].fields["note"],
         FieldValue::Text(format!("See @[{TWO}/child] and @[{ONE}]."))
+    );
+    let config = config::Config::from_yaml(&fs::read_to_string(metadata.join(config::FILE_NAME))?)
+        .map_err(io::Error::other)?;
+    assert_eq!(
+        config
+            .tag_definitions
+            .tag_property_value("review", "review.target"),
+        Some(format!("@[{TWO}/child]"))
     );
     require_settled(root)
 }
@@ -100,6 +200,62 @@ fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()>
 }
 
 #[test]
+fn recover_deletion_without_renumbering_from_persisted_fingerprints() -> io::Result<()> {
+    let child = format!("{ONE}/child");
+    let unused = format!("{TWO}/unused");
+    let deleted = DeletedSubtree {
+        root: "notes.md#list.1".into(),
+        id: "0123456789abcdef0123456789abcdef".into(),
+        fingerprints: [
+            (ONE.to_owned(), "0123456789abcdef".into()),
+            (TWO.to_owned(), "fedcba9876543210".into()),
+            (child.clone(), "1010101010101010".into()),
+            (unused.clone(), "2020202020202020".into()),
+        ]
+        .into(),
+    };
+    let dir = interrupted_change(
+        b"",
+        Interruption::AfterPublication,
+        (&BTreeMap::new(), Some(&deleted)),
+    )?;
+    let root = dir.path();
+    let metadata = root.join(ARDENT_DIR);
+    let record = fs::read_to_string(metadata.join(RECORD))?;
+    let receipt: super::Receipt = ardent_core::yaml::read(&record, 4).map_err(io::Error::other)?;
+    let captured = receipt.deleted.expect("persisted deletion");
+    assert_eq!(captured.id, deleted.id);
+    assert_eq!(captured.fingerprints.len(), 3);
+    assert!(!captured.fingerprints.contains_key(&unused));
+    let before_incoming = fs::read(metadata.join(INCOMING))?;
+    let malformed = record.replace("1010101010101010", "incomplete");
+    fs::write(metadata.join(RECORD), malformed)?;
+    let error = recover(root).expect_err("invalid deleted fingerprint");
+    assert!(error.to_string().contains("Invalid saved reorder record"));
+    assert_eq!(fs::read(metadata.join(INCOMING))?, before_incoming);
+    fs::write(metadata.join(RECORD), &record)?;
+    recover(root)?;
+    let expected = deleted.reference(&child).expect("known deleted child");
+    assert_eq!(expected.status, Status::Deleted);
+    let saved = fs::read_to_string(metadata.join(config::FILE_NAME))?;
+    let config = config::Config::from_yaml(&saved).map_err(io::Error::other)?;
+    assert_eq!(config.refs.as_slice(), std::slice::from_ref(&expected));
+    let view = parse(&fs::read(metadata.join(VIEW))?)?;
+    assert_eq!(
+        view.entries[0].anchor.link,
+        deleted.reference(ONE).expect("deleted anchor")
+    );
+    // Replay with the source and config published but the incoming view still at its original revision.
+    fs::write(metadata.join(RECORD), record)?;
+    fs::write(metadata.join(INCOMING), before_incoming)?;
+    recover(root)?;
+    assert_eq!(fs::read_to_string(metadata.join(config::FILE_NAME))?, saved);
+    let view = parse(&fs::read(metadata.join(INCOMING))?)?;
+    assert!(view.entries[0].refs.contains(&expected));
+    require_settled(root)
+}
+
+#[test]
 fn byte_identical_reorder_commits_when_the_record_is_persisted() -> io::Result<()> {
     let dir = interrupted(OLD, Interruption::AfterPublication)?;
     recover(dir.path())?;
@@ -114,7 +270,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
     let metadata = root.join(ARDENT_DIR);
     let original = fs::read(metadata.join(VIEW))?;
     let receipt: super::Receipt =
-        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 2)
+        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 3)
             .map_err(io::Error::other)?;
     let error = receipt
         .finish_with(root, |path| {
@@ -148,6 +304,20 @@ fn a_conflicting_external_edit_survives_recovery() -> io::Result<()> {
     let error = recover(root).expect_err("view revision conflict");
     assert!(error.to_string().contains("deadlines.yaml"), "{error}");
     assert_eq!(fs::read_to_string(view)?, "external edit");
+    assert!(require_settled(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_conflicting_external_config_edit_survives_recovery() -> io::Result<()> {
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let root = dir.path();
+    let config = root.join(ARDENT_DIR).join(config::FILE_NAME);
+    let unrelated = "schema: 1\n# edited after the source moved\n";
+    fs::write(&config, unrelated)?;
+    let error = recover(root).expect_err("configuration revision conflict");
+    assert!(error.to_string().contains("config.yaml"), "{error}");
+    assert_eq!(fs::read_to_string(config)?, unrelated);
     assert!(require_settled(root).is_err());
     Ok(())
 }

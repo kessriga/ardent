@@ -64,6 +64,17 @@ pub(super) fn finish(
     let mut type_members = BTreeMap::new();
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
+        let local = tag_rows.local.get(&node);
+        let definition_for = |key: &str| {
+            if let Some(name) = key.strip_prefix("@self.") {
+                return Some(
+                    schema.resolve_member_choices(local?.get(name)?.property_definition()),
+                );
+            }
+            schema
+                .property_definition(key)
+                .or_else(|| details.definitions.get(key).cloned())
+        };
         let mut order = BTreeMap::new();
         let mut local_names = BTreeMap::new();
         let mut include = |key: &str| {
@@ -152,10 +163,7 @@ pub(super) fn finish(
         for key in order.keys().filter(|key| {
             !matches!(key.as_str(), "tag.actions" | "tag.children") && !present.contains(*key)
         }) {
-            let Some(definition) = schema
-                .property_definition(key)
-                .or_else(|| details.definitions.get(key).cloned())
-            else {
+            let Some(definition) = definition_for(key) else {
                 continue;
             };
             if let Some(target) =
@@ -173,7 +181,17 @@ pub(super) fn finish(
                     defaults
                         .value(node, key)
                         .map(str::to_owned)
-                        .or_else(|| schema.prototype_value(type_tag, key))
+                        .or_else(|| {
+                            schema.prototype_value(
+                                type_tag,
+                                tag_rows
+                                    .labels
+                                    .get(&node)
+                                    .map(Vec::as_slice)
+                                    .unwrap_or_default(),
+                                key,
+                            )
+                        })
                         .unwrap_or_default()
                 },
                 inline: definition.inline,
@@ -194,8 +212,11 @@ pub(super) fn finish(
             {
                 local_names.insert(key.clone(), row.name.clone());
             }
+            let node_owned = declaration
+                .as_deref()
+                .is_some_and(|key| key.starts_with("@self."));
             entries.push((
-                (from_view, rank.unwrap_or(usize::MAX)),
+                (node_owned, from_view, rank.unwrap_or(usize::MAX)),
                 row,
                 key,
                 edits.remove(&position),
@@ -216,10 +237,15 @@ pub(super) fn finish(
             let position = (node, rows.len());
             if let Some(key) = key {
                 let declaration = declared(&key);
-                if let Entry::Vacant(slot) = definitions.entry(declaration.clone())
-                    && let Some(definition) = schema
-                        .property_definition(&declaration)
-                        .or_else(|| details.definitions.get(&key).cloned())
+                let local_key = declaration.strip_prefix("@self.").and_then(|name| {
+                    tag_rows
+                        .writable_entries
+                        .get(&node)
+                        .map(|id| format!("@self:{id}.{name}"))
+                });
+                if let Entry::Vacant(slot) =
+                    definitions.entry(local_key.clone().unwrap_or_else(|| declaration.clone()))
+                    && let Some(definition) = definition_for(&declaration)
                 {
                     slot.insert(definition);
                 }
@@ -234,7 +260,7 @@ pub(super) fn finish(
                 {
                     row.name = (*label).to_owned();
                 }
-                declarations.insert(position, key);
+                declarations.insert(position, local_key.unwrap_or(key));
             }
             if let Some(edit) = edit {
                 edits.insert(position, edit);
@@ -246,9 +272,9 @@ pub(super) fn finish(
 }
 
 /// Attach typed write targets after placeholder rows have acquired their effective display values.
-pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<usize, String>) {
+pub(super) fn attach_unset(doc: &mut Document, file: &str) {
     let mut member_cache = BTreeMap::new();
-    for (&node, entry) in entries {
+    for (&node, entry) in &doc.tag_entries {
         let item = &doc.outline.nodes[node];
         let assigned = doc
             .tags
@@ -266,7 +292,22 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<us
             });
         let Some(members) = members else { continue };
         for (&position, key) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
-            let Some(&declaration) = members.get(key) else {
+            let local = key.strip_prefix("@self:").and_then(|id| id.split_once('.'));
+            let (field, declaration) = if let Some((id, name)) = local {
+                if id != entry {
+                    continue;
+                }
+                let Some(kind) = doc
+                    .property_definitions
+                    .get(key)
+                    .and_then(PropertyDefinition::kind)
+                else {
+                    continue;
+                };
+                (format!("@self.{name}"), kind)
+            } else if let Some(&kind) = members.get(key) {
+                (key.clone(), kind)
+            } else {
                 continue;
             };
             doc.edits.entry(position).or_insert_with(|| EditTarget {
@@ -279,8 +320,8 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str, entries: &BTreeMap<us
                 node: item.path.clone(),
                 plugin: tags::TAG_VIEW.into(),
                 entry: entry.clone(),
-                row_name: key.clone(),
-                field: key.clone(),
+                row_name: field.clone(),
+                field,
                 original: doc.properties[&node][position.1].value.clone(),
             });
         }
@@ -329,12 +370,14 @@ tag-definitions:
             "review.missing",
             "review.done",
             "review.count",
+            "@self.last",
         ];
         let supplied = [
             ("root.tags", ""),
             ("review.note", ""),
             ("review.done", "false"),
             ("review.count", "0"),
+            ("scanner-property", "native"),
         ];
         let declarations = supplied
             .iter()
@@ -364,6 +407,17 @@ tag-definitions:
             &Details::default(),
             &TagRows {
                 members: [(0, members.map(str::to_owned).into())].into(),
+                local: [(
+                    0,
+                    [(
+                        "last".into(),
+                        tags::MemberDefinition::Type(tags::ValueType::String),
+                    )]
+                    .into_iter()
+                    .collect(),
+                )]
+                .into(),
+                writable_entries: [(0, "abcd".into())].into(),
                 ..TagRows::default()
             },
             &Defaults::resolve(
@@ -390,7 +444,9 @@ tag-definitions:
                 ("hint", ""),
                 ("missing", ""),
                 ("done", "false"),
-                ("count", "0")
+                ("count", "0"),
+                ("scanner-property", "native"),
+                ("last", ""),
             ]
         );
         assert!(

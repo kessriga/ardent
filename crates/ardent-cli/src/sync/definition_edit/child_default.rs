@@ -4,7 +4,7 @@ use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::FieldValue;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
-use yaml_edit::{Document, ScalarValue};
+use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 
 use super::{mapping_at, stale};
 use crate::config_edit;
@@ -47,12 +47,37 @@ pub(super) fn edit(
         current.section,
         [owner.as_str(), "child-defaults", child],
     )?;
+    let value = if draft.is_empty() {
+        None
+    } else {
+        Some(declaration.parse(draft).ok_or_else(stale)?)
+    };
+    set_value(doc, &mapping, &resolved, key, value)
+}
+
+pub(super) fn set_value(
+    doc: &Document,
+    mapping: &Mapping,
+    resolved: &YamlValue,
+    key: &str,
+    value: Option<FieldValue>,
+) -> io::Result<()> {
     let fields = resolved.as_mapping().ok_or_else(stale)?;
     if let Some(previous) = fields.get(key) {
-        config_edit::detach_aliases(doc, &mapping, key, || Ok(previous.clone()))
+        config_edit::detach_aliases(doc, mapping, key, || Ok(previous.clone()))
             .map_err(io::Error::other)?;
     }
-    if draft.is_empty() {
+    if let Some(value) = value {
+        let scalar = match value {
+            FieldValue::Flag(v) => ScalarValue::from(v),
+            FieldValue::Text(v) => ScalarValue::double_quoted(v),
+            FieldValue::Integer(v) => ScalarValue::from(v),
+            FieldValue::Unsigned(v) => ScalarValue::parse(v.to_string()),
+            FieldValue::Number(v) => ScalarValue::from(v),
+            FieldValue::Texts(_) => return Err(stale()),
+        };
+        mapping.set(key, scalar);
+    } else {
         mapping.remove(key);
         // Keep sibling values when removing a default supplied by a YAML merge.
         if mapping.contains_key("<<")
@@ -69,16 +94,6 @@ pub(super) fn edit(
             }
             mapping.remove("<<");
         }
-    } else {
-        let value = match declaration.parse(draft).ok_or_else(stale)? {
-            FieldValue::Flag(v) => ScalarValue::from(v),
-            FieldValue::Text(v) => ScalarValue::double_quoted(v),
-            FieldValue::Integer(v) => ScalarValue::from(v),
-            FieldValue::Unsigned(v) => ScalarValue::parse(v.to_string()),
-            FieldValue::Number(v) => ScalarValue::from(v),
-            FieldValue::Texts(_) => return Err(stale()),
-        };
-        mapping.set(key, value);
     }
     Ok(())
 }

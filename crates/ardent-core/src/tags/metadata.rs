@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions};
+use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions, builtins};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 
@@ -51,16 +51,56 @@ pub struct TagMetadata {
 }
 
 impl TagDefinitions {
-    /// Intrinsic values supplied by the prototype when an entity has no more specific binding.
-    pub fn prototype_value(&self, type_tag: &str, key: &str) -> Option<String> {
+    /// A tag can inspect its own field even when instances may not inherit its value.
+    pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
+        self.local_tag_field(owner, key)
+            .or_else(|| self.prototype_value(owner, &[], key))
+    }
+
+    pub fn local_tag_field(&self, owner: &str, key: &str) -> Option<String> {
+        let value = self.custom.get(owner)?.fields.get(key)?;
+        self.declared_property_definition(key)?
+            .kind()?
+            .display(&value.value())
+    }
+
+    /// The value supplied by a node's type and assigned tags when its own bindings and named defaults are absent.
+    pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
+        let definition = self.declared_property_definition(key)?;
+        if !definition.inherit_value {
+            return builtins::default_value(key).map(str::to_owned);
+        }
         match key {
-            "tag.final" => Some(self.is_final(type_tag).to_string()),
-            "node.edit-action" => self.edit_action(type_tag).map(|edit| match edit.action {
-                PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                PrimaryAction::SetContents => "@set-contents".into(),
-            }),
-            "root.show-when-empty" => Some(self.show_when_empty(type_tag).to_string()),
-            _ => None,
+            "node.edit-action" => self
+                .edit_action_from(type_tag, tags)
+                .map(|(_, edit)| match edit.action {
+                    PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
+                    PrimaryAction::SetContents => "@set-contents".into(),
+                }),
+            "root.show-when-empty" => Some(self.visibility_from(type_tag, tags).value.to_string()),
+            _ if key == "tag.color" || self.project_property_source(key).is_some() => {
+                let mut inherited = None;
+                self.visit_prototypes(
+                    Some(type_tag)
+                        .filter(|id| self.contains_tag(id))
+                        .into_iter()
+                        .chain(tags.iter().map(String::as_str)),
+                    |owner| {
+                        if let Some(tag) = self.custom.get(owner) {
+                            if key == "tag.color" {
+                                inherited = Some(tag.color.to_string());
+                            } else if let Some(value) = tag.fields.get(key) {
+                                inherited = definition
+                                    .kind()
+                                    .and_then(|kind| kind.display(&value.value()));
+                            }
+                        }
+                    },
+                )
+                .ok()?;
+                inherited
+            }
+            _ => builtins::default_value(key).map(str::to_owned),
         }
     }
 
@@ -140,22 +180,34 @@ impl TagDefinitions {
 
     /// The tag whose primary edit applies to instances of this type.
     pub fn edit_action_source(&self, type_tag: &str) -> Option<(&str, NodeEditDeclaration)> {
+        self.edit_action_from(type_tag, &[])
+    }
+
+    fn edit_action_from(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Option<(&str, NodeEditDeclaration)> {
         let mut action = None;
-        self.visit_prototypes(std::iter::once(type_tag), |id| {
-            if id == NODE {
-                action = Some((
-                    NODE,
-                    NodeEditDeclaration {
-                        action: PrimaryAction::SetProperty("root.name".into()),
-                        editor: ArgumentEditor::SingleLine,
-                    },
-                ));
-            } else if let Some((owner, tag)) = self.formats.get_key_value(id)
-                && let Some(declaration) = &tag.edit_action
-            {
-                action = Some((owner.as_str(), declaration.clone()));
-            }
-        })
+        let kind = Some(type_tag).filter(|id| self.contains_tag(id));
+        self.visit_prototypes(
+            kind.into_iter().chain(tags.iter().map(String::as_str)),
+            |id| {
+                if id == NODE {
+                    action = Some((
+                        NODE,
+                        NodeEditDeclaration {
+                            action: PrimaryAction::SetProperty("root.name".into()),
+                            editor: ArgumentEditor::SingleLine,
+                        },
+                    ));
+                } else if let Some((owner, tag)) = self.formats.get_key_value(id)
+                    && let Some(declaration) = &tag.edit_action
+                {
+                    action = Some((owner.as_str(), declaration.clone()));
+                }
+            },
+        )
         .ok()?;
         action
     }
@@ -166,6 +218,14 @@ impl TagDefinitions {
     }
 
     pub fn show_when_empty_source<'a>(&'a self, type_tag: &'a str) -> ShowWhenEmpty<'a> {
+        self.visibility_from(type_tag, &[])
+    }
+
+    pub fn visibility_from<'a>(
+        &'a self,
+        type_tag: &'a str,
+        tags: &'a [String],
+    ) -> ShowWhenEmpty<'a> {
         let local = |owner: &'a str| {
             let project = self
                 .extensions
@@ -188,19 +248,20 @@ impl TagDefinitions {
                     source: DeclarationSource::Format,
                 })
         };
-        if let Some(value) = local(type_tag) {
-            return value;
-        }
         let mut effective = local(ROOT).unwrap_or(ShowWhenEmpty {
             value: true,
             owner: ROOT,
             source: DeclarationSource::Core,
         });
-        let _ = self.visit_prototypes(std::iter::once(type_tag), |id| {
-            if let Some(value) = local(id) {
-                effective = value;
-            }
-        });
+        let kind = Some(type_tag).filter(|id| self.contains_tag(id));
+        let _ = self.visit_prototypes(
+            kind.into_iter().chain(tags.iter().map(String::as_str)),
+            |id| {
+                if let Some(value) = local(id) {
+                    effective = value;
+                }
+            },
+        );
         effective
     }
 
@@ -240,7 +301,7 @@ impl TagDefinitions {
         self.visit_prototypes(tags, |owner| match owner {
             ROOT => {}
             TAG => {
-                verbs.insert(SetProperty);
+                verbs.extend([SetProperty, ActionVerb::AddProperty]);
             }
             NODE => verbs.extend([CreateNode, MoveNode, DeleteNode]),
             _ => self.declared_actions(owner, |verb, _| {
@@ -276,7 +337,8 @@ impl TagDefinitions {
             .collect())
     }
 
-    fn is_final(&self, id: &str) -> bool {
+    /// Whether this tag is closed to new declarations. Unknown IDs are closed.
+    pub fn is_final(&self, id: &str) -> bool {
         self.custom
             .get(id)
             .map(|tag| tag.is_final)

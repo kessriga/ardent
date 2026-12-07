@@ -257,14 +257,15 @@ impl Selection {
     ) -> io::Result<AvailableActions> {
         let revision = self.action_revision.clone();
         let set_property = self.available_properties()?;
+        let creations = self.create_offers(None, active)?;
         Ok(AvailableActions {
             revision,
             set_property,
             node_edits: self.node_action_offers()?,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
-            create: self.create_offers().cloned().collect(),
-            rejected_creations: self.creations.rejected.clone(),
+            create: creations.signatures,
+            rejected_creations: creations.rejected,
         })
     }
 }
@@ -278,9 +279,10 @@ impl Selection {
             return Ok(self.deletion()?.is_some());
         }
         if let Some(child) = key.strip_prefix("create-node ") {
-            return Ok(self
-                .create_offers()
-                .any(|action| action.child_type == child));
+            return Ok(!self
+                .create_offers(Some(child), &|| true)?
+                .signatures
+                .is_empty());
         }
         if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
@@ -531,11 +533,18 @@ impl Selection {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
+        let path = outline.nodes[index].path.clone();
+        let original_path = &self.outline.nodes[grant.target].path;
+        let remapped = (key == "root.name" && *original_path != path)
+            .then(|| (original_path.clone(), path.clone()))
+            .into_iter()
+            .collect();
         Ok(PreparedEdit {
             stored: None,
-            remapped: Default::default(),
+            deleted: None,
+            remapped,
             bytes: candidate,
-            path: outline.nodes[index].path.clone(),
+            path,
             displaced,
         })
     }

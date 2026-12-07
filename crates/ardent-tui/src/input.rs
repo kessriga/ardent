@@ -68,6 +68,10 @@ impl Browser {
             self.show_key_hints = !self.show_key_hints;
             return false;
         }
+        if action == Some(Action::AddProperty) && context == Context::Inspector {
+            self.start_add_property();
+            return false;
+        }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);

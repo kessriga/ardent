@@ -120,6 +120,7 @@ dependencies = [
  "clap",
  "console",
  "exacl",
+ "getrandom 0.4.3",
  "ignore",
  "notify",
  "rustix",

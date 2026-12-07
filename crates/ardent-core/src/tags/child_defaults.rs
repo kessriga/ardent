@@ -77,7 +77,7 @@ impl TagDefinitions {
     fn child_default_kind(&self, key: &str) -> Option<ValueType> {
         match key {
             "root.description" => Some(ValueType::String),
-            "root.show-when-empty" => Some(ValueType::Boolean),
+            "root.show-when-empty" | "tag.final" => Some(ValueType::Boolean),
             _ => self
                 .project_property_source(key)
                 .map(|(_, m)| m.settings().0),
@@ -123,6 +123,32 @@ impl TagDefinitions {
             }
         }
         Ok(())
+    }
+
+    /// All explicitly configured tag values and child defaults that use this declaration.
+    pub fn configured_property_values<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> impl Iterator<Item = (&'a str, FieldValue)> {
+        let fields = self
+            .custom
+            .iter()
+            .filter_map(move |(id, tag)| Some((id.as_str(), tag.fields.get(key)?.value())));
+        let defaults = self
+            .custom
+            .iter()
+            .map(|(id, tag)| (id, &tag.child_defaults))
+            .chain(
+                self.extensions
+                    .iter()
+                    .map(|(id, tag)| (id, &tag.child_defaults)),
+            )
+            .flat_map(move |(owner, children)| {
+                children
+                    .values()
+                    .filter_map(move |values| Some((owner.as_str(), values.get(key)?.value())))
+            });
+        fields.chain(defaults)
     }
 
     fn declared_child_defaults(&self, owner: &str) -> impl Iterator<Item = &ChildDefaults> {

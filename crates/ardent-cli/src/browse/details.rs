@@ -16,6 +16,7 @@ use ardent_tui::Document;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
+    pub(super) sources: Arc<[(String, Option<String>)]>,
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,
     pub(super) compilation_dir: Option<PathBuf>,
@@ -23,6 +24,7 @@ pub(super) struct DocumentPlugins {
     pub(super) tag_definitions: TagDefinitions,
     pub(super) positions: crate::sync::views::identity::Snapshot,
     pub(super) authored_view_nodes: BTreeSet<String>,
+    pub(super) orphaned_references: Arc<BTreeSet<String>>,
     pub(super) conflicting_tag_nodes: BTreeSet<String>,
     format_metadata: BTreeMap<(String, String), BTreeMap<String, FormatTag>>,
     cached: Option<Cached>,

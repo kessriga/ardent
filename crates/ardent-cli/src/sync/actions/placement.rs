@@ -157,6 +157,7 @@ impl Selection {
         };
         Ok(Some(PreparedEdit {
             stored: None,
+            deleted: None,
             displaced: remapped.keys().cloned().collect(),
             remapped,
             bytes: rotation.bytes,

@@ -1,9 +1,13 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use indexmap::IndexMap;
 
-use super::{FieldValue, Reference, Status, ViewEntry, ViewFile};
+use super::{
+    DeletedSubtree, FieldValue, Reference, Status, ViewEntry, ViewFile, deleted,
+    deleted_original_path,
+};
 use crate::outline::{self, Node, Outline};
+use crate::tags::{DeclarationValue, MemberDefinition, Members, ValueType};
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
@@ -12,13 +16,23 @@ struct Target<'a> {
     node: &'a Node,
 }
 
+fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: &str) -> bool {
+    let Some(project) = project else { return false };
+    match key.strip_prefix("@self.") {
+        Some(name) => local
+            .get(name)
+            .is_some_and(MemberDefinition::is_fixed_string),
+        None => project.contains(key),
+    }
+}
+
 /// Source assignments recovered before their project children are composed.
 #[derive(Default)]
 pub struct ParentMoves(BTreeMap<String, Reference>);
 
 impl ParentMoves {
     pub fn record(&mut self, original: &str, recovered: &Reference) {
-        if original != recovered.path && recovered.status != Status::Orphan {
+        if original != recovered.path && !recovered.status.is_orphan() {
             self.0.insert(original.into(), recovered.clone());
         }
     }
@@ -92,6 +106,9 @@ impl<'a> AnchorIndex<'a> {
     }
 
     fn exact_target(&self, path: &str, fingerprint: Option<&str>) -> Option<(&Target<'a>, Status)> {
+        if path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         if let Some(target) = self.paths.get(path) {
             return Some((target, Status::Confirmed));
         }
@@ -100,6 +117,17 @@ impl<'a> AnchorIndex<'a> {
         (target.node.source_range().is_none()
             || fingerprint == Some(target.node.fingerprint.as_str()))
         .then_some((target, status))
+    }
+
+    /// Capture the current target when a reference is first authored.
+    pub fn reference(&self, path: &str) -> Option<Reference> {
+        let (target, status) = self.exact_target(path, None)?;
+        Some(Reference {
+            path: target.node.path.clone(),
+            fingerprint: target.node.fingerprint.clone(),
+            status,
+            was: (status == Status::Unconfirmed).then(|| path.to_owned()),
+        })
     }
 
     /// All current node paths sharing a fingerprint, across the indexed outlines.
@@ -124,6 +152,9 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a surviving path without drawing conclusions from missing or unreadable outlines.
     pub fn resolve_exact(&self, link: &mut Reference) -> Option<&'a str> {
+        if link.path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         let (target, status) = self
             .exact_target(&link.path, Some(&link.fingerprint))
             .or_else(|| {
@@ -145,6 +176,9 @@ impl<'a> AnchorIndex<'a> {
 
     /// Refresh a link and return the source that owns its target, retrying previously orphaned links.
     pub fn resolve(&self, link: &mut Reference) -> Option<&'a str> {
+        if link.path.starts_with(deleted::PREFIX) {
+            return None;
+        }
         if let Some(file) = self.resolve_exact(link) {
             return Some(file);
         }
@@ -182,23 +216,28 @@ impl<'a> AnchorIndex<'a> {
     }
 
     /// Rewrite inline node paths and rebuild refs in their order of first appearance.
-    pub fn resolve_refs(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, Self::resolve);
+    pub fn resolve_refs(&self, entry: &mut ViewEntry, project: Option<&BTreeSet<String>>) {
+        self.rebuild_refs(entry, project, Self::resolve);
     }
 
     /// Update only references whose exact paths exist in the available outlines.
-    pub fn resolve_exact_refs(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, Self::resolve_exact);
+    pub fn resolve_exact_refs(&self, entry: &mut ViewEntry, project: Option<&BTreeSet<String>>) {
+        self.rebuild_refs(entry, project, Self::resolve_exact);
     }
 
     /// Rebuild the list after a field edit, retaining the metadata of references still present.
-    pub fn update_refs_after_edit(&self, entry: &mut ViewEntry) {
-        self.rebuild_refs(entry, |_, _| None);
+    pub fn update_refs_after_edit(
+        &self,
+        entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
+    ) {
+        self.rebuild_refs(entry, project, |_, _| None);
     }
 
     fn rebuild_refs(
         &self,
         entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
         resolve: fn(&Self, &mut Reference) -> Option<&'a str>,
     ) {
         let previous = std::mem::take(&mut entry.refs)
@@ -210,17 +249,9 @@ impl<'a> AnchorIndex<'a> {
             })
             .collect();
         let mut refs = IndexMap::new();
-        for field in entry.fields.values_mut() {
-            match field {
-                FieldValue::Text(text) => self.rewrite_text(text, &previous, &mut refs),
-                FieldValue::Texts(texts) => {
-                    for text in texts {
-                        self.rewrite_text(text, &previous, &mut refs);
-                    }
-                }
-                _ => {}
-            }
-        }
+        entry.visit_reference_texts_mut(project, |text| {
+            self.rewrite_text(text, &previous, &mut refs)
+        });
         entry.refs = refs.into_values().collect();
     }
 
@@ -233,15 +264,8 @@ impl<'a> AnchorIndex<'a> {
         rewrite_paths(text, |path| {
             let link = if let Some(link) = previous.get(path) {
                 link.clone()
-            } else if let Some((target, status)) = self.exact_target(path, None) {
-                Reference {
-                    path: target.node.path.clone(),
-                    fingerprint: target.node.fingerprint.clone(),
-                    status,
-                    was: (status == Status::Unconfirmed).then(|| path.to_owned()),
-                }
             } else {
-                return None;
+                self.reference(path)?
             };
             let replacement = (link.path != path).then(|| link.path.clone());
             refs.entry(link.path.clone()).or_insert(link);
@@ -253,9 +277,19 @@ impl<'a> AnchorIndex<'a> {
 impl ViewFile {
     /// Apply a verified sibling permutation once to links in this file, including project-defined children.
     pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
+        self.remap_after_deletion(paths, None, None)
+    }
+
+    /// Apply deletion and survivor correspondence against the same original addresses.
+    pub fn remap_after_deletion(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
+        project: Option<&BTreeSet<String>>,
+    ) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
-            changed |= entry.remap_node_paths(paths);
+            changed |= entry.remap_node_paths(paths, deleted, project);
         }
         changed
     }
@@ -263,7 +297,16 @@ impl ViewFile {
 
 impl ViewEntry {
     /// Visit each node path whose position an authored entry can distinguish, in stored order.
-    pub fn visit_node_paths(&self, mut visit: impl FnMut(&str)) {
+    pub fn visit_node_paths(
+        &self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&str),
+    ) {
+        let mut visit = |path: &str| {
+            if !path.starts_with(deleted::PREFIX) {
+                visit(path);
+            }
+        };
         visit(&self.anchor.link.path);
         for path in &self.disabled_action_candidates {
             visit(path);
@@ -276,49 +319,124 @@ impl ViewEntry {
                 visit(&text[range]);
             }
         };
-        for field in self.fields.values() {
+        for (key, field) in &self.fields {
+            if fixed_string_field(project, &self.properties, key) {
+                continue;
+            }
             match field {
                 FieldValue::Text(text) => visit_text(text),
                 FieldValue::Texts(texts) => texts.iter().for_each(|s| visit_text(s)),
                 _ => {}
             }
         }
+        for member in self.properties.values() {
+            if let MemberDefinition::Detailed {
+                kind: ValueType::Reference,
+                allowed_values: Some(choices),
+                ..
+            } = member
+            {
+                for choice in choices {
+                    if let DeclarationValue::Text(text) = choice {
+                        visit_text(text);
+                    }
+                }
+            }
+        }
     }
 
-    pub(super) fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
-        if paths.is_empty() {
+    pub(super) fn remap_node_paths(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
+        project: Option<&BTreeSet<String>>,
+    ) -> bool {
+        if paths.is_empty() && deleted.is_none() {
             return false;
         }
-        let remap = |path: &str| outline::remap_path(paths, path);
+        let survivor = |path: &str| {
+            if path.starts_with(deleted::PREFIX) {
+                None
+            } else {
+                outline::remap_path(paths, path)
+            }
+        };
         let mut changed = false;
         for link in std::iter::once(&mut self.anchor.link).chain(&mut self.refs) {
-            if let Some(new) = remap(&link.path) {
+            if deleted.is_some_and(|subtree| link.retire(subtree)) {
+                changed = true;
+            } else if let Some(new) = survivor(&link.path) {
                 link.path = new;
                 changed = true;
             }
         }
-        self.disabled_action_candidates = std::mem::take(&mut self.disabled_action_candidates)
-            .into_iter()
-            .map(|path| match remap(&path) {
-                Some(new) => {
-                    changed = true;
-                    new
+        let candidates = std::mem::take(&mut self.disabled_action_candidates);
+        for path in candidates {
+            if self.anchor.link.status == Status::Deleted
+                || deleted.is_some_and(|d| d.address(&path).is_some())
+            {
+                changed = true;
+                continue;
+            }
+            if let Some(new) = survivor(&path) {
+                changed = true;
+                self.disabled_action_candidates.insert(new);
+            } else {
+                self.disabled_action_candidates.insert(path);
+            }
+        }
+        let mut added = HashMap::new();
+        self.visit_reference_texts_mut(project, |text| {
+            changed |= rewrite_paths(text, |path| {
+                if let Some(link) = deleted.and_then(|subtree| subtree.reference(path)) {
+                    let address = link.path.clone();
+                    added.entry(address.clone()).or_insert(link);
+                    Some(address)
+                } else {
+                    survivor(path)
                 }
-                None => path,
-            })
-            .collect();
-        for field in self.fields.values_mut() {
+            });
+        });
+        for link in &self.refs {
+            added.remove(&link.path);
+        }
+        if !added.is_empty() || (changed && project.is_some()) {
+            self.refs.extend(added.into_values());
+            // Metadata captured before the first sync must still follow marker order in the journaled view.
+            AnchorIndex::new([]).update_refs_after_edit(self, project);
+        }
+        changed
+    }
+
+    fn visit_reference_texts_mut(
+        &mut self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&mut String),
+    ) {
+        for (key, field) in &mut self.fields {
+            if fixed_string_field(project, &self.properties, key) {
+                continue;
+            }
             match field {
-                FieldValue::Text(text) => changed |= rewrite_paths(text, remap),
-                FieldValue::Texts(texts) => {
-                    for text in texts {
-                        changed |= rewrite_paths(text, remap);
-                    }
-                }
+                FieldValue::Text(text) => visit(text),
+                FieldValue::Texts(texts) => texts.iter_mut().for_each(&mut visit),
                 _ => {}
             }
         }
-        changed
+        for member in self.properties.values_mut() {
+            if let MemberDefinition::Detailed {
+                kind: ValueType::Reference,
+                allowed_values: Some(choices),
+                ..
+            } = member
+            {
+                for choice in choices {
+                    if let DeclarationValue::Text(text) = choice {
+                        visit(text);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -341,7 +459,8 @@ fn rewrite_paths(text: &mut String, mut target: impl FnMut(&str) -> Option<Strin
     true
 }
 
-fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+/// Byte ranges of node paths inside inline `@[...]` markers, excluding the delimiters.
+pub fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
     let mut scan = 0;
     std::iter::from_fn(move || {
         let start = scan + text[scan..].find("@[")? + 2;
@@ -349,6 +468,19 @@ fn reference_ranges(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> 
         scan = end + 1;
         Some(start..end)
     })
+}
+
+impl Reference {
+    /// Read the node path when the entire field contains a single stored reference.
+    pub fn path_in_text(text: &str) -> Option<&str> {
+        let body = text.strip_prefix("@[")?;
+        let end = reference_end(body)?;
+        let path = &body[..end];
+        (end > 0
+            && end + 1 == body.len()
+            && (!path.starts_with(deleted::PREFIX) || deleted_original_path(path).is_some()))
+        .then_some(path)
+    }
 }
 
 fn reference_end(text: &str) -> Option<usize> {

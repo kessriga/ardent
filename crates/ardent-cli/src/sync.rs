@@ -12,9 +12,10 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
     FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin,
@@ -23,6 +24,7 @@ use ignore::gitignore::Gitignore;
 
 pub(crate) mod actions;
 mod cache_names;
+mod config_references;
 mod definition_edit;
 mod project_reads;
 pub(crate) use project_reads::SourceSnapshots;
@@ -90,12 +92,14 @@ pub struct Report {
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
     pub(crate) authored_view_nodes: BTreeSet<String>,
+    pub(crate) orphaned_references: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
     // A hosted plan supplies approved tag revisions and receives the revisions written by sync.
     reviewed_tags: actions::TagRevisions,
     positions: BTreeMap<String, String>,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
+    config_reference_source: Option<String>,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -190,13 +194,13 @@ fn run_with_lock(
         Run::Once => settings::Read::Full,
         Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
-    let config = settings::load(root, user_dir.as_deref(), parse)?;
-    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
-    let (mut patterns, overrides) =
-        project_patterns(root, &config).map_err(|source| SyncError::Pattern {
-            path: ardent_dir.join(config::FILE_NAME),
-            source,
-        })?;
+    let settings = || settings::load_snapshot(root, user_dir.as_deref(), parse);
+    let pattern_error = |source| SyncError::Pattern {
+        path: ardent_dir.join(config::FILE_NAME),
+        source,
+    };
+    let (mut config, mut text) = settings()?;
+    let (mut patterns, mut overrides) = project_patterns(root, &config).map_err(pattern_error)?;
     let _lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
@@ -207,7 +211,18 @@ fn run_with_lock(
             path: ardent_dir.clone(),
             source,
         })?;
+    // A competing edit or an interrupted reorder can change the config before we acquire the lock.
+    let path = ardent_dir.join(config::FILE_NAME);
+    if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {
+        drop(overrides);
+        (config, text) = settings()?;
+        (patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
+    }
+    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
     let mut report = Report {
+        config_reference_source: (matches!(mode, Run::Edit { .. })
+            || config_references::has_references(&config))
+        .then_some(text),
         reviewed_tags: track_tags.clone(),
         ..Report::default()
     };
@@ -299,6 +314,10 @@ fn run_with_lock(
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
     let mut preparation =
         startup_status.map(|status| startup::Preparation::new(&walk.files, &plugins, status));
+    let reference_file = match mode {
+        Run::Edit { value, .. } => Reference::path_in_text(value).map(actions::source_file),
+        _ => None,
+    };
     for file in &walk.files {
         let plugin = &mut plugins[file.format];
         let verify = match mode {
@@ -306,7 +325,8 @@ fn run_with_lock(
             Run::Edit { target, .. } => Some(target.file.as_str()),
             Run::Once => None,
         };
-        let check = if verify == Some(file.path.as_str()) {
+        let same_file = Some(file.path.as_str());
+        let check = if verify == same_file || reference_file.as_deref() == same_file {
             SourceCheck::Content
         } else {
             SourceCheck::Stamp
@@ -362,6 +382,12 @@ fn run_with_lock(
         _ => None,
     };
     let edited_format_tag = match &mode {
+        Run::Edit { target, .. } if let EditKind::AddProperty { owner, .. } = &target.kind => {
+            Some(match owner {
+                PropertyOwner::Tag(id) => id.as_str(),
+                PropertyOwner::Node { type_tag, .. } => type_tag.as_str(),
+            })
+        }
         Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
             Some(type_tag.as_str()).filter(|id| id.contains('.'))
         }
@@ -400,7 +426,25 @@ fn run_with_lock(
     .filter(|id| !report.tag_definitions.contains_tag(id));
     tag_definitions::resolve(
         &mut report.tag_definitions,
-        edited_format_tag,
+        match &mode {
+            Run::Edit { target, .. }
+                if matches!(
+                    target.kind,
+                    EditKind::AddProperty { .. }
+                        | EditKind::Declaration {
+                            field: DeclarationField::PropertyTargetTag,
+                            ..
+                        }
+                        | EditKind::LocalDeclaration {
+                            field: DeclarationField::PropertyTargetTag,
+                            ..
+                        }
+                ) =>
+            {
+                tag_definitions::Catalog::All
+            }
+            _ => tag_definitions::Catalog::Referenced(edited_format_tag),
+        },
         tag_definitions::Packages {
             formats: &mut plugins,
             views: tag_definitions::ViewDeclarations::from_views(&views).map_err(|reason| {
@@ -438,7 +482,12 @@ fn run_with_lock(
             EditKind::Stored
             | EditKind::UnsetStored { .. }
             | EditKind::Tag { .. }
-            | EditKind::UnsetTag { .. } => views::commit(
+            | EditKind::UnsetTag { .. }
+            | EditKind::LocalDeclaration { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                ..
+            } => views::commit(
                 &ardent_dir,
                 &report,
                 format,
@@ -447,9 +496,23 @@ fn run_with_lock(
                 value,
                 active,
             ),
-            EditKind::Declaration { .. } | EditKind::ChildDefault { .. } => {
-                definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
+            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
+                let definition = report.tag_definitions.property_definition(&target.field);
+                let check = match definition.filter(|_| !value.is_empty()) {
+                    Some(definition) => {
+                        views::reference_choices::validate(&ardent_dir, &report, &definition, value)
+                    }
+                    None => Ok(()),
+                };
+                check.and_then(|()| {
+                    definition_edit::commit(&ardent_dir, target, value, active, &report)
+                })
             }
+            EditKind::Declaration { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Tag(_),
+                ..
+            } => definition_edit::commit(&ardent_dir, target, value, active, &report),
             EditKind::String | EditKind::Formula => {
                 let valid = format.is_some_and(|format| format.name == target.plugin)
                     && report
@@ -458,13 +521,7 @@ fn run_with_lock(
                         .any(|(path, err)| path == &target.file && err.is_none());
                 validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
                     .and_then(|()| {
-                        definition_edit::commit(
-                            &ardent_dir,
-                            target,
-                            value,
-                            active,
-                            &report.tag_definitions,
-                        )
+                        definition_edit::commit(&ardent_dir, target, value, active, &report)
                     })
             }
         }
@@ -479,6 +536,7 @@ fn run_with_lock(
         &walk.files,
         &mut views,
         &invalid_views,
+        &config.refs,
         &mode,
         &mut report,
     ) {
@@ -558,7 +616,7 @@ pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), Sync
 fn project_patterns<'a>(
     root: &Path,
     config: &'a Config,
-) -> Result<(Patterns<'a>, Vec<ConfiguredFormat<'a>>), PatternError> {
+) -> Result<(Patterns, Vec<ConfiguredFormat<'a>>), PatternError> {
     Ok((
         Patterns::new(root, config.exclude.as_deref().unwrap_or_default())?,
         configured_patterns(root, config)?,
@@ -618,7 +676,7 @@ fn load_plugins<'a>(
     project: &Project,
     cache_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
-    patterns: &mut Patterns<'a>,
+    patterns: &mut Patterns,
     report: &mut Report,
     mut unavailable: HashSet<&'a str>,
     mut load: impl FnMut(&str) -> Result<Option<FormatPlugin>, String>,

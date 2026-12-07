@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::{ArgumentEditor, NodeAction};
-use crate::tags::ValueType;
+use crate::tags::{MemberDefinition, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -18,10 +18,13 @@ pub struct Property {
 /// Properties in display order, keyed by node index in the outline (including the file root).
 pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 
-/// A presentation field on an inspected property declaration or tag definition.
+/// An editable field on an inspected property declaration or tag definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationField {
     PropertyInline,
+    PropertyInheritValue,
+    PropertyRequired,
+    PropertyTargetTag,
     PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
@@ -33,23 +36,55 @@ impl DeclarationField {
     pub fn name(self) -> &'static str {
         match self {
             Self::PropertyInline => "inline",
+            Self::PropertyInheritValue => "inherit-value",
+            Self::PropertyRequired => "required",
+            Self::PropertyTargetTag => "target-tag",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
         }
     }
 
+    pub(crate) fn parse_boolean(self, draft: &str) -> Result<bool, String> {
+        draft
+            .parse()
+            .map_err(|_| format!("{}: expected true or false", self.name()))
+    }
+
     pub fn is_property(self) -> bool {
         matches!(
             self,
-            Self::PropertyInline | Self::PropertyShowWhenEmpty | Self::PropertyDescription
+            Self::PropertyInline
+                | Self::PropertyInheritValue
+                | Self::PropertyRequired
+                | Self::PropertyTargetTag
+                | Self::PropertyShowWhenEmpty
+                | Self::PropertyDescription
         )
     }
+}
+
+/// The entity receiving a declaration in its property viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropertyOwner {
+    Node {
+        type_tag: String,
+        fingerprint: String,
+    },
+    Tag(String),
 }
 
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    TagField {
+        owner: String,
+        local: Option<String>,
+    },
+    AddProperty {
+        owner: PropertyOwner,
+        member: MemberDefinition,
+    },
     Stored,
     UnsetStored {
         declaration: String,
@@ -76,6 +111,10 @@ pub enum EditKind {
     Declaration {
         field: DeclarationField,
         local: Option<String>,
+    },
+    LocalDeclaration {
+        field: DeclarationField,
+        member: MemberDefinition,
     },
     ChildDefault {
         owner: String,

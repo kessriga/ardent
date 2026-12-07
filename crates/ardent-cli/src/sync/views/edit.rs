@@ -11,9 +11,10 @@ use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
 use super::{
-    Context, Contribution, SourceInputs, context, files, read_regular, resolve, tags, view_path,
+    Context, Contribution, SourceInputs, context, files, identity, read_regular, resolve, tags,
+    view_path,
 };
-use crate::sync::{self, CacheNames, Report, Run};
+use crate::sync::{self, CacheNames, Report, Run, actions};
 
 #[cfg(test)]
 pub(crate) fn save_edit(
@@ -22,7 +23,7 @@ pub(crate) fn save_edit(
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    save_edit_with_result(project, target, value, active).map(|_| ())
+    save_edit_with_result(project, target, value, active, |_| {}).map(|_| ())
 }
 
 pub(crate) fn save_edit_with_result(
@@ -30,6 +31,7 @@ pub(crate) fn save_edit_with_result(
     target: &EditTarget,
     value: &str,
     active: &dyn Fn() -> bool,
+    saved_definitions: impl FnOnce(TagDefinitions),
 ) -> io::Result<Option<String>> {
     match &target.kind {
         EditKind::ActionEnabled { revision } => {
@@ -80,10 +82,14 @@ pub(crate) fn save_edit_with_result(
             active,
         },
     )
-    .map(|_| None)
+    .map(|report| {
+        saved_definitions(report.tag_definitions);
+        None
+    })
     .map_err(|err| io::Error::other(err.to_string()))
 }
 
+mod local_declaration;
 mod stored;
 mod unset;
 
@@ -109,10 +115,22 @@ pub(in crate::sync) fn commit(
     let path = view_path(&target.file, &target.plugin);
     let project = root.parent().ok_or_else(stale)?;
     let bytes = read_regular(project, Path::new(&target.file))?;
-    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&bytes)) {
+    let hash = structure::content_hash(&bytes);
+    if context.source_hashes.get(&target.file) != Some(&hash) {
         return Err(stale());
     }
-    if let EditKind::UnsetTag { .. } = target.kind {
+    if target.entry.is_empty() && matches!(target.kind, EditKind::AddProperty { .. }) {
+        let revision = actions::action_revision(format, &hash);
+        let positions =
+            identity::positions(root, &files, &report.tag_definitions)?.remove(&target.file);
+        if identity::with_suffix(revision, positions) != target.original {
+            return Err(stale());
+        }
+    }
+    if matches!(
+        target.kind,
+        EditKind::UnsetTag { .. } | EditKind::AddProperty { .. }
+    ) {
         return unset::save(root, report, &mut files, &context, target, draft, active);
     }
     let mut plugin = plugins
@@ -159,8 +177,10 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    if target.plugin == TAG_VIEW {
-        replace_tag_field(&report.tag_definitions, entry, target, draft, &index)?;
+    if matches!(target.kind, EditKind::LocalDeclaration { .. }) {
+        local_declaration::replace(root, report, entry, target, draft, &index)?;
+    } else if target.plugin == TAG_VIEW {
+        replace_tag_field(root, report, entry, target, draft, &index)?;
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
@@ -193,7 +213,9 @@ pub(in crate::sync) fn commit(
             "The edit closed.",
         ));
     }
-    if first_save && read_regular(project, Path::new(&target.file))? != bytes {
+    if (first_save || matches!(target.kind, EditKind::LocalDeclaration { .. }))
+        && read_regular(project, Path::new(&target.file))? != bytes
+    {
         return Err(stale());
     }
     stored.save(root, &path, view)
@@ -229,7 +251,7 @@ fn snapshot(
         root,
         &files,
         &context,
-        &index,
+        (&index, &report.tag_definitions),
         false,
         &mut unreadable,
         &mut errors,
@@ -240,7 +262,10 @@ fn snapshot(
     {
         return Err(stale());
     }
-    if matches!(target.kind, EditKind::UnsetTag { .. }) {
+    if matches!(
+        target.kind,
+        EditKind::UnsetTag { .. } | EditKind::AddProperty { .. }
+    ) {
         unset::validate(report, &context, &files, target)?;
     } else if target.plugin == TAG_VIEW {
         let mut assignments = files
@@ -264,13 +289,15 @@ fn snapshot(
 }
 
 fn replace_tag_field(
-    definitions: &TagDefinitions,
+    root: &Path,
+    report: &Report,
     entry: &mut ViewEntry,
     target: &EditTarget,
     draft: &str,
     index: &AnchorIndex<'_>,
 ) -> io::Result<()> {
-    let assignment = tags::assignment(definitions, index.node_type(&target.node), &entry.fields)
+    let definitions = &report.tag_definitions;
+    let assignment = tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
     let EditKind::Tag {
         declaration,
@@ -288,12 +315,13 @@ fn replace_tag_field(
     {
         return Err(stale());
     }
+    let definition = definitions
+        .entry_property_definition(entry, &target.field)
+        .ok_or_else(stale)?;
+    super::reference_choices::validate(root, report, &definition, draft)?;
     if draft == target.original {
         return Ok(());
     }
-    let definition = definitions
-        .property_definition(&target.field)
-        .ok_or_else(stale)?;
     let value = definition.parse(draft).ok_or_else(|| {
         if draft.is_empty() && definition.required {
             io::Error::other(format!("{} is required", target.field))
@@ -306,7 +334,7 @@ fn replace_tag_field(
     })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {
-        index.update_refs_after_edit(entry);
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
     }
     Ok(())
 }
@@ -340,7 +368,7 @@ fn replace_field(
         ));
     }
     if target.original.contains("@[") || accepted.contains("@[") {
-        index.update_refs_after_edit(entry);
+        index.update_refs_after_edit(entry, None);
     }
     Ok(())
 }

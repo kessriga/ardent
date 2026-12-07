@@ -197,7 +197,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     let screen = |browser: &Browser| crate::render::snapshot(browser, 100, 32).0.join("\n");
     let instance = screen(&browser);
     assert!(
-        instance.contains("┄ #action ┄") && instance.contains("final: true"),
+        instance.contains("┄ #action ┄") && instance.contains("final: false"),
         "{instance}"
     );
     assert!(!instance.contains("┄ #tag "), "{instance}");
@@ -205,7 +205,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     press(&mut browser, &[KeyCode::Tab]);
     let folded = screen(&browser);
     assert!(
-        folded.contains("│> ┄ #action... ") && !folded.contains("final: true"),
+        folded.contains("│> ┄ #action... ") && !folded.contains("final: false"),
         "{folded}"
     );
     press(&mut browser, &[KeyCode::BackTab]);

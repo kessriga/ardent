@@ -289,7 +289,7 @@ fn exact_assignment(
         )));
     }
     let assignment =
-        assignment(definitions, Some(&node.type_tag), &entry.fields).map_err(io::Error::other)?;
+        assignment(definitions, Some(&node.type_tag), entry).map_err(io::Error::other)?;
     Ok(assignment.tags.into_iter().map(|(id, _)| id).collect())
 }
 

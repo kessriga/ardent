@@ -8,7 +8,7 @@ use ardent_format::MAX_SOURCE_BYTES;
 
 use super::super::{
     files::{self, Files},
-    parse, read_regular,
+    parse_view, read_regular,
 };
 use super::numbered;
 use crate::sync::actions;
@@ -26,7 +26,8 @@ fn load(root: &Path) -> Sources {
 fn referenced_sources(view: &ViewFile) -> BTreeSet<String> {
     let mut sources = BTreeSet::new();
     for entry in &view.entries {
-        entry.visit_node_paths(|path| {
+        // This index depends only on sidecar bytes. Include potential markers and filter by declaration in positions.
+        entry.visit_node_paths(None, |path| {
             if numbered(path) {
                 sources.insert(actions::source_file(path));
             }
@@ -78,7 +79,7 @@ pub(super) fn for_source(root: &Path, target: &str) -> io::Result<Files> {
             // Without escapes or explicit YAML tags, a path containing this filename spells it literally.
             return Ok(());
         }
-        let view = parse(&bytes)?;
+        let view = parse_view(path, &bytes)?;
         views.insert(path.to_owned(), files::Stored { view, digest: None });
         Ok(())
     })?;

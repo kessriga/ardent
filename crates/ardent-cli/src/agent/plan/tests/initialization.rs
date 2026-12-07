@@ -548,3 +548,35 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn required_reference_targets_are_read_when_the_matching_creation_is_requested() -> io::Result<()> {
+    use ardent_core::view::FieldValue;
+
+    let source = b"struct State {}\n";
+    let (dir, project) = format_project("rust", "a.rs", source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review:\n    color: '#123456'\n    properties:\n      source: {value-type: reference, required: true, target-tag: rust.struct}\ntag-extensions:\n  rust.field: {tags: [review]}\n",
+    )?;
+    let other = dir.path().join("other.rs");
+    fs::write(&other, "struct Before;\n")?;
+    let parent = "a.rs#struct State";
+    let mut selection = project.select(parent, None, None)?;
+    assert!(!selection.available_properties()?.is_empty());
+    fs::write(other, "struct After;\n")?;
+    let request = selection.positional_create(parent, "rust.field", &[])?;
+    let ActionPreview::Outstanding { properties, .. } =
+        selection.public_preview(parent, &request, &|| true)?
+    else {
+        return Err(io::Error::other("expected missing field inputs"));
+    };
+    let allowed = properties
+        .iter()
+        .find(|property| property.declaration == "review.source")
+        .and_then(|property| property.allowed_values.as_ref())
+        .ok_or_else(|| io::Error::other("missing reference choices"))?;
+    assert!(allowed.contains(&FieldValue::Text("@[other.rs#struct After]".into())));
+    assert!(!allowed.contains(&FieldValue::Text("@[other.rs#struct Before]".into())));
+    Ok(())
+}
