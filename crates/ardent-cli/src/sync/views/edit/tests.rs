@@ -712,6 +712,10 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
     let project = project()?;
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\ntag-definitions: {review: {color: '#334455'}}\n",
+    )?;
     let node = deadline_target(root)?;
     let EditKind::UnsetStored { fingerprint, .. } = node.kind else {
         return Err("missing node fingerprint".into());
