@@ -357,9 +357,33 @@ impl ValueType {
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Unsigned(v)) => Some(v.to_string()),
+            (Self::Number, FieldValue::Number(v)) if v.fract() == 0.0 => Some(format!("{v:.0}")),
             (Self::Number, FieldValue::Number(v)) if v.is_finite() => Some(v.to_string()),
             _ => None,
         }
+    }
+
+    /// Identity of a typed choice, including equivalent integer, float, and signed zero spellings.
+    pub fn choice_key(self, value: &FieldValue) -> Option<String> {
+        if self == Self::Number && matches!(value, FieldValue::Number(v) if *v == 0.0) {
+            return Some("0".into());
+        }
+        self.display(value)
+    }
+
+    /// Keep the first occurrence of each saved choice when restricting an unrestricted property.
+    pub fn distinct_choices(self, values: &[FieldValue]) -> Result<Vec<FieldValue>, String> {
+        let mut distinct = Vec::new();
+        let mut seen = BTreeSet::new();
+        for value in values {
+            let key = self
+                .choice_key(value)
+                .ok_or_else(|| format!("Expected a {self:?} choice."))?;
+            if seen.insert(key) {
+                distinct.push(value.clone());
+            }
+        }
+        Ok(distinct)
     }
 
     /// Parse the wire spelling and enforce the declaration's contextual membership rule.
@@ -373,16 +397,18 @@ impl ValueType {
             return items
                 .iter()
                 .all(|v| {
-                    item.display(v)
-                        .and_then(|s| item.parse_allowed(&s, allowed))
-                        .is_some()
+                    item.choice_key(v).is_some_and(|key| {
+                        choices
+                            .iter()
+                            .any(|choice| item.choice_key(choice).as_ref() == Some(&key))
+                    })
                 })
                 .then_some(value);
         }
-        let spelling = self.display(&value)?;
+        let key = self.choice_key(&value)?;
         choices
             .iter()
-            .find(|choice| **choice == value || self.display(choice).as_deref() == Some(&spelling))
+            .find(|choice| self.choice_key(choice).as_ref() == Some(&key))
             .cloned()
     }
 
@@ -1132,7 +1158,7 @@ impl TagDefinitions {
         }
         let mut declarations = self.node_members(type_tag, ids)?;
         for (name, member) in local.iter() {
-            self.validate_new_member(name, member)
+            self.validate_member(name, member)
                 .map_err(AssignmentError::Invalid)?;
             declarations.insert(format!("@self.{name}"), member);
         }

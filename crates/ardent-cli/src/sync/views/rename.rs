@@ -217,7 +217,7 @@ pub(in crate::sync) fn commit(
         EditKind::RenameProperty { member } => {
             report
                 .tag_definitions
-                .validate_new_member(name, member)
+                .validate_member(name, member)
                 .map_err(io::Error::other)?;
             (member, Some(name))
         }

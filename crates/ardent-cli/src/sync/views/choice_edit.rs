@@ -208,7 +208,7 @@ pub(in crate::sync) fn commit(
     let name = key.rsplit_once('.').ok_or_else(stale)?.1;
     report
         .tag_definitions
-        .validate_new_member(name, updated)
+        .validate_member(name, updated)
         .map_err(io::Error::other)?;
     let mut context = Context::read(root, &report.files)?;
     children::project(
@@ -234,28 +234,15 @@ pub(in crate::sync) fn commit(
     {
         return Err(stale());
     }
-    let reference = member
-        .property_definition()
-        .kind()
-        .map(ValueType::choice_kind)
-        == Some(ValueType::Reference);
-    let initial = member
-        .property_definition()
-        .allowed_values
-        .unwrap_or_else(|| {
-            let kind = member
-                .property_definition()
-                .kind()
-                .map(ValueType::choice_kind);
-            let mut seen = std::collections::BTreeSet::new();
-            changes
-                .uses
-                .values
-                .iter()
-                .filter(|v| seen.insert(kind.and_then(|k| k.display(v))))
-                .cloned()
-                .collect()
-        });
+    let definition = member.property_definition();
+    let kind = definition.kind().ok_or_else(stale)?.choice_kind();
+    let reference = kind == ValueType::Reference;
+    let initial = match definition.allowed_values {
+        Some(choices) => choices,
+        None => kind
+            .distinct_choices(&changes.uses.values)
+            .map_err(io::Error::other)?,
+    };
     if initial != changes.baseline {
         return Err(stale());
     }

@@ -1,6 +1,5 @@
 //! A list draft keeps each saved item's original position through edits and removals.
 
-use std::collections::BTreeSet;
 use std::io;
 
 use super::{Document, Draft, EditKind, Mode, Page, PropertyCursor, ValueChoices};
@@ -59,18 +58,6 @@ impl ListDraft {
         let mut list = Self::new(kind, original)?;
         list.unique = false;
         Ok(list)
-    }
-
-    pub(super) fn from_suggestions(
-        kind: ValueType,
-        values: Vec<FieldValue>,
-    ) -> Result<Self, String> {
-        let mut seen = BTreeSet::new();
-        let mut draft = Self::from_items(kind, values.into_iter().map(|value| (None, value)))?;
-        draft
-            .items
-            .retain(|(_, value)| seen.insert(kind.display(value)));
-        Ok(draft)
     }
 
     fn from_items(
@@ -137,16 +124,18 @@ impl ListDraft {
             .kind
             .parse(text)
             .ok_or_else(|| format!("Item {} must be a valid {:?}.", index + 1, self.kind))?;
-        let spelling = self.kind.display(&value);
+        let key = self.kind.choice_key(&value);
         if self.unique
-            && self.items.iter().enumerate().any(|(i, (_, other))| {
-                i != index && (*other == value || self.kind.display(other) == spelling)
-            })
+            && self
+                .items
+                .iter()
+                .enumerate()
+                .any(|(i, (_, other))| i != index && self.kind.choice_key(other) == key)
         {
             return Err(format!("Item {} is already in the list.", index + 1));
         }
         if let Some((_, original)) = self.items.get_mut(index) {
-            if self.kind.display(original) != spelling {
+            if self.kind.choice_key(original) != key {
                 *original = value;
             }
         } else {
@@ -393,11 +382,11 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_have_no_original_index_and_appear_once() -> Result<(), String> {
-        let draft =
-            ListDraft::from_suggestions(ValueType::String, vec![text("z"), text("a"), text("z")])?;
-        assert_eq!(draft.rows().collect::<Vec<_>>(), ["z", "a"]);
-        assert!(draft.items().iter().all(|(origin, _)| origin.is_none()));
+    fn zero_spellings_cannot_be_appended_as_separate_choices() -> Result<(), String> {
+        let mut draft = ListDraft::new(ValueType::Number, vec![FieldValue::Integer(0)])?;
+        draft.begin_item(None)?;
+        assert!(draft.accept_item("-0.0").is_err());
+        assert_eq!(draft.items(), &[(Some(0), FieldValue::Integer(0))]);
         Ok(())
     }
 }

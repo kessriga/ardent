@@ -765,6 +765,50 @@ fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_inse
 }
 
 #[test]
+fn creating_numeric_choices_rejects_equivalent_spellings_and_preserves_the_draft() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [
+        Down,
+        Char('p'),
+        Char('o'),
+        Char('n'),
+        Enter,
+        Down,
+        Down,
+        Down,
+        Enter,
+        Down,
+        Enter,
+        Char('1'),
+        Enter,
+    ] {
+        press(&mut browser, key);
+    }
+    for key in "1.0".chars().map(Char).chain([Enter]) {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(frame.contains("already in the list"), "{frame}");
+    let form = browser
+        .property_cursor()
+        .expect("viewer")
+        .draft
+        .as_ref()
+        .expect("open form");
+    assert_eq!(
+        form.declaration_rows()
+            .expect("declaration")
+            .iter()
+            .filter(|(label, value)| *label == "allowed value" && value == "1")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
     let load = |_: &str| document(false);
     let mut browser = Browser::new(files(None));

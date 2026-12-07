@@ -336,15 +336,19 @@ impl Draft {
                 self.choices = None;
             }
             Field::Option if !current.is_empty() => {
-                let value = form
-                    .kind
-                    .and_then(|kind| kind.choice_kind().parse(current))
+                let kind = form.kind.ok_or("Choose a value type.")?.choice_kind();
+                let value = kind
+                    .parse(current)
                     .ok_or("Enter a value of the declared type.")?;
-                let option = DeclarationValue::try_from(value)?;
-                if form.options.contains(&option) {
+                let key = kind.choice_key(&value);
+                if form
+                    .options
+                    .iter()
+                    .any(|option| kind.choice_key(&option.clone().into()) == key)
+                {
                     return Err("This option is already in the list.".into());
                 }
-                form.options.push(option);
+                form.options.push(DeclarationValue::try_from(value)?);
             }
             _ => {
                 if form.field == Field::TargetTag {

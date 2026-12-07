@@ -256,6 +256,78 @@ fn saving_a_local_choice_only_changes_its_owning_entry() -> TestResult {
 }
 
 #[test]
+fn first_numeric_restriction_and_legacy_duplicate_repairs_preserve_signed_zero_uses() -> TestResult
+{
+    use FieldValue::{Integer, Number, Values};
+    use ardent_core::tags::{DeclarationValue, ValueType};
+    let fixture = Fixture::open()?;
+    let session = Project::new(fixture.project.path());
+    let report = crate::sync::run_at(&session, crate::sync::Run::Browse { verify: None })
+        .map_err(|why| why.to_string())?;
+    for (original, items, expected) in [
+        (
+            vec![],
+            vec![(None, Integer(0)), (None, Integer(2))],
+            vec![Integer(0), Integer(2)],
+        ),
+        (
+            vec![Integer(0), Number(-0.0)],
+            vec![(Some(0), Integer(3)), (Some(1), Number(-0.0))],
+            vec![Integer(3), Number(-0.0)],
+        ),
+        (
+            vec![Integer(0), Number(-0.0)],
+            vec![(Some(1), Number(-0.0))],
+            vec![Number(-0.0)],
+        ),
+        (vec![Integer(0), Number(-0.0)], vec![], vec![]),
+    ] {
+        let options = original
+            .iter()
+            .cloned()
+            .map(DeclarationValue::try_from)
+            .collect::<Result<_, _>>()?;
+        let member = MemberDefinition::draft(ValueType::NumberList, Some(options), None);
+        let mut view = fixture.view(MAIN_VIEW)?;
+        view.entries[0].properties.insert("state".into(), member);
+        let saved = Values(vec![Integer(0), Number(-0.0)]);
+        view.entries[0].fields.insert(LOCAL.into(), saved.clone());
+        layout::write_atomic(&fixture.dir, MAIN_VIEW, yaml::to_string(&view)?.as_bytes())?;
+        let mut target = fixture.local_target()?;
+        let uses = uses(&fixture.dir, &target, &report.files)?;
+        let EditKind::FixedChoices { changes, .. } = &mut target.kind else {
+            return Err("wrong edit target".into());
+        };
+        let baseline = if original.is_empty() {
+            vec![Integer(0)]
+        } else {
+            original
+        };
+        *changes = Some(Box::new(ChoiceChanges {
+            uses,
+            baseline,
+            items,
+            replacements: Default::default(),
+        }));
+        views::save_edit(&session, &target, "", &|| true)?;
+        let reopened = fixture.view(MAIN_VIEW)?;
+        assert_eq!(
+            reopened.entries[0].properties["state"]
+                .property_definition()
+                .allowed_values
+                .unwrap_or_default(),
+            expected
+        );
+        let value = &reopened.entries[0].fields[LOCAL];
+        assert_eq!(value, &saved);
+        assert!(
+            matches!(value, Values(items) if matches!(items[1], Number(v) if v.is_sign_negative()))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn replacing_a_local_choice_rechecks_its_source_before_publication() -> TestResult {
     let fixture = Fixture::open()?;
     let project = Project::new(fixture.project.path());

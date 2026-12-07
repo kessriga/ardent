@@ -156,7 +156,7 @@ impl TagDefinitions {
                 updated.set_declaration_field(field, value)?;
                 if field == PropertyTargetTag {
                     let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
-                    self.validate_new_member(name, &updated)?;
+                    self.validate_member(name, &updated)?;
                 }
                 *self
                     .project_member_mut(key)

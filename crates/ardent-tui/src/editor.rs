@@ -568,12 +568,8 @@ impl Page {
                 .ok_or_else(|| io::Error::other("Unknown list item type."))?;
             let items = def.allowed_values.unwrap_or_default();
             let baseline = if items.is_empty() {
-                ListDraft::from_suggestions(kind, uses.values.clone())
+                kind.distinct_choices(&uses.values)
                     .map_err(io::Error::other)?
-                    .items()
-                    .iter()
-                    .map(|(_, v)| v.clone())
-                    .collect()
             } else {
                 items.clone()
             };
@@ -1478,7 +1474,10 @@ impl Browser {
                     && !matches!(key, KeyCode::Enter | KeyCode::Esc) => {}
                 KeyCode::Enter => {
                     if draft.list.is_none() && draft.value_choices().is_some() {
-                        let Some(value) = draft.choices.as_ref().and_then(ValueChoices::value)
+                        let Some(value) = draft
+                            .choices
+                            .as_ref()
+                            .and_then(|choices| choices.value_for(&draft.target.original))
                         else {
                             page.cursor = Some(cursor);
                             return true;

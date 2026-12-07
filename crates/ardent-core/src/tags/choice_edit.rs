@@ -18,9 +18,8 @@ pub struct ChoiceEdit {
     choices: Vec<FieldValue>,
     kind: ValueType,
     required: bool,
-    originals: BTreeMap<String, usize>,
-    destinations: Vec<Option<usize>>,
-    surviving: BTreeMap<String, usize>,
+    originals: BTreeMap<String, (usize, Option<usize>)>,
+    surviving: BTreeMap<String, Vec<usize>>,
 }
 
 impl ChoiceEdit {
@@ -43,7 +42,7 @@ impl ChoiceEdit {
         {
             return Err("The original fixed choices have changed.".into());
         }
-        let originals = positions(kind, baseline)?;
+        let groups = positions(kind, baseline)?;
         let choices: Vec<_> = edited.iter().map(|(_, value)| value.clone()).collect();
         let surviving = positions(kind, &choices)?;
         let mut destinations = vec![None; baseline.len()];
@@ -57,11 +56,25 @@ impl ChoiceEdit {
                 }
             }
         }
+        // A single edit can repair one occurrence while other legacy duplicates await repair.
+        for (key, group) in surviving.iter().filter(|(_, group)| group.len() > 1) {
+            for &index in group {
+                if !edited[index]
+                    .0
+                    .is_some_and(|origin| groups.get(key).is_some_and(|g| g.contains(&origin)))
+                {
+                    return Err(format!("Choice {} is a duplicate.", index + 1));
+                }
+            }
+        }
         for (&origin, &replacement) in replacements {
-            let slot = destinations
-                .get_mut(origin)
-                .ok_or("Unknown removed choice.")?;
-            if slot.is_some() || surviving.contains_key(&spelling(kind, &baseline[origin])?) {
+            let item = baseline.get(origin).ok_or("Unknown removed choice.")?;
+            let key = spelling(kind, item)?;
+            let group = &groups[&key];
+            if group[0] != origin
+                || surviving.contains_key(&key)
+                || (group.len() == 1 && destinations[origin].is_some())
+            {
                 return Err("A surviving choice cannot have a removal replacement.".into());
             }
             let value = choices
@@ -73,8 +86,22 @@ impl ChoiceEdit {
             {
                 return Err("A required property cannot use an empty replacement.".into());
             }
-            *slot = Some(replacement);
         }
+        let originals = groups
+            .into_iter()
+            .map(|(key, group)| {
+                let origin = group[0];
+                // Saved uses identify a value, so a duplicate's origin cannot identify which use to rename.
+                let destination = if group.len() == 1 {
+                    destinations[origin]
+                } else {
+                    None
+                }
+                .or_else(|| surviving.get(&key).map(|indices| indices[0]))
+                .or_else(|| replacements.get(&origin).copied());
+                (key, (origin, destination))
+            })
+            .collect();
         let values = choices
             .iter()
             .cloned()
@@ -94,7 +121,6 @@ impl ChoiceEdit {
             kind,
             required: definition.required && declared.item_type().is_none(),
             originals,
-            destinations,
             surviving,
         })
     }
@@ -112,11 +138,17 @@ impl ChoiceEdit {
         let key = spelling(self.kind, saved).map_err(ChoiceRemapError::Invalid)?;
         let result = if self.choices.is_empty() {
             saved
-        } else if let Some(&origin) = self.originals.get(&key) {
-            match self.destinations[origin] {
-                Some(index) if self.surviving.get(&key) == Some(&index) => saved,
+        } else if let Some(&(origin, destination)) = self.originals.get(&key) {
+            match destination {
+                Some(index)
+                    if self
+                        .surviving
+                        .get(&key)
+                        .is_some_and(|indices| indices.contains(&index)) =>
+                {
+                    saved
+                }
                 Some(index) => &self.choices[index],
-                None if self.surviving.contains_key(&key) => saved,
                 None => return Err(ChoiceRemapError::ReplacementRequired(origin)),
             }
         } else if self.surviving.contains_key(&key) {
@@ -136,20 +168,20 @@ impl ChoiceEdit {
 }
 
 fn spelling(kind: ValueType, value: &FieldValue) -> Result<String, String> {
-    if kind == ValueType::Number && matches!(value, FieldValue::Number(v) if *v == 0.0) {
-        return Ok("0".into());
-    }
-    kind.display(value)
+    kind.choice_key(value)
         .ok_or_else(|| format!("Expected a {kind:?} choice."))
 }
 
-fn positions(kind: ValueType, items: &[FieldValue]) -> Result<BTreeMap<String, usize>, String> {
-    let mut positions = BTreeMap::new();
+fn positions(
+    kind: ValueType,
+    items: &[FieldValue],
+) -> Result<BTreeMap<String, Vec<usize>>, String> {
+    let mut positions = BTreeMap::<_, Vec<usize>>::new();
     for (index, item) in items.iter().enumerate() {
-        let key = spelling(kind, item)?;
-        if positions.insert(key, index).is_some() {
-            return Err(format!("Choice {} is a duplicate.", index + 1));
-        }
+        positions
+            .entry(spelling(kind, item)?)
+            .or_default()
+            .push(index);
     }
     Ok(positions)
 }
@@ -231,6 +263,107 @@ mod tests {
             edit.remap(&text("a")),
             Err(ChoiceRemapError::Invalid(_))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_duplicate_choices_can_be_repaired_without_reassigning_their_values()
+    -> Result<(), String> {
+        use FieldValue::{Integer, Number};
+        let baseline = [
+            Integer(1),
+            Number(1.0),
+            Number(-0.0),
+            Integer(0),
+            Integer(2),
+        ];
+        let options = baseline
+            .iter()
+            .cloned()
+            .map(DeclarationValue::try_from)
+            .collect::<Result<_, _>>()?;
+        let original = MemberDefinition::draft(ValueType::Number, Some(options), None);
+        let decide = |edited: &[(Option<usize>, FieldValue)],
+                      replacements: BTreeMap<usize, usize>| {
+            ChoiceEdit::new(&original, &baseline, edited, &replacements)
+        };
+
+        // One edit repairs the ones. The duplicate zeros are still attached to their own origins.
+        let mut edited: Vec<_> = baseline
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, v)| (Some(i), v))
+            .collect();
+        edited[0].1 = Integer(3);
+        let plan = decide(&edited, BTreeMap::new())?;
+        for saved in &baseline {
+            assert_eq!(plan.remap(saved), Ok(saved.clone()));
+        }
+
+        edited.remove(0);
+        let plan = decide(&edited, BTreeMap::new())?;
+        assert_eq!(plan.remap(&Integer(1)), Ok(Integer(1)));
+        assert_eq!(plan.remap(&Number(1.0)), Ok(Number(1.0)));
+        edited.push((None, Number(0.0)));
+        assert!(decide(&edited, BTreeMap::new()).is_err());
+
+        let edited = [
+            (Some(0), Integer(3)),
+            (Some(1), Integer(4)),
+            (Some(4), Integer(2)),
+        ];
+        let plan = decide(&edited, BTreeMap::new())?;
+        assert_eq!(
+            plan.remap(&Number(1.0)),
+            Err(ChoiceRemapError::ReplacementRequired(0))
+        );
+        let plan = decide(&edited, BTreeMap::from([(0, 1)]))?;
+        assert_eq!(plan.remap(&Integer(1)), Ok(Integer(4)));
+        assert_eq!(plan.remap(&Number(1.0)), Ok(Integer(4)));
+        let clear = decide(&[], BTreeMap::new())?;
+        for saved in &baseline {
+            assert_eq!(clear.remap(saved), Ok(saved.clone()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn numeric_choice_keys_match_numeric_membership_and_keep_distinct_large_integers()
+    -> Result<(), String> {
+        use FieldValue::{Integer, Number, Unsigned};
+        let kind = ValueType::Number;
+        let values = [
+            Number(-0.0),
+            Integer(0),
+            Unsigned(1),
+            Number(1.0),
+            Integer(2),
+        ];
+        assert_eq!(
+            kind.distinct_choices(&values)?,
+            [Number(-0.0), Unsigned(1), Integer(2)]
+        );
+        assert_eq!(
+            kind.parse_allowed("-0.0", Some(&[Integer(0)])),
+            Some(Integer(0))
+        );
+        let large = 1u64 << 63;
+        let rounded_decimal = 9_223_372_036_854_776_000u64;
+        let float = Number(large as f64);
+        assert_eq!(kind.choice_key(&float), kind.choice_key(&Unsigned(large)));
+        assert_ne!(
+            kind.choice_key(&float),
+            kind.choice_key(&Unsigned(rounded_decimal))
+        );
+        assert_eq!(
+            kind.parse_allowed(&large.to_string(), Some(std::slice::from_ref(&float))),
+            Some(float.clone())
+        );
+        assert!(
+            kind.parse_allowed(&rounded_decimal.to_string(), Some(&[float]))
+                .is_none()
+        );
         Ok(())
     }
 
