@@ -252,19 +252,23 @@ pub(in crate::sync) fn commit(
             );
         }
     }
-    if let Some((_, hash)) = fingerprint {
-        let project = root.parent().ok_or_else(stale)?;
-        if structure::content_hash(&read_regular(project, Path::new(&target.file))?) != hash {
-            return Err(stale());
-        }
-    }
-    if local && !found
-        || definition_edit::read_config(&root.join(config::FILE_NAME))? != text
-        || revisions(&inventory(root)?) != originals
-    {
+    if local && !found {
         return Err(stale());
     }
-    reorder::property::publish(root, writes, active)
+    reorder::property::publish(root, writes, active, || {
+        if let Some((_, hash)) = fingerprint {
+            let project = root.parent().ok_or_else(stale)?;
+            if structure::content_hash(&read_regular(project, Path::new(&target.file))?) != hash {
+                return Err(stale());
+            }
+        }
+        if definition_edit::read_config(&root.join(config::FILE_NAME))? != text
+            || revisions(&inventory(root)?) != originals
+        {
+            return Err(stale());
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

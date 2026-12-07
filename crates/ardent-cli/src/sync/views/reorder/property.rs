@@ -208,10 +208,11 @@ pub(in crate::sync) fn publish(
     dir: &Path,
     writes: BTreeMap<PathBuf, (Option<String>, String)>,
     active: &dyn Fn() -> bool,
+    validate_inputs: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     restrict_if_cancelled(active)?;
     if writes.is_empty() {
-        return Ok(());
+        return validate_inputs();
     }
     let mut receipt = Receipt {
         schema: 6,
@@ -243,6 +244,7 @@ pub(in crate::sync) fn publish(
     journal.write_all(text.as_bytes())?;
     journal.as_file().sync_all()?;
     receipt.originals(dir)?;
+    validate_inputs()?;
     restrict_if_cancelled(active)?;
     journal
         .persist_noclobber(dir.join(RECORD))
@@ -326,7 +328,7 @@ mod tests {
         let dir = project.path();
         layout::create_dir(dir, "views/a.md")?;
         fs::write(dir.join(TAGS), "# external\n")?;
-        assert!(publish(dir, writes(), &|| true).is_err());
+        assert!(publish(dir, writes(), &|| true, || Ok(())).is_err());
         assert!(!dir.join(RECORD).exists());
         let text = record(dir)?;
         assert!(recover(dir, &text).is_err());
@@ -340,14 +342,14 @@ mod tests {
     fn publication_honors_cancellation_and_existing_record() -> io::Result<()> {
         let project = project()?;
         let dir = project.path();
-        assert!(publish(dir, writes(), &|| false).is_err());
+        assert!(publish(dir, writes(), &|| false, || Ok(())).is_err());
         assert!(!dir.join(RECORD).exists());
         fs::write(dir.join(RECORD), "existing")?;
-        assert!(publish(dir, writes(), &|| true).is_err());
+        assert!(publish(dir, writes(), &|| true, || Ok(())).is_err());
         assert_eq!(fs::read_to_string(dir.join(RECORD))?, "existing");
         assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, BEFORE);
         fs::remove_file(dir.join(RECORD))?;
-        publish(dir, writes(), &|| true)?;
+        publish(dir, writes(), &|| true, || Ok(()))?;
         assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, AFTER);
         assert_eq!(fs::read_to_string(dir.join(TAGS))?, VIEW);
         Ok(())
@@ -364,10 +366,13 @@ mod tests {
             "views/.git/@tags.yaml",
         ] {
             let changes = BTreeMap::from([(PathBuf::from(path), (None, VIEW.into()))]);
-            assert!(publish(dir, changes, &|| true).is_err(), "{path}");
+            assert!(
+                publish(dir, changes, &|| true, || Ok(())).is_err(),
+                "{path}"
+            );
         }
         let changes = BTreeMap::from([(PathBuf::from(TAGS), (None, "schema: 255".into()))]);
-        assert!(publish(dir, changes, &|| true).is_err());
+        assert!(publish(dir, changes, &|| true, || Ok(())).is_err());
         assert!(!dir.join(RECORD).exists());
         Ok(())
     }

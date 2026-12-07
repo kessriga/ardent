@@ -348,10 +348,12 @@ pub(in crate::sync) fn commit(
             );
         }
     }
-    if uses(root, target, &report.files)? != changes.uses {
-        return Err(stale());
-    }
-    reorder::property::publish(root, writes, active)
+    reorder::property::publish(root, writes, active, || {
+        if uses(root, target, &report.files)? != changes.uses {
+            return Err(stale());
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]

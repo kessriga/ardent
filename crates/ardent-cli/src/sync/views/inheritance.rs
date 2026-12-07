@@ -394,10 +394,12 @@ pub(in crate::sync) fn commit(
             (original, files::serialize(&stored.view, MAX_SOURCE_BYTES)?),
         );
     }
-    if preview(root, target, &report.files, &report.tag_definitions)? != **effects {
-        return Err(stale());
-    }
-    reorder::property::publish(root, writes, active)
+    reorder::property::publish(root, writes, active, || {
+        if preview(root, target, &report.files, &report.tag_definitions)? != **effects {
+            return Err(stale());
+        }
+        Ok(())
+    })
 }
 
 fn detach_nodes(

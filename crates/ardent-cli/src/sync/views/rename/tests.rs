@@ -179,6 +179,31 @@ fn project_rename_migrates_detached_slots_defaults_and_restrictions() -> Result<
 }
 
 #[test]
+fn rename_rechecks_views_outside_the_write_set_at_publication() -> Result<(), Box<dyn Error>> {
+    let f = Fixture::open()?;
+    let path = f.dir.join(view_path("b.md", TAG_VIEW));
+    let before = fs::read_to_string(&path)?;
+    let unrelated = before.replace("    owned-empty: [review.state]\n", "");
+    assert_ne!(before, unrelated);
+    fs::write(&path, &unrelated)?;
+    let other_view = f.dir.join(view_path("a.md", TAG_VIEW));
+    let original_other = fs::read(&other_view)?;
+    let active = || {
+        // A YAML editor adds a use after the rename has chosen its destinations.
+        fs::write(&path, &before).expect("external edit");
+        true
+    };
+    let error = commit(&f.dir, &f.report, &f.project_target(), "status", &active)
+        .expect_err("the newly affected view must invalidate the rename");
+    assert_eq!(error.to_string(), stale().to_string());
+    assert_eq!(fs::read_to_string(path)?, before);
+    assert_eq!(fs::read_to_string(f.dir.join(config::FILE_NAME))?, CONFIG);
+    assert_eq!(fs::read(other_view)?, original_other);
+    assert!(!f.dir.join(".pending-reorder.yaml").exists());
+    Ok(())
+}
+
+#[test]
 fn local_rename_updates_only_the_identified_entry() -> Result<(), Box<dyn Error>> {
     let f = Fixture::open()?;
     let mut target = f.project_target();

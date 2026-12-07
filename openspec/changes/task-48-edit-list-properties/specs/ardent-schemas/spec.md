@@ -40,6 +40,9 @@ or absence, and its intended contents.
 - **WHEN** another session adds a use, changes a target or writes a different choice before the reader confirms
 - **THEN** the host reports that the preview is stale and preserves the other session's edit
 - **AND** the reader can review the new effects before saving
+- **WHEN** an external edit introduces a use in a previously unaffected tag view while the host stages a rename
+- **THEN** the host detects the change before publishing the recovery record and preserves both the declaration and the
+  external edit
 
 
 #### Scenario: An edit cannot be published
