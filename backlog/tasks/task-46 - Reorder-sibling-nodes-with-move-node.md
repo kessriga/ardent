@@ -1,11 +1,11 @@
 ---
 id: TASK-46
 title: Reorder sibling nodes with move-node
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-06 08:14'
-updated_date: '2026-12-07 00:21'
+updated_date: '2026-12-07 02:06'
 labels: []
 milestone: m-4
 dependencies: []
@@ -13,7 +13,7 @@ references:
   - TASK-38
   - openspec/specs/source-actions/spec.md
   - decision-12
-  - openspec/changes/task-46-reorder-siblings
+  - openspec/changes/archive/2026-12-07-task-46-reorder-siblings
 type: feature
 ordinal: 46000
 ---
@@ -40,20 +40,20 @@ annotations. Each move preserves the selected subtree and the syntax required at
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 Compare destination arguments for `move-node` and document the chosen form with an example.
-- [ ] #2 The outline and hosted agent can move a permitted node earlier or later among its siblings.
+- [x] #2 The outline and hosted agent can move a permitted node earlier or later among its siblings.
 - [x] #3 After sync, the node keeps its parent, content and descendants. Other siblings keep their relative order.
 - [x] #4 Tests cover first and last positions. Invalid or out-of-parent moves leave the source intact.
 - [x] #5 In the outline, configurable Alt+j and Alt+k move the selected subtree down or up by one sibling.
 - [x] #6 Both shortcuts move immediately, without an action window or approval. Sync keeps the moved node selected.
 - [x] #7 Moving past the first or last sibling leaves the source and selection unchanged.
 - [x] #8 Only the source needs a move grant for a reorder. Changing parents requires a receipt grant.
-- [ ] #9 Both callers accept move-node before or after a sibling node path. Hosted-agent moves require plan approval.
+- [x] #9 Both callers accept move-node before or after a sibling node path. Hosted-agent moves require plan approval.
 - [x] #10 Markdown sections move with their content. A move that would change heading parentage leaves the file intact.
-- [ ] #11 Both callers can reorder every Rust sibling sequence listed above in any order Rust syntax permits.
+- [x] #11 Both callers can reorder every Rust sibling sequence listed above in any order Rust syntax permits.
 - [x] #12 Tests cover each Rust sequence, including mixed module items, named and tuple fields, and enum variants.
 - [x] #13 Rust moves preserve attached docs and attributes, descendants, and unrelated bytes, with valid separators.
 - [x] #14 Moving a receiver away from first position is rejected and leaves the source intact.
-- [ ] #15 Both callers can reorder all Markdown sibling sequences that preserve node kinds, contents and parentage.
+- [x] #15 Both callers can reorder all Markdown sibling sequences that preserve node kinds, contents and parentage.
 - [x] #16 Tests cover mixed Markdown blocks and nested lists, including ordered, unordered and checkbox items.
 - [x] #17 Markdown moves preserve container markers, indentation, line endings and unrelated source bytes.
 - [x] #18 Moving front matter from the file start or merging distinct sibling blocks leaves the file intact.
@@ -65,16 +65,16 @@ annotations. Each move preserves the selected subtree and the syntax required at
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
-- [ ] #2 OpenSpec change archived in the same PR when the task has one
-- [ ] #3 Record the maintainer’s passing final just check for code changes or the docs checks for planning alone.
+- [x] #2 OpenSpec change archived in the same PR when the task has one
+- [x] #3 Record the maintainer’s passing final just check for code changes or the docs checks for planning alone.
 - [x] #4 Format changed Markdown with rumdl.
 <!-- DOD:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Follow openspec/changes/task-46-reorder-siblings/tasks.md. Verify the sibling permutation and format boundaries,
-preserve saved data through publication, then connect the outline and hosted agent to the shared action.
+Follow openspec/changes/archive/2026-12-07-task-46-reorder-siblings/tasks.md. Verify the sibling permutation and format
+boundaries, preserve saved data through publication, then connect the outline and hosted agent to the shared action.
 
 Address PR review: preserve view file metadata and bind receipt recovery to the published source file; move separator
 ownership into format plugins; verify differently indented Markdown siblings; avoid unrelated placement discovery during
@@ -207,4 +207,21 @@ and its property argument: the targets were #markdown.checkbox, #property, #acti
 
 A refresh cancels the draft or pending save when a fixed child loses its writable field. Child inspector titles use the
 current display label. Pressing p on an assigned tag shows its reference fields. Pressing t opens its definition.
+
+Final verification exposed three browser regressions. The browser now uses format declarations only when the package
+matches the saved structure, lists source properties before view properties, and waits briefly for a competing sync
+before checking the revision of an outline action. Terminal tests exercise rapid moves, editable deadlines and tag
+inspection through their keyboard bindings.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Readers can reorder Markdown and Rust subtrees within a parent using Alt+j and Alt+k. Hosted agents submit the exact
+move for approval. Moves preserve the subtree, its saved properties and references. The property inspector follows types
+and tags, including plugin-defined properties.
+
+The delegated final just check passed formatting, Clippy, 802 workspace tests, the build and recipe tests. The separate
+guest workspace passed 155 tests, and both packaging tests passed. All 12 changed capabilities were checked against the
+main OpenSpec catalog and the change was archived.
+<!-- SECTION:FINAL_SUMMARY:END -->

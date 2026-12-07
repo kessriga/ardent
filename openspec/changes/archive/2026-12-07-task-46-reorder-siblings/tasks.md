@@ -59,7 +59,7 @@
       displaced node.
 - [x] 5.2 Run `just check-fast` during implementation and after review fixes. Format changed prose with `just fmt-md`,
       validate OpenSpec strictly, and read the edited Backlog records back through the CLI.
-- [ ] 5.3 At finalization record the maintainer's passing `just check` (or its explicitly delegated run) after the last
+- [x] 5.3 At finalization record the maintainer's passing `just check` (or its explicitly delegated run) after the last
       code or input change.
 
 - [x] 5.4 Resolve inspector rows from declarations on the full type and tag chain. Test optional edges, shared
