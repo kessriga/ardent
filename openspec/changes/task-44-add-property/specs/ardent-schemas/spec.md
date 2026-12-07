@@ -69,6 +69,19 @@ the same path, fingerprint and resolution rules as references in view entries. P
 optional `refs` list containing those target records. A reader SHALL be able to change or remove an outgoing reference
 by editing its marker. Sync SHALL preserve unrelated settings and comments.
 
+#### Scenario: A previously resolved tag field loses its target
+
+- **WHEN** a node referenced by a project tag field disappears outside Ardent and sync cannot reattach it
+- **THEN** sync records an orphan and succeeds if the rest of the project is valid
+- **AND** a newly entered reference to an unknown target still produces an error
+
+#### Scenario: Preserve a selected fixed String
+
+- **GIVEN** a project or node-local String property has the fixed choice `See @[people.md#Ada]`
+- **WHEN** the reader selects that choice and then renames or deletes Ada
+- **THEN** the selected String and its allowed choice keep their exact text
+- **AND** Reference values and inline references in free text follow the target
+
 #### Scenario: Rename selected and unselected targets
 
 - **GIVEN** a project property offers Ada and Grace as fixed Reference choices and a node selects Ada

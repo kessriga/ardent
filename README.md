@@ -455,12 +455,16 @@ To change a declaration, select the property and press `p`, then select a settin
 by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`, `show-when-empty`
 and `description`. The viewer shows `allowed-values` as a read-only list. Press `e` on the property value to choose from
 that list. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new
-restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration.
+restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration. If a target file
+fails to scan, fix it and retry the restriction change.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in
 the project's `config.yaml` under `refs`. Keep that metadata in version control so sync can recover the same targets
-after a cache rebuild.
+after a cache rebuild. Fixed String choices keep their exact text, including text that looks like a reference.
+
+If a previously referenced node disappears outside Ardent, sync keeps its last known address and fingerprint. You can
+continue working and sync other changes while the reference is orphaned.
 
 When you delete a node in Ardent, its saved references become orphans. Their markers take the form
 `@[#deleted/<deletion-id>/<former node path>]`. The marker and its `status: deleted` record identify that deletion, so a

@@ -51,7 +51,14 @@ permit changes to these settings.
 - **WHEN** a reader edits the target tag on a node's own Reference property
 - **THEN** saving updates that declaration and subsequent pickers use the new restrictions
 - **AND** a restriction that excludes a saved value produces an error and preserves the previous declaration
+- **AND** a scan failure in a saved target’s source preserves the declaration and identifies the file to fix
 - **AND** clearing the restriction restores unrestricted choices for that setting
+
+#### Scenario: Open a document with a Reference property
+
+- **WHEN** the reader opens a document or inspects a Reference property
+- **THEN** the browser defers loading eligible targets until the reader opens the picker
+- **AND** further reference edits in the same document snapshot reuse the target catalog
 
 #### Scenario: Inspect fixed choices
 

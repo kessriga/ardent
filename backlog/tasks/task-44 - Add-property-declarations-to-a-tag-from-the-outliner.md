@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 12:44'
+updated_date: '2026-12-07 13:12'
 labels: []
 dependencies:
   - TASK-43
@@ -76,6 +76,10 @@ including inheritance, fixed choices and target tags, with rejection of conflict
 
 Keep allowed-values visible and read-only after declaration. Check both ownership paths and preserve scalar value
 pickers. Track list editing in TASK-48.
+
+Keep fixed String choices literal during sync and deletion, accept recorded config orphans, defer reference choices
+until needed, and reject restriction edits when the target scan is unavailable. Cover all four regressions and run just
+check-fast.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -141,4 +145,10 @@ declaring a property and use its picker to select a value. TASK-48 tracks adding
 
 Unfocused orphaned references carry a multiplication sign before the target name. Sync supplies orphan status for saved
 references in project configuration and view entries.
+
+Fixed all four findings from the PR 62 review. Fixed String choices retain marker-shaped text, and recorded project tag
+orphans permit later syncs and actions. Reference pickers load the target catalog on first edit. Changing target-tag now
+fails when a selected target file cannot be scanned. The final just check-fast passed 408 tests and strict OpenSpec
+validation passed 16 items. Terminal checks covered picker ordering and rejecting and retrying target-tag edits on
+project and node-local declarations. The maintainer will run just check.
 <!-- SECTION:NOTES:END -->
