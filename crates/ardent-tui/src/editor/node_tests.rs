@@ -187,56 +187,131 @@ fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_resu
     }
 }
 
+fn select_fixed_body(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Document>) {
+    browser.key(Char('p'), 6, false, load);
+    browser.select_inspector_path(&["@children/sample.file"], load);
+    browser.key(Right, 6, false, load);
+    browser.key(Down, 6, false, load);
+}
+
 #[test]
-fn hidden_child_row_in_the_property_viewer_is_read_only() {
-    let load = |_: &str| Ok(document("x"));
+fn hidden_child_row_opens_its_inspector_and_remains_read_only() {
+    let display_name = std::cell::Cell::new("body");
+    let load = |_: &str| {
+        let mut doc = document("x");
+        doc.names.insert(2, display_name.get().into());
+        Ok(doc)
+    };
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Right, Down, Right, Down, Char('e')] {
-        browser.key(key, 6, false, &load);
-    }
+    select_fixed_body(&mut browser, &load);
+    browser.key(Char('e'), 6, false, &load);
     assert!(!browser.typing());
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains(">     ⚬ body"), "{rows}");
+    assert!(rows.contains(">   ▸ body"), "{rows}");
+    browser.key(Char('p'), 6, false, &load);
+    let inspected = snapshot(&browser, 100, 30).0.join("\n");
+    assert!(inspected.contains("┌─body properties─"), "{inspected}");
+    display_name.set("method body");
+    browser.refresh(files(None), &load);
+    assert!(
+        snapshot(&browser, 80, 20)
+            .0
+            .join("\n")
+            .contains("┌─method body properties─")
+    );
+    browser.key(KeyCode::Esc, 6, false, &load);
+    assert!(
+        snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains(">   ▸ body")
+    );
 }
 
 #[test]
 fn losing_a_nested_property_cancels_its_pending_save() {
-    use ardent_core::properties::EditTarget;
-    use std::cell::Cell;
+    check_nested_save_cancellation(&[Right, Down]);
+    check_nested_save_cancellation(&[Char('p')]);
+}
 
-    let available = Cell::new(true);
+fn document_with_body_description() -> Document {
+    use ardent_core::properties::EditTarget;
+    let mut doc = document("x");
+    Arc::make_mut(&mut doc.properties).insert(
+        2,
+        vec![Property {
+            name: "description".into(),
+            value: "old".into(),
+            inline: false,
+        }],
+    );
+    doc.declarations.insert((2, 0), "root.description".into());
+    doc.edits.insert(
+        (2, 0),
+        EditTarget {
+            kind: EditKind::Stored,
+            file: "src/#test.txt".into(),
+            node: doc.outline.nodes[2].path.clone(),
+            plugin: "@tags".into(),
+            entry: "original".into(),
+            field: "root.description".into(),
+            row_name: "root.description".into(),
+            original: "old".into(),
+        },
+    );
+    doc
+}
+
+#[test]
+fn removing_a_fixed_child_discards_its_draft_before_returning_to_the_parent() {
+    let present = std::cell::Cell::new(true);
     let load = |_: &str| {
-        let mut doc = document("x");
-        Arc::make_mut(&mut doc.properties).insert(
-            2,
-            vec![Property {
-                name: "description".into(),
-                value: "old".into(),
-                inline: false,
-            }],
-        );
-        doc.declarations.insert((2, 0), "root.description".into());
-        if available.get() {
-            doc.edits.insert(
-                (2, 0),
-                EditTarget {
-                    kind: EditKind::Stored,
-                    file: "src/#test.txt".into(),
-                    node: doc.outline.nodes[2].path.clone(),
-                    plugin: "@tags".into(),
-                    entry: "original".into(),
-                    field: "root.description".into(),
-                    row_name: "root.description".into(),
-                    original: "old".into(),
-                },
-            );
+        let mut doc = document_with_body_description();
+        if !present.get() {
+            doc.tag_definitions
+                .extend_format_metadata([("sample.file".into(), FormatTag::default())].into());
         }
         Ok(doc)
     };
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Right, Down, Right, Down, Right, Down, Char('e')] {
+    select_fixed_body(&mut browser, &load);
+    for key in [Char('p'), Char('e'), Char('X')] {
+        browser.key(key, 6, false, &load);
+    }
+    assert!(browser.typing());
+    present.set(false);
+    browser.refresh(files(None), &load);
+    assert!(!browser.typing());
+    assert!(
+        browser
+            .property_cursor()
+            .expect("parent inspector")
+            .inspections
+            .is_empty()
+    );
+    assert!(
+        snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains("field is no longer available")
+    );
+}
+
+fn check_nested_save_cancellation(open: &[KeyCode]) {
+    let available = std::cell::Cell::new(true);
+    let load = |_: &str| {
+        let mut doc = document_with_body_description();
+        if !available.get() {
+            doc.edits.remove(&(2, 0));
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    select_fixed_body(&mut browser, &load);
+    for key in open.iter().copied().chain([Char('e')]) {
         browser.key(key, 6, false, &load);
     }
     assert!(browser.typing());
@@ -252,6 +327,8 @@ fn losing_a_nested_property_cancels_its_pending_save() {
             Ok(receive)
         },
     );
+    browser.refresh(files(None), &load);
+    assert!(lifetime.upgrade().is_some());
     available.set(false);
     browser.refresh(files(None), &load);
     assert!(lifetime.upgrade().is_none());
@@ -334,7 +411,7 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         assert!(rows.contains(selected), "{rows}");
         browser.key(Char('p'), 6, false, &load);
         let rows = snapshot(&browser, 100, 40).0.join("\n");
-        assert!(rows.contains("⁘tag.edit-action properties"), "{rows}");
+        assert!(rows.contains("⁘node.edit-action properties"), "{rows}");
     }
 }
 

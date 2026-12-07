@@ -33,7 +33,9 @@ impl TagDefinitions {
                         (section, member.property_definition().show_when_empty)
                     } else {
                         let (owner, name) = key.rsplit_once('.')?;
-                        self.formats.get(owner)?.properties.get(name)?;
+                        if key != "node.content" {
+                            self.formats.get(owner)?.properties.get(name)?;
+                        }
                         let setting = self
                             .extensions
                             .get(owner)
@@ -73,7 +75,10 @@ impl TagDefinitions {
 
     fn visibility_destination(&self, key: &str) -> Option<(&'static str, Option<bool>)> {
         let custom = self.custom.get(key);
-        if custom.is_none() && !self.formats.contains_key(key) && builtins::tag(key).is_none() {
+        if custom.is_none()
+            && !self.formats.contains_key(key)
+            && builtins::description(key).is_none()
+        {
             return None;
         }
         if let Some(value) = self.extensions.get(key).and_then(|tag| tag.show_when_empty) {

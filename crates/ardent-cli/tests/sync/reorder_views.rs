@@ -1,0 +1,271 @@
+use super::super::{Project, TestResult, common};
+use ardent_core::view::{FieldValue, ViewFile};
+use std::fs;
+
+fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult {
+    let offered = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .current_dir(project.root())
+        .args(["action", "list", "--with-revision", target])
+        .output()?;
+    assert!(
+        offered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offered.stderr)
+    );
+    let output = String::from_utf8(offered.stdout)?;
+    let revision = output.lines().next().ok_or("missing action revision")?;
+    assert!(revision.starts_with("revision "));
+    assert_eq!(
+        String::from_utf8(stdout)?.lines().collect::<Vec<_>>(),
+        [target, revision]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_checkbox_swap_keeps_both_deadlines_and_an_incoming_reference() -> TestResult {
+    swap_checkboxes("- [x] Hang shelf")?;
+    swap_checkboxes("- [ ] Buy paint")
+}
+
+fn swap_checkboxes(second: &str) -> TestResult {
+    let project = Project::new()?;
+    let file = "notes.md";
+    let view = ".ardent/views/notes.md/markdown-task.yaml";
+    let incoming = ".ardent/views/README.md/cross-references.yaml";
+    let one = "notes.md#list.1/item.1";
+    let two = "notes.md#list.1/item.2";
+    project.write(file, &format!("- [ ] Buy paint\n{second}\n"))?;
+    let observer = ".ardent/views/docs/spec.md/test-view.yaml";
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
+    )?;
+    project.write(
+        ".ardent/plugins/test-view/plugin.yaml",
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        project.path(".ardent/plugins/test-view/view.wasm"),
+    )?;
+    project.write(observer, &format!("schema: 1\nentries:\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{one}'}}\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{two}'}}\n"))?;
+    project.write(view, &format!(
+        "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {{path: '{one}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-01-03'}}\n  - id: m3tz8e5kdp\n    anchor: {{path: '{two}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-02-14'}}\n"
+    ))?;
+    project.write(incoming, &format!(
+        "schema: 1\nentries:\n  - anchor: {{path: 'README.md#Readme', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{note: 'Buy paint: @[{one}]'}}\n"
+    ))?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let check_metadata = {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+        let path = project.path(view);
+        let name = "user.ardent-test";
+        setxattr(&path, name, b"saved", XattrFlags::empty())?;
+        move || -> TestResult {
+            let mut buffer = [0; 32];
+            let length = getxattr(&path, name, &mut buffer[..])?;
+            assert_eq!(&buffer[..length], b"saved");
+            Ok(())
+        }
+    };
+    project.sync()?.assert_success();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    check_metadata()?;
+    let assert_backlink = |target: &str| -> TestResult {
+        let observed = ViewFile::from_yaml(&fs::read_to_string(project.path(observer))?)?;
+        let targets = observed
+            .entries
+            .iter()
+            .filter(|e| e.fields.contains_key("link-summary"))
+            .map(|e| &e.fields["target"])
+            .collect::<Vec<_>>();
+        assert_eq!(targets, [&FieldValue::Text(target.to_owned())]);
+        Ok(())
+    };
+    assert_backlink(one)?;
+    let original_source = fs::read(project.path(file))?;
+    let original_view = fs::read(project.path(view))?;
+    let original_links = fs::read(project.path(incoming))?;
+    let moved = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .current_dir(project.root())
+        .args(["action", "run", two, "move-node", "before", one])
+        .output()?;
+    assert!(
+        moved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    assert_result(&project, moved.stdout, one)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    check_metadata()?;
+    // Reproduce an interruption after publishing the source and deadline view, but before incoming links.
+    let hash = ardent_core::structure::content_hash;
+    let mut record = serde_json::json!({
+        "schema": 1,
+        "file": file,
+        "source": {"before": hash(&original_source), "after": hash(&fs::read(project.path(file))?)},
+        "paths": {(one): two, (two): one},
+        "views": {
+            "views/notes.md/markdown-task.yaml": {"before": hash(&original_view), "after": hash(&fs::read(project.path(view))?)},
+            "views/README.md/cross-references.yaml": {"before": hash(&original_links), "after": hash(&fs::read(project.path(incoming))?)}
+        }
+    });
+    let source_path = project.path(file);
+    let unchanged_bytes = original_source == fs::read(&source_path)?;
+    if unchanged_bytes {
+        let handle = fs::File::open(&source_path)?;
+        #[cfg(unix)]
+        let (volume, index) = {
+            use std::os::unix::fs::MetadataExt;
+            let metadata = handle.metadata()?;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(windows)]
+        let (volume, index) = {
+            let info = winapi_util::file::information(&handle)?;
+            (info.volume_serial_number(), info.file_index())
+        };
+        let id = serde_json::json!({"volume": volume, "index": index});
+        record["schema"] = 2.into();
+        record["identities"] = serde_json::json!({"before": id, "after": id});
+    }
+    fs::write(project.path(incoming), &original_links)?;
+    project.write(".ardent/.pending-reorder.yaml", &record.to_string())?;
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    if unchanged_bytes {
+        let backup = project.path("published-source");
+        fs::rename(&source_path, &backup)?;
+        let missing = project.sync()?;
+        assert!(!missing.0.status.success());
+        assert!(missing.stderr().contains(file), "{}", missing.stderr());
+        assert_eq!(fs::read(project.path(incoming))?, original_links);
+        assert!(project.path(".ardent/.pending-reorder.yaml").exists());
+        fs::write(&source_path, &original_source)?;
+        let failed = project.sync()?;
+        assert!(!failed.0.status.success());
+        assert!(failed.stderr().contains(file), "{}", failed.stderr());
+        assert_eq!(fs::read(project.path(incoming))?, original_links);
+        assert!(project.path(".ardent/.pending-reorder.yaml").exists());
+        fs::rename(backup, &source_path)?;
+    }
+    project.sync()?.assert_success();
+    assert!(!project.path(".ardent/.pending-reorder.yaml").exists());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(project.path(view))?)?;
+    for (id, path, deadline) in [
+        ("4k2m9qx7tb", two, "2027-01-03"),
+        ("m3tz8e5kdp", one, "2027-02-14"),
+    ] {
+        let entry = saved
+            .entries
+            .iter()
+            .find(|e| e.id.as_deref() == Some(id))
+            .ok_or("lost entry")?;
+        assert_eq!(entry.anchor.link.path, path);
+        assert_eq!(entry.fields["deadline"], FieldValue::Text(deadline.into()));
+    }
+    let links = ViewFile::from_yaml(&fs::read_to_string(project.path(incoming))?)?;
+    assert_eq!(
+        links.entries[0].fields["note"],
+        FieldValue::Text(format!("Buy paint: @[{two}]"))
+    );
+    assert_eq!(links.entries[0].refs[0].path, two);
+    assert_backlink(two)?;
+    assert_eq!(
+        fs::read_to_string(project.path(file))?,
+        format!("{second}\n- [ ] Buy paint\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn tuple_field_restrictions_follow_the_displaced_field() -> TestResult {
+    let project = Project::new()?;
+    let file = "pair.rs";
+    let view = ".ardent/views/pair.rs/@tags.yaml";
+    let one = "pair.rs#struct Pair/field.1";
+    let two = "pair.rs#struct Pair/field.2";
+    project.write(file, "struct Pair(u8, bool);\n")?;
+    project.write(view, &format!("schema: 1\nentries:\n- anchor: {{path: '{one}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{disabled-actions: [move-node]}}\n"))?;
+    project.sync()?.assert_success();
+    let action = |from: &str, side: &str, to: &str| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(project.root())
+            .args(["action", "run", from, "move-node", side, to])
+            .output()
+    };
+    let moved = action(two, "before", one)?;
+    assert!(
+        moved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+    assert_result(&project, moved.stdout, one)?;
+    project.sync()?.assert_success();
+    let saved = ViewFile::from_yaml(&fs::read_to_string(project.path(view))?)?;
+    assert_eq!(saved.entries[0].anchor.link.path, two);
+    assert_eq!(
+        saved.entries[0].fields["disabled-actions"],
+        FieldValue::Texts(vec!["move-node".into()])
+    );
+    assert!(!action(two, "before", one)?.status.success());
+    let identity = same_file::Handle::from_path(project.path(file))?;
+    let already_first = action(one, "before", two)?;
+    assert!(
+        already_first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&already_first.stderr)
+    );
+    assert_result(&project, already_first.stdout, one)?;
+    assert_eq!(identity, same_file::Handle::from_path(project.path(file))?);
+    Ok(())
+}
+
+#[test]
+fn action_revision_detects_new_incoming_references_in_an_unrelated_view() -> TestResult {
+    let project = Project::new()?;
+    project.write("one.md", "- a\n- b\n")?;
+    project.write("other.md", "# Other\n")?;
+    let path = ".ardent/views/other.md/notes.yaml";
+    let view = |reference: &str| {
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: 'other.md', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: \"@[{reference}#list.1/item.1]\"}}\n"
+        )
+    };
+    let revision = || -> Result<String, Box<dyn std::error::Error>> {
+        let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(project.root())
+            .args(["action", "list", "--with-revision", "one.md#list.1/item.1"])
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?
+            .lines()
+            .next()
+            .ok_or("missing revision")?
+            .to_owned())
+    };
+    project.write(path, &view("two.md"))?;
+    let original = revision()?;
+    let index = project.path(".ardent/cache/verified/views/position-sources-v1.json");
+    assert!(!index.exists(), "action discovery must be read-only");
+    project.sync()?.assert_success();
+    assert!(index.is_file());
+    assert_eq!(original, revision()?);
+    // The change is the same size and can arrive via replacement. YAML escapes must also resolve.
+    let replacement = project.path("replacement");
+    fs::write(&replacement, view("one.md"))?;
+    fs::rename(replacement, project.path(path))?;
+    let referenced = revision()?;
+    assert_ne!(original, referenced);
+    fs::remove_file(&index)?;
+    project.write(path, &view(r"o\x6Ee.md"))?;
+    assert_eq!(referenced, revision()?);
+    project.write(path, &view("two.md"))?;
+    assert_eq!(original, revision()?);
+    Ok(())
+}

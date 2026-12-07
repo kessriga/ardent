@@ -119,12 +119,7 @@ pub(super) fn attach(
 }
 
 fn assigned(doc: &Document, node: usize) -> Vec<String> {
-    doc.tags
-        .get(&node)
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| name.clone())
-        .collect()
+    doc.tags.get(&node).cloned().unwrap_or_default()
 }
 
 fn permitted(doc: &Document, node: usize, key: &str) -> io::Result<bool> {
@@ -217,6 +212,7 @@ mod tests {
             tags: Default::default(),
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

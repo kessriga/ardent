@@ -10,7 +10,9 @@ use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
-use super::{Context, Contribution, context, files, read_regular, resolve, tags, view_path};
+use super::{
+    Context, Contribution, SourceInputs, context, files, read_regular, resolve, tags, view_path,
+};
 use crate::sync::{self, CacheNames, Report, Run};
 
 #[cfg(test)]
@@ -82,6 +84,7 @@ pub(crate) fn save_edit_with_result(
     .map_err(|err| io::Error::other(err.to_string()))
 }
 
+mod stored;
 mod unset;
 
 fn stale() -> io::Error {
@@ -112,21 +115,45 @@ pub(in crate::sync) fn commit(
     if let EditKind::UnsetTag { .. } = target.kind {
         return unset::save(root, report, &mut files, &context, target, draft, active);
     }
-    let mut owners = files
-        .values()
-        .flat_map(|file| &file.view.entries)
-        .filter(|entry| entry.id.as_deref() == Some(&target.entry));
-    // An interrupted move can temporarily leave two copies of an entry on disk.
-    if owners.next().is_none() || owners.next().is_some() {
-        return Err(stale());
-    }
-    let stored = files.get_mut(&path).ok_or_else(stale)?;
-    let mut view = std::mem::take(&mut stored.view);
-    let entry = view
-        .entries
+    let mut plugin = plugins
         .iter_mut()
-        .find(|entry| entry.id.as_deref() == Some(&target.entry))
-        .ok_or_else(stale)?;
+        .find(|plugin| plugin.name == target.plugin);
+    let first_save = matches!(target.kind, EditKind::UnsetStored { .. });
+    let new_entry = if first_save {
+        stored::candidate(
+            report,
+            &context,
+            &files,
+            plugin.as_deref().ok_or_else(stale)?,
+            target,
+        )?
+    } else {
+        None
+    };
+    if new_entry.is_none() {
+        let mut owners = files
+            .values()
+            .flat_map(|file| &file.view.entries)
+            .filter(|entry| entry.id.as_deref() == Some(&target.entry));
+        if owners.next().is_none() || owners.next().is_some() {
+            return Err(stale());
+        }
+    }
+    let stored = files.entry(path.clone()).or_default();
+    let mut view = std::mem::take(&mut stored.view);
+    let entry = if let Some(new_entry) = new_entry {
+        let id = new_entry.id.clone();
+        view.insert_by_id(new_entry);
+        view.entries
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or_else(stale)?
+    } else {
+        view.entries
+            .iter_mut()
+            .find(|entry| entry.id.as_deref() == Some(&target.entry))
+            .ok_or_else(stale)?
+    };
     let node = entry
         .anchor
         .target(outline)
@@ -135,36 +162,39 @@ pub(in crate::sync) fn commit(
     if target.plugin == TAG_VIEW {
         replace_tag_field(&report.tag_definitions, entry, target, draft, &index)?;
     } else {
-        let plugin = plugins
-            .iter_mut()
-            .find(|plugin| plugin.name == target.plugin)
-            .ok_or_else(stale)?;
+        let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
-        let properties =
-            if let Some(i) = source_nodes().position(|n| n.path == outline.nodes[node].path) {
+        let source_index = source_nodes().position(|n| n.path == outline.nodes[node].path);
+        let source = if source_index.is_some() {
+            SourceInputs::from(
                 format
-                    .properties(&bytes, source_nodes().count())
-                    .map_err(io::Error::other)?
-                    .remove(&i)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-        let checked = plugin.check(&entry.fields).map_err(io::Error::other)?;
-        let contribution = Contribution::load(plugin, &checked, &format.name, &properties)
-            .map_err(io::Error::other)?;
-        if !contribution.bindings.iter().any(|(&row, field)| {
-            field == &target.field && contribution.rows[row].name == target.row_name
-        }) {
-            return Err(stale());
-        }
-        replace_field(plugin, entry, target, draft, &index)?;
+                    .source_values(&bytes, source_nodes().count())
+                    .map_err(io::Error::other)?,
+            )
+        } else {
+            SourceInputs::default()
+        };
+        let properties = source_index
+            .map(|i| source.for_view(i, &outline.nodes[node].type_tag))
+            .unwrap_or_default();
+        stored::apply(
+            plugin,
+            entry,
+            target,
+            draft,
+            &index,
+            &format.namespace,
+            &properties,
+        )?;
     }
     if !active() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "The edit closed.",
         ));
+    }
+    if first_save && read_regular(project, Path::new(&target.file))? != bytes {
+        return Err(stale());
     }
     stored.save(root, &path, view)
 }
@@ -204,7 +234,10 @@ fn snapshot(
         &mut unreadable,
         &mut errors,
     )?;
-    if super::blocked(root, &path, &unreadable) {
+    if super::blocked(root, &path, &unreadable)
+        || (matches!(target.kind, EditKind::UnsetStored { .. })
+            && super::blocked(root, &view_path(&target.file, TAG_VIEW), &unreadable))
+    {
         return Err(stale());
     }
     if matches!(target.kind, EditKind::UnsetTag { .. }) {

@@ -12,8 +12,9 @@ For a byte-for-byte rebuild, use the same checkout, registry and toolchain paths
 so builds in different directories can produce different component bytes.
 
 Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown and Rust
-format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. It stages all three
-packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
+format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
+`package.json` supplies its namespace and any additional declarations for the generated `plugin.yaml`. The packager
+stages all three packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
 `guests/rust/README.md`.
 
 ```sh
@@ -53,7 +54,7 @@ python -B -m unittest guests.test_package
 
 The `markdown-task` component uses the `editable-stored-view` world in `wit/view/view.wit`. Its base `stored` interface
 reports package metadata, checks fields, and provides a summary. The optional `inline-properties` export receives the
-checked fields, the format plugin name, and the source properties of the anchored node. For a Markdown checkbox with a
+checked fields, the format namespace, and the source properties of the anchored node. For a Markdown checkbox with a
 stored deadline it returns a `deadline` display value with `inline` set to true. A stored view can call
 `outline-of(file)` to read a tracked file’s current outline. It can call `backlinks(target)` to get the view name,
 anchor and summary of each stored entry that references that node path. Each query shares the calling guest’s fuel
@@ -63,11 +64,17 @@ backlink snapshot has a 64 MiB budget for rows and expanded summaries. Sync save
 their returned order and rebuilds references from those fields. A normalizer must produce stable fields when called
 again on its own output.
 
-To let readers edit an existing stored field, declare its edit type in the view package's `plugin.yaml`. The Markdown
-task package declares `writable_fields: {deadline: date}`. Export the optional `property-edits` interface. Its
-`bindings` function receives the same arguments as `properties`. Return the zero-based row index within this entry's
-contribution and the key of the stored field for each writable row. Omit source and computed rows. Ardent checks each
-binding against the package declaration and the existing field before offering an editor.
+To supply a property on an existing format type, declare a mixin in the view package's `tags` and name the type in
+`applies-to`. For example, `guests/markdown-task/package.json` declares the local tag `task`, applies it to
+`markdown.checkbox`, and declares its `deadline` property. The view and format packages both use the `markdown`
+namespace. Ardent applies this contribution only while the view plugin is enabled.
+
+To allow edits, declare the stored field in `writable_fields`. The Markdown task package declares
+`writable_fields: {deadline: date}`. Export the optional `property-edits` interface. Its `bindings` function receives
+the same arguments as `properties`. Return the zero-based row index within this entry's contribution and the key of the
+stored field for each writable row. Omit source and computed rows. Ardent checks each binding against the package
+declaration. For an unset declared property, Ardent validates the first value and checks the resulting row binding
+before saving it in an anchored entry.
 
 The host calls `validate` with the field key and the draft text. Return the accepted text or a reason for rejecting it.
 Keep the existing `check` suitable for reading old entries. For example, a reader can open a deadline stored as `Friday`
@@ -110,7 +117,9 @@ Export `source-creation-drafts` to bind the ordered inputs to properties. Its `d
 parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
 for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
 through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
-declares or inherits. Each owner and property pair can have only one value.
+declares or inherits. Each owner and property pair can have only one value. Bind a source text input to `node.content`
+when the format exposes that property. The bundled components name this input `content`. Earlier components can keep
+their existing input names and format-local text bindings.
 
 For example, a union's first two inputs both initialize `root.name`. The union owns the first value and its
 `first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
@@ -152,20 +161,52 @@ retain their original markers and indentation. When a final list item includes b
 those lines in place. The host checks these boundaries and rescans the candidate to verify that the parent and all
 unrelated nodes survive. Existing scanner components can omit this export.
 
+### Sibling placement
+
+Export the optional `source-placement` world to offer `move-node`. Its `payloads` function receives source bytes, an
+ordered interval of sibling scanner indices, and the original and requested positions within that interval. Return one
+nonempty byte range per sibling, in the original order. Each range contains the source that travels with that node.
+
+Leave separators and unrelated source between the ranges. If the move crosses only separators, omit `separator` to keep
+each gap in its slot. If the move crosses unrelated source, return the ordered byte ranges of the separator to use at
+the destination. Take these bytes from the gap between the moved node and its next sibling for a forward move, or its
+previous sibling for a backward move. The host keeps the rest of that gap at the removal site and moves other gaps with
+their stationary siblings. It checks each range against the source, then rescans the result to verify node order, kinds
+and parentage. Return `none` for an unsupported placement.
+
+For faster action discovery, a plugin may also export `source-placement-discovery`. Its `independent` function receives
+the complete group of sibling indices. Return `true` only if every sibling can move before or after every other sibling
+without changing the outline's nodes or their parentage. Return `false` to let the host check individual placements. The
+host verifies the selected move before it writes the source.
+
+In Markdown, a heading moves with its whole section. Lists and checkbox items move with their nested blocks. The plugin
+also supports outlined paragraphs, fences, indented code blocks, quotes and pipe tables, including blocks of different
+kinds under the same parent. A move keeps front matter at the start of the file and preserves the parentage of every
+block.
+
 ### Tag declarations and values
 
-Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent uses the format
-name as a namespace. A scanner reporting `item` under the name `markdown` supplies the default type `markdown.item`. The
-host supplies `markdown.file` on the file root. Generic kinds need no explicit declaration.
+Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent qualifies local
+names with the package’s `namespace`, using its name as the default. A scanner reporting `item` in the `markdown`
+namespace supplies the default type `markdown.item`. The host supplies `markdown.file` on the file root. Generic kinds
+need no explicit declaration.
 
 Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
-format tags that contribute properties, children or actions. Use an empty list for a tag with no contributors. The host
-supplies `root` and `tag`. For example, Rust gives `fn` the tag `vis-item`, which declares `visibility` and grants
+format tags that contribute properties, children or actions. Include the literal `#node` for a structural type or `#tag`
+for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the type and removes it from the
+additional tags. Without a marker the host uses `#node`, including for declarations from existing components. The file
+type also has type `#node`. Rust gives `fn` the tag `vis-item`, a `#tag` mixin that declares `visibility` and grants
 `set-property visibility`. Each member has a local name, a value type and an inline display preference. Return per-node
 groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
 its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
 Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
 boolean value of `checkbox.checked`.
+
+To supply the optional String `node.content`, emit a text field with owner `node` and name `content`. Use the qualified
+key `node.content` in creation bindings and property edit declarations. If an earlier component declares a local
+`node.content` member reachable from the value’s type, the host preserves its format-qualified identity. Choose another
+local member name when implementing the built-in content property. View plugins receive the short property name
+`content`. The host also supplies the old short name `text` on bundled types that previously declared it.
 
 List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
 then displays the tag’s own members in declaration order. The optional `source-tag-descriptions` world adds help text to
@@ -184,7 +225,7 @@ Export `source-tag-child-types` to identify a named child's type before the host
 local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the
 `generic-params` tag. The property viewer can then show the child type's default for `show-when-empty`. The scanner must
 give that child the declared type or a type derived from it. Without a scoped override, the catalog uses the declared
-child type’s default (`root` for an untyped slot). An individual node uses its concrete type’s default.
+child type’s default (`node` for an untyped slot). An individual node uses its concrete type’s default.
 
 Use `show-when-empty` to supply a type's default visibility for empty nodes. A type can also supply an `empty-spelling`
 such as `()` for an empty parameter list. Whitespace between delimiters still counts as empty. Comments, parameters and

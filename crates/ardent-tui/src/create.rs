@@ -4,7 +4,8 @@ use std::io;
 use std::time::Instant;
 
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, DraftProperty, PreviewRequest, PropertyBinding,
+    ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest, PropertyBinding,
+    SiblingPlacement,
 };
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
@@ -16,10 +17,13 @@ use arguments::Arguments;
 pub(super) use worker::Pending;
 use worker::{Operation, Response};
 
+use crate::tree::OpenRows;
 use crate::value_choices::ValueChoices;
 use crate::{Action, Browser, Document, Screen, render};
 
 pub(super) struct RefreshFailure {
+    open: Option<OpenRows>,
+    pub(super) verb: ActionVerb,
     pub(super) scroll: usize,
     node_path: String,
     pub(super) error: String,
@@ -419,7 +423,45 @@ impl Browser {
         self.start_action(node, revision, Operation::Pick(choice));
     }
 
-    pub(super) fn start_create(&mut self) {
+    pub(super) fn move_adjacent(&mut self, direction: MoveDirection) {
+        if self.retry_committed_action() {
+            return;
+        }
+        let Some(Screen::Outline(page)) = self.screen() else {
+            return;
+        };
+        let Some(sibling) = page.tree.adjacent_sibling(direction) else {
+            return;
+        };
+        let nodes = &page.document.outline.nodes;
+        self.start_move(
+            nodes[page.tree.selected].path.clone(),
+            page.document.action_revision.clone(),
+            SiblingPlacement {
+                direction,
+                sibling: nodes[sibling].path.clone(),
+            },
+        );
+    }
+
+    pub(super) fn start_move(
+        &mut self,
+        node: String,
+        revision: String,
+        placement: SiblingPlacement,
+    ) {
+        if self.actions.is_none() {
+            self.closed_draft_message = Some("Source actions are unavailable.".into());
+            return;
+        }
+        let Some(Screen::Outline(page)) = self.screen() else {
+            return;
+        };
+        let open = page.tree.open_rows(&page.document.outline);
+        self.start_action(node, revision, Operation::Move(placement, open));
+    }
+
+    fn retry_committed_action(&mut self) -> bool {
         if let Some(failure) = self
             .open_path()
             .and_then(|path| self.refresh_failures.get(path))
@@ -435,6 +477,13 @@ impl Browser {
                 String::new(),
                 Operation::Refresh { selected },
             );
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn start_create(&mut self) {
+        if self.retry_committed_action() {
             return;
         }
         let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
@@ -459,7 +508,13 @@ impl Browser {
                 return true;
             }
             if !pending.cancelled() {
-                if pending.listing() {
+                if pending.listing()
+                    || (pending.moving()
+                        && matches!(
+                            self.keymap.resolve(crate::keymap::Context::Outline, event),
+                            Some(Action::MoveSiblingUp | Action::MoveSiblingDown)
+                        ))
+                {
                     pending.input.push(event);
                 }
                 return true;
@@ -551,11 +606,10 @@ impl Browser {
                     Screen::Unavailable { previous, .. } => previous.as_mut(),
                 });
         let same_target = showing_outline
-            && pending.listing()
             && self.focus == crate::Focus::Outline
             && page.as_ref().is_some_and(|page| {
                 page.document.outline.nodes[page.tree.selected].path == pending.parent
-                    && page.document.action_revision.clone() == pending.revision
+                    && page.document.action_revision == pending.revision
             });
         match outcome {
             Ok(Response::Types(types, preview)) => {
@@ -599,7 +653,12 @@ impl Browser {
                     );
                 }
             }
-            Ok(Response::Created(created)) => {
+            Ok(Response::Created(created, open)) => {
+                let verb = if pending.moving() {
+                    ActionVerb::MoveNode
+                } else {
+                    ActionVerb::CreateNode
+                };
                 if let Some(page) = page {
                     page.create = None;
                 }
@@ -607,13 +666,18 @@ impl Browser {
                     self.refresh_failures.insert(
                         pending.file.clone(),
                         RefreshFailure {
+                            open,
+                            verb,
                             scroll: 0,
                             node_path: created.node_path,
                             error,
                         },
                     );
                 } else if same_file {
-                    self.show_created(created.node_path, load);
+                    self.show_written(created.node_path, verb, open, load);
+                    if pending.moving() {
+                        return std::mem::take(&mut pending.input);
+                    }
                 }
             }
             Ok(Response::Refreshed { selected }) => {
@@ -628,7 +692,7 @@ impl Browser {
                     && same_file
                 {
                     if still_selecting {
-                        self.show_created(failure.node_path, load);
+                        self.show_written(failure.node_path, failure.verb, failure.open, load);
                     } else if let Some(file) = self.opened.take() {
                         self.reload(file, None, load);
                     }
@@ -665,13 +729,24 @@ impl Browser {
         }
     }
 
-    fn show_created(&mut self, path: String, load: &impl Fn(&str) -> io::Result<Document>) {
+    fn show_written(
+        &mut self,
+        path: String,
+        verb: ActionVerb,
+        open: Option<OpenRows>,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) {
         let Some(file) = self.opened.take() else {
             return;
         };
         self.reload(file, None, load);
         if !self.message_hold.is_zero() {
-            self.confirmation = Some((format!("Created {path}"), Instant::now()));
+            let label = if verb == ActionVerb::MoveNode {
+                "Moved"
+            } else {
+                "Created"
+            };
+            self.confirmation = Some((format!("{label} {path}"), Instant::now()));
         }
         if let Some(file) = &mut self.opened {
             let page = match &mut file.screen {
@@ -679,6 +754,10 @@ impl Browser {
                 Screen::Unavailable { previous, .. } => previous.as_mut(),
             };
             if let Some(page) = page {
+                if let Some(open) = open {
+                    open.apply(&mut page.tree, &page.document.outline);
+                }
+                page.tree.show_hidden_target(&page.document.outline, &path);
                 page.select_created(path);
             }
         }

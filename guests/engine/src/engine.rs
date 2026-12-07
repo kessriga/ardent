@@ -1,6 +1,7 @@
 //! The outline engine: runs the outline query of a format plugin on a tree-sitter parse tree and returns the nodes it
 //! finds, nested by containment and by level (spec `outline`, decision-3, decision-5, decision-6, decision-7).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
@@ -24,7 +25,9 @@ const LEVEL_PROPERTY: &str = "level";
 
 /// A grammar and its compiled outline query.
 pub struct QueryEngine {
+    placement: RefCell<Option<PlacementIndex>>,
     language: Language,
+    parse_tree: fn(&mut Parser, &[u8]) -> Option<Tree>,
     query: CompiledQuery,
     declared_children: Option<DeclaredChildren>,
 }
@@ -119,6 +122,63 @@ impl fmt::Display for ScanError {
 
 impl Error for ScanError {}
 
+/// A written node with the syntax and complete source span used by the outline.
+pub struct WrittenSibling<'tree> {
+    pub kind: String,
+    pub syntax: Node<'tree>,
+    pub span: Range<usize>,
+}
+
+// Keep only the last source used for placement. Candidate rescans do not evict this index.
+struct PlacementIndex {
+    source: Vec<u8>,
+    tree: Tree,
+    entries: Vec<Option<IndexedSibling>>,
+}
+
+struct IndexedSibling {
+    kind: String,
+    span: Range<usize>,
+    start: usize,
+    id: usize,
+}
+
+impl PlacementIndex {
+    fn build(engine: &QueryEngine, source: &[u8]) -> Result<Self, ScanError> {
+        let tree = engine.parse(source)?;
+        let entries = preorder(engine.outline(tree.root_node(), source))
+            .map(|node| {
+                let syntax = node.syntax.filter(|_| !node.range.is_empty())?;
+                Some(IndexedSibling {
+                    kind: node.kind,
+                    span: node.range,
+                    start: syntax.start_byte(),
+                    id: syntax.id(),
+                })
+            })
+            .collect();
+        Ok(Self {
+            source: source.to_vec(),
+            tree,
+            entries,
+        })
+    }
+
+    fn sibling(&self, index: u32) -> Option<WrittenSibling<'_>> {
+        let entry = self.entries.get(index as usize)?.as_ref()?;
+        let leaf = self
+            .tree
+            .root_node()
+            .descendant_for_byte_range(entry.start, entry.start + 1)?;
+        let syntax = iter::successors(Some(leaf), |n| n.parent()).find(|n| n.id() == entry.id)?;
+        Some(WrittenSibling {
+            kind: entry.kind.clone(),
+            span: entry.span.clone(),
+            syntax,
+        })
+    }
+}
+
 /// A node that a match found, before nesting.
 struct Candidate<'tree> {
     syntax: Option<Node<'tree>>,
@@ -162,21 +222,32 @@ impl Candidate<'_> {
 impl QueryEngine {
     pub fn new(language: Language, query_source: &str) -> Result<Self, PluginError> {
         Ok(Self {
+            placement: RefCell::default(),
             query: CompiledQuery::new(&language, query_source)?,
             language,
+            parse_tree: |parser, source| parser.parse(source, None),
             declared_children: None,
         })
+    }
+
+    /// Supply a format's parser when its grammar needs input normalization. Return a tree in original byte coordinates.
+    pub fn with_parser(mut self, parse: fn(&mut Parser, &[u8]) -> Option<Tree>) -> Self {
+        self.parse_tree = parse;
+        *self.placement.get_mut() = None;
+        self
     }
 
     /// Let the format attach leading syntax to a declaration before the outline is nested.
     pub fn with_leading_syntax(mut self, find: ReadLeadingSyntax) -> Self {
         self.query.leading_syntax = Some(find);
+        *self.placement.get_mut() = None;
         self
     }
 
     /// Declare named direct children and the source offsets to use when the author omits them.
     pub fn with_declared_children(mut self, find: DeclaredChildren) -> Self {
         self.declared_children = Some(find);
+        *self.placement.get_mut() = None;
         self
     }
 
@@ -250,12 +321,35 @@ impl QueryEngine {
             .map(|target| read(&target.kind, target.syntax, target.range)))
     }
 
+    /// Locate an ordered selection in a single parse. Synthetic nodes have no movable payload.
+    pub fn with_siblings<T>(
+        &self,
+        source: &[u8],
+        indices: &[u32],
+        read: impl FnOnce(Vec<WrittenSibling<'_>>) -> Option<T>,
+    ) -> Result<Option<T>, ScanError> {
+        if indices.is_empty() || indices.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Ok(None);
+        }
+        let mut cached = self.placement.borrow_mut();
+        if cached.as_ref().is_none_or(|index| index.source != source) {
+            *cached = Some(PlacementIndex::build(self, source)?);
+        }
+        let nodes = cached.as_ref().and_then(|index| {
+            indices
+                .iter()
+                .map(|&i| index.sibling(i))
+                .collect::<Option<Vec<_>>>()
+        });
+        Ok(nodes.and_then(read))
+    }
+
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
         let mut parser = Parser::new();
         parser
             .set_language(&self.language)
             .map_err(ScanError::Language)?;
-        let tree = parser.parse(source, None).ok_or(ScanError::Parse)?;
+        let tree = (self.parse_tree)(&mut parser, source).ok_or(ScanError::Parse)?;
         if tree.root_node().has_error() {
             return Err(syntax_error(tree.root_node(), source));
         }
@@ -641,6 +735,31 @@ mod tests {
 ((atx_heading (atx_h3_marker) heading_content: (inline) @label) @node (#set! kind "heading") (#set! level "3"))
 ((section (paragraph) @node) (#set! kind "paragraph"))
 "#;
+
+    #[test]
+    fn reconfiguring_an_engine_refreshes_placement_for_the_same_source()
+    -> Result<(), Box<dyn Error>> {
+        let source = b"// doc\nfn a() {} fn b() {}";
+        let span =
+            |e: &QueryEngine, i| e.with_siblings(source, &[i], |nodes| Some(nodes[0].span.clone()));
+        let engine = rust("(function_item) @node")?;
+        assert_eq!(span(&engine, 0)?, Some(7..16));
+        let engine = engine.with_leading_syntax(|_, node| LeadingSyntax {
+            start: if node.start_byte() == 7 {
+                0
+            } else {
+                node.start_byte()
+            },
+            children: Vec::new(),
+        });
+        assert_eq!(span(&engine, 0)?, Some(0..16));
+        assert_eq!(span(&engine, 1)?, Some(17..26));
+        let engine = engine.with_declared_children(|_, n| vec![("empty", n.end_byte())]);
+        assert_eq!(span(&engine, 1)?, None);
+        let engine = engine.with_parser(|_, _| None);
+        assert!(matches!(span(&engine, 0), Err(ScanError::Parse)));
+        Ok(())
+    }
 
     #[test]
     fn paragraph_pattern_gives_one_node() -> Result<(), Box<dyn Error>> {

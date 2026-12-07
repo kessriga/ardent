@@ -34,13 +34,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             }
         })
     });
-    let notice = browser
-        .list
-        .update_notice
-        .as_deref()
-        .filter(|text| text.len() <= usize::from(screen.width) && screen.height >= 8);
     let startup = browser.startup.as_ref().map(|state| state.status());
-    if problem.is_none()
+    let explorer = browser.focus == Focus::Explorer;
+    if !explorer
+        && problem.is_none()
         && activity.is_none()
         && let Some(Screen::Outline(page)) = browser.screen()
         && let Some(draft) = &page.create
@@ -64,25 +61,34 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         .or(activity)
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
         .or(ready.as_deref())
-        .or(startup.as_deref())
-        .or(notice)
-        .unwrap_or_default();
+        .or(startup.as_deref());
+    let diagnostics = || {
+        browser
+            .messages()
+            .chain(browser.list.update_notice.as_deref())
+    };
+    let include_diagnostics = explorer || text.is_none();
     let mode = editor
         .and_then(|draft| draft.mode_label())
         .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
     let mode_width = mode.map_or(0, |mode| mode.len() as u16 + 1);
     let width = usize::from(screen.width - mode_width);
     let limit = usize::from((screen.height / 3).max(1));
-    let height = wrapped(text, width).take(limit).count().max(1) as u16;
+    let rows = || {
+        text.into_iter()
+            .chain(diagnostics().take_while(|_| include_diagnostics))
+            .flat_map(|message| wrapped(message, width))
+    };
+    let height = rows().take(limit).count().max(1) as u16;
     let [panes, bar] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(height)]).areas(screen);
-    let style = Style::default()
-        .bg(Color::DarkGray)
-        .fg(if problem.is_some() {
+    let style = Style::default().bg(Color::DarkGray).fg(
+        if problem.is_some() || (text.is_none() && browser.messages().next().is_some()) {
             Color::LightRed
         } else {
             Color::White
-        });
+        },
+    );
     frame.render_widget(Block::default().style(style), bar);
     let mut message = bar;
     message.width -= mode_width;
@@ -90,14 +96,20 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         let label = Rect::new(message.right() + 1, bar.y, mode_width - 1, 1);
         frame.render_widget(Line::styled(mode, Color::White), label);
     }
-    let (scroll, pages_here) = problem
-        .as_ref()
-        .map_or((0, false), |(_, scroll, pages)| (*scroll, *pages));
-    let paging = page(
-        frame,
-        message,
-        wrapped(text, width).skip(scroll).map(Line::from),
-    );
+    let (scroll, pages_here) = match &problem {
+        _ if explorer => (browser.diagnostic_scroll, true),
+        Some((_, scroll, pages)) => (*scroll, *pages),
+        None => (0, false),
+    };
+    let mut visible = rows().skip(scroll).peekable();
+    let paging = if explorer && scroll > 0 && visible.peek().is_none() {
+        let last = rows().count().saturating_sub(usize::from(height));
+        let mut paging = page(frame, message, rows().skip(last).map(Line::from));
+        paging.first_row = Some(last);
+        paging
+    } else {
+        page(frame, message, visible.map(Line::from))
+    };
     (panes, pages_here.then_some(paging))
 }
 
@@ -156,20 +168,44 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
         .open_path()
         .and_then(|path| browser.refresh_failures.get(path))
     {
-        let keys = browser.keymap.keys(Context::Outline, Action::CreateChild);
-        let text = format!(
-            "Child created. Press {keys} in Outline to retry refresh.\n{}",
-            failure.error
-        );
+        use Action::{CreateChild, MoveSiblingDown, MoveSiblingUp};
+        let (message, commands) = if failure.verb == ardent_core::tags::ActionVerb::MoveNode {
+            (
+                "Subtree moved.",
+                [MoveSiblingDown, MoveSiblingUp, CreateChild],
+            )
+        } else {
+            (
+                "Child created.",
+                [CreateChild, MoveSiblingDown, MoveSiblingUp],
+            )
+        };
+        let retry = commands
+            .into_iter()
+            .map(|action| browser.keymap.keys(Context::Outline, action))
+            .find(|keys| !keys.is_empty())
+            .map_or_else(
+                || "Run ardent sync and reopen the browser.".to_owned(),
+                |keys| format!("Press {keys} in Outline to retry refresh."),
+            );
+        let text = format!("{message} {retry}\n{}", failure.error);
         return Some((
             text.into(),
             failure.scroll,
             browser.focus == Focus::Outline && browser.property_cursor().is_none(),
         ));
     }
+    if let Some(Screen::Unavailable {
+        message, scroll, ..
+    }) = browser.screen()
+        && browser.focus != Focus::Explorer
+    {
+        return Some((message.as_str().into(), *scroll, true));
+    }
     browser
         .closed_draft_message
         .as_deref()
+        .filter(|_| browser.focus != Focus::Explorer)
         .map(|text| (text.into(), 0, false))
 }
 

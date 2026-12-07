@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::TagDefinitions;
-use ardent_core::theme::Rgb;
 use ardent_core::view::Fields;
 
 /// Defaults resolved on actual children of the tags present in this outline.
@@ -15,7 +14,7 @@ impl<'a> Defaults<'a> {
     pub(crate) fn resolve(
         schema: &'a TagDefinitions,
         outline: &Outline,
-        tags: &BTreeMap<usize, Vec<(String, Rgb)>>,
+        tags: &BTreeMap<usize, Vec<String>>,
     ) -> Self {
         let mut defaults = Self {
             schema,
@@ -31,11 +30,7 @@ impl<'a> Defaults<'a> {
             }
         }
         let assigned = |index: usize| -> Vec<String> {
-            tags.get(&index)
-                .into_iter()
-                .flatten()
-                .map(|(id, _)| id.clone())
-                .collect()
+            tags.get(&index).into_iter().flatten().cloned().collect()
         };
         for (parent, node) in outline.nodes.iter().enumerate() {
             let Some(indices) = direct.remove(node.path.as_str()) else {

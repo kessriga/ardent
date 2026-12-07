@@ -129,11 +129,10 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 
 ### Requirement: Edit a source node’s name or contents
 
-The default primary edit SHALL be the single-line `set-property name` action inherited from `#root`. A format MAY choose
-a granted source property as its primary edit, or choose `set-contents` with a single-line or multiline editor.
-Discovery SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the
-requested text at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node
-path.
+The `node.edit-action` default SHALL select the single-line `@set-property root.name` grant from `#root`. A format MAY
+select a granted source property or `set-contents` with a single-line or multiline editor. Discovery SHALL require an
+effective grant and a concrete edit offer. The host SHALL apply the requested text only at the granted range in the
+reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a Rust parameter name or type
 
@@ -375,3 +374,38 @@ the verified owner. Sync SHALL recover an interrupted publication under the proj
 
 - **WHEN** the new node needs an authored tag entry and the operating system denies replacement of its tag file
 - **THEN** approval reports the affected file and leaves the source unchanged
+
+### Requirement: Discover and execute a sibling placement
+
+Ardent SHALL offer `move-node` on a granted, enabled source node wherever the active format supports a change of sibling
+order. Discovery SHALL identify the selected subtree, its revision, and eligible pairs of direction and sibling node
+path. Execution SHALL accept the ordered arguments `before|after` and a distinct sibling node path, and recheck both
+targets and the source grant before writing.
+
+#### Scenario: Inspect a move with only one legal direction for a sibling
+
+- **WHEN** a node can move before a particular sibling but cannot move after it
+- **THEN** the argument signature declares the directions `before` and `after` and a required sibling node path
+- **AND** the sibling argument has no `allowed-values`. The action picker and hosted agent list only the eligible pairs,
+  and submitting the unoffered pair fails.
+
+#### Scenario: Move a section directly to the first or last position
+
+- **WHEN** a caller runs
+  `ardent action run --revision TOKEN 'guide.md#Guide/Usage' move-node before 'guide.md#Guide/Install'` and Install is
+  the first child of Guide
+- **THEN** Usage and its descendants precede Install and the caller receives the moved node's resulting path and
+  revision
+- **AND** placing Usage after the last sibling takes it to the end in one request. The other siblings keep their
+  relative order. The current parent needs no receipt or create grant.
+
+#### Scenario: Reject an invalid direct request
+
+- **WHEN** a caller bypasses discovery and submits a stale revision, a revoked or disabled move grant, an unknown
+  direction, a self-target, a file root, or a destination under another parent or in another file
+- **THEN** Ardent reports the rejected request and preserves the source and saved view data
+
+#### Scenario: Retry sync after a committed action
+
+- **WHEN** the move reaches disk and sync fails
+- **THEN** the caller learns that the move committed and can retry sync without moving the node again

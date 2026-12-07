@@ -4,7 +4,6 @@ use ardent_core::actions::{
 };
 use ardent_core::config::Config;
 use ardent_core::tags::FormatTag;
-use ardent_core::theme::Rgb;
 
 use super::*;
 use crate::tests::editing_document;
@@ -36,7 +35,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         ]
         .into(),
     );
-    doc.tags.insert(node, vec![("review".into(), Rgb(0, 0, 0))]);
+    doc.tags.insert(node, vec!["review".into()]);
     let snapshot = InspectedActions {
         supported: AvailableActions {
             delete: Some(path.clone()),
@@ -81,6 +80,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         [
             ("rust.fn", "set-property name", false, false, false),
             ("rust.fn", "delete-node", true, true, true),
+            ("rust.fn", "move-node", false, false, false),
             ("rust.fn", "set-property visibility", false, false, false),
             ("rust.fn", "set-property return-type", true, false, true),
             ("review", "create-node rust.comment", true, true, true),
@@ -111,7 +111,8 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         grants,
         [
             Some(("root.name", vec!["root"])),
-            Some(("subtree", vec!["root"])),
+            Some(("subtree", vec!["node"])),
+            Some(("subtree", vec!["node"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),
@@ -155,7 +156,7 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
         ]
         .into(),
     );
-    doc.tags.insert(node, vec![("review".into(), Rgb(0, 0, 0))]);
+    doc.tags.insert(node, vec!["review".into()]);
     doc.outline.nodes[node].type_tag = "demo.derived".into();
     let path = doc.outline.nodes[node].path.clone();
     for disabled in [false, true] {

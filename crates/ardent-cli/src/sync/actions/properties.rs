@@ -10,7 +10,7 @@ use ardent_format::SourceRows;
 use ardent_core::actions::{
     AvailableActions, Created, PreviewRequest, PropertyAction, PropertyEdit,
 };
-use ardent_core::{outline, structure};
+use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{PreparedEdit, Project, Selection, node_edits};
@@ -75,7 +75,12 @@ impl Granted {
             .iter()
             .position(|node| node.path == original.path && node.type_tag == original.type_tag)
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
-        let checkbox = self.edit.key() == "markdown.checkbox.checked";
+        let checkbox = super::bundled_declaration(
+            &before.plugin,
+            &self.edit.key(),
+            "markdown",
+            "checkbox.checked",
+        );
         if checkbox
             || before
                 .definitions
@@ -124,7 +129,7 @@ pub(crate) fn owner_grants<'a>(
     for edit in edits {
         let key = edit.key();
         let mut matched = candidates.clone().filter(|(_, node)| {
-            (key != "root.name" || definitions.is_format_type(&node.type_tag, &edit.target_type))
+            definitions.is_format_type(&node.type_tag, &edit.target_type)
                 && definitions.is_format_member(&node.type_tag, &key)
                 && node.range.start <= edit.range.start
                 && edit.range.end <= node.range.end
@@ -208,9 +213,13 @@ impl Project {
         path: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<PropertyAction>> {
-        let mut selection = self.select(path, revision, None)?;
-        let grants = selection.property_grants()?;
-        Ok(selection.property_actions(grants))
+        self.inspect(
+            path,
+            revision,
+            None,
+            |dir| super::project_lock(dir, revision),
+            Selection::available_properties,
+        )
     }
 
     pub(crate) fn available_actions(
@@ -219,19 +228,40 @@ impl Project {
         revision: Option<&str>,
         active: Option<&dyn Fn() -> bool>,
     ) -> io::Result<AvailableActions> {
-        self.select(path, revision, active)?.collect_offers(path)
+        self.inspect(
+            path,
+            revision,
+            active,
+            |dir| {
+                if active.is_some() {
+                    super::try_project_lock(dir)
+                } else {
+                    super::project_lock(dir, revision)
+                }
+            },
+            |selection| selection.collect_offers(path, active.unwrap_or(&|| true)),
+        )
     }
 }
 
 impl Selection {
-    pub(crate) fn collect_offers(&mut self, path: &str) -> io::Result<AvailableActions> {
-        let revision = super::action_revision(&self.plugin, &structure::content_hash(&self.bytes));
+    pub(crate) fn available_properties(&mut self) -> io::Result<Vec<PropertyAction>> {
         let grants = self.property_grants()?;
-        let set_property = self.property_actions(grants);
+        Ok(self.property_actions(grants))
+    }
+
+    pub(crate) fn collect_offers(
+        &mut self,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<AvailableActions> {
+        let revision = self.action_revision.clone();
+        let set_property = self.available_properties()?;
         Ok(AvailableActions {
             revision,
             set_property,
             node_edits: self.node_action_offers()?,
+            moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: self.create_offers().cloned().collect(),
             rejected_creations: self.creations.rejected.clone(),
@@ -241,6 +271,9 @@ impl Selection {
 
 impl Selection {
     pub(super) fn offered_action(&mut self, key: &str) -> io::Result<bool> {
+        if key == "move-node" {
+            return Ok(!self.sibling_placements(&|| true)?.is_empty());
+        }
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());
         }
@@ -429,7 +462,9 @@ impl Selection {
             .map_err(io::Error::other)?;
         let current = property_value(&before, grant.target, &key)
             .or_else(|| (key == "root.name").then(|| self.outline.nodes[grant.target].name()));
-        let matches = if key == "markdown.checkbox.checked" {
+        let checkbox =
+            super::bundled_declaration(&self.plugin, &key, "markdown", "checkbox.checked");
+        let matches = if checkbox {
             marker::declared_boolean(&before, &key)
                 && marker::checkbox(
                     &self.bytes,
@@ -439,7 +474,9 @@ impl Selection {
                     &replacement,
                     value,
                 )
-        } else if key == "rust.generic.bound" && current.is_none() {
+        } else if super::bundled_declaration(&self.plugin, &key, "rust", "generic.bound")
+            && current.is_none()
+        {
             range.is_empty()
                 && replacement.strip_prefix(b": ").is_some_and(|text| {
                     text == value.as_bytes() || text.strip_suffix(b" ") == Some(value.as_bytes())
@@ -484,8 +521,7 @@ impl Selection {
         let written = property_value(&rows, index, &key)
             .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
         if written != Some(value)
-            || (key == "markdown.checkbox.checked"
-                || self.definitions.boolean_marker(&key).is_some())
+            || (checkbox || self.definitions.boolean_marker(&key).is_some())
                 && !marker::declared_boolean(&rows, &key)
         {
             return Err(io::Error::other(
@@ -497,6 +533,7 @@ impl Selection {
         }
         Ok(PreparedEdit {
             stored: None,
+            remapped: Default::default(),
             bytes: candidate,
             path: outline.nodes[index].path.clone(),
             displaced,

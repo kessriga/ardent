@@ -6,9 +6,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::Arc;
 
-use ardent_core::config::{self, BrowserPreferences, Config};
+use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -39,7 +38,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
     let mut failed = false;
-    let plugins = RefCell::new(DocumentPlugins::default());
+    let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
     let observed = Cell::new(None);
     let save_project = project.clone();
     let browse_conflicts = project.browse_conflicts.clone();
@@ -125,7 +124,9 @@ fn open_document(
 ) -> io::Result<Document> {
     // A successful definition save reloads the document before its watcher event arrives.
     let text = fs::read_to_string(root.join(ARDENT_DIR).join(config::FILE_NAME))?;
-    let config = Config::browse_settings(&text).map_err(io::Error::other)?;
+    let config =
+        sync::settings::project(&root.join(ARDENT_DIR), &text, sync::settings::Read::Browse)
+            .map_err(io::Error::other)?;
     plugins.computed.configure(
         config.computed.unwrap_or_default(),
         plugins.compilation_dir.as_deref(),
@@ -194,22 +195,29 @@ fn load(
     if source_count != structure.outline.nodes.len() {
         details.remap(&structure.outline);
     }
+    let source_inputs = sync::views::SourceInputs {
+        rows: details.properties.clone(),
+        declarations: details.declarations.clone(),
+        members: details.members.clone(),
+    };
     let mut stored = sync::views::StoredInputs::default();
-    let mut declarations = BTreeMap::new();
-    let (mut properties, mut edits) = sync::views::properties(
+    let mut view = sync::views::properties(
         &mut plugins.views,
         &root.join(ARDENT_DIR),
         path,
         &structure,
-        details.properties.clone(),
+        &source_inputs,
         plugins
             .computed
             .matches(&structure.stamp.format)
             .then_some(&mut stored),
-        &mut declarations,
     );
+    if metadata_error.is_some() {
+        view.view_declarations.clear();
+        view.unset = Default::default();
+    }
     let inputs = computed::Inputs {
-        properties: &details.properties,
+        properties: &source_inputs,
         source_error: details.property_error.as_deref(),
         stored: &stored,
     };
@@ -217,23 +225,23 @@ fn load(
         &structure.stamp.format,
         &structure.outline,
         inputs,
-        &mut properties,
+        &mut view.rows,
     );
     for (&position, target) in &presentation.edits {
-        declarations.insert(
+        view.declarations.insert(
             position,
             format!("@node/{}.@computed.{}", target.node, target.field),
         );
     }
-    edits.extend(presentation.edits);
+    view.edits.extend(presentation.edits);
     let mut tag_rows = sync::views::tag_properties(
         &root.join(ARDENT_DIR),
         path,
         &structure,
         (&tag_definitions, &plugins.conflicting_tag_nodes),
-        &mut properties,
-        &mut edits,
-        &mut declarations,
+        &mut view.rows,
+        &mut view.edits,
+        &mut view.declarations,
     );
     presentation.diagnostics.extend(metadata_error);
     presentation.diagnostics.extend(details.edit_error.take());
@@ -244,42 +252,29 @@ fn load(
         &bytes,
         &plugins.authored_view_nodes,
         &defaults,
-        &properties,
-        &declarations,
+        &view.rows,
+        &view.declarations,
     );
-    tag_rows.apply_required(
-        &tag_definitions,
-        &structure.outline,
-        &mut properties,
-        &mut declarations,
-    );
-    presentation.diagnostics.extend(tag_rows.diagnostics);
-    let property_definitions = properties::finish(
-        &structure,
-        &details,
-        &tag_rows.members,
-        &defaults,
-        Arc::make_mut(&mut properties),
-        &mut declarations,
-        &mut edits,
-    );
+    tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
+    presentation.diagnostics.append(&mut tag_rows.diagnostics);
+    let property_definitions =
+        properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let mut document = Document {
         node_edits: BTreeMap::new(),
-        action_revision: structure::action_revision(
-            &structure.stamp.hash,
-            &structure.stamp.format,
-            &structure.stamp.format_hash,
-        ),
+        action_revision: plugins
+            .positions
+            .revision(path, structure.action_revision()),
         hidden_empty_nodes,
         tag_definitions,
         property_definitions,
+        view_declarations: view.view_declarations,
         tags: tag_rows.labels,
-        declarations,
+        declarations: view.declarations,
         names: presentation.names,
         diagnostics: presentation.diagnostics,
         highlights: details.highlights,
-        properties,
-        edits,
+        properties: view.rows,
+        edits: view.edits,
         outline: structure.outline,
         bytes,
     };
@@ -375,8 +370,21 @@ mod tests {
             assert_eq!(properties[3].value, "true");
             assert_eq!(properties[4].name, "name");
             assert_eq!(properties[4].value, document.outline.nodes[index].name());
-            assert_eq!(properties[5].name, "checked");
-            properties[5].value.clone()
+            let declared_value = |key| {
+                let (row, _) = properties
+                    .iter()
+                    .enumerate()
+                    .find(|(row, _)| {
+                        document
+                            .declarations
+                            .get(&(index, *row))
+                            .is_some_and(|id| id == key)
+                    })
+                    .expect("inherited checkbox declaration");
+                properties[row].value.clone()
+            };
+            assert_eq!(declared_value("tag.final"), "true");
+            declared_value("markdown.checkbox.checked")
         };
         assert_eq!(checkbox(&first), "false");
         let checkbox_tag = first
@@ -496,8 +504,12 @@ tag-extensions:
             structure.to_yaml()?.as_bytes(),
         )?;
         let reload = || -> Result<Document, Box<dyn std::error::Error>> {
-            let mut definitions =
-                Config::from_yaml(&fs::read_to_string(&config_path)?)?.tag_definitions;
+            let mut definitions = sync::settings::project(
+                &dir,
+                &fs::read_to_string(&config_path)?,
+                sync::settings::Read::Browse,
+            )?
+            .tag_definitions;
             definitions.resolve_formats(
                 BTreeMap::from([
                     ("demo.file".into(), FormatTag::default()),
@@ -524,7 +536,7 @@ tag-extensions:
             assert_eq!(row(&doc, 0, "root.tags"), "#layout");
             assert_eq!(row(&doc, 1, "root.tags"), "#review");
             assert_eq!(row(&doc, 1, "review.priority"), "2");
-            assert_eq!(doc.tags[&1][0].0, "review");
+            assert_eq!(doc.tags[&1][0], "review");
             assert!(doc.hidden_empty_nodes.contains(&1));
             assert!(!dir.join(sidecar).exists());
         }

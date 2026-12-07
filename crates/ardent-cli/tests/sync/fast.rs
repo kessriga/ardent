@@ -1,5 +1,8 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "reorder.rs"]
+mod reorder;
+
 #[path = "deletion.rs"]
 mod deletion;
 
@@ -8,6 +11,9 @@ mod action_writes;
 
 #[path = "action_properties.rs"]
 mod action_properties;
+
+#[path = "reorder_views.rs"]
+mod reorder_views;
 
 #[path = "stored_creation.rs"]
 mod stored_creation;
@@ -26,8 +32,29 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
         let mut definitions = TagDefinitions::default();
         definitions.extend_format_metadata(tags.clone());
         for id in tags.keys() {
-            let actions = definitions.action_declarations(id, &[])?;
+            let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
+            let is_node = id != "rust.vis-item";
+            assert_eq!(
+                tag.type_tag.as_deref(),
+                Some(if is_node { "node" } else { "tag" }),
+                "{id}"
+            );
+            for key in ["node.content", "node.edit-action"] {
+                assert_eq!(
+                    tag.properties.iter().any(|k| k == key),
+                    is_node,
+                    "{id}: {key}"
+                );
+            }
+            assert!(tag.properties.iter().any(|k| k == "tag.actions"));
+            let actions = tag.actions;
             let mut expected = BTreeSet::from([("set-property", "root.name", "root")]);
+            if is_node {
+                expected.extend([
+                    ("move-node", "subtree", "node"),
+                    ("delete-node", "subtree", "node"),
+                ]);
+            }
             for (owner, tag) in &tags {
                 if definitions.is_format_type(id, owner) {
                     expected.extend(
@@ -46,6 +73,8 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
             for action in &actions {
                 let verb = match action.verb {
                     ActionVerb::CreateNode => "create-node",
+                    ActionVerb::MoveNode => "move-node",
+                    ActionVerb::DeleteNode => "delete-node",
                     ActionVerb::SetProperty => "set-property",
                     _ => continue,
                 };
@@ -59,6 +88,134 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
             assert_eq!(actual, expected, "{id}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn format_namespace_governs_catalog_outline_and_source_action_revisions() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let file = "tasks.md";
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions: {review: {tags: [markdown.checkbox], color: '#112233'}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    project.write(file, "- [ ] Submit\n")?;
+    project.sync()?.assert_success();
+    let before = Structure::from_yaml(&project.structure(file)?)?;
+    let checkbox = &before
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "markdown.checkbox")
+        .ok_or("missing checkbox")?
+        .path;
+    let action = |args: &[&str]| {
+        super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(project.root())
+            .output()
+    };
+    let listed = action(&["list", checkbox, "--with-revision"])?;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let before_list = String::from_utf8(listed.stdout)?;
+    let revision = before_list
+        .lines()
+        .find_map(|line| line.strip_prefix("revision "))
+        .ok_or("missing revision")?;
+
+    let manifest = ".ardent/plugins/markdown/plugin.yaml";
+    let original = fs::read_to_string(project.path(manifest))?;
+    project.write(
+        manifest,
+        &original.replace("namespace: \"markdown\"", "namespace: prose"),
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("markdown.checkbox", "prose.checkbox"),
+    )?;
+    project.sync()?.assert_success();
+    let after = Structure::from_yaml(&project.structure(file)?)?;
+    assert_eq!(after.stamp, before.stamp);
+    assert_eq!(after.outline.format_namespace(), Some("prose"));
+    assert!(
+        after
+            .outline
+            .nodes
+            .iter()
+            .any(|node| node.path == *checkbox && node.type_tag == "prose.checkbox")
+    );
+    assert_ne!(before.action_revision(), after.action_revision());
+    let cache = fs::read_to_string(project.path(".ardent/cache/verified/tags/markdown.yaml"))?;
+    assert!(cache.contains("prose.checkbox"));
+    let refused = action(&[
+        "run",
+        checkbox,
+        "--revision",
+        revision,
+        "set-property",
+        "prose.checkbox.checked",
+        "true",
+    ])?;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Review the action again"));
+    assert_eq!(fs::read_to_string(project.path(file))?, "- [ ] Submit\n");
+    let updated = action(&[
+        "run",
+        checkbox,
+        "set-property",
+        "prose.checkbox.checked",
+        "true",
+    ])?;
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    assert_eq!(fs::read_to_string(project.path(file))?, "- [x] Submit\n");
+    Ok(())
+}
+
+#[test]
+fn shared_namespace_collision_names_both_packages_and_preserves_view_data() -> TestResult {
+    use std::fs;
+    use std::path::Path;
+
+    let project = Project::new()?;
+    let manifest = ".ardent/plugins/markdown-task/plugin.yaml";
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown-task");
+    let text = fs::read_to_string(package.join("plugin.yaml"))?;
+    project.write(manifest, &text)?;
+    fs::copy(
+        package.join("view.wasm"),
+        project.path(".ardent/plugins/markdown-task/view.wasm"),
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1
+formats: {markdown: {}}
+views: {markdown-task: {}}
+tag-definitions: {review: {tags: [markdown.task], color: '#123456'}}
+",
+    )?;
+    project.sync()?.assert_success();
+    let entry = ".ardent/views/README.md/markdown-task.yaml";
+    let original = "schema: 1
+entries: []
+";
+    project.write(entry, original)?;
+    project.write(manifest, &text.replace("\"task\":", "\"checkbox\":"))?;
+    let bad = project.sync()?;
+    assert_eq!(bad.code(), Some(1));
+    for part in ["markdown.checkbox", "\"markdown-task\"", "\"markdown\""] {
+        assert!(bad.stderr().contains(part), "{}", bad.stderr());
+    }
+    assert_eq!(fs::read_to_string(project.path(entry))?, original);
     Ok(())
 }
 
@@ -140,9 +297,14 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         String::from_utf8(created.stdout)?.trim(),
         "gauge.rs#mod gauge/fn calibrate"
     );
+    let module = source
+        .find("pub mod gauge {")
+        .ok_or("missing gauge module")?;
+    let (before, gauge) = source.split_at(module);
+    let expected = gauge.replacen("\n}\n", "\n    fn calibrate() {}\n}\n", 1);
     assert_eq!(
         std::fs::read_to_string(project.path(file))?,
-        source.replacen("\n}\n", "\n    fn calibrate() {}\n}\n", 1)
+        format!("{before}{expected}")
     );
 
     project.write(file, "mod gauge;\n")?;
@@ -704,7 +866,7 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
     let old = current
-        .replacen("schema: 7", "schema: 6", 1)
+        .replacen("schema: 9", "schema: 8", 1)
         .replace("final: true", "final: false");
     assert_ne!(old, current);
     project.write(cache, &old)?;

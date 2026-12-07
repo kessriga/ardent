@@ -11,7 +11,7 @@ use ardent_core::yaml;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{parse, read_regular};
-use crate::sync::CacheNames;
+use crate::sync::{CacheNames, source_insertion::Target};
 
 #[derive(Default)]
 pub(super) struct Stored {
@@ -31,15 +31,37 @@ pub(super) fn discover(
 
 pub(super) fn discover_matching(
     root: &Path,
-    mut names: CacheNames<'_>,
+    names: CacheNames<'_>,
     errors: &mut Vec<String>,
     include: impl Fn(&Path) -> bool,
 ) -> io::Result<(Files, HashSet<PathBuf>)> {
-    let mut unreadable = HashSet::new();
     let mut files = Files::new();
+    let unreadable = visit(root, names, errors, |relative| {
+        if include(relative) {
+            let bytes = read_regular(root, relative)?;
+            files.insert(
+                relative.to_owned(),
+                Stored {
+                    view: parse(&bytes)?,
+                    digest: Some(structure::content_hash(&bytes)),
+                },
+            );
+        }
+        Ok(())
+    })?;
+    Ok((files, unreadable))
+}
+
+pub(super) fn visit(
+    root: &Path,
+    mut names: CacheNames<'_>,
+    errors: &mut Vec<String>,
+    mut visit_file: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<HashSet<PathBuf>> {
+    let mut unreadable = HashSet::new();
     let base = root.join("views");
     match base.symlink_metadata() {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((files, unreadable)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(unreadable),
         Ok(meta) if !meta.is_dir() => {
             return Err(io::Error::other(format!(
                 "{} must be a directory",
@@ -97,26 +119,14 @@ pub(super) fn discover_matching(
                 dirs.push(relative.to_owned());
             } else if !source.as_os_str().is_empty()
                 && relative.extension().is_some_and(|ext| ext == "yaml")
-                && include(relative)
+                && let Err(err) = visit_file(relative)
             {
-                match read_regular(root, relative).and_then(|bytes| {
-                    Ok(Stored {
-                        view: parse(&bytes)?,
-                        digest: Some(structure::content_hash(&bytes)),
-                    })
-                }) {
-                    Ok(stored) => {
-                        files.insert(relative.to_owned(), stored);
-                    }
-                    Err(err) => {
-                        unreadable.insert(relative.to_owned());
-                        errors.push(format!("{}: {err}", path.display()));
-                    }
-                }
+                unreadable.insert(relative.to_owned());
+                errors.push(format!("{}: {err}", path.display()));
             }
         }
     }
-    Ok((files, unreadable))
+    Ok(unreadable)
 }
 
 impl Stored {
@@ -153,7 +163,18 @@ impl Stored {
     }
 
     /// Exercise the destination's creation and replacement access before a paired source write.
-    pub(super) fn preflight_save(&self, root: &Path, path: &Path) -> io::Result<()> {
+    pub(super) fn preflight_save(
+        &self,
+        root: &Path,
+        path: &Path,
+        original: Option<&[u8]>,
+        candidate: &[u8],
+    ) -> io::Result<()> {
+        if let Some(bytes) = original {
+            let target = Target::open(root, path, bytes)?;
+            target.stage(candidate)?;
+            return target.verify(bytes);
+        }
         let parent = path
             .parent()
             .and_then(Path::to_str)
@@ -161,24 +182,23 @@ impl Stored {
         let directory = layout::create_dir(root, parent)?;
         let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
         let probe = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-        let file = self.stage_file(stage.path(), root, path, path)?;
+        let file = Self::stage_new_file(stage.path(), root, path, path)?;
         file.persist(&probe).map_err(|e| e.error)?;
         probe.close()?;
         self.check_revision(root, path)
     }
 
-    fn stage_file(
-        &self,
+    fn stage_new_file(
         stage: &Path,
         root: &Path,
         path: &Path,
         source: &Path,
     ) -> io::Result<tempfile::NamedTempFile> {
         let file = tempfile::NamedTempFile::new_in(stage)?;
-        let reference = root.join(if self.digest.is_some() { path } else { source });
+        let reference = root.join(source);
         // A new sidecar inherits creation permissions from its destination directory.
         let new_reference;
-        let reference = if self.digest.is_none() && source == path {
+        let reference = if source == path {
             let parent = reference
                 .parent()
                 .ok_or_else(|| io::Error::other("missing view directory"))?;
@@ -222,13 +242,23 @@ impl Stored {
                 layout::sync_dir(&root.join("views"))?;
             }
             self.digest = None;
+        } else if let Some(expected) = &self.digest {
+            let bytes = read_regular(root, path)?;
+            if structure::content_hash(&bytes) != *expected {
+                return Err(io::Error::other(format!(
+                    "{} changed during sync",
+                    root.join(path).display()
+                )));
+            }
+            Target::open(root, path, &bytes)?.replace(&bytes, text.as_bytes())?;
+            self.digest = Some(structure::content_hash(text.as_bytes()));
         } else {
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
             layout::write_atomic_checked(
                 root,
                 path,
                 text.as_bytes(),
-                |_| self.stage_file(stage.path(), root, path, source),
+                |_| Self::stage_new_file(stage.path(), root, path, source),
                 || self.check_revision(root, path),
             )?;
             self.digest = Some(structure::content_hash(text.as_bytes()));

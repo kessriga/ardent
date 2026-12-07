@@ -74,6 +74,11 @@ pub(super) fn checked(
         if !registry.members.contains_key(child.tag.as_str()) {
             return Err(RuntimeError::Invalid("unknown declared child type"));
         }
+        if registry.mixins.contains(child.tag.as_str()) {
+            return Err(RuntimeError::Invalid(
+                "declared child type must be structural",
+            ));
+        }
         if typed
             .entry(child.parent)
             .or_default()
@@ -130,10 +135,23 @@ impl Tags {
         layouts: Layouts,
         nodes: &[Node],
     ) -> Result<BTreeSet<usize>, RuntimeError> {
+        let registry = Registry::new(&self.declarations)?;
+        if !registry.mixins.is_empty()
+            && nodes.iter().enumerate().any(|(i, node)| {
+                registry.mixins.contains(
+                    self.types
+                        .get(&(i + 1))
+                        .map_or(node.kind.as_str(), String::as_str),
+                )
+            })
+        {
+            return Err(RuntimeError::Invalid(
+                "a source node cannot have a mixin as its type",
+            ));
+        }
         if layouts.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let registry = Registry::new(&self.declarations)?;
         let layouts = checked(layouts, &registry)?;
         let mut required = BTreeMap::new();
         let mut node_types = Vec::with_capacity(nodes.len() + 1);
@@ -252,12 +270,17 @@ mod tests {
 
     #[test]
     fn rejects_invalid_child_type_declarations_before_scanning() -> Result<(), RuntimeError> {
-        let declarations = [declaration("section", &[]), declaration("paragraph", &[])];
+        let declarations = [
+            declaration("section", &[]),
+            declaration("paragraph", &[]),
+            declaration("shared", &["#tag"]),
+        ];
         let registry = Registry::new(&declarations)?;
         for child_types in [
             vec![typed_child("missing", "body", "paragraph")],
             vec![typed_child("section", "absent", "paragraph")],
             vec![typed_child("section", "body", "missing")],
+            vec![typed_child("section", "body", "shared")],
             vec![
                 typed_child("section", "body", "paragraph"),
                 typed_child("section", "body", "paragraph"),

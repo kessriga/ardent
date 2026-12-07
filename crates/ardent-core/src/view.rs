@@ -523,6 +523,44 @@ mod tests {
     }
 
     #[test]
+    fn reorder_rewrites_original_links_once_including_synthetic_descendants()
+    -> Result<(), ReadError> {
+        use std::collections::BTreeMap;
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let first = r"m.md#A\/B.1";
+        let last = r"m.md#A\/B.2";
+        let first_child = format!("{first}/child");
+        let last_child = format!("{last}/child");
+        entry.anchor.link.path.clone_from(&first_child);
+        entry.anchor.link.status = Status::Unconfirmed;
+        entry.anchor.link.was = Some("m.md#old".into());
+        entry.refs = vec![entry.anchor.link.clone()];
+        entry.disabled_action_candidates.insert(last_child.clone());
+        entry.fields.insert(
+            "links".into(),
+            FieldValue::Texts(vec![
+                format!("see @[{first_child}] and @[{last_child}]"),
+                format!("@[{first}]"),
+            ]),
+        );
+        let paths = BTreeMap::from([(first.into(), last.into()), (last.into(), first.into())]);
+        assert!(entry.remap_node_paths(&paths));
+        assert_eq!(entry.anchor.link.path, last_child);
+        assert_eq!(entry.refs[0], entry.anchor.link);
+        assert_eq!(entry.refs[0].was.as_deref(), Some("m.md#old"));
+        assert_eq!(entry.refs[0].status, Status::Unconfirmed);
+        assert!(entry.disabled_action_candidates.contains(&first_child));
+        assert_eq!(
+            entry.fields["links"],
+            FieldValue::Texts(vec![
+                format!("see @[{last_child}] and @[{first_child}]"),
+                format!("@[{last}]"),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn text_references_follow_their_nodes_and_deduplicate_in_field_order() -> Result<(), ReadError>
     {
         let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];

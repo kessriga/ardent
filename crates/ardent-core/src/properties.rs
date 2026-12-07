@@ -51,6 +51,10 @@ impl DeclarationField {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
     Stored,
+    UnsetStored {
+        declaration: String,
+        fingerprint: String,
+    },
     Source {
         revision: String,
     },

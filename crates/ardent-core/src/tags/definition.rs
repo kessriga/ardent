@@ -35,6 +35,7 @@ impl PropertyDefinition {
             "Integer" => Some(ValueType::Integer),
             "Tag" => Some(ValueType::Tag),
             "Property" => Some(ValueType::Property),
+            "NodePath" => Some(ValueType::NodePath),
             "ValueType" | "TypeReference" => Some(ValueType::TypeReference),
             _ => None,
         }

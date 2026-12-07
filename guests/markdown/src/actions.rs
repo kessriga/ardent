@@ -38,13 +38,13 @@ fn children(owner: &str) -> &'static [&'static str] {
 pub(super) fn argument(child: &str) -> Option<(&'static str, &'static str)> {
     Some(match child.strip_prefix("markdown.")? {
         "heading" => ("name", "The title of the heading."),
-        "paragraph" => ("text", "The paragraph text."),
-        "list" => ("text", "The text of the first list item."),
-        "item" | "checkbox" => ("text", "The text of the list item."),
+        "paragraph" => ("content", "The paragraph text."),
+        "list" => ("content", "The text of the first list item."),
+        "item" | "checkbox" => ("content", "The text of the list item."),
         "code" => ("code", "The contents of the fenced code block."),
-        "quote" => ("text", "The text of the quotation."),
+        "quote" => ("content", "The text of the quotation."),
         "table" => ("header", "The header of the first column."),
-        "front_matter" => ("text", "The contents of the YAML front matter."),
+        "front_matter" => ("content", "The contents of the YAML front matter."),
         _ => return None,
     })
 }

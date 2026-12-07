@@ -11,7 +11,7 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
-use ardent_core::theme::{Rgb, Theme};
+use ardent_core::theme::Theme;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
@@ -46,7 +46,7 @@ pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
     pub files: Vec<(String, Option<String>)>,
-    /// Project-wide errors and warnings to display alongside the file list.
+    /// Project-wide errors and warnings for the message bar.
     pub messages: Vec<String>,
     /// Available release plugin updates and the command to install them.
     pub update_notice: Option<String>,
@@ -101,10 +101,12 @@ pub struct Document {
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
     pub names: BTreeMap<usize, String>,
-    /// Additional tags in assignment order, with the color of each tag.
-    pub tags: BTreeMap<usize, Vec<(String, Rgb)>>,
-    /// Full declaration keys for inspectable property rows.
+    /// Additional tags in assignment order.
+    pub tags: BTreeMap<usize, Vec<String>>,
+    /// Row identities. Stored rows carry their entry identity across refreshes.
     pub declarations: BTreeMap<(usize, usize), String>,
+    /// Qualified property declarations bound to stored view rows.
+    pub view_declarations: BTreeMap<String, String>,
     /// Tag declarations resolved for this file and its project.
     pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
@@ -117,6 +119,14 @@ pub struct Document {
     pub outline: Outline,
     /// Source bytes whose content hash matches the structure stamp used to load the outline.
     pub bytes: Vec<u8>,
+}
+
+impl Document {
+    fn node_label(&self, index: usize) -> &str {
+        self.names
+            .get(&index)
+            .unwrap_or(&self.outline.nodes[index].label)
+    }
 }
 
 struct SavedSelection {
@@ -168,6 +178,15 @@ impl Page {
         let Some(key) = self.document.declarations.get(&(node, row)) else {
             return true;
         };
+        let key = self.document.declaration_for_row(key);
+        if key == "node.content"
+            && let Some(show) = self
+                .document
+                .tag_definitions
+                .content_visibility_for(&self.document.outline.nodes[node].type_tag)
+        {
+            return show;
+        }
         self.document
             .property_definitions
             .get(key)
@@ -263,7 +282,7 @@ impl Screen {
     fn diagnostics(&self) -> &[String] {
         match self {
             Self::Outline(page) => &page.document.diagnostics,
-            Self::Unavailable { .. } => &[],
+            Self::Unavailable { message, .. } => std::slice::from_ref(message),
         }
     }
 
@@ -742,6 +761,7 @@ mod tests {
             tags: Default::default(),
             declarations: Default::default(),
             tag_definitions: Default::default(),
+            view_declarations: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -1481,13 +1501,27 @@ mod tests {
         ];
         let (first_rows, first) = snapshot(&browser, 30, 7);
         assert!(first_rows.iter().any(|row| row.contains("│> notes.md")));
-        assert!(first_rows.iter().any(|row| row.contains(&"a".repeat(28))));
+        assert!(first_rows.iter().take(5).all(|row| !row.contains("aaa")));
+        assert!(first_rows[5].contains(&"a".repeat(30)));
         assert!(first.more);
         browser.key(KeyCode::PageDown, first.page_height, first.more, &document);
         let (last_rows, last) = snapshot(&browser, 30, 7);
-        assert!(!last.more);
-        assert!(last_rows.iter().any(|row| row.contains("second warning")));
-        assert!(last_rows.iter().any(|row| row.contains("last warning")));
+        assert!(last.more);
+        assert!(
+            last_rows
+                .last()
+                .is_some_and(|row| row.contains("second warning"))
+        );
+        browser.key(KeyCode::PageDown, last.page_height, last.more, &document);
+        let (end_rows, end) = snapshot(&browser, 30, 7);
+        assert!(!end.more);
+        assert!(
+            end_rows
+                .iter()
+                .skip(5)
+                .any(|row| row.contains("last warning"))
+        );
+        browser.key(KeyCode::PageUp, end.page_height, end.more, &document);
         browser.key(KeyCode::PageUp, last.page_height, last.more, &document);
         assert_eq!(snapshot(&browser, 30, 7).0, first_rows);
 
@@ -1500,6 +1534,20 @@ mod tests {
                 .0
                 .iter()
                 .any(|row| row.contains("new warning"))
+        );
+    }
+
+    #[test]
+    fn move_rejections_appear_only_in_the_message_bar() {
+        let mut browser = reading_passage();
+        let rejection = "The selected subtree cannot move to this sibling position.";
+        browser.closed_draft_message = Some(rejection.into());
+        let (rows, _) = snapshot(&browser, 100, 14);
+        assert!(rows.last().is_some_and(|row| row.contains(rejection)));
+        assert!(
+            rows[..rows.len() - 1]
+                .iter()
+                .all(|row| !row.contains("subtree"))
         );
     }
 

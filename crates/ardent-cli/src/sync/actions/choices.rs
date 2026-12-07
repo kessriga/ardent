@@ -13,14 +13,24 @@ impl Project {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select(path, None, Some(active))?.choices(path, active)
+        self.inspect(
+            path,
+            None,
+            Some(active),
+            super::try_project_lock,
+            |selection| selection.choices(path, active),
+        )
     }
 }
 
 impl Selection {
-    pub(super) fn inspected(&mut self, path: &str) -> io::Result<InspectedActions> {
+    pub(super) fn inspected(
+        &mut self,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<InspectedActions> {
         let disabled = std::mem::take(&mut self.disabled_actions);
-        let supported = self.collect_offers(path)?;
+        let supported = self.collect_offers(path, active)?;
         Ok(InspectedActions {
             supported,
             disabled,
@@ -28,11 +38,11 @@ impl Selection {
     }
 
     pub(super) fn choices(
-        mut self,
+        &mut self,
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        let inspected = self.inspected(path)?;
+        let inspected = self.inspected(path, active)?;
         let mut by_node = HashMap::<String, HashMap<(ActionVerb, String), ActionChoice>>::new();
         for choice in inspected.choices(path) {
             let key = (choice.declaration.verb, choice.declaration.target.clone());

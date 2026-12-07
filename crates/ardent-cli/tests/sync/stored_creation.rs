@@ -184,12 +184,12 @@ tag-extensions:
         unchanged(&original)?;
     }
     #[cfg(target_os = "macos")]
-    {
+    for (flag, clear) in [("uchg", "nouchg"), ("nodump", "dump")] {
         use std::process::Command;
         let sidecar = project.path(SIDECAR);
         assert!(
             Command::new("chflags")
-                .arg("uchg")
+                .arg(flag)
                 .arg(&sidecar)
                 .status()?
                 .success()
@@ -197,7 +197,7 @@ tag-extensions:
         let result = run(&complete, digest);
         assert!(
             Command::new("chflags")
-                .arg("nouchg")
+                .arg(clear)
                 .arg(&sidecar)
                 .status()?
                 .success()

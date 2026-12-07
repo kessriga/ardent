@@ -142,7 +142,12 @@ pub(super) fn validate(
             let assigned =
                 tags::assignment(schema, Some(&outline.nodes[owner].type_tag), &entry.fields)
                     .map_err(io::Error::other)?;
-            if labels.insert(owner, assigned.tags).is_some() {
+            let ids = assigned
+                .tags
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            if labels.insert(owner, ids).is_some() {
                 return Err(io::Error::other(tags::duplicate(&link.path)));
             }
         }
@@ -150,14 +155,9 @@ pub(super) fn validate(
     if labels.contains_key(&node) == target.entry.is_empty() {
         return Err(stale());
     }
-    let assigned = labels
-        .get(&node)
-        .into_iter()
-        .flatten()
-        .map(|(id, _)| id.clone())
-        .collect::<Vec<_>>();
+    let assigned = labels.get(&node).map(Vec::as_slice).unwrap_or_default();
     let members = schema
-        .writable_instance_members(type_tag, &assigned)
+        .writable_instance_members(type_tag, assigned)
         .map_err(io::Error::other)?;
     if members.get(&target.field) != Some(declaration) {
         return Err(stale());

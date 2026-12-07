@@ -8,11 +8,12 @@ use ardent_core::actions::{
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::tags::{self, TagDefinitions};
 use ardent_core::{structure, view::FieldValue};
-use ardent_format::SourceRows;
+use ardent_format::{FormatPlugin, SourceRows};
 
 use super::super::properties;
 
 pub(super) struct ScannedCreation<'a> {
+    format: &'a FormatPlugin,
     outline: &'a Outline,
     rows: &'a SourceRows,
     definitions: &'a TagDefinitions,
@@ -21,12 +22,14 @@ pub(super) struct ScannedCreation<'a> {
 
 impl<'a> ScannedCreation<'a> {
     pub(super) fn new(
+        format: &'a FormatPlugin,
         source: &'a Outline,
         composed: Option<&'a Outline>,
         rows: &'a SourceRows,
         definitions: &'a TagDefinitions,
     ) -> Self {
         Self {
+            format,
             outline: composed.unwrap_or(source),
             rows,
             definitions,
@@ -52,7 +55,7 @@ impl<'a> ScannedCreation<'a> {
             .iter()
             .enumerate()
             .filter(|(_, n)| outline::parent_path(&n.path) == Some(&parent.path));
-        if ty == "root" {
+        if ty == tags::NODE {
             let parent_index = nodes.iter().position(|n| n.path == parent.path)?;
             let named = self
                 .outline
@@ -119,7 +122,7 @@ impl<'a> ScannedCreation<'a> {
                 ))
             })?;
             // An untyped named requirement may describe the same child as a format binding.
-            if node.node_type != "root" && !resolved.insert(&actual.path) {
+            if node.node_type != tags::NODE && !resolved.insert(&actual.path) {
                 return Err(io::Error::other(format!(
                     "Multiple draft owners resolve to {}",
                     actual.path
@@ -159,11 +162,16 @@ impl<'a> ScannedCreation<'a> {
         expected: &str,
     ) -> io::Result<()> {
         let written = self.read(actual, &field.declaration);
+        let markdown = |id: &str, local: &str| {
+            super::super::bundled_declaration(self.format, id, "markdown", local)
+        };
+        let normalizes_newlines = markdown(&field.declaration, "code.code")
+            || (markdown(&actual.type_tag, "front_matter")
+                && (field.declaration == "node.content"
+                    || markdown(&field.declaration, "front_matter.text")));
         if written == Some(expected)
-            || matches!(
-                field.declaration.as_str(),
-                "markdown.code.code" | "markdown.front_matter.text"
-            ) && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))
+            || normalizes_newlines
+                && written.is_some_and(|value| value == expected.replace("\r\n", "\n"))
         {
             return Ok(());
         }
@@ -194,7 +202,7 @@ impl<'a> ScannedCreation<'a> {
         }
         let mut declared = BTreeMap::new();
         for (&owner, &(node, ty)) in &owners {
-            if ty == "root" {
+            if ty == tags::NODE {
                 declared
                     .entry(node.path.as_str())
                     .or_insert((owner, node.type_tag.as_str()));

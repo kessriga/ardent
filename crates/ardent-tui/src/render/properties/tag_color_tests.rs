@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ardent_core::config::Config;
 use ardent_core::properties::Property;
 use ardent_core::theme::Rgb;
-use crossterm::event::KeyCode::{Char, Down, Right, Up};
+use crossterm::event::KeyCode::{BackTab, Char, Right, Tab};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, style::Color};
 
 use crate::tests::{files, scanned_document};
@@ -32,14 +32,8 @@ fn document(review: Rgb) -> Document {
             }
         })
         .expect("direct child");
-    doc.tags.insert(
-        0,
-        vec![
-            ("urgent".into(), Rgb(255, 0, 0)),
-            ("review".into(), review),
-            ("issue".into(), Rgb(0, 255, 0)),
-        ],
-    );
+    doc.tags
+        .insert(0, vec!["urgent".into(), "review".into(), "issue".into()]);
     for (node, key, value) in [
         (0, "root.type", "root"),
         (0, "root.tags", "#urgent #review #issue"),
@@ -103,12 +97,15 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     assert_eq!(value_colors(&folded, "#urgent ", "#review"), vec![BLUE; 7]);
     assert!(!value_colors(&folded, "description: ", "#review").contains(&BLUE));
 
-    for key in [Down, Right, Down, Down, Right, Down, Right, Down] {
-        press(&mut browser, key);
-    }
+    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "review"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "review", "tag.children"], &load);
+    press(&mut browser, Right);
     let expanded = modal(&browser, 100)?;
     for (prefix, value, color) in [
-        ("⚬ ", "#urgent", RED),
+        ("▸ ", "#urgent", RED),
         ("▾ ", "#review", BLUE),
         ("children: ", "review", Color::DarkGray),
         ("▸ ", "review", Color::DarkGray),
@@ -118,8 +115,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
             vec![color; value.len()]
         );
     }
-    press(&mut browser, Up);
-    press(&mut browser, Up);
+    browser.select_inspector_path(&["root.tags", "review"], &load);
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
     assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
@@ -136,9 +132,8 @@ fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
     let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Char('p'), Down, Down, Down, Down] {
-        browser.key(key, 5, false, &load);
-    }
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["issue.priority"], &load);
     let body = modal(&browser, 100)?;
     let lines: Vec<String> = (0..body.area.height)
         .map(|y| {
@@ -165,6 +160,75 @@ fn property_title_colors_the_marker_and_owner() -> io::Result<()> {
 }
 
 #[test]
+fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
+    let load = |_: &str| Ok(document(Rgb(0, 0, 255)));
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
+    let screen = |browser: &Browser| {
+        let frame = crate::render::snapshot(browser, 104, 35).0.join("\n");
+        assert!(
+            frame.contains("type: #root") && frame.contains("description: #review"),
+            "{frame}"
+        );
+        frame
+    };
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["@children/review"], &load);
+    press(&mut browser, Char('p'));
+    let declaration = crate::render::snapshot(&browser, 104, 35).0.join("\n");
+    assert!(
+        declaration.contains("⁘tag.children properties")
+            && declaration.contains("value-type: List<Node>"),
+        "{declaration}"
+    );
+    press(&mut browser, crossterm::event::KeyCode::Esc);
+    let open = screen(&browser);
+    assert!(
+        open.contains("┄ #review ┄")
+            && open.contains("│> ▸ children: review")
+            && open.contains("priority: 7"),
+        "{open}"
+    );
+    assert!(!open.contains("┄ #tag "), "{open}");
+    press(&mut browser, Tab);
+    let mixed = screen(&browser);
+    assert!(
+        mixed.contains("│> ┄ #review... ┄")
+            && !mixed.contains("children: review")
+            && mixed.contains("priority: 7"),
+        "{mixed}"
+    );
+    press(&mut browser, Tab);
+    let reopened = screen(&browser);
+    assert!(
+        reopened.contains("│> ┄ #review ┄") && reopened.contains("children: review"),
+        "{reopened}"
+    );
+    press(&mut browser, Tab);
+    assert_eq!(screen(&browser), mixed);
+    browser.select_inspector_path(&["issue.priority"], &load);
+    press(&mut browser, BackTab);
+    let folded = screen(&browser);
+    for label in ["#urgent", "#review", "#issue"] {
+        assert!(folded.contains(&format!("┄ {label}... ┄")), "{folded}");
+    }
+    assert!(
+        !folded.contains("priority: 7")
+            && !folded.contains("children: review")
+            && folded.contains("│> ┄ #issue... ┄"),
+        "{folded}"
+    );
+    press(&mut browser, BackTab);
+    let restored = screen(&browser);
+    assert!(
+        restored.contains("children: review") && restored.contains("priority: 7"),
+        "{restored}"
+    );
+    assert!(restored.contains("│> ┄ #issue ┄"), "{restored}");
+}
+
+#[test]
 fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Result<()> {
     let review = Cell::new(Rgb(0, 0, 255));
     let load = |_: &str| Ok(document(review.get()));
@@ -181,7 +245,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
         })
     };
     let before = description_row(&modal(&browser, 24)?).expect("description below tags");
-    press(&mut browser, Down);
+    browser.select_inspector_path(&["root.tags"], &load);
     assert_eq!(description_row(&modal(&browser, 24)?), Some(before));
 
     for (rgb, color) in [(Rgb(0, 0, 255), BLUE), (Rgb(0, 255, 0), GREEN)] {
@@ -196,7 +260,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
     }
     press(&mut browser, Right);
     let expanded = modal(&browser, 24)?;
-    assert_eq!(value_colors(&expanded, "⚬ ", "#urgent"), vec![RED; 7]);
+    assert_eq!(value_colors(&expanded, "▸ ", "#urgent"), vec![RED; 7]);
     assert_eq!(value_colors(&expanded, "▸ ", "#review"), vec![GREEN; 7]);
     Ok(())
 }

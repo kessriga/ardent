@@ -22,7 +22,7 @@ pub struct AgentFeedback {
 
 pub(super) struct Progress {
     pub message: String,
-    pub surviving_parent: Option<String>,
+    pub selection: Option<String>,
 }
 
 impl AgentFeedback {
@@ -30,11 +30,11 @@ impl AgentFeedback {
         self.report(message.into(), None);
     }
 
-    /// A completed deletion selects its surviving parent in the open outline.
-    pub fn report(&self, message: String, surviving_parent: Option<&str>) {
+    /// Select the surviving parent after deletion or the moved node after a reorder.
+    pub fn report(&self, message: String, selection: Option<&str>) {
         let _ = self.messages.send(Progress {
             message,
-            surviving_parent: surviving_parent.map(str::to_owned),
+            selection: selection.map(str::to_owned),
         });
     }
 

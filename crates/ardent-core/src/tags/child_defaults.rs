@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AssignmentError, ROOT, TagDefinitions, ValueType};
+use super::{AssignmentError, NODE, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
@@ -187,7 +187,7 @@ impl TagDefinitions {
                     .formats
                     .get(id)
                     .and_then(|tag| tag.child_types.get(child));
-                type_tag = declared.map(String::as_str).or(type_tag).or(Some(ROOT));
+                type_tag = declared.map(String::as_str).or(type_tag).or(Some(NODE));
             }
         })
         .ok()?;

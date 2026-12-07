@@ -99,12 +99,13 @@ interface node-tags {
 
     record declaration {
         name: string,
-        /// Additional local tags whose declarations this tag inherits, in display order.
+        /// Include #node for a structural type or #tag for a mixin, plus local contributor names in display order.
         tags: list<string>,
         members: list<member>,
     }
 
     record field {
+        /// The declaring local tag, or root for root.name and node for node.content.
         owner: string,
         name: string,
         data: value,
@@ -254,6 +255,24 @@ interface subtree-deletion {
     record extent { start: u32, end: u32 }
     /// Include the scanner span and its separators. Preserve shared line endings, container prefixes and blank lines between blocks.
     removal: func(source: list<u8>, node: u32) -> result<option<extent>, string>;
+}
+
+/// Nonoverlapping subtree payloads in source order. Leave separators and intervening unrelated source outside them.
+interface sibling-placement {
+    record extent { start: u32, end: u32 }
+    record placement {
+        ranges: list<extent>,
+        /// When present, rotate the crossed gaps along with the stationary siblings. Take these ordered
+        /// source ranges from the gap next to the mover as the separator at its destination. Keep the
+        /// remaining bytes at the removal site. When absent, leave each gap in its original slot.
+        separator: option<list<extent>>,
+    }
+    /// Siblings are scanner indices. Original and destination are offsets into that ordered interval.
+    payloads: func(source: list<u8>, siblings: list<u32>, original: u32, destination: u32) -> result<option<placement>, string>;
+}
+
+world source-placement {
+    export sibling-placement;
 }
 
 world source-deletion {

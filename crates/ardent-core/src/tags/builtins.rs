@@ -1,5 +1,5 @@
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
@@ -24,65 +24,139 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
     }
 }
 
-pub(super) fn tag(id: &str) -> Option<(&'static [&'static str], &'static str)> {
-    match id {
-        ROOT => Some((&[], "The common prototype for all nodes.")),
-        TAG => Some((&[ROOT], "Describes a tag definition.")),
-        ARGUMENT => Some((&[ROOT], "Describes one input to an action.")),
-        ACTION => Some((&[ROOT], "Describes an action on a node.")),
-        PROPERTY => Some((&[ROOT], "Describes a property declaration.")),
-        _ => None,
+pub(super) fn description(id: &str) -> Option<&'static str> {
+    Some(match id {
+        ROOT => "The common prototype for all nodes.",
+        TAG => "Describes a tag definition.",
+        NODE => "Describes an outline node.",
+        ARGUMENT => "Describes one input to an action.",
+        ACTION => "Describes an action on a node.",
+        PROPERTY => "Describes a property declaration.",
+        _ => return None,
+    })
+}
+
+pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, &'static str)] {
+    match owner {
+        ROOT => &[
+            (
+                "root.type",
+                "Tag",
+                "The tag that defines this entity's type.",
+            ),
+            (
+                "root.tags",
+                "List<Tag>",
+                "Additional tags that contribute properties, children, and actions to this entity.",
+            ),
+            (
+                "root.description",
+                "String",
+                "A description of this entity.",
+            ),
+            (
+                "root.show-when-empty",
+                "Boolean",
+                "Whether the outline shows an empty node or an empty inline property.",
+            ),
+            ("root.name", "String", "The name of this entity."),
+        ],
+        TAG => &[
+            ("tag.color", "Color", "The color of the custom tag's label."),
+            (
+                "tag.actions",
+                "List<Action>",
+                "The actions declared by this tag and its prototypes.",
+            ),
+            (
+                "tag.children",
+                "List<Node>",
+                "The fixed children declared by this tag and its prototypes.",
+            ),
+            (
+                "tag.final",
+                "Boolean",
+                "Whether this definition is closed to new property and child declarations.",
+            ),
+        ],
+        NODE => &[
+            (
+                "node.content",
+                "String",
+                "The source content supplied for this node.",
+            ),
+            (
+                "node.edit-action",
+                "Action",
+                "The primary source action for nodes with this type.",
+            ),
+        ],
+        ACTION => &[
+            (
+                "action.enabled",
+                "Boolean",
+                "Whether this action can run on this node.",
+            ),
+            (
+                "action.granted-by",
+                "List<Tag>",
+                "The tags that declare this action.",
+            ),
+            (
+                "action.arguments",
+                "List<Argument>",
+                "The arguments in invocation order.",
+            ),
+        ],
+        PROPERTY => &[
+            (
+                "property.required",
+                "Boolean",
+                "Whether this property must have a value on a complete node.",
+            ),
+            (
+                "property.value-type",
+                "ValueType",
+                "The type of values this property accepts.",
+            ),
+            (
+                "property.inline",
+                "Boolean",
+                "Whether this property appears inline in the outline.",
+            ),
+            (
+                "property.allowed-values",
+                "List<Value>",
+                "The values permitted in this context.",
+            ),
+        ],
+        ARGUMENT => &[
+            (
+                "argument.required",
+                "Boolean",
+                "Whether this argument must be supplied.",
+            ),
+            (
+                "argument.value-type",
+                "ValueType",
+                "The type of value this argument accepts.",
+            ),
+            (
+                "argument.allowed-values",
+                "List<Value>",
+                "The values permitted in this context.",
+            ),
+        ],
+        _ => &[],
     }
 }
 
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
-    let (kind, description) = match key {
-        "action.offered" => (
-            "List<Action>",
-            "The concrete choices for this action on the inspected node.",
-        ),
-        "action.enabled" => ("Boolean", "Whether this action can run on this node."),
-        "action.granted-by" => ("List<Tag>", "The tags that declare this action."),
-        "action.arguments" => ("List<Argument>", "The arguments in invocation order."),
-        "argument.required" => ("Boolean", "Whether this argument must be supplied."),
-        "argument.value-type" => ("ValueType", "The type of value this argument accepts."),
-        "argument.allowed-values" | "property.allowed-values" => {
-            ("List<Value>", "The values permitted in this context.")
-        }
-        "root.name" => ("String", "The name of this entity."),
-        "root.type" => ("Tag", "The tag that defines this entity's type."),
-        "root.tags" => (
-            "List<Tag>",
-            "Additional tags that contribute properties, children, and actions to this entity.",
-        ),
-        "root.show-when-empty" => (
-            "Boolean",
-            "Whether the outline shows an empty node or an empty inline property.",
-        ),
-        "root.description" => ("String", "A description of this entity."),
-        "tag.final" => (
-            "Boolean",
-            "Whether this definition is closed to new property and child declarations.",
-        ),
-        "tag.edit-action" => (
-            "Action",
-            "The primary source action for nodes with this type.",
-        ),
-        "tag.color" => ("Color", "The color of the custom tag's label."),
-        "property.value-type" => ("ValueType", "The type of values this property accepts."),
-        "property.required" => (
-            "Boolean",
-            "Whether this property must have a value on a complete node.",
-        ),
-        "property.inline" => (
-            "Boolean",
-            "Whether this property appears inline in the outline.",
-        ),
-        _ => return None,
-    };
+    let (owner, _) = key.rsplit_once('.')?;
+    let (_, kind, description) = properties(owner).iter().find(|(id, _, _)| *id == key)?;
     Some(PropertyDefinition {
-        description: Some(description.into()),
+        description: Some((*description).into()),
         required: key == "root.name",
-        ..PropertyDefinition::new(kind, false)
+        ..PropertyDefinition::new(*kind, false)
     })
 }

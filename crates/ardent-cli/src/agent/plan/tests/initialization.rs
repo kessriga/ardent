@@ -11,9 +11,8 @@ fn sample(field: &DraftProperty) -> &'static str {
         "rust.trait-impl.trait" => "Display",
         "rust.receiver.receiver-form" => "&mut self",
         "rust.attribute.meta" => "allow(unused)",
-        "rust.doc-comment.text" => "Documentation.",
+        "node.content" => "title: Notes",
         "rust.extern.abi" => "C",
-        "markdown.front_matter.text" => "title: Notes",
         "markdown.code.code" => "first\r\nsecond",
         key if key.ends_with(".declared-type") => "u32",
         key if key.ends_with(".initializer") => "0",
@@ -24,7 +23,7 @@ fn sample(field: &DraftProperty) -> &'static str {
 
 fn check_offers(project: &Project, path: &str, errors: &mut Vec<String>) -> io::Result<usize> {
     let mut selected = project.select(path, None, None)?;
-    let offers = selected.collect_offers(path)?.create;
+    let offers = selected.collect_offers(path, &|| true)?.create;
     let count = offers.len();
     for offer in offers {
         let values = offer

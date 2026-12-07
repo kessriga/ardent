@@ -164,6 +164,13 @@ impl Dialog {
         }
     }
 
+    fn unavailable_action(&mut self) {
+        self.log =
+            vec!["The selected action is no longer available. Reopen the action list.".into()];
+        self.stage = Stage::Done;
+        self.scroll = 0;
+    }
+
     fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
         let file = opened.filter(|file| file.path == self.request.file)?;
         let Screen::Outline(page) = &file.screen else {
@@ -259,7 +266,7 @@ impl Dialog {
         let initial_selections = selections.len();
         for update in worker.status.try_iter() {
             self.log.push(update.message);
-            selections.extend(update.surviving_parent);
+            selections.extend(update.selection);
         }
         if !finished {
             return (
@@ -482,6 +489,19 @@ impl Browser {
                         self.dialog = self.background_dialog.take();
                         return true;
                     }
+                    Invocation::Move(placement) => {
+                        if dialog.target_revision(self.opened.as_ref())
+                            != Some(&dialog.request.revision)
+                        {
+                            dialog.unavailable_action();
+                            return true;
+                        }
+                        let node = dialog.request.node_path.clone();
+                        let revision = dialog.request.revision.clone();
+                        self.dialog = self.background_dialog.take();
+                        self.start_move(node, revision, placement);
+                        return true;
+                    }
                     Invocation::Delete => {
                         dialog.stage = Stage::ConfirmDelete;
                         dialog.scroll = 0;
@@ -514,12 +534,7 @@ impl Browser {
                     self.set_focus(crate::Focus::Outline);
                     self.start_picked_action(node, revision, choice);
                 } else {
-                    dialog.log = vec![
-                        "The selected action is no longer available. Reopen the action list."
-                            .into(),
-                    ];
-                    dialog.stage = Stage::Done;
-                    dialog.scroll = 0;
+                    dialog.unavailable_action();
                 }
             }
             (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))

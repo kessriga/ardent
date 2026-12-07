@@ -19,34 +19,14 @@ impl Row<'_> {
         let definitions = &doc.tag_definitions;
         let tag = |id: &str| definitions.tag_color(id).map(|color| (id.len(), color));
         let single = match &self.contents {
-            Contents::Tag(id, node) | Contents::TagLeaf(id, node) => {
-                let assigned = node
-                    .and_then(|n| doc.tags.get(&n))
-                    .and_then(|tags| tags.iter().find(|(name, _)| name == id))
-                    .map(|(_, color)| *color);
-                assigned
-                    .or_else(|| definitions.tag_color(id))
-                    .map(|color| (value.len(), color))
+            Contents::Tag(id) => definitions.tag_color(id).map(|color| (value.len(), color)),
+            Contents::ChildDefault(_, _, _) if let Some(id) = self.tag_value() => {
+                definitions.tag_color(id).map(|color| (value.len(), color))
             }
             Contents::AllowedType(id, _) => {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
-            Contents::Declaration(id) => {
-                return definitions
-                    .property_owner_color(id, value)
-                    .into_iter()
-                    .collect();
-            }
-            Contents::List(Items::Tags(Some(node)), _) => {
-                let entries = doc
-                    .tags
-                    .get(node)
-                    .into_iter()
-                    .flatten()
-                    .map(|(id, color)| (id.as_str(), Some((id.len(), *color))));
-                return list_colors(value, " ", "#", entries);
-            }
-            Contents::List(Items::Tags(None) | Items::DeclaredTags(_), ids) => {
+            Contents::List(Items::Tags | Items::DeclaredTags(_), ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
                     (" ", "#")
                 } else {
@@ -59,17 +39,6 @@ impl Row<'_> {
                     ids.iter().map(|id| (id.as_str(), tag(id))),
                 );
             }
-            Contents::List(Items::Properties, keys) => {
-                return list_colors(
-                    value,
-                    ", ",
-                    "",
-                    keys.iter().map(|key| {
-                        let owner = definitions.property_owner_color(key, key);
-                        (key.as_str(), owner.map(|(range, color)| (range.end, color)))
-                    }),
-                );
-            }
             Contents::Children(_)
             | Contents::Node(_)
             | Contents::List(Items::Children(_), _)
@@ -79,7 +48,9 @@ impl Row<'_> {
             | Contents::Action(..)
             | Contents::Argument(..)
             | Contents::Fields(_)
+            | Contents::InheritedActions(_)
             | Contents::ActionEnabled { .. }
+            | Contents::NodePath
             | Contents::Scalar => None,
         };
         single

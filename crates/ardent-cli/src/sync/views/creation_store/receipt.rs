@@ -89,7 +89,6 @@ impl Receipt {
         if raw.as_deref().map(structure::content_hash) != stored.before {
             return Err(io::Error::other("The tag view changed before creation"));
         }
-        check_view_access(&dir, &path, raw.as_deref())?;
         let mut used = used_ids(&dir, &path)?;
         let timestamp = view::creation_time();
         let mut additions = stored.additions.clone();
@@ -115,7 +114,14 @@ impl Receipt {
             digest: stored.before.clone(),
             ..Default::default()
         };
-        sidecar.preflight_save(&dir, &path)?;
+        sidecar
+            .preflight_save(&dir, &path, raw.as_deref(), encoded.as_bytes())
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Cannot save {}: {error}", dir.join(&path).display()),
+                )
+            })?;
         let text = yaml::to_string(&receipt)?;
         if text.len() > MAX_SOURCE_BYTES {
             return Err(io::Error::other(

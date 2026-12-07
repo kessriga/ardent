@@ -42,16 +42,16 @@ pub(super) fn draw(
     );
     frame.render_widget(Clear, area);
     let node = open.tree.selected;
-    let label = open
-        .document
-        .names
-        .get(&node)
-        .unwrap_or(&open.document.outline.nodes[node].label);
     let inspection = cursor.inspections.last();
     let (title, root, value, folds) = match inspection {
-        Some(entry) => (entry.subject.title(), entry.row, &entry.value, &entry.folds),
+        Some(entry) => (
+            entry.subject.title(&open.document),
+            entry.row,
+            &entry.value,
+            &entry.folds,
+        ),
         None => (
-            Cow::Borrowed(label.as_str()),
+            Cow::Borrowed(open.document.node_label(node)),
             cursor.row,
             &cursor.value,
             &cursor.folds,
@@ -69,20 +69,25 @@ pub(super) fn draw(
             Some(EditKind::Declaration { field, .. }) if field.is_property() => Color::Yellow,
             Some(EditKind::Declaration { .. } | EditKind::ChildDefault { .. }) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
-                Some(InspectionSubject::Property(_)) => Color::Yellow,
+                Some(InspectionSubject::Property(_) | InspectionSubject::Reference(_)) => {
+                    Color::Yellow
+                }
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
                     Color::LightBlue
                 }
                 Some(InspectionSubject::Action { .. } | InspectionSubject::Argument(_)) => {
                     Color::Magenta
                 }
-                None => Color::Cyan,
+                None | Some(InspectionSubject::Node(_)) => Color::Cyan,
             },
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
             let marker = match &entry.subject {
-                InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => "",
+                InspectionSubject::Node(_)
+                | InspectionSubject::Action { .. }
+                | InspectionSubject::Argument(_)
+                | InspectionSubject::Reference(_) => "",
                 InspectionSubject::Property(_) => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
@@ -97,12 +102,11 @@ pub(super) fn draw(
     };
     let writable = |index: usize| {
         let row = &rows[index];
-        if inspection.is_some() {
-            (row.can_edit_action_enabled() && open.action_restriction_ready(&cursor.folds))
-                || row.declaration_edit_target(&open.document, node).is_some()
-        } else {
-            row.edit_target(&open.document).is_some() || row.can_edit_action_enabled()
-        }
+        row.edit_target(&open.document).is_some()
+            || row.declaration_edit_target(&open.document, node).is_some()
+            || (row
+                .action_enabled_node()
+                .is_some_and(|path| open.action_restriction_ready(path)))
     };
     let body = if browser.show_key_hints {
         controls::draw(
@@ -111,7 +115,7 @@ pub(super) fn draw(
             cursor,
             &browser.keymap,
             rows.get(selected)
-                .is_some_and(|row| row.can_edit_action_enabled()),
+                .is_some_and(|row| row.action_enabled_node().is_some()),
         )
     } else {
         body
@@ -137,101 +141,101 @@ pub(super) fn draw(
         }
     }
     let height = usize::from(list.height);
-    // A divider occupies screen space without becoming a selectable property row.
-    let items = rows
-        .iter()
-        .enumerate()
-        .flat_map(|(index, row)| {
-            row.section
-                .as_deref()
-                .map(DisplayRow::Section)
-                .into_iter()
-                .chain([DisplayRow::Property(index)])
-        })
-        .collect::<Vec<_>>();
-    let selected_line = items
-        .iter()
-        .position(|line| matches!(line, DisplayRow::Property(i) if *i == selected))
-        .unwrap_or_default();
-    let start = (selected_line + 1).saturating_sub(height);
+    let start = (selected + 1).saturating_sub(height);
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
-        let items = items.into_iter().skip(start).take(height).map(|item| {
-            let index = match item {
-                DisplayRow::Section(label) => {
+        let items = rows
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(height)
+            .map(|(index, row)| {
+                if let Some(label) = &row.section {
                     let rule = "┄".repeat(usize::from(list.width));
+                    let suffix = if folds.group_folded(&row.path) {
+                        "..."
+                    } else {
+                        ""
+                    };
                     return Text::from(Line::styled(
-                        format!("┄ {} {rule}", printable(label)),
+                        format!("┄ {}{suffix} {rule}", printable(label)),
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
-                DisplayRow::Property(index) => index,
-            };
-            let row = &rows[index];
-            let property = &display_property(&row.property, row.declaration.as_deref());
-            let prefix = row.prefix(folds);
-            let draft = cursor.draft.as_ref().filter(|draft| {
-                index == selected
-                    && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
-                        || row.can_edit_action_enabled())
-            });
-            let read_only = !writable(index);
-            let value_tags = if draft.is_none() {
-                row.value_tag_colors(&open.document, &property.value)
-            } else {
-                Vec::new()
-            };
-            let style = PropertyStyle::new(
-                read_only,
-                &prefix,
-                property,
-                row.name_tag_color(&open.document.tag_definitions),
-                value_tags,
-            );
-            let width = usize::from(list.width);
-            let cells = width.saturating_sub(2);
-            if draft.is_none()
-                && let Some(description) = row
-                    .description(&open.document)
-                    .filter(|text| !text.is_empty())
-            {
-                let label = property_text(&prefix, &property.name, &property.value);
-                return Text::from(style.description_preview(&label, &description, cells));
-            }
-            if draft.is_none()
-                && !property.name.is_empty()
-                && row.declaration.as_deref() == Some("root.description")
-            {
-                let label = format!("{prefix}{}", printable(&property.name));
-                if index == selected || row.nested() {
-                    let (lines, page) = if index == selected {
-                        value.description(&prefix, property, cells, height)
-                    } else {
-                        super::description_page(
-                            &format!("{label}: {}", property.value),
-                            cells,
-                            height,
-                            0,
-                        )
-                    };
-                    if index == selected {
-                        paging = page;
-                    }
-                    return Text::from(lines).style(style.at(0));
+                let property = &display_property(&row.property, row.declaration.as_deref());
+                let prefix = row.prefix(folds);
+                let draft = cursor.draft.as_ref().filter(|draft| {
+                    index == selected
+                        && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                            || row.action_enabled_node().is_some())
+                });
+                let read_only = !writable(index);
+                let value_tags = if draft.is_none() {
+                    row.value_tag_colors(&open.document, &property.value)
+                } else {
+                    Vec::new()
+                };
+                let style = PropertyStyle::new(
+                    read_only,
+                    &prefix,
+                    property,
+                    row.name_tag_color(&open.document.tag_definitions),
+                    value_tags,
+                );
+                let width = usize::from(list.width);
+                let cells = width.saturating_sub(2);
+                if draft.is_none()
+                    && let Some(description) = row.description().filter(|text| !text.is_empty())
+                {
+                    let label = property_text(&prefix, &property.name, &property.value);
+                    return Text::from(style.description_preview(&label, description, cells));
                 }
-                return Text::from(style.description_preview(&label, &property.value, cells));
-            }
-            if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary() {
-                let (text, page) =
-                    value.page(&prefix, property, &style, width.saturating_sub(2), height);
-                paging = page;
-                text
-            } else {
-                Text::from(property_line(&prefix, property, &style, draft, width))
-            }
-        });
-        selected_list(frame, list, items, selected_line.saturating_sub(start));
+                if draft.is_none()
+                    && !property.name.is_empty()
+                    && row.declaration.as_deref() == Some("root.description")
+                {
+                    let label = format!("{prefix}{}", printable(&property.name));
+                    if index == selected || row.nested() {
+                        let (lines, page) = if index == selected {
+                            value.description(&prefix, property, cells, height)
+                        } else {
+                            super::description_page(
+                                &format!("{label}: {}", property.value),
+                                cells,
+                                height,
+                                0,
+                            )
+                        };
+                        if index == selected {
+                            paging = page;
+                        }
+                        return Text::from(lines).style(style.at(0));
+                    }
+                    return Text::from(style.description_preview(&label, &property.value, cells));
+                }
+                if let Some(expanded) = row.path_expanded(folds) {
+                    if !expanded {
+                        let label = property_text(&prefix, &property.name, &property.value);
+                        return Text::from(style.line(super::ellipsize(&label, cells), 0));
+                    }
+                    if index != selected {
+                        return PropertyValue::default()
+                            .page(&prefix, property, &style, cells, height)
+                            .0;
+                    }
+                }
+                if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary()
+                {
+                    let (text, page) =
+                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
+                    paging = page;
+                    text
+                } else {
+                    Text::from(property_line(&prefix, property, &style, draft, width))
+                }
+            });
+        selected_list(frame, list, items, selected.saturating_sub(start));
         if !list.is_empty()
             && let Some(choices) = cursor
                 .draft
@@ -250,11 +254,6 @@ pub(super) fn draw(
         }
     }
     paging
-}
-
-enum DisplayRow<'a> {
-    Section(&'a str),
-    Property(usize),
 }
 
 #[derive(Default)]
@@ -353,7 +352,7 @@ mod tests {
 
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
+    use crossterm::event::KeyCode::{Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
     use super::*;
@@ -446,7 +445,7 @@ mod tests {
         for keys in [
             vec![Char('e')],
             vec![Tab, Down, Char('e')],
-            vec![Char('p'), Up, Char('e')],
+            vec![Char('p'), Char('e')],
             vec![],
         ] {
             let mut browser = Browser::new(files(None));
@@ -462,6 +461,9 @@ mod tests {
             } else {
                 for key in &keys {
                     browser.key(*key, 6, false, &load);
+                    if *key == Char('p') {
+                        browser.select_inspector_path(&[declaration], &load);
+                    }
                 }
             }
             let screen = snapshot(&browser, 76, 30).0.join("\n");
@@ -551,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn the_action_tag_lists_root_type_as_a_property_and_renders_its_type_as_a_tag() {
+    fn the_action_tag_displays_its_type_and_opens_its_declaration_directly() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
             let fields = Arc::make_mut(&mut doc.properties)
@@ -571,16 +573,14 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
         assert!(screen(&browser).contains("#action properties"));
         assert!(screen(&browser).contains("type: #tag"));
-        for _ in 0..15 {
-            if screen(&browser).contains("> ▸ properties:") {
-                break;
-            }
-            press(&mut browser, Down);
-        }
-        press(&mut browser, Char('l'));
+        assert!(!screen(&browser).contains("properties:"));
+        browser.select_inspector_path(&["root.type"], &load);
+        press(&mut browser, Char('p'));
         let display = screen(&browser);
-        assert!(display.contains("▸ root.type"), "{display}");
-        assert!(!display.contains("#root.type"), "{display}");
+        assert!(
+            display.contains("⁘root.type properties") && display.contains("value-type: Tag"),
+            "{display}"
+        );
     }
 
     #[test]
@@ -634,7 +634,6 @@ mod tests {
                     .contains("> ⚬ hidden:")
             );
             key(&mut browser, Up);
-            key(&mut browser, BackTab);
             assert_eq!(browser.focus, Focus::Outline);
             for _ in 0..25 {
                 key(&mut browser, Char('j'));
@@ -772,9 +771,10 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Char('p'), Down, Down] {
+        for key in [Down, Char('p')] {
             browser.key(key, 0, false, &load);
         }
+        browser.select_inspector_path(&["markdown.checkbox.checked"], &load);
         assert!(
             snapshot(&browser, 70, 18)
                 .0
@@ -817,7 +817,12 @@ mod tests {
             assert!(!footer.contains("q/Esc close"));
             key(&mut browser, Char('?'));
             let footer = snapshot(&browser, 110, 30).0.join("\n");
-            assert!(footer.contains("│ nk move · hl fold · v property · t tag · q/Esc close"));
+            assert!(footer.contains("│ nk move · hl fold · v property · t tag"));
+            assert!(
+                footer.contains("Tab group") && footer.contains("Shift+Tab all groups"),
+                "{footer}"
+            );
+            assert!(footer.contains("q/Esc close"));
             assert!(!footer.contains("x edit"));
             key(&mut browser, Char('n'));
             key(&mut browser, Char('x'));

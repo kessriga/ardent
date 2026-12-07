@@ -1,4 +1,4 @@
-use super::{CALL_FUEL, Instance, MAX_SOURCE_BYTES, RuntimeError, rich};
+use super::{CALL_FUEL, Instance, MAX_SOURCE_BYTES, RuntimeError, TagNamespace, rich};
 use crate::runtime::tags::{self, Registry};
 use ardent_core::actions::{CreateSignature, DraftNode, DraftProperty};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +138,24 @@ pub(super) fn legacy(child: &str, args: &[String], registry: &Registry<'_>) -> O
         }
     }
     Some(Structure { nodes, properties })
+}
+
+pub(super) fn qualify(
+    names: TagNamespace<'_>,
+    mut shape: Structure,
+) -> Result<Structure, RuntimeError> {
+    for node in &mut shape.nodes {
+        node.node_type = names.tag(&node.node_type).ok_or(RuntimeError::Invalid(
+            "invalid declaration in creation draft",
+        ))?;
+        for key in &mut node.supplied {
+            *key = names.property(key)?;
+        }
+    }
+    for property in &mut shape.properties {
+        property.declaration = names.property(&property.declaration)?;
+    }
+    Ok(shape)
 }
 
 pub(super) fn resolve(

@@ -13,15 +13,17 @@ pub(crate) enum Context {
     Outline,
     Source,
     Properties,
+    Inspector,
     Editor,
 }
 
 impl Context {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Explorer,
         Self::Outline,
         Self::Source,
         Self::Properties,
+        Self::Inspector,
         Self::Editor,
     ];
 
@@ -31,6 +33,7 @@ impl Context {
             Self::Outline => "outline",
             Self::Source => "source",
             Self::Properties => "properties",
+            Self::Inspector => "property inspector",
             Self::Editor => "editor",
         }
     }
@@ -52,9 +55,13 @@ pub(crate) enum Action {
     ToggleBranch,
     Fold,
     Unfold,
+    ToggleGroup,
+    ToggleGroups,
     CollapseAll,
     PreviousSibling,
     NextSibling,
+    MoveSiblingUp,
+    MoveSiblingDown,
     Parent,
     FirstChild,
     ToggleProperties,
@@ -201,7 +208,7 @@ impl Chord {
     }
 
     fn reserved(self, context: Context) -> Option<&'static str> {
-        if context == Context::Properties && self == key(Char('q')) {
+        if matches!(context, Context::Properties | Context::Inspector) && self == key(Char('q')) {
             return Some("close property viewer");
         }
         if self == ctrl('c') || (context != Context::Editor && self == key(Char('q'))) {
@@ -259,7 +266,14 @@ struct Command {
 
 impl Command {
     fn applies(&self, context: Context) -> bool {
+        if context == Context::Inspector {
+            return self.group == "properties"
+                || self.action == ToggleHints
+                || (self.group == "outline"
+                    && matches!(self.action, ShowProperties | PageUp | PageDown));
+        }
         match self.action {
+            ToggleGroup | ToggleGroups => false,
             ToggleHints => context != Context::Editor,
             FocusExplorer => context != Context::Explorer,
             FocusLastRight => context == Context::Explorer,
@@ -321,6 +335,8 @@ const COMMANDS: &[Command] = bindings! {
         "right" => Right [key(ArrowRight)],
         "previous_sibling" => PreviousSibling [key(Char('['))],
         "next_sibling" => NextSibling [key(Char(']'))],
+        "move_sibling_up" => MoveSiblingUp [Chord(Char('k'), KeyModifiers::ALT)],
+        "move_sibling_down" => MoveSiblingDown [Chord(Char('j'), KeyModifiers::ALT)],
         "parent" => Parent [],
         "first_child" => FirstChild [],
         "fold" => Fold [key(Char('h'))],
@@ -355,6 +371,8 @@ const COMMANDS: &[Command] = bindings! {
         "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],
         "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
+        "toggle_group" => ToggleGroup [key(Tab)],
+        "toggle_groups" => ToggleGroups [key(BackTab)],
         "previous" => Previous [key(Char('k')), key(Up)],
         "next" => Next [key(Char('j')), key(Down)],
         "edit" => Edit [key(Char('e'))],
@@ -524,7 +542,7 @@ impl Keymap {
         hints.extend(
             inspect
                 .iter()
-                .filter_map(|&(action, label)| self.hint(Context::Properties, &[action], label)),
+                .filter_map(|&(action, label)| self.hint(Context::Inspector, &[action], label)),
         );
         hints.push("q/Esc close".into());
         hints
@@ -601,6 +619,52 @@ mod tests {
     }
 
     #[test]
+    fn tab_bindings_distinguish_the_inspector_from_inline_and_pane_navigation()
+    -> Result<(), BindingError> {
+        let defaults = Keymap::new(&BrowserPreferences::default())?;
+        assert_eq!(
+            defaults.resolve(Context::Inspector, Tab.into()),
+            Some(ToggleGroup)
+        );
+        for shifted in [
+            KeyEvent::from(BackTab),
+            KeyEvent::new(Tab, KeyModifiers::SHIFT),
+        ] {
+            assert_eq!(
+                defaults.resolve(Context::Inspector, shifted),
+                Some(ToggleGroups)
+            );
+            for context in [
+                Context::Properties,
+                Context::Outline,
+                Context::Source,
+                Context::Editor,
+            ] {
+                assert_eq!(defaults.resolve(context, shifted), Some(SwitchFocus));
+            }
+        }
+        for context in [Context::Properties, Context::Outline, Context::Source] {
+            assert_eq!(
+                defaults.resolve(context, Tab.into()),
+                Some(ToggleProperties)
+            );
+        }
+        assert_eq!(defaults.resolve(Context::Inspector, Char('z').into()), None);
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "properties", "toggle_group", "F1");
+        remap(&mut prefs, "properties", "toggle_groups", "F2");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(map.resolve(Context::Inspector, Tab.into()), None);
+        assert_eq!(map.resolve(Context::Inspector, BackTab.into()), None);
+        for (number, action) in [(1, ToggleGroup), (2, ToggleGroups)] {
+            let key = KeyCode::F(number).into();
+            assert_eq!(map.resolve(Context::Inspector, key), Some(action));
+            assert_eq!(map.resolve(Context::Properties, key), None);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn resolves_modifiers_and_independent_overrides() -> Result<(), BindingError> {
         let mut prefs = BrowserPreferences::default();
         remap(&mut prefs, "focus", "explorer", "Ctrl+Left");
@@ -657,6 +721,33 @@ mod tests {
         ] {
             assert_eq!(map.resolve(Context::Source, event), Some(Next));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sibling_movement_bindings_are_independent_of_navigation() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "move_sibling_down", "F2");
+        let keys = Keymap::new(&prefs)?;
+        assert_eq!(
+            keys.resolve(Context::Outline, KeyEvent::from(KeyCode::F(2))),
+            Some(MoveSiblingDown)
+        );
+        assert_eq!(
+            keys.resolve(Context::Outline, KeyEvent::from(Char(']'))),
+            Some(NextSibling)
+        );
+        assert_eq!(
+            keys.resolve(
+                Context::Outline,
+                KeyEvent::new(Char('j'), KeyModifiers::ALT)
+            ),
+            None
+        );
+        assert_eq!(
+            keys.resolve(Context::Source, KeyEvent::from(KeyCode::F(2))),
+            None
+        );
         Ok(())
     }
 

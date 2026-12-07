@@ -4,14 +4,17 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, Created, PreviewRequest, SourceActions,
+    ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
+use ardent_core::tags::ActionVerb;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
+use crate::tree::OpenRows;
 
 pub(super) enum Operation {
     List,
+    Move(SiblingPlacement, OpenRows),
     Pick(Pick),
     Refresh {
         selected: Option<String>,
@@ -30,7 +33,7 @@ pub(super) enum Response {
     ),
     Preview(PreviewRequest, ActionPreview),
     Property(String),
-    Created(Created),
+    Created(Created, Option<OpenRows>),
     Refreshed {
         selected: Option<String>,
     },
@@ -40,6 +43,7 @@ pub(super) enum Response {
 enum Activity {
     List,
     Pick,
+    Move,
     Preview,
     Create,
     Refresh,
@@ -69,6 +73,7 @@ impl Pending {
     ) -> io::Result<Self> {
         let activity = match &operation {
             Operation::List => Activity::List,
+            Operation::Move(..) => Activity::Move,
             Operation::Pick(_) => Activity::Pick,
             Operation::Preview(_) => Activity::Preview,
             Operation::Create { .. } => Activity::Create,
@@ -128,6 +133,25 @@ impl Pending {
                         }
                         Ok(Response::Property(declaration))
                     }
+                    Operation::Move(placement, open) => {
+                        let request = PreviewRequest {
+                            verb: ActionVerb::MoveNode,
+                            arguments: vec![placement.direction.as_str().into(), placement.sibling],
+                            initialization: Vec::new(),
+                            scope: None,
+                        };
+                        let ActionPreview::Complete { digest, .. } =
+                            service.preview(&target, &hash, &request)?
+                        else {
+                            return Err(io::Error::other("Incomplete sibling move"));
+                        };
+                        service
+                            .execute_preview(&target, &hash, &request, &digest)
+                            .map(|result| {
+                                let rows = open.remap(&result.remapped);
+                                Response::Created(result, Some(rows))
+                            })
+                    }
                     Operation::Refresh { selected } => service
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
@@ -137,7 +161,7 @@ impl Pending {
                     }
                     Operation::Create { request, digest } => service
                         .execute_preview(&target, &hash, &request, &digest)
-                        .map(Response::Created),
+                        .map(|result| Response::Created(result, None)),
                 }
             })?;
         Ok(Self {
@@ -159,11 +183,15 @@ impl Pending {
     }
 
     pub(super) fn replays_unavailable_input(&self) -> bool {
-        self.activity == Activity::List
+        matches!(self.activity, Activity::List | Activity::Move)
     }
     pub(super) fn previewing(&self) -> bool {
         self.activity == Activity::Preview
     }
+    pub(super) fn moving(&self) -> bool {
+        self.activity == Activity::Move
+    }
+
     pub(super) fn refreshing(&self) -> bool {
         self.activity == Activity::Refresh
     }
@@ -180,7 +208,8 @@ impl Pending {
                 Activity::Preview => "Previewing action…",
                 Activity::Pick => "Checking the selected action…",
                 Activity::Create => "Creating child…",
-                Activity::Refresh => "Refreshing created child…",
+                Activity::Move => "Moving subtree…",
+                Activity::Refresh => "Retrying sync…",
             })
         }
     }
@@ -213,7 +242,7 @@ impl Drop for Pending {
     fn drop(&mut self) {
         self.cancel();
         // Only a confirmed write that has started needs to hold the terminal open.
-        if self.activity == Activity::Create
+        if matches!(self.activity, Activity::Create | Activity::Move)
             && self.state.load(Ordering::Acquire) == STARTED
             && let Some(handle) = self.handle.take()
         {
@@ -230,7 +259,12 @@ mod tests {
 
     #[test]
     fn shutdown_only_waits_for_started_writes() {
-        for activity in [Activity::List, Activity::Refresh, Activity::Create] {
+        for activity in [
+            Activity::List,
+            Activity::Refresh,
+            Activity::Create,
+            Activity::Move,
+        ] {
             let (release, wait) = mpsc::channel();
             let handle = thread::spawn(move || {
                 wait.recv().expect("release worker");
@@ -253,7 +287,7 @@ mod tests {
                 finished.send(()).expect("report shutdown");
             });
             dropping.recv().expect("shutdown has started");
-            if activity == Activity::Create {
+            if matches!(activity, Activity::Create | Activity::Move) {
                 assert_eq!(
                     dropped.recv_timeout(Duration::from_millis(100)),
                     Err(mpsc::RecvTimeoutError::Timeout)

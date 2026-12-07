@@ -34,8 +34,8 @@ must disable local command execution for the agent. A human can still edit the p
 
 Given a node path, discovery lists the actions its effective tags grant and the active format plugin supports. Each
 signature gives the verb and ordered parameters with their names, types, required values and constraints. For a move,
-the outline offers eligible destination parents. An agent can query eligible destinations for the same selection.
-Discovery reads current state. It never reserves a permission.
+the outline offers eligible sibling positions for reordering and eligible destination parents for reparenting. An agent
+can query eligible destinations for the same selection. Discovery reads current state. It never reserves a permission.
 
 Both callers submit a target node path, a verb and the advertised arguments. The host resolves the current selection and
 checks the effective grants, format ownership, argument count and values, and the revisions of every affected file. A
@@ -47,15 +47,25 @@ grant has been revoked, Ardent reports the reason before writing. The caller can
 | Verb | Target and parameters | Permitted edit and result after sync |
 | --- | --- | --- |
 | `create` | Target the parent. `child_type` is a granted type identifier. Pass the plugin's ordered arguments for that type. For `rust.fn`, `name` is one valid Rust function identifier accepted in that parent. | Insert one direct child at the plugin's insertion point. Preserve existing source bytes. Return and select the new node path. |
-| `move` | Target the source node. `destination` is one node path naming a parent in the same project, including an eligible file root. The source must grant move and the destination must grant receipt of this node's type. | Relocate the complete source subtree to the destination's child insertion point, within or across tracked files. Return and select its new node path. |
+| `move-node before <sibling node path>` or `move-node after <sibling node path>` | Target the source node. Its move grant permits reordering under its current parent. | Place the complete subtree immediately before or after the named sibling. Return and select its node path after sync. |
+| Move to another parent | Target the source node. `destination` is one node path naming a parent in the same project, including an eligible file root. The source must grant move and the destination must grant receipt of this node's type. | Relocate the complete source subtree to the destination's child insertion point, within or across tracked files. Return and select its new node path. |
 | `delete` | Target the node to remove. Takes zero arguments. Its tags must grant deletion of the selected subtree. | Remove the node's source extent, including its descendants. Return and select its surviving parent after sync. |
 
 For move and delete, the grant covers the selected subtree as one unit. Ardent must show that scope during discovery. A
 format plugin must identify the complete source extent, including attached attributes or documentation, and any
 separators required at the affected boundaries. The host validates that the candidate rescans with the requested
 structural change and preserves unrelated bytes. Reject a file root as a move or delete target, a destination inside the
-moved subtree, a move to its current parent, and a destination whose format cannot accept the subtree. A grant to create
-an empty child does not authorize receipt of an existing subtree.
+moved subtree, and a destination whose format cannot accept the subtree. A grant to create an empty child does not
+authorize receipt of an existing subtree. Only a change of parent requires a receipt grant.
+
+For example, on `guide.md#Guide/Usage`, the action `move-node before "guide.md#Guide/Install"` places the Usage section
+immediately before Install. A sibling path names the intended neighbor even when it is several positions away. A numeric
+index requires the reader to count siblings. A direction alone requires one action per position.
+
+In the outline, the configurable defaults Alt+j and Alt+k move the selected subtree immediately after its next sibling
+or before its previous sibling, respectively. A keypress executes the permitted move directly and keeps the moved node
+selected after sync. At the corresponding end of the sibling list, the key leaves the source and selection unchanged.
+The hosted agent includes the same move and its sibling destination in the plan for approval.
 
 **Cross-file moves and recovery**
 

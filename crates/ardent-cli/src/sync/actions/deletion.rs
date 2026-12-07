@@ -54,6 +54,7 @@ impl Selection {
         })
         .map(|(parent, displaced)| PreparedEdit {
             stored: None,
+            remapped: Default::default(),
             bytes: candidate,
             path: parent,
             displaced,

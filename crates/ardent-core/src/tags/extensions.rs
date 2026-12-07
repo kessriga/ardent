@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use super::{
-    ChildDefaults, Members, TagDefinitions, builtins, format_segment, is_format_reference,
+    ChildDefaults, Members, NODE, TagDefinitions, builtins, format_segment, is_format_reference,
     visibility_default,
 };
 use crate::config::valid_property_name;
@@ -97,15 +97,25 @@ impl TagDefinitions {
                 };
                 let tag = tag.as_str();
                 if !self.custom.contains_key(tag)
-                    && builtins::tag(tag).is_none()
+                    && builtins::description(tag).is_none()
                     && !is_format_reference(tag, formats)
                 {
                     return Err(format!("{id}: unknown tag {tag:?}"));
                 }
             }
             if !extension.property_overrides.is_empty() {
-                if !is_format_reference(id, formats) {
-                    return Err(format!("{id}: property-overrides requires a format tag"));
+                if id == NODE {
+                    if extension
+                        .property_overrides
+                        .keys()
+                        .any(|name| name != "content")
+                    {
+                        return Err("node: only content supports property-overrides".into());
+                    }
+                } else if !is_format_reference(id, formats) {
+                    return Err(format!(
+                        "{id}: property-overrides requires a format tag or node.content"
+                    ));
                 }
                 if let Some(name) = extension
                     .property_overrides
@@ -117,7 +127,7 @@ impl TagDefinitions {
             }
             if let Some(tag) = self.custom.get(id) {
                 extension.validate(id, &tag.children, &tag.properties, tag.is_final)?;
-            } else if builtins::tag(id).is_some() {
+            } else if builtins::description(id).is_some() {
                 extension.validate(id, &[], &Members::default(), true)?;
             } else if !is_format_reference(id, formats) {
                 return Err(format!("tag-extensions: unknown tag {id:?}"));

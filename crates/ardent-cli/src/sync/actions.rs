@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ardent_core::actions::{
     ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
@@ -21,6 +22,7 @@ mod choices;
 mod deletion;
 mod discovery;
 mod node_edits;
+mod placement;
 mod preview;
 mod properties;
 pub(crate) use properties::{owner_grants, unambiguous};
@@ -29,6 +31,7 @@ use super::creation_store::StoredInitialization;
 use super::{Project, Report, Run, source, source_insertion, views};
 
 pub(crate) struct Selection {
+    action_revision: String,
     tags: views::ActionTags,
     lock: File,
     file: String,
@@ -52,6 +55,7 @@ pub(crate) struct PreparedEdit {
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
     pub(crate) displaced: BTreeSet<String>,
+    pub(crate) remapped: BTreeMap<String, String>,
 }
 
 impl PreparedEdit {
@@ -65,6 +69,16 @@ impl PreparedEdit {
 
     pub(crate) fn candidate_digest(&self) -> String {
         let source = structure::content_hash(&self.bytes);
+        if !self.remapped.is_empty() {
+            let mut permutation = Vec::new();
+            for (old, new) in &self.remapped {
+                for path in [old, new] {
+                    permutation.extend_from_slice(&(path.len() as u64).to_le_bytes());
+                    permutation.extend_from_slice(path.as_bytes());
+                }
+            }
+            return format!("{source}:{}", structure::content_hash(&permutation));
+        }
         match &self.stored {
             Some(tags) => format!("{source}:{}", tags.digest()),
             None => source,
@@ -77,13 +91,17 @@ impl Selection {
         &mut self,
         bytes: Vec<u8>,
         stored: Option<StoredInitialization>,
+        remapped: &BTreeMap<String, String>,
     ) -> StagedSource {
         StagedSource {
             bytes,
             tags: stored
                 .map(StoredInitialization::into_view)
                 .or_else(|| self.tags.local_view().cloned())
-                .map(|view| (self.tags.disk_revision.clone(), view)),
+                .map(|mut view| {
+                    view.remap_node_paths(remapped);
+                    (self.tags.disk_revision.clone(), view)
+                }),
         }
     }
 
@@ -106,8 +124,19 @@ impl Selection {
     }
 }
 
+/// Recognize source syntax by its canonical namespace or the bundled format that supplies it.
+fn bundled_declaration(plugin: &FormatPlugin, id: &str, package: &str, local: &str) -> bool {
+    (plugin.namespace == package || plugin.name == package)
+        && id.split_once('.') == Some((plugin.namespace.as_str(), local))
+}
+
 fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
-    structure::action_revision(hash, &plugin.name, &plugin.format_hash)
+    structure::namespaced_action_revision(
+        hash,
+        &plugin.name,
+        &plugin.format_hash,
+        &plugin.namespace,
+    )
 }
 
 pub(crate) fn source_file(node_path: &str) -> String {
@@ -229,7 +258,7 @@ fn refresh_after_edit(
     file: &str,
     lock: File,
     approved: &mut TagRevisions,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
     let mut report = refresh(project, file, lock, approved)?;
     tracked(&report, file)?;
     for (path, error) in report.files {
@@ -239,7 +268,7 @@ fn refresh_after_edit(
     }
     if report.errors.is_empty() {
         *approved = report.reviewed_tags;
-        Ok(())
+        Ok(report.positions.remove(file))
     } else {
         Err(io::Error::other(report.errors.join("\n")))
     }
@@ -266,10 +295,12 @@ impl Project {
                 .read()
                 .unwrap_or_else(|e| e.into_inner()),
         )?;
-        Ok((
-            outline,
+        let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), file)?;
+        let revision = views::identity::with_suffix(
             action_revision(&plugin, &structure::content_hash(bytes)),
-        ))
+            positions,
+        );
+        Ok((outline, revision))
     }
 
     pub(crate) fn select(
@@ -287,15 +318,57 @@ impl Project {
         self.select_locked(parent, revision, hosted, lock)
     }
 
-    fn select_for_inspection(
+    fn select_browser_action(&self, node: &str, revision: &str) -> io::Result<Selection> {
+        let dir = self.root.join(ARDENT_DIR);
+        // A preceding action can wake the watcher just before the next key reaches the worker.
+        let start = Instant::now();
+        let lock = loop {
+            match try_project_lock(&dir) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => break result?,
+            }
+        };
+        self.select_locked(node, Some(revision), None, lock)
+    }
+
+    fn inspect_browser<T>(
         &self,
-        node: &str,
+        path: &str,
         revision: &str,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Selection> {
-        let lock = super::edit_lock(&self.root.join(ARDENT_DIR), active)
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        self.select_locked(node, Some(revision), None, lock)
+        inspect: impl FnOnce(&mut Selection) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.inspect(
+            path,
+            Some(revision),
+            None,
+            |dir| {
+                super::edit_lock(dir, active).map_err(|error| io::Error::other(error.to_string()))
+            },
+            inspect,
+        )
+    }
+
+    /// Read authored identities before locking for discovery. A write rechecks its revision under lock.
+    fn inspect<T>(
+        &self,
+        path: &str,
+        revision: Option<&str>,
+        hosted: Option<&dyn Fn() -> bool>,
+        acquire: impl FnOnce(&Path) -> io::Result<File>,
+        inspect: impl FnOnce(&mut Selection) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let dir = self.root.join(ARDENT_DIR);
+        let positions = views::identity::suffix(&dir, &source_file(path))?;
+        let (mut selection, _) =
+            self.select_bytes(path, revision, hosted, acquire(&dir)?, None, positions)?;
+        selection.lock.unlock()?;
+        inspect(&mut selection)
     }
 
     fn select_locked(
@@ -305,7 +378,8 @@ impl Project {
         hosted: Option<&dyn Fn() -> bool>,
         lock: File,
     ) -> io::Result<Selection> {
-        let (selection, _) = self.select_bytes(parent, revision, hosted, lock, None)?;
+        let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), &source_file(parent))?;
+        let (selection, _) = self.select_bytes(parent, revision, hosted, lock, None, positions)?;
         Ok(selection)
     }
 
@@ -316,7 +390,8 @@ impl Project {
         preview: Option<StagedSource>,
     ) -> io::Result<(Selection, String)> {
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
-        self.select_bytes(path, None, Some(active), lock, preview)
+        let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), &source_file(path))?;
+        self.select_bytes(path, None, Some(active), lock, preview, positions)
     }
 
     fn select_bytes(
@@ -326,8 +401,10 @@ impl Project {
         hosted: Option<&dyn Fn() -> bool>,
         lock: File,
         preview: Option<StagedSource>,
+        positions: Option<String>,
     ) -> io::Result<(Selection, String)> {
         super::creation_store::require_settled(&self.root)?;
+        views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
         let (mut plugin, mut definitions) = discovery::format(self, &file, hosted)?;
@@ -335,7 +412,10 @@ impl Project {
             Some(active) => self.outline_source(&file, active)?,
             None => source::read_relative(&self.root, Path::new(&file))?,
         };
-        let disk_revision = action_revision(&plugin, &structure::content_hash(&bytes));
+        let disk_revision = views::identity::with_suffix(
+            action_revision(&plugin, &structure::content_hash(&bytes)),
+            positions,
+        );
         if revision.is_some_and(|expected| expected != disk_revision) {
             return Err(io::Error::other(
                 "Source changed. Review the action again on the current revision.",
@@ -380,6 +460,7 @@ impl Project {
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         Ok((
             Selection {
+                action_revision: disk_revision.clone(),
                 tags,
                 disabled_actions,
                 lock,
@@ -489,19 +570,40 @@ impl Selection {
         let file = Path::new(&self.file).to_owned();
         let target = source_insertion::Target::open(&project.root, &file, &self.bytes)?;
         let edit = prepare(&mut self)?;
+        let replacement = (edit.stored.is_some() || self.bytes != edit.bytes)
+            .then(|| target.stage(&edit.bytes))
+            .transpose()?;
         let pending = if let Some(stored) = &edit.stored {
             Some(stored.stage(&project.root, &self.file, &self.bytes, &edit.bytes)?)
         } else {
             None
         };
-        if let Err(error) = target.replace(&self.bytes, &edit.bytes) {
+        let reordered = views::reorder::stage(
+            &project.root,
+            &self.file,
+            &self.bytes,
+            &edit.bytes,
+            &edit.remapped,
+            approved,
+            (&target, replacement.as_ref()),
+        )?;
+        let publish = match replacement {
+            Some(staged) => staged.publish(&target, &self.bytes),
+            None if reordered.is_none() => target.verify(&self.bytes),
+            // The record commits a byte-identical reorder with authored updates.
+            None => Ok(()),
+        };
+        if let Err(error) = publish {
             if let Some(receipt) = &pending {
+                receipt.discard(&project.root)?;
+            }
+            if let Some(receipt) = &reordered {
                 receipt.discard(&project.root)?;
             }
             return Err(error);
         }
-        let revision = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
-        let refresh_error = pending
+        let base = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
+        let refreshed = pending
             .map_or(Ok(()), |receipt| {
                 receipt.finish(&project.root).map_err(|error| {
                     io::Error::other(format!(
@@ -514,11 +616,21 @@ impl Selection {
                 }
                 Ok(())
             })
-            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, approved))
-            .err()
-            .map(|e| e.to_string());
+            .and_then(|()| {
+                if let Some(receipt) = reordered {
+                    receipt.finish(&project.root)?;
+                    receipt.track(approved);
+                }
+                Ok(())
+            })
+            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, approved));
+        let (revision, refresh_error) = match refreshed {
+            Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
+            Err(error) => (base, Some(error.to_string())),
+        };
         Ok((
             Created {
+                remapped: edit.remapped,
                 node_path: edit.path,
                 refresh_error,
             },
@@ -535,7 +647,8 @@ impl SourceActions for Project {
         revision: &str,
         request: &PreviewRequest,
     ) -> io::Result<ActionPreview> {
-        self.preview_action_at(node, Some(revision), request, None)
+        self.select_browser_action(node, revision)?
+            .public_preview(node, request, &|| true)
     }
 
     fn execute_preview(
@@ -554,8 +667,9 @@ impl SourceActions for Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<AvailableActions> {
-        self.select_for_inspection(node, revision, active)?
-            .collect_offers(node)
+        self.inspect_browser(node, revision, active, |selection| {
+            selection.collect_offers(node, active)
+        })
     }
 
     fn inspect_actions(
@@ -564,8 +678,9 @@ impl SourceActions for Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
-        self.select_for_inspection(node, revision, active)?
-            .inspected(node)
+        self.inspect_browser(node, revision, active, |selection| {
+            selection.inspected(node, active)
+        })
     }
 
     fn action_choices(
@@ -574,8 +689,9 @@ impl SourceActions for Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(AvailableActions, Vec<ActionChoice>)> {
-        self.select_for_inspection(node, revision, active)?
-            .choices(node, active)
+        self.inspect_browser(node, revision, active, |selection| {
+            selection.choices(node, active)
+        })
     }
 
     fn properties(&mut self, node: &str, revision: &str) -> io::Result<Vec<PropertyAction>> {
@@ -613,7 +729,7 @@ impl SourceActions for Project {
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
-        refresh_after_edit(self, &file, lock, &mut TagRevisions::new())
+        refresh_after_edit(self, &file, lock, &mut TagRevisions::new()).map(|_| ())
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {

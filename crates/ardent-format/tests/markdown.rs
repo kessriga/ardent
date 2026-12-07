@@ -116,10 +116,7 @@ fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<d
         .find(|choice| choice.child_type == "markdown.checkbox")
         .ok_or("missing checkbox signature")?;
     assert_eq!(signature.properties.len(), 1);
-    assert_eq!(
-        signature.properties[0].declaration,
-        "markdown.checkbox.text"
-    );
+    assert_eq!(signature.properties[0].declaration, "node.content");
     let argument = &signature.properties[0];
     assert!(argument.required);
     assert_eq!(argument.value_type, ValueType::String);
@@ -145,6 +142,9 @@ fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<d
         .iter()
         .position(|node| node.type_tag == "markdown.checkbox")
         .ok_or("missing created checkbox")?;
+    let values = plugin.source_values(&source, outline.nodes.len())?;
+    assert_eq!(values.declarations[&(index, 1)], "node.content");
+    assert_eq!(values.properties[&index][1].value, "Send notes");
     let path = &outline.nodes[index].path;
     assert_eq!(path, &format!("{}/item.2", outline.nodes[list].path));
     let registry = plugin

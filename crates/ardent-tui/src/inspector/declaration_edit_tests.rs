@@ -4,7 +4,6 @@ use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditKind, Property};
-use ardent_core::theme::Rgb;
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -19,7 +18,7 @@ fn document(visible: bool) -> io::Result<Document> {
     doc.tag_definitions = Config::from_yaml(&format!(
         "schema: 1\ntag-definitions:\n  review: {{color: '#123456', properties: {{priority: {{type: integer, inline: {visible}}}}}}}"
     )).map_err(io::Error::other)?.tag_definitions;
-    doc.tags.insert(1, vec![("review".into(), Rgb(1, 2, 3))]);
+    doc.tags.insert(1, vec!["review".into()]);
     let rows = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
         .expect("properties");
@@ -152,10 +151,20 @@ fn assert_border(b: &Browser, expected: Color) {
 
 #[test]
 fn following_an_action_switches_from_the_tag_border_to_magenta() {
-    let load = |_: &str| document(false);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions.extend_format_metadata(
+            [(
+                "markdown.paragraph".into(),
+                ardent_core::tags::FormatTag::default(),
+            )]
+            .into(),
+        );
+        Ok(doc)
+    };
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
-    for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
+    for key in [Down, Char('p'), Char('t')] {
         browser.key(key, 5, false, &load);
     }
     assert_border(&browser, Color::LightBlue);
@@ -214,22 +223,20 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
         press(&mut browser, key);
     }
-    select(&mut browser, "> ▸ properties:", &load);
-    press(&mut browser, Right);
-    select(&mut browser, ">   ▸ review.priority", &load);
-    press(&mut browser, Right);
-    select(&mut browser, ">     ⚬ inline: false", &load);
-    assert_border(&browser, Color::LightBlue);
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["property.inline"], &load);
+    assert_border(&browser, Color::Yellow);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
     assert_border(&browser, Color::Yellow);
     press(&mut browser, Esc);
-    assert_border(&browser, Color::LightBlue);
+    assert_border(&browser, Color::Yellow);
     assert!(
         snapshot(&browser, 90, 32)
             .0
             .iter()
-            .any(|line| line.contains(">     ⚬ inline: false"))
+            .any(|line| line.contains("> ⚬ inline: false"))
     );
     press(&mut browser, Char('p'));
     select(&mut browser, "> ⚬ inline: false", &load);
@@ -340,9 +347,7 @@ fn edit_missing_descriptions_and_preview_a_tag_color_before_save_or_cancel() -> 
     press(&mut browser, Esc);
     preview(&browser, Color::Rgb(0x12, 0x34, 0x56));
 
-    select(&mut browser, "> ▸ properties:", &load);
-    press(&mut browser, Right);
-    select(&mut browser, ">   ▸ issue.priority", &load);
+    browser.select_inspector_path(&["issue.priority"], &load);
     press(&mut browser, Char('p'));
     select(&mut browser, "> ⚬ description:", &load);
     let screen = snapshot(&browser, 90, 32).0.join("\n");
@@ -493,7 +498,15 @@ tag-definitions:
         press(&mut browser, key);
     }
     assert_border(&browser, Color::LightBlue);
-    select(&mut browser, "> ▸ children:", &load);
+    browser.select_inspector_path(&["tag.children"], &load);
+    press(&mut browser, Char('p'));
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("⁘tag.children properties")
+    );
+    press(&mut browser, Esc);
     press(&mut browser, Right);
     select(&mut browser, ">   ▸ params", &load);
     press(&mut browser, Char('p'));
@@ -502,6 +515,12 @@ tag-definitions:
             .0
             .join("\n")
             .contains("┌─#review → params properties─")
+    );
+    assert!(
+        snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("type: #node")
     );
     assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ⚬ priority: 2", &load);

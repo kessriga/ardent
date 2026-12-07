@@ -1,7 +1,8 @@
 use std::io;
 
+use ardent_core::config::Config;
 use ardent_core::properties::{EditKind, Property};
-use crossterm::event::KeyCode::{self, Char, Down, Enter};
+use crossterm::event::KeyCode::{self, Char, Enter};
 
 use super::*;
 use crate::tests::{files, scanned_document};
@@ -20,15 +21,19 @@ fn document(_: &str) -> io::Result<Document> {
     Ok(doc)
 }
 
-fn set_offers(browser: &mut Browser, supported: bool) {
-    let page = browser
+fn page_mut(browser: &mut Browser) -> &mut Page {
+    browser
         .opened
         .as_mut()
         .and_then(|file| match &mut file.screen {
             Screen::Outline(page) => Some(page),
             _ => None,
         })
-        .expect("open page");
+        .expect("open page")
+}
+
+fn set_offers(browser: &mut Browser, supported: bool) {
+    let page = page_mut(browser);
     let node = &page.document.outline.nodes[0];
     page.inspected_actions.entries.insert(
         node.path.clone(),
@@ -54,20 +59,56 @@ fn press(browser: &mut Browser, keys: &[KeyCode]) {
     }
 }
 
+fn select(browser: &mut Browser, label: &str) {
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        unreachable!("document open");
+    };
+    let cursor = browser.property_cursor().expect("property viewer");
+    let level = cursor.inspections.last();
+    let (folds, root) = level.map_or((&cursor.folds, cursor.row), |i| (&i.folds, i.row));
+    let rows = page.fold_rows(cursor.list, level.map(|i| i.source()), folds);
+    let current = folds.position(&rows, root);
+    let target = rows[current..]
+        .iter()
+        .find(|row| {
+            row.property.name == label
+                || (row.property.name.is_empty() && row.property.value == label)
+        })
+        .expect("inspector row")
+        .path
+        .clone();
+    browser.select_inspector_path(
+        &target.iter().map(String::as_str).collect::<Vec<_>>(),
+        &document,
+    );
+}
+
+fn open_instance_action(browser: &mut Browser) {
+    press(browser, &[Char('p')]);
+    select(browser, "actions");
+    press(browser, &[Char('l')]);
+    select(browser, "@set-property");
+    press(browser, &[Char('p')]);
+}
+
 #[test]
 fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);
     set_offers(&mut browser, true);
-    press(&mut browser, &[Char('p'), Down, Char('l'), Down, Char('p')]);
+    open_instance_action(&mut browser);
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(
         screen.contains("@set-property properties")
             && screen.contains("arguments: property, value"),
         "{screen}"
     );
-    press(&mut browser, &[Down; 8]);
-    press(&mut browser, &[Char('l'), Down, Char('l'), Down, Char('e')]);
+    for name in ["arguments", "property", "allowed-values", "visibility"] {
+        select(&mut browser, name);
+        press(&mut browser, &[Char('l')]);
+    }
+    select(&mut browser, "enabled");
+    press(&mut browser, &[Char('e')]);
     let cursor = browser.property_cursor().expect("viewer");
     let draft = cursor.draft.as_ref().expect("enabled editor");
     assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));
@@ -104,23 +145,84 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
 }
 
 #[test]
+fn losing_an_action_choice_cancels_its_declaration_draft() {
+    let load = |path: &str| {
+        let mut doc = document(path)?;
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  sample.fn: {color: '#123456', properties: {visibility: string}}",
+        )
+        .map_err(io::Error::other)?
+        .tag_definitions;
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    set_offers(&mut browser, true);
+    open_instance_action(&mut browser);
+    for name in ["arguments", "property", "allowed-values"] {
+        select(&mut browser, name);
+        press(&mut browser, &[Char('l')]);
+    }
+    select(&mut browser, "visibility");
+    press(&mut browser, &[Char('p')]);
+    select(&mut browser, "description");
+    press(&mut browser, &[Char('e'), Char('x')]);
+    let cursor = browser.property_cursor().expect("property viewer");
+    let draft = cursor.draft.as_ref().expect("declaration editor");
+    assert!(matches!(draft.kind(), EditKind::Declaration { .. }));
+
+    browser.refresh(files(None), &load);
+    let page = page_mut(&mut browser);
+    let node = page.document.outline.nodes[0].path.clone();
+    page.inspected_actions.entries.insert(node, Vec::new());
+    page.restore_instance_action_cursor();
+
+    let cursor = browser.property_cursor().expect("property viewer");
+    assert!(cursor.draft.is_none());
+    assert!(cursor.inspections.is_empty());
+    assert!(
+        cursor
+            .error
+            .as_deref()
+            .is_some_and(|text| text.contains("no longer available"))
+    );
+}
+
+#[test]
 fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);
     set_offers(&mut browser, true);
-    press(
-        &mut browser,
-        &[Char('p'), Down, Char('l'), Down, Char('p'), Char('t')],
-    );
+    open_instance_action(&mut browser);
     let screen = |browser: &Browser| crate::render::snapshot(browser, 100, 32).0.join("\n");
+    let instance = screen(&browser);
+    assert!(
+        instance.contains("┄ #action ┄") && instance.contains("final: true"),
+        "{instance}"
+    );
+    assert!(!instance.contains("┄ #tag "), "{instance}");
+    browser.select_inspector_path(&["tag.final"], &document);
+    press(&mut browser, &[KeyCode::Tab]);
+    let folded = screen(&browser);
+    assert!(
+        folded.contains("│> ┄ #action... ") && !folded.contains("final: true"),
+        "{folded}"
+    );
+    press(&mut browser, &[KeyCode::BackTab]);
+    browser.select_inspector_path(&["root.type"], &document);
+    press(&mut browser, &[Char('t')]);
     assert!(screen(&browser).contains("#action properties"));
-    for _ in 0..16 {
-        if screen(&browser).contains("> ▸ actions:") {
-            break;
-        }
-        press(&mut browser, &[Down]);
-    }
-    press(&mut browser, &[Char('l'), Down]);
+    browser.select_inspector_path(&["tag.final"], &document);
+    press(&mut browser, &[KeyCode::Tab]);
+    let prototype = screen(&browser);
+    assert!(
+        prototype.contains("│> ┄ #tag... ") && !prototype.contains("final: true"),
+        "{prototype}"
+    );
+    press(&mut browser, &[KeyCode::Tab]);
+    browser.select_inspector_path(&["tag.actions"], &document);
+    press(&mut browser, &[Char('l')]);
+    select(&mut browser, "@set-property");
     let catalog = screen(&browser);
     assert!(catalog.contains(">   ▸ @set-property"), "{catalog}");
     press(&mut browser, &[Char('p')]);

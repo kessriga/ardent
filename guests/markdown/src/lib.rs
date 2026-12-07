@@ -9,6 +9,9 @@ mod actions;
 mod creation_drafts;
 mod deletion;
 mod highlight;
+mod parse;
+mod placement;
+mod placement_discovery;
 mod properties;
 mod property_actions;
 mod tags;
@@ -16,7 +19,10 @@ mod tags;
 struct Component;
 
 fn plugin() -> Result<QueryEngine, PluginError> {
-    QueryEngine::new(tree_sitter_md::LANGUAGE.into(), include_str!("outline.scm"))
+    Ok(
+        QueryEngine::new(tree_sitter_md::LANGUAGE.into(), include_str!("outline.scm"))?
+            .with_parser(parse::blocks),
+    )
 }
 
 thread_local! {

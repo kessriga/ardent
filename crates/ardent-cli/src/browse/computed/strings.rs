@@ -8,6 +8,7 @@ pub(super) fn expand(
     label: &str,
     rows: &[Property],
     template_start: usize,
+    legacy_text: Option<&str>,
     failed: &BTreeSet<String>,
 ) -> BTreeMap<usize, Result<String, String>> {
     let by_name: BTreeMap<_, _> = rows
@@ -17,6 +18,12 @@ pub(super) fn expand(
         .map(|(index, p)| (p.name.as_str(), index))
         .collect();
     let mut values = BTreeMap::new();
+    if let Some(value) = legacy_text
+        && !failed.contains("text")
+        && !by_name.contains_key("text")
+    {
+        values.insert("text".into(), value.into());
+    }
     let mut templates = BTreeMap::new();
     let mut users = vec![Vec::new(); rows.len()];
     let mut pending = vec![0; rows.len()];
@@ -88,7 +95,7 @@ mod tests {
             value: value.into(),
             inline: true,
         });
-        let values = expand("Pay $HOME", &rows, 1, &BTreeSet::new());
+        let values = expand("Pay $HOME", &rows, 1, None, &BTreeSet::new());
         assert!(!values.contains_key(&0));
         assert_eq!(values[&1].as_deref(), Ok("Now Pay $HOME [$5]"));
         assert_eq!(values[&2].as_deref(), Ok("Pay $HOME [$5]"));

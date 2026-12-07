@@ -6,9 +6,11 @@ use std::io::{self, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
+use ardent_core::layout;
 use ardent_core::outline::{self, Node, Outline};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
+use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 mod unix_metadata;
@@ -36,6 +38,7 @@ pub(super) fn prepare(
     Ok((
         PreparedEdit {
             stored: None,
+            remapped: Default::default(),
             bytes,
             path: child.path.clone(),
             displaced,
@@ -228,7 +231,26 @@ impl<'a> Target<'a> {
         })
     }
 
+    pub(super) fn verify(&self, original: &[u8]) -> io::Result<()> {
+        let directory = Directory::open(self.root, self.relative_dir)?;
+        if self.directory.identity()? != directory.identity()?
+            || self.revision != directory.revision(self.name, original)?
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
+    pub(super) fn identity(&self) -> io::Result<FileIdentity> {
+        FileIdentity::read(self.revision.identity.as_file())
+    }
+
     pub(super) fn replace(&self, original: &[u8], candidate: &[u8]) -> io::Result<()> {
+        self.stage(candidate)?.publish(self, original)?;
+        layout::sync_dir(&self.directory.pinned_path()?)
+    }
+
+    pub(super) fn stage(&self, candidate: &[u8]) -> io::Result<Replacement> {
         let path = self.directory.pinned_path()?;
         let current_dir = Directory::open(self.root, self.relative_dir)?;
         if self.directory.identity()? != current_dir.identity()? {
@@ -239,7 +261,7 @@ impl<'a> Target<'a> {
         let staged_path = staging_dir.pinned_path()?.join("candidate");
         let reference = path.join(self.name);
         #[cfg(windows)]
-        let pin = windows_metadata::pin_source(&reference, &self.revision.identity)?;
+        let _pin = windows_metadata::pin_source(&reference, &self.revision.identity)?;
         let mut staged = staging_dir.create_candidate(&staged_path, &reference)?;
         staged.write_all(candidate)?;
         update::prepare_access(&staged_path, &reference).map_err(io::Error::other)?;
@@ -248,17 +270,55 @@ impl<'a> Target<'a> {
         #[cfg(windows)]
         self.revision.metadata.verify_copy(&staged_path, &staged)?;
         staged.sync_all()?;
-        drop(staged);
+        let identity = FileIdentity::read(&staged)?;
+        Ok(Replacement {
+            identity,
+            staging_dir,
+            _stage: stage,
+        })
+    }
+}
 
-        let current_dir = Directory::open(self.root, self.relative_dir)?;
-        if self.directory.identity()? != current_dir.identity()?
-            || self.revision != current_dir.revision(self.name, original)?
+pub(super) struct Replacement {
+    pub(super) identity: FileIdentity,
+    staging_dir: Directory,
+    _stage: Stage,
+}
+
+impl Replacement {
+    pub(super) fn publish(self, target: &Target<'_>, original: &[u8]) -> io::Result<()> {
+        target.verify(original)?;
+        target.directory.publish(&self.staging_dir, target.name)
+    }
+}
+
+/// Identifies the file object across an atomic rename and process restart.
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileIdentity {
+    volume: u64,
+    index: u64,
+}
+
+impl FileIdentity {
+    pub(super) fn read(file: &File) -> io::Result<Self> {
+        #[cfg(unix)]
         {
-            return Err(stale());
+            use std::os::unix::fs::MetadataExt;
+            let metadata = file.metadata()?;
+            Ok(Self {
+                volume: metadata.dev(),
+                index: metadata.ino(),
+            })
         }
         #[cfg(windows)]
-        drop(pin);
-        self.directory.publish(&staging_dir, self.name)
+        {
+            let info = winapi_util::file::information(file)?;
+            Ok(Self {
+                volume: info.volume_serial_number(),
+                index: info.file_index(),
+            })
+        }
     }
 }
 

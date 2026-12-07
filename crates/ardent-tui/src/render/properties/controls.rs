@@ -27,6 +27,8 @@ pub(super) fn draw(
         let mut actions = vec![
             (Action::ShowProperties, "property"),
             (Action::ShowTag, "tag"),
+            (Action::ToggleGroup, "group"),
+            (Action::ToggleGroups, "all groups"),
         ];
         if can_edit_action {
             actions.push((Action::Edit, "edit"));

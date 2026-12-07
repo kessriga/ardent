@@ -1,7 +1,7 @@
 //! The outline of a source file: its nodes in document order, root first, each with its node path and fingerprint, as
 //! decision-1 and the spec `outline` define them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,12 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// Namespace that owns the structural file type of this outline.
+    pub fn format_namespace(&self) -> Option<&str> {
+        let (namespace, kind) = self.nodes.first()?.type_tag.split_once('.')?;
+        (kind == FILE_KIND).then_some(namespace)
+    }
+
     /// Whether the root node records the given source path, including its current spelling.
     pub fn matches_source_path(&self, source_path: &str) -> bool {
         self.nodes
@@ -193,6 +199,18 @@ pub fn parent_path(path: &str) -> Option<&str> {
         }
     }
     delimiter.map(|i| &path[..i])
+}
+
+/// Apply the closest verified path change so project-defined descendants follow their source ancestor.
+pub fn remap_path(paths: &BTreeMap<String, String>, path: &str) -> Option<String> {
+    let mut ancestor = Some(path);
+    while let Some(old) = ancestor {
+        if let Some(new) = paths.get(old) {
+            return Some(format!("{}{}", new, &path[old.len()..]));
+        }
+        ancestor = parent_path(old);
+    }
+    None
 }
 
 /// The fingerprint of the spec `ardent-schemas`: the BLAKE3 hash of the node's text without its label ranges, with each

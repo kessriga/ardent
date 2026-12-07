@@ -1,7 +1,7 @@
 //! Resolve a format's prospective nodes against the declarations in force at each draft owner.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{PropertyDefinition, ROOT, TagApplication, TagDefinitions, TagReference};
+use super::{NODE, PropertyDefinition, TagApplication, TagDefinitions, TagReference};
 use crate::actions::{CreateSignature, DraftNode, DraftProperty};
 use crate::view::Fields;
 
@@ -49,6 +49,9 @@ impl TagDefinitions {
                 }
                 if let TagReference::Application(edge) = reference
                     && !self.custom.contains_key(&edge.tag)
+                    && !self.formats.get(&edge.tag).is_some_and(|tag| {
+                        !tag.is_node && tag.view_plugin.is_some() && edge.required
+                    })
                 {
                     return Err(format!(
                         "{owner}: applied tag {:?} must be a custom tag",
@@ -101,9 +104,6 @@ impl TagDefinitions {
         let mut index = 0;
         while index < draft.nodes.len() {
             let node = &draft.nodes[index];
-            let meta = self
-                .inspect_tag(&node.node_type)
-                .ok_or_else(|| format!("unresolved draft node type {}", node.node_type))?;
             let defaults = if node.owner == "." {
                 Fields::new()
             } else {
@@ -117,14 +117,19 @@ impl TagDefinitions {
             };
             self.resolve_properties(
                 node,
-                &meta.properties,
+                &self
+                    .properties_through(&node.node_type, &[], super::PrototypeEdges::Required)
+                    .map_err(|e| e.to_string())?,
                 &defaults,
                 inputs.get(&node.owner),
                 &mut draft.properties,
             )?;
-            for child in meta.children {
+            for child in self
+                .required_children(&node.node_type, &[])
+                .map_err(|error| error.to_string())?
+            {
                 let node = &draft.nodes[index];
-                let component = draft_owner_component(&child);
+                let component = draft_owner_component(child);
                 let owner = if node.owner == "." {
                     component
                 } else {
@@ -134,12 +139,12 @@ impl TagDefinitions {
                     return Err(format!("invalid required child {child:?}"));
                 }
                 let ty = self
-                    .declared_child_type(&node.node_type, &child)
-                    .unwrap_or(ROOT)
+                    .declared_child_type(&node.node_type, child)
+                    .unwrap_or(NODE)
                     .to_owned();
                 if let Some(existing) = owners.get(&owner) {
                     let actual = &draft.nodes[*existing].node_type;
-                    if ty != ROOT && actual != &ty && !self.is_format_type(actual, &ty) {
+                    if ty != NODE && actual != &ty && !self.is_format_type(actual, &ty) {
                         return Err(format!(
                             "required child {owner} has type {actual}, expected {ty}"
                         ));
@@ -241,11 +246,11 @@ impl TagDefinitions {
         source_value: impl Fn(&str) -> Option<&'a str>,
         child_default: impl Fn(&str) -> Option<&'a str>,
     ) -> Result<Vec<DraftProperty>, String> {
-        let meta = self
-            .inspect_tag(node_type)
-            .ok_or_else(|| format!("unresolved draft node type {node_type}"))?;
+        let keys = self
+            .properties_through(node_type, &[], super::PrototypeEdges::Required)
+            .map_err(|e| e.to_string())?;
         let mut fields = Vec::new();
-        for key in meta.properties {
+        for key in keys {
             let Some(definition) = self.property_definition(&key).filter(|d| d.required) else {
                 continue;
             };

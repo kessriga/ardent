@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{NODE, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, Fields, ParentMoves, ViewEntry, ViewFile};
 
 use super::{Context, Files, blocked, parse, read_regular, resolve, tags, view_path};
@@ -39,7 +39,7 @@ impl<'a> Assignments<'a> {
     }
 
     fn valid_at(&self, path: &str, source: &AnchorIndex<'_>, definitions: &TagDefinitions) -> bool {
-        self.tags(path, source.node_type(path).unwrap_or("root"), definitions)
+        self.tags(path, source.node_type(path).unwrap_or(NODE), definitions)
             .is_some()
     }
 
@@ -62,7 +62,7 @@ impl<'a> Assignments<'a> {
         let segment = &path[parent.len() + 1..];
         self.children(
             parent,
-            source.node_type(parent).unwrap_or("root"),
+            source.node_type(parent).unwrap_or(NODE),
             definitions,
         )
         .into_iter()

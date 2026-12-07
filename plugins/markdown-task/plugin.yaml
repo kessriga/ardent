@@ -3,5 +3,16 @@ name: "markdown-task"
 version: "0.1.0"
 kind: view
 component: view.wasm
+namespace: "markdown"
 writable_fields:
-  deadline: date
+  "deadline": "date"
+tags:
+  "task":
+    "description": "A Markdown checkbox with optional stored task properties."
+    "applies-to": ["markdown.checkbox"]
+    "properties":
+      "deadline":
+        "value-type": "string"
+        "inline": true
+        "show-when-empty": true
+        "description": "The stored deadline. Edits accept dates in YYYY-MM-DD format."

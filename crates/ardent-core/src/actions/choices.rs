@@ -129,6 +129,9 @@ impl InspectedActions {
         available
             .node_edits
             .retain(|e| enabled(&e.node_path, e.action.as_str()));
+        if !enabled(node, "move-node") {
+            available.moves.clear();
+        }
         available.delete = available.delete.filter(|p| enabled(p, "delete-node"));
         available
     }

@@ -62,6 +62,7 @@ impl Dialog {
             Stage::Available(list) => {
                 let mut hints = browser.keymap.list_hints(&[]);
                 let enter = match list.selected_invocation() {
+                    Some(Invocation::Move(_)) => Some("Enter @move-node"),
                     Some(Invocation::Delete) => Some("Enter @delete-node"),
                     Some(Invocation::Create { .. }) => Some("Enter @create-node"),
                     Some(Invocation::SetProperty { .. }) => Some("Enter @set-property"),

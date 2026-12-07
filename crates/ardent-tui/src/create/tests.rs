@@ -37,6 +37,7 @@ impl SourceActions for Fixture {
             .push(args.to_vec());
         let name = args.first().map_or("new", String::as_str);
         Ok(Created {
+            remapped: Default::default(),
             node_path: format!(
                 "notes.md#{} {name}",
                 kind.strip_prefix("rust.").expect("Rust type")
@@ -46,6 +47,16 @@ impl SourceActions for Fixture {
     }
 
     fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
+        if request.verb == ActionVerb::MoveNode {
+            let placement = SiblingPlacement::parse(&request.arguments)?;
+            if placement.sibling.ends_with("#protected") {
+                return Err(io::Error::other("unavailable sibling placement"));
+            }
+            return Ok(ActionPreview::Complete {
+                node_path: placement.sibling,
+                digest: "candidate".into(),
+            });
+        }
         let offer = self
             .types
             .iter()
@@ -81,6 +92,22 @@ impl SourceActions for Fixture {
         digest: &str,
     ) -> io::Result<Created> {
         assert_eq!(digest, "candidate");
+        if request.verb == ActionVerb::MoveNode {
+            let placement = SiblingPlacement::parse(&request.arguments)?;
+            self.submissions.lock().expect("moves").push(vec![
+                node.into(),
+                placement.direction.as_str().into(),
+                placement.sibling.clone(),
+            ]);
+            return Ok(Created {
+                remapped: std::collections::BTreeMap::from([
+                    (node.to_owned(), placement.sibling.clone()),
+                    (placement.sibling.clone(), node.to_owned()),
+                ]),
+                node_path: placement.sibling,
+                refresh_error: None,
+            });
+        }
         let values = request
             .initialization
             .iter()
@@ -857,4 +884,182 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
         unreachable!()
     };
     assert_eq!(request.initialization[0].value, "true");
+}
+
+#[test]
+fn repeated_shortcuts_move_the_same_expanded_subtree_and_stop_at_the_boundary() {
+    let calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: Vec::new(),
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| {
+        let calls = calls.lock().expect("moves");
+        let position = calls.last().map_or("notes.md#item.1", |call| &call[2]);
+        let node = |i, kind: &str| ScannedNode {
+            kind: kind.into(),
+            label: kind.into(),
+            declared_name: false,
+            label_ranges: vec![],
+            range: i..i + 1,
+            children: vec![],
+        };
+        let siblings: Vec<_> = (0..3)
+            .map(|i| {
+                let mut item = node(i, "item");
+                let mut child = node(i, "child");
+                if format!("notes.md#item.{}", i + 1) == position {
+                    child.children.push(node(i, "grandchild"));
+                }
+                item.children.push(child);
+                item
+            })
+            .collect();
+        Ok(scanned_document(
+            "markdown",
+            "notes.md",
+            "abc".into(),
+            &siblings,
+        ))
+    };
+    browser.enter(&load);
+    browser.key(Down, 12, false, &load);
+    browser.key(Char('l'), 12, false, &load);
+    browser.key(Down, 12, false, &load);
+    browser.key(Char('l'), 12, false, &load);
+    browser.key(Char('k'), 12, false, &load);
+    let assert_expanded = |browser: &Browser, expected: &str| {
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            unreachable!()
+        };
+        let nodes = &page.document.outline.nodes;
+        assert_eq!(nodes[page.tree.selected].path, expected);
+        let nested = page
+            .tree
+            .visible()
+            .map(|index| &nodes[index].path)
+            .filter(|path| path.contains('/'))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            nested.len(),
+            2,
+            "nested rows should only be visible under the moved subtree: {nested:?}"
+        );
+        assert!(
+            nested
+                .iter()
+                .all(|path| path.starts_with(&format!("{expected}/")))
+        );
+    };
+    assert_expanded(&browser, "notes.md#item.1");
+    let down = KeyEvent::new(Char('j'), KeyModifiers::ALT);
+    let up = KeyEvent::new(Char('k'), KeyModifiers::ALT);
+    let key = |browser: &mut Browser, key| {
+        browser.handle_key(
+            key,
+            &render::Paging::default(),
+            &load,
+            |_, _, _| unreachable!(),
+        );
+        assert!(browser.dialog.is_none());
+    };
+    key(&mut browser, up);
+    assert!(browser.pending_action.is_none());
+    key(&mut browser, down);
+    key(&mut browser, down);
+    let queued = browser.finish_action(&load);
+    assert_eq!(queued, [down]);
+    assert_expanded(&browser, "notes.md#item.2");
+    key(&mut browser, queued[0]);
+    browser.finish_action(&load);
+    assert_expanded(&browser, "notes.md#item.3");
+    key(&mut browser, down);
+    assert!(browser.pending_action.is_none());
+    key(&mut browser, up);
+    browser.finish_action(&load);
+    let calls = calls.lock().expect("moves");
+    assert_eq!(calls[0], ["notes.md#item.1", "after", "notes.md#item.2"]);
+    assert_eq!(calls[1], ["notes.md#item.2", "after", "notes.md#item.3"]);
+    assert_eq!(calls[2], ["notes.md#item.3", "before", "notes.md#item.2"]);
+    assert_expanded(&browser, "notes.md#item.2");
+}
+
+#[test]
+fn rejected_move_replays_input_only_for_the_same_selected_revision() {
+    let up = KeyEvent::new(Char('k'), KeyModifiers::ALT);
+    let load = |_: &str| Ok(document(Some("selected")));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: Vec::new(),
+        submissions: Arc::default(),
+    })));
+    for (selected, revision, replay) in [
+        ("notes.md#selected", "fixture:rust:after", true),
+        ("notes.md#removed", "fixture:rust:after", false),
+        ("notes.md#selected", "earlier", false),
+    ] {
+        browser.enter(&load);
+        browser.key(Down, 1, false, &load);
+        browser.start_move(
+            selected.into(),
+            revision.into(),
+            SiblingPlacement {
+                direction: MoveDirection::After,
+                sibling: "notes.md#protected".into(),
+            },
+        );
+        assert!(browser.create_key(up, &render::Paging::default()));
+        let queued = browser.finish_action(&load);
+        assert_eq!(queued, if replay { vec![up] } else { Vec::new() });
+        assert_eq!(
+            browser.closed_draft_message.as_deref(),
+            Some("unavailable sibling placement")
+        );
+    }
+}
+
+#[test]
+fn explorer_pages_through_sync_failure_and_diagnostics_with_unbound_retry_keys() {
+    let load = |_: &str| Ok(document(None));
+    let mut listing = files(None);
+    listing.messages.push("project warning".into());
+    listing.update_notice = Some("update notice".into());
+    let mut browser = Browser::new(listing);
+    browser.enter(&load);
+    browser.refresh_failures.insert(
+        "notes.md".into(),
+        RefreshFailure {
+            open: None,
+            verb: ActionVerb::MoveNode,
+            scroll: 0,
+            node_path: "notes.md#selected".into(),
+            error: "refresh failed".into(),
+        },
+    );
+    let prefs = crate::BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {move_sibling_down: []}}}",
+    )
+    .expect("preferences");
+    browser.keymap = crate::Keymap::new(&prefs).expect("keymap");
+    assert!(
+        snapshot(&browser, 100, 8)
+            .0
+            .join("\n")
+            .contains("Press Alt+k")
+    );
+    let prefs = crate::BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {move_sibling_down: [], move_sibling_up: [], create_child: []}}}"
+    ).expect("preferences");
+    browser.keymap = crate::Keymap::new(&prefs).expect("keymap");
+    browser.set_focus(crate::Focus::Explorer);
+    let (screen, paging) = snapshot(&browser, 100, 6);
+    assert!(screen.join("\n").contains("Run ardent sync"));
+    assert!(screen.join("\n").contains("refresh failed"));
+    assert!(paging.more);
+    browser.key(KeyCode::PageDown, paging.page_height, paging.more, &load);
+    let (screen, paging) = snapshot(&browser, 100, 6);
+    assert!(screen.join("\n").contains("project warning"));
+    assert!(screen.join("\n").contains("update notice"));
+    assert!(!paging.more);
 }

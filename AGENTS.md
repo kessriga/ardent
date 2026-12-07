@@ -44,6 +44,13 @@ stop and ask me. Do not settle a core design question inside implementation code
   `ardent-tui`.
 - Workspace lints deny `unwrap`, `panic!`, and `unsafe`. Return typed errors from library crates.
 
+## Property and action declarations
+
+Define host-owned property and action values only on `#root`, `#node`, `#action`, `#property` and `#tag`. Format plugins
+and project configuration supply all other domain values. Resolve each entity through its `type` and every entry in
+`tags`, transitively. Render the resolved declarations and values in the inspector. Never synthesize per-type values
+there. Keep defaults, action membership and permitted child types in their owner's declarations.
+
 ## Verification gate
 
 Choose checks from the full task diff, including uncommitted changes. This rule also applies to older Backlog tasks

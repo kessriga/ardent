@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -5,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use ardent_core::config::{self, CompilationCache, Config, ConfigError, ConfigScope};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
+use ardent_format::InstalledPackages;
 
 use crate::xdg;
 
@@ -65,17 +67,48 @@ pub(super) fn read(
     })
 }
 
-pub(super) fn load(
-    root: &Path,
-    user_dir: Option<&Path>,
-    parse: fn(ConfigScope, &str) -> Result<Config, ConfigError>,
-) -> Result<Config, SyncError> {
-    let mut project = read(&root.join(ARDENT_DIR).join(config::FILE_NAME), |text| {
-        parse(ConfigScope::Project, text)
+#[derive(Clone, Copy)]
+pub(crate) enum Read {
+    Full,
+    Browse,
+}
+
+pub(crate) fn project(dir: &Path, text: &str, mode: Read) -> Result<Config, ConfigError> {
+    project_with_user(dir, xdg::config_dir().as_deref(), text, mode)
+}
+
+fn project_with_user(
+    dir: &Path,
+    user: Option<&Path>,
+    text: &str,
+    mode: Read,
+) -> Result<Config, ConfigError> {
+    let packages = OnceCell::new();
+    let namespace = |name: &str| {
+        packages
+            .get_or_init(|| InstalledPackages::for_sync(dir, user, None).ok())
+            .as_ref()?
+            .declaration_namespace(name)
+            .ok()
+            .flatten()
+    };
+    match mode {
+        Read::Full => ConfigScope::Project.parse_with_namespaces(text, &namespace),
+        Read::Browse => ConfigScope::Project.browse_with_namespaces(text, &namespace),
+    }
+}
+
+pub(super) fn load(root: &Path, user_dir: Option<&Path>, mode: Read) -> Result<Config, SyncError> {
+    let dir = root.join(ARDENT_DIR);
+    let mut project = read(&dir.join(config::FILE_NAME), |text| {
+        project_with_user(&dir, user_dir, text, mode)
     })?;
     if let Some(dir) = user_dir {
         let path = dir.join(config::FILE_NAME);
-        match read(&path, |text| parse(ConfigScope::User, text)) {
+        match read(&path, |text| match mode {
+            Read::Full => ConfigScope::User.parse(text),
+            Read::Browse => ConfigScope::User.browse_settings(text),
+        }) {
             Ok(user) => {
                 project_patterns(root, &user)
                     .map_err(|source| SyncError::Pattern { path, source })?;

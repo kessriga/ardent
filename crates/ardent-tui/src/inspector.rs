@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use ardent_core::properties::{EditKind, Property};
+use ardent_core::properties::EditKind;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Rgb;
 
@@ -25,9 +25,10 @@ pub(crate) enum InspectionKind {
 #[derive(Clone, Copy)]
 pub(crate) enum InspectionRows<'a> {
     Action(&'a str, &'a [folds::Field]),
-    Property(&'a str, &'a [Property]),
+    Property(&'a str, &'a [folds::Field]),
     Tag(&'a str),
     Child(&'a str, &'a str),
+    Node(&'a str),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub(crate) enum ActionOwner {
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum InspectionSubject {
+    Reference(String),
     Argument(String),
     Action {
         label: String,
@@ -45,6 +47,7 @@ pub(crate) enum InspectionSubject {
         key: String,
     },
     Property(String),
+    Node(String),
     Tag(String),
     Child {
         owner: String,
@@ -53,36 +56,44 @@ pub(crate) enum InspectionSubject {
 }
 
 impl InspectionSubject {
-    fn source<'a>(
-        &'a self,
-        rows: &'a [Property],
-        fields: &'a [folds::Field],
-    ) -> InspectionRows<'a> {
+    fn source<'a>(&'a self, fields: &'a [folds::Field]) -> InspectionRows<'a> {
         match self {
             Self::Action { label, .. } | Self::Argument(label) => {
                 InspectionRows::Action(label, fields)
             }
-            Self::Property(key) => InspectionRows::Property(key, rows),
+            Self::Property(key) | Self::Reference(key) => InspectionRows::Property(key, fields),
+            Self::Node(path) => InspectionRows::Node(path),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
         }
     }
 
-    pub(crate) fn title(&self) -> Cow<'_, str> {
+    pub(crate) fn title<'a>(&'a self, doc: &'a Document) -> Cow<'a, str> {
         match self {
             Self::Action { label: key, .. }
             | Self::Argument(key)
             | Self::Property(key)
             | Self::Tag(key) => Cow::Borrowed(key),
+            Self::Node(path) => Cow::Borrowed(
+                doc.outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == *path)
+                    .map_or("", |index| doc.node_label(index)),
+            ),
+            Self::Reference(key) => Cow::Owned(format!("#{key} reference")),
             Self::Child { owner, child } => Cow::Owned(format!("{owner} → {child}")),
         }
     }
 
     fn opened_with(&self) -> InspectionKind {
         match self {
-            Self::Action { .. } | Self::Argument(_) | Self::Property(_) | Self::Child { .. } => {
-                InspectionKind::Property
-            }
+            Self::Action { .. }
+            | Self::Argument(_)
+            | Self::Property(_)
+            | Self::Reference(_)
+            | Self::Node(_)
+            | Self::Child { .. } => InspectionKind::Property,
             Self::Tag(_) => InspectionKind::Tag,
         }
     }
@@ -98,15 +109,21 @@ pub(super) struct Inspection {
     pub subject: InspectionSubject,
     origin: InspectionOrigin,
     pub folds: Folds,
-    pub rows: Vec<Property>,
-    action_fields: Vec<folds::Field>,
+    fields: Vec<folds::Field>,
     pub row: usize,
     pub value: PropertyValue,
 }
 
 impl Inspection {
+    pub(crate) fn node_path(&self) -> Option<&str> {
+        match &self.subject {
+            InspectionSubject::Node(path) => Some(path),
+            _ => None,
+        }
+    }
+
     pub(crate) fn source(&self) -> InspectionRows<'_> {
-        self.subject.source(&self.rows, &self.action_fields)
+        self.subject.source(&self.fields)
     }
 
     pub(crate) fn title_tag_color(
@@ -114,7 +131,10 @@ impl Inspection {
         definitions: &TagDefinitions,
     ) -> Option<(Range<usize>, Rgb)> {
         match &self.subject {
-            InspectionSubject::Action { .. } | InspectionSubject::Argument(_) => None,
+            InspectionSubject::Action { .. }
+            | InspectionSubject::Argument(_)
+            | InspectionSubject::Reference(_)
+            | InspectionSubject::Node(_) => None,
             InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
@@ -123,72 +143,13 @@ impl Inspection {
     }
 }
 
-fn metadata(
-    definition: PropertyDefinition,
-    owner: &str,
-    definitions: &TagDefinitions,
-) -> Vec<Property> {
-    let allowed = definition.allowed_values.as_ref().map(|values| {
-        let kind = definition.kind();
-        values
-            .iter()
-            .filter_map(|value| kind?.display(value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    });
-    let description = definition.description.or_else(|| {
-        definitions
-            .project_property_source(owner)
-            .map(|_| String::new())
-    });
-    [
-        ("type", Some("property".to_owned())),
-        ("description", description),
-        ("value-type", Some(definition.value_type)),
-        ("inline", Some(definition.inline.to_string())),
-        ("required", Some(definition.required.to_string())),
-        ("allowed-values", allowed),
-        (
-            "show-when-empty",
-            Some(
-                definition
-                    .show_when_empty
-                    .unwrap_or_else(|| definitions.show_when_empty("property"))
-                    .to_string(),
-            ),
-        ),
-        (
-            "name",
-            Some(owner.rsplit('.').next().unwrap_or(owner).to_owned()),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(name, value)| {
-        Some(Property {
-            name: name.into(),
-            value: value?,
-            inline: false,
-        })
-    })
-    .collect()
-}
-
-fn metadata_key(name: &str) -> Option<&'static str> {
-    match name {
-        "type" => Some("root.type"),
-        "name" => Some("root.name"),
-        "value-type" => Some("property.value-type"),
-        "inline" => Some("property.inline"),
-        "required" => Some("property.required"),
-        "allowed-values" => Some("property.allowed-values"),
-        "show-when-empty" => Some("root.show-when-empty"),
-        "description" => Some("root.description"),
-        _ => None,
-    }
-}
-
 impl Document {
+    pub(super) fn declaration_for_row<'a>(&'a self, key: &'a str) -> &'a str {
+        self.view_declarations.get(key).map_or(key, String::as_str)
+    }
+
     pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
+        let key = self.declaration_for_row(key);
         self.property_definitions
             .get(key)
             .cloned()
@@ -201,7 +162,7 @@ impl Document {
         node: usize,
         row: usize,
     ) -> Option<(&str, PropertyDefinition)> {
-        let key = self.declarations.get(&(node, row))?;
+        let key = self.declaration_for_row(self.declarations.get(&(node, row))?);
         let property = self.properties.get(&node)?.get(row)?;
         let definition = self.definition(key).unwrap_or_else(|| {
             let kind = match self.edits.get(&(node, row)).map(|edit| &edit.kind) {
@@ -225,28 +186,25 @@ impl Page {
     ) -> Option<Inspection> {
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
-        let mut action_fields = Vec::new();
         let (subject, fields) = match (kind, row.declared_child()) {
             (InspectionKind::Property, _)
                 if let Some((owner, properties)) = row.action_fields() =>
             {
-                action_fields = properties.to_vec();
                 (
                     InspectionSubject::Action {
                         label: row.property.value.clone(),
                         owner: owner.clone(),
                         key: row.path.last()?.clone(),
                     },
-                    Vec::new(),
+                    properties.to_vec(),
                 )
             }
-            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => {
-                action_fields = properties.to_vec();
-                (InspectionSubject::Argument(name.to_owned()), Vec::new())
-            }
-            (InspectionKind::Property, _) if let Some(id) = row.allowed_type() => {
-                self.document.tag_definitions.inspect_tag(id)?;
-                (InspectionSubject::Tag(id.into()), Vec::new())
+            (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => (
+                InspectionSubject::Argument(name.to_owned()),
+                properties.to_vec(),
+            ),
+            (InspectionKind::Property, _) if let Some((id, fields)) = row.reference_fields() => {
+                (InspectionSubject::Reference(id.into()), fields.to_vec())
             }
             (InspectionKind::Property, Some((owner, child))) => (
                 InspectionSubject::Child {
@@ -255,8 +213,11 @@ impl Page {
                 },
                 Vec::new(),
             ),
-            (InspectionKind::Property, None) => {
-                let key = row.declaration.as_deref()?;
+            (InspectionKind::Property, _) if let Some(node) = row.child_node() => (
+                InspectionSubject::Node(self.document.outline.nodes[node].path.clone()),
+                Vec::new(),
+            ),
+            (InspectionKind::Property, None) if let Some(key) = row.declaration.as_deref() => {
                 let definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
                 } else {
@@ -264,16 +225,17 @@ impl Page {
                 };
                 (
                     InspectionSubject::Property(key.into()),
-                    metadata(definition, key, &self.document.tag_definitions),
+                    folds::property_fields(definition, key, &self.document.tag_definitions),
                 )
             }
+            (InspectionKind::Property, _) => return None,
             (InspectionKind::Tag, _) => {
-                let tag = row.tag_value()?;
+                let tag = row.inspection_tag(&self.document)?;
                 self.document.tag_definitions.inspect_tag(tag)?;
                 (InspectionSubject::Tag(tag.into()), Vec::new())
             }
         };
-        let origin = match (row.node_property, &row.declaration) {
+        let origin = match (row.node_property, row.path.last()) {
             (Some((node, _)), Some(key)) => InspectionOrigin::NodeProperty {
                 node: self.document.outline.nodes.get(node)?.path.clone(),
                 key: key.clone(),
@@ -284,8 +246,7 @@ impl Page {
             subject,
             origin,
             folds: Folds::default(),
-            rows: fields,
-            action_fields,
+            fields,
             row: 0,
             value: PropertyValue::default(),
         })
@@ -355,20 +316,8 @@ impl Page {
             if current.subject != inspection.subject || current.origin != inspection.origin {
                 break;
             }
-            if current.rows != inspection.rows {
-                let old = inspection.rows.get(inspection.row);
-                inspection.row = old
-                    .and_then(|old| current.rows.iter().position(|row| row.name == old.name))
-                    .unwrap_or_else(|| inspection.row.min(current.rows.len().saturating_sub(1)));
-                if current.rows.get(inspection.row) != old {
-                    inspection.value = PropertyValue::default();
-                }
-                inspection.rows = current.rows;
-            }
-            inspection.action_fields = current.action_fields;
-            let metadata = inspection
-                .subject
-                .source(&inspection.rows, &inspection.action_fields);
+            inspection.fields = current.fields;
+            let metadata = inspection.subject.source(&inspection.fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);
             let selected = rows
                 .iter()
@@ -404,7 +353,8 @@ mod tests {
     use std::io;
 
     use ardent_core::config::BrowserPreferences;
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab};
+    use ardent_core::properties::Property;
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Esc, PageDown, PageUp, Tab, Up};
 
     use super::*;
     use crate::keymap::Keymap;
@@ -412,11 +362,45 @@ mod tests {
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
 
+    impl Browser {
+        pub(crate) fn select_inspector_path(
+            &mut self,
+            path: &[&str],
+            load: &impl Fn(&str) -> io::Result<Document>,
+        ) {
+            let positions = |browser: &Browser| {
+                let Some(crate::Screen::Outline(page)) = browser.screen() else {
+                    unreachable!("expected an outline")
+                };
+                let cursor = page.cursor.as_ref().expect("property viewer");
+                let inspection = cursor.inspections.last();
+                let (root, folds) = inspection
+                    .map(|entry| (entry.row, &entry.folds))
+                    .unwrap_or((cursor.row, &cursor.folds));
+                let rows = page.fold_rows(cursor.list, inspection.map(Inspection::source), folds);
+                let target = rows
+                    .iter()
+                    .position(|row| row.path == path)
+                    .expect("visible inspector path");
+                (folds.position(&rows, root), target)
+            };
+            let (mut current, target) = positions(self);
+            while current != target {
+                let remaining = current.abs_diff(target);
+                self.key(if current < target { Down } else { Up }, 5, false, load);
+                current = positions(self).0;
+                assert!(
+                    current.abs_diff(target) < remaining,
+                    "unreachable property {path:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn folds_follow_tag_values_and_lists_while_p_inspects_the_selected_declaration() {
         use ardent_core::config::Config;
         use ardent_core::tags::FormatTag;
-        use ardent_core::theme::Rgb;
         use crossterm::event::KeyCode::{Left, Right};
         use std::sync::Arc;
 
@@ -424,7 +408,7 @@ mod tests {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
             doc.tag_definitions = Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review: {color: '#123456', description: Read this, children: [notes], properties: {reviewer: string}}",
+                "schema: 1\ntag-definitions:\n  urgent: {color: '#ff0000'}\n  review: {color: '#123456', description: Read this, children: [notes], properties: {reviewer: string, properties: string}}",
             ).expect("review tag").tag_definitions;
             doc.tag_definitions.extend_format_metadata(
                 [
@@ -458,13 +442,7 @@ mod tests {
             doc.declarations.insert((1, 0), "root.type".into());
             doc.declarations.insert((1, 1), "root.tags".into());
             if !removed.get() {
-                doc.tags.insert(
-                    1,
-                    vec![
-                        ("urgent".into(), Rgb(0xff, 0, 0)),
-                        ("review".into(), Rgb(0x12, 0x34, 0x56)),
-                    ],
-                );
+                doc.tags.insert(1, vec!["urgent".into(), "review".into()]);
             } else {
                 rows[1].value.clear();
             }
@@ -483,22 +461,27 @@ mod tests {
             press(&mut browser, key);
         }
         let values = screen(&browser);
-        assert!(!values.contains("final:"), "{values}");
+        assert!(values.contains("final: true"), "{values}");
         press(&mut browser, Char('t'));
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('g'));
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
-            "type: #tag",
+            "type: #node",
             "tags: #rust.vis-item",
             "final: true",
             "children: generic-params, params, where, body",
-            "properties:",
         ] {
             assert!(definition.contains(text), "{definition}");
         }
         // Following type references terminates at the root.
+        press(&mut browser, Char('g'));
+        let node = screen(&browser);
+        assert!(
+            node.contains("#node properties") && node.contains("type: #tag"),
+            "{node}"
+        );
         press(&mut browser, Char('g'));
         let tag = screen(&browser);
         assert!(
@@ -510,9 +493,13 @@ mod tests {
         assert!(root.contains("#root properties"), "{root}");
         assert!(!root.contains("type: "), "{root}");
         press(&mut browser, Char('g'));
+        assert!(screen(&browser).contains("#property properties"));
+        press(&mut browser, Esc);
         assert_eq!(screen(&browser), root);
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), tag);
+        press(&mut browser, Esc);
+        assert_eq!(screen(&browser), node);
         press(&mut browser, Esc);
         press(&mut browser, Char('p'));
         assert!(screen(&browser).contains("┌─⁘root.type properties─"));
@@ -528,9 +515,20 @@ mod tests {
         }
         let tags = screen(&browser);
         assert!(
-            tags.contains("⚬ #urgent") && tags.contains(">   ⚬ #review"),
+            tags.contains("▸ #urgent") && tags.contains(">   ▸ #review"),
             "{tags}"
         );
+        press(&mut browser, Char('p'));
+        let reference = screen(&browser);
+        assert!(
+            reference.contains("#review reference properties"),
+            "{reference}"
+        );
+        assert!(reference.contains("No properties"), "{reference}");
+        browser.refresh(files(None), &load);
+        assert_eq!(screen(&browser), reference);
+        press(&mut browser, Esc);
+        assert_eq!(screen(&browser), tags);
         press(&mut browser, Char('g'));
         let review = screen(&browser);
         assert!(review.contains("#review properties"), "{review}");
@@ -546,17 +544,20 @@ mod tests {
         let cursor = page.cursor.as_ref().expect("property viewer");
         let entry = cursor.inspections.last().expect("review definition");
         let catalog = page.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
-        let declarations = catalog
+        let matching: Vec<_> = catalog
             .iter()
-            .find(|row| row.property.name == "properties")
-            .expect("declaration list");
-        assert!(
-            declarations
-                .property
-                .value
-                .split(", ")
-                .any(|key| key == "review.reviewer")
+            .filter(|row| row.property.name == "properties")
+            .collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(
+            matching[0].declaration.as_deref(),
+            Some("review.properties")
         );
+        browser.select_inspector_path(&["review.properties"], &load);
+        press(&mut browser, Char('p'));
+        assert!(screen(&browser).contains("⁘review.properties properties"));
+        press(&mut browser, Esc);
+        browser.select_inspector_path(&["root.type"], &load);
 
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
@@ -572,7 +573,7 @@ mod tests {
             refreshed.contains("> ⚬ tags:") && !refreshed.contains("Read this"),
             "{refreshed}"
         );
-        press(&mut browser, Down);
+        browser.select_inspector_path(&["2/deadline"], &load);
         press(&mut browser, Right);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
@@ -608,7 +609,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: #rust.fn") && open.contains("actions: Loading…"),
+            open.contains("> ▾ type: #rust.fn") && open.contains("type: #node"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -629,18 +630,28 @@ mod tests {
     }
 
     #[test]
-    fn inspection_returns_to_the_same_copy_of_an_editable_value_after_refresh() {
+    fn inspection_returns_to_the_selected_definition_or_concrete_value_after_refresh() {
         use ardent_core::tags::ValueType;
         use ardent_core::view::FieldValue;
         use std::sync::Arc;
 
-        for (steps, expected) in [
-            (1, vec!["root.type", "root.description"]),
-            (2, vec!["root.description"]),
+        for expected in [
+            vec!["root.type", "root.description"],
+            vec!["root.description"],
         ] {
             let reordered = Cell::new(false);
             let load = |_: &str| {
                 let mut doc = editing_document("authored description")?;
+                doc.tag_definitions.extend_format_metadata(
+                    [(
+                        "markdown.paragraph".into(),
+                        ardent_core::tags::FormatTag {
+                            description: Some("prototype description".into()),
+                            ..Default::default()
+                        },
+                    )]
+                    .into(),
+                );
                 let rows = Arc::make_mut(&mut doc.properties)
                     .get_mut(&1)
                     .expect("properties");
@@ -674,9 +685,7 @@ mod tests {
             for key in [Down, Char('p'), Char('l')] {
                 press(&mut browser, key);
             }
-            for _ in 0..steps {
-                press(&mut browser, Down);
-            }
+            browser.select_inspector_path(&expected, &load);
             assert_eq!(
                 browser.property_cursor().expect("viewer").folds.selected,
                 expected
@@ -684,13 +693,9 @@ mod tests {
             press(&mut browser, Char('p'));
             reordered.set(true);
             browser.refresh(files(None), &load);
-            assert_eq!(
-                browser
-                    .property_cursor()
-                    .and_then(|c| c.inspections.last())
-                    .map(|e| e.subject.title())
-                    .as_deref(),
-                Some("root.description")
+            assert!(
+                browser.property_cursor().and_then(|c| c.inspections.last())
+                    .is_some_and(|e| matches!(&e.subject, InspectionSubject::Property(key) if key == "root.description"))
             );
             press(&mut browser, Esc);
             assert_eq!(
@@ -698,6 +703,15 @@ mod tests {
                 expected
             );
             press(&mut browser, Char('e'));
+            if expected.len() > 1 {
+                assert!(!browser.typing());
+                let screen = snapshot(&browser, 90, 32).0.join("\n");
+                assert!(
+                    screen.contains(">   ⚬ description: prototype description"),
+                    "{screen}"
+                );
+                continue;
+            }
             let draft = browser
                 .property_cursor()
                 .and_then(|cursor| cursor.draft.as_ref())
@@ -753,16 +767,14 @@ mod tests {
             );
             Ok(doc)
         };
-        for (start, row) in [(Char('v'), 2), (Tab, 1)] {
+        for start in [Char('v'), Tab] {
             let mut browser = Browser::new(files(None));
             browser.keymap = Keymap::new(&prefs).expect("valid bindings");
             browser.enter(&load);
             let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
             press(&mut browser, Down);
             press(&mut browser, start);
-            for _ in 0..row {
-                press(&mut browser, Down);
-            }
+            browser.select_inspector_path(&["task.deadline"], &load);
             let before = snapshot(&browser, 70, 18).0;
             if start == Char('v') {
                 assert!(
@@ -771,8 +783,16 @@ mod tests {
                         .any(|line| line.contains("┌─passage properties─"))
                 );
             }
+            press(&mut browser, Char('t'));
+            assert!(
+                snapshot(&browser, 80, 36)
+                    .0
+                    .join("\n")
+                    .contains("┌─#property properties─")
+            );
+            press(&mut browser, Esc);
             press(&mut browser, Char('v'));
-            let inspected = snapshot(&browser, 70, 18).0.join("\n");
+            let inspected = snapshot(&browser, 80, 36).0.join("\n");
             assert!(inspected.contains("┌─⁘task.deadline properties─"));
             assert!(!inspected.contains('›'));
             let mut below = inspected.as_str();
@@ -780,6 +800,7 @@ mod tests {
                 "task.deadline",
                 "type: #property",
                 "When the task is due.",
+                "final: true",
                 "value-type: String",
                 "inline: true",
             ] {
@@ -788,16 +809,12 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            for _ in 0..4 {
-                press(&mut browser, Down);
-            }
+            browser.select_inspector_path(&["property.value-type"], &load);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
             assert!(nested.contains("┌─⁘property.value-type properties─"));
             assert!(!nested.contains('›'));
-            for _ in 0..4 {
-                press(&mut browser, Down);
-            }
+            browser.select_inspector_path(&["property.value-type"], &load);
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);
@@ -834,7 +851,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Tab, Char('p'), Down] {
+        for key in [Down, Tab, Char('p'), Down, Down] {
             browser.key(key, 0, false, &load);
         }
         let screen = |browser: &Browser| snapshot(browser, 40, 8);
@@ -885,7 +902,7 @@ mod tests {
         };
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
-        for key in [Down, Tab, Char('p'), Down, Char('p')] {
+        for key in [Down, Tab, Char('p'), Down, Down, Char('p')] {
             browser.key(key, 5, false, &load);
         }
         assert!(
@@ -896,10 +913,18 @@ mod tests {
         );
         state.set(1);
         browser.refresh(files(None), &load);
+        assert!(
+            snapshot(&browser, 70, 18)
+                .0
+                .join("\n")
+                .contains("root.description")
+        );
+        browser.key(Esc, 5, false, &load);
         let screen = snapshot(&browser, 70, 18).0.join("\n");
         assert!(
             screen.contains("markdown.checkbox.checked")
-                && screen.contains("> ⚬ value-type: Boolean"),
+                && screen.contains("> ⚬ description:")
+                && !screen.contains("Checked?"),
             "{screen}"
         );
         state.set(0);
@@ -908,7 +933,7 @@ mod tests {
             snapshot(&browser, 70, 18)
                 .0
                 .join("\n")
-                .contains("> ⚬ value-type: Boolean")
+                .contains("> ⚬ description: Checked?")
         );
         state.set(2);
         browser.refresh(files(None), &load);

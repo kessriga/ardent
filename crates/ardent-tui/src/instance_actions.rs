@@ -72,6 +72,14 @@ impl InspectorAction {
                 },
             ));
         }
+        if !actions.moves.is_empty() {
+            entries.push(Self::offer(
+                target,
+                target,
+                "move-node".into(),
+                Signature::default(),
+            ));
+        }
         if let Some(path) = actions.delete {
             entries.push(Self::offer(
                 target,
@@ -151,10 +159,7 @@ impl Page {
             .get(&self.document.outline.nodes[node].path)
     }
 
-    pub(crate) fn action_restriction_ready(&self, folds: &crate::inspector::Folds) -> bool {
-        let path = folds
-            .selected_action_child()
-            .unwrap_or(&self.document.outline.nodes[self.tree.selected].path);
+    pub(crate) fn action_restriction_ready(&self, path: &str) -> bool {
         matches!(self.inspected_actions.get(path), InstanceActions::Ready(_))
     }
 
@@ -163,10 +168,16 @@ impl Page {
         if matches!(self.instance_actions(selected), InstanceActions::Loading) {
             return Some(selected);
         }
-        self.cursor
-            .as_ref()?
+        let cursor = self.cursor.as_ref()?;
+        cursor
             .folds
             .opened_action_children()
+            .chain(cursor.inspections.iter().flat_map(|entry| {
+                entry
+                    .node_path()
+                    .into_iter()
+                    .chain(entry.folds.opened_action_children())
+            }))
             .find_map(|path| {
                 if matches!(self.inspected_actions.get(path), InstanceActions::Loading) {
                     self.document
@@ -289,13 +300,7 @@ fn inherited_grants(
         .tag_definitions
         .edit_action_source(type_tag)
         .map(|(owner, _)| owner);
-    let routes = std::iter::once(type_tag).chain(
-        doc.tags
-            .get(&node)
-            .into_iter()
-            .flatten()
-            .map(|(tag, _)| tag),
-    );
+    let routes = std::iter::once(type_tag).chain(doc.tags.get(&node).into_iter().flatten());
     let mut rows: Vec<(Vec<String>, Option<String>, ActionDeclaration)> = Vec::new();
     let mut indices = HashMap::<_, usize>::new();
     for tag in routes {
@@ -306,8 +311,11 @@ fn inherited_grants(
             let identity = (grant.verb, grant.target.clone());
             if let Some(index) = indices.get(&identity) {
                 let (contributors, _, existing) = &mut rows[*index];
-                // Every type already contributes root's universal grants.
-                if grant.granted_by.iter().any(|owner| owner != "root")
+                // The primary type already contributes the built-in grants.
+                if grant
+                    .granted_by
+                    .iter()
+                    .any(|owner| !matches!(owner.as_str(), "root" | "node"))
                     && !contributors.contains(tag)
                 {
                     contributors.push(tag.to_owned());
@@ -321,6 +329,7 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
+                    ActionVerb::MoveNode => Some("move-node".into()),
                     ActionVerb::DeleteNode => Some("delete-node".into()),
                     ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
                     ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),
@@ -396,7 +405,12 @@ impl Browser {
     pub(super) fn poll_instance_actions(&mut self) -> bool {
         let visible = self.property_cursor().is_some_and(|cursor| {
             cursor.list == PropertyList::Modal
-                && (cursor.inspections.is_empty() || cursor.folds.instance_action_selected())
+                && (cursor.inspections.is_empty()
+                    || cursor.folds.instance_action_selected()
+                    || cursor
+                        .inspections
+                        .iter()
+                        .any(|entry| entry.node_path().is_some()))
         });
         let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
             return false;

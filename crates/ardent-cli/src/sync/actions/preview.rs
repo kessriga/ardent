@@ -136,6 +136,9 @@ impl Selection {
                 let reviewed = key.contains('.').then_some((key.as_str(), active));
                 Preview::Complete(self.prepare_property(path, key, value, reviewed)?)
             }
+            (ActionVerb::MoveNode, args) => Preview::Complete(
+                self.prepare_move(&ardent_core::actions::SiblingPlacement::parse(args)?)?,
+            ),
             (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
             (ActionVerb::SetContents, [value]) => {
                 Preview::Complete(self.prepare_contents(NodeAction::SetContents, value, None)?)
@@ -242,6 +245,7 @@ impl Selection {
             .map_err(io::Error::other)?;
         let composed = self.tags.compose_local(&outline, &self.definitions)?;
         let scanned = initialization::ScannedCreation::new(
+            &self.plugin,
             &outline,
             composed.as_ref(),
             &rows,
@@ -269,12 +273,8 @@ impl Selection {
                 &self.bytes,
                 &self.definitions,
             )?;
-            let tags = assigned
-                .into_iter()
-                .filter_map(|id| self.definitions.tag_color(&id).map(|color| (id, color)))
-                .collect();
             if let Some(parent_index) = visible.nodes.iter().position(|n| n.path == parent.path) {
-                parent_tags.insert(parent_index, tags);
+                parent_tags.insert(parent_index, assigned);
             }
         }
         Ok(Defaults::resolve(&self.definitions, visible, &parent_tags))
@@ -282,18 +282,20 @@ impl Selection {
 
     fn digest(
         &self,
+        revision: &str,
         path: &str,
         request: &PreviewRequest,
         edit: &PreparedEdit,
     ) -> io::Result<String> {
         let encoded = serde_json::to_vec(&(
             path,
-            self.revision(),
+            revision,
             match request.verb {
                 ActionVerb::CreateNode => "create-node",
                 ActionVerb::SetProperty => "set-property",
                 ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
+                ActionVerb::MoveNode => "move-node",
             },
             &request.arguments,
             &request.initialization,
@@ -302,6 +304,17 @@ impl Selection {
             edit.digest(),
         ))?;
         Ok(structure::content_hash(&encoded))
+    }
+
+    // Each executed plan step checks its current authored positions under the project lock.
+    // Review can stage candidate bytes before an earlier step has published its view changes.
+    pub(crate) fn reviewed_digest(
+        &self,
+        path: &str,
+        request: &PreviewRequest,
+        edit: &PreparedEdit,
+    ) -> io::Result<String> {
+        self.digest(&self.revision(), path, request, edit)
     }
 
     pub(crate) fn confirmed_action(
@@ -314,7 +327,7 @@ impl Selection {
         let edit = self
             .preview_action(path, request, active)?
             .require_complete()?;
-        if self.digest(path, request, &edit)? != digest {
+        if self.digest(&self.action_revision, path, request, &edit)? != digest {
             return Err(io::Error::other(
                 "The verified edit changed. Preview the action again.",
             ));
@@ -333,7 +346,7 @@ impl Selection {
                 Ok(ActionPreview::Outstanding { scope, properties })
             }
             Preview::Complete(edit) => Ok(ActionPreview::Complete {
-                digest: self.digest(path, request, &edit)?,
+                digest: self.digest(&self.action_revision, path, request, &edit)?,
                 node_path: edit.path,
             }),
         }
@@ -359,7 +372,7 @@ impl Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        self.select(path, Some(revision), None)?
+        self.select_browser_action(path, revision)?
             .commit(self, |selected| {
                 selected.confirmed_action(path, request, digest, &|| true)
             })

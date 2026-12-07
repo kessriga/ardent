@@ -52,6 +52,18 @@ pub(super) struct PropertyCursor {
 }
 
 impl PropertyCursor {
+    fn instance_action_path<'a>(&'a self, outline_selection: &'a str) -> Option<&'a str> {
+        let (folds, owner) = self
+            .inspections
+            .iter()
+            .rev()
+            .find_map(|entry| Some((&entry.folds, entry.node_path()?)))
+            .unwrap_or((&self.folds, outline_selection));
+        folds
+            .instance_action_selected()
+            .then(|| folds.selected_action_child().unwrap_or(owner))
+    }
+
     fn field_unavailable(&mut self) {
         self.draft = None;
         self.error = Some("The selected field is no longer available.".into());
@@ -71,7 +83,7 @@ impl PropertyCursor {
     }
 }
 
-/// A stored tag row takes over the same declaration after its first instance value is saved.
+/// Keep the same field selected when its first save supplies a stored entry ID.
 fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
     if old.file != new.file
         || old.node != new.node
@@ -93,6 +105,9 @@ fn same_field(old: &EditTarget, new: &EditTarget) -> bool {
                 declaration: now, ..
             },
         ) => was == now && (old.entry.is_empty() || old.entry == new.entry),
+        (EditKind::UnsetStored { .. }, EditKind::Stored) => {
+            old.entry.is_empty() || old.entry == new.entry
+        }
         _ => {
             old.entry == new.entry
                 && std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
@@ -415,7 +430,10 @@ impl Page {
             | EditKind::UnsetTag { declaration, .. } => {
                 (doc.definition(&target.field), Some(*declaration))
             }
-            EditKind::Source { .. } | EditKind::Stored | EditKind::String => {
+            EditKind::Source { .. }
+            | EditKind::Stored
+            | EditKind::UnsetStored { .. }
+            | EditKind::String => {
                 let selected = self.tree.selected;
                 let node = if doc.outline.nodes[selected].path == target.node {
                     selected
@@ -462,22 +480,20 @@ impl Page {
     }
 
     fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
-        if let Some(entry) = cursor.inspections.last() {
-            let rows = self.fold_rows(cursor.list, Some(entry.source()), &entry.folds);
-            let row = rows.get(entry.folds.position(&rows, entry.row))?;
-            if row.can_edit_action_enabled() && !self.action_restriction_ready(&cursor.folds) {
+        let entry = cursor.inspections.last();
+        if cursor.list == PropertyList::Modal || entry.is_some() {
+            let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
+            let rows = self.fold_rows(cursor.list, entry.map(|e| e.source()), folds);
+            let row = rows.get(folds.position(&rows, root))?;
+            if row
+                .action_enabled_node()
+                .is_some_and(|path| !self.action_restriction_ready(path))
+            {
                 return None;
             }
             return row
                 .action_enabled_target(&self.document)
                 .or_else(|| row.declaration_edit_target(&self.document, self.tree.selected))
-                .map(Cow::Owned);
-        }
-        if cursor.list == PropertyList::Modal {
-            let rows = self.fold_rows(cursor.list, None, &cursor.folds);
-            let row = rows.get(cursor.folds.position(&rows, cursor.row))?;
-            return row
-                .action_enabled_target(&self.document)
                 .map(Cow::Owned)
                 .or_else(|| row.edit_target(&self.document).map(Cow::Borrowed));
         }
@@ -579,7 +595,11 @@ impl Page {
             return;
         }
         // A new document obtains instance offers asynchronously. Keep the concrete action path until they arrive.
-        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+        if cursor.list == PropertyList::Modal
+            && cursor
+                .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+                .is_some()
+        {
             cursor.value = PropertyValue::default();
             self.cursor = Some(cursor);
             return;
@@ -646,12 +666,35 @@ impl Page {
         if !cursor.inspections.is_empty() {
             self.restore_inspections(&mut cursor);
         }
+        self.check_property_draft(&mut cursor);
+        self.cursor = Some(cursor);
+    }
+
+    fn check_property_draft(&self, cursor: &mut PropertyCursor) {
+        if let Some(draft) = cursor.draft.as_ref()
+            && matches!(
+                draft.kind(),
+                EditKind::Stored
+                    | EditKind::UnsetStored { .. }
+                    | EditKind::Source { .. }
+                    | EditKind::Tag { .. }
+                    | EditKind::UnsetTag { .. }
+                    | EditKind::String
+                    | EditKind::Formula
+            )
+            && !self
+                .row_target(cursor)
+                .is_some_and(|target| same_field(&draft.target, &target))
+        {
+            cursor.field_unavailable();
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref()
             && matches!(
                 draft.target.kind,
                 EditKind::Declaration { .. } | EditKind::ChildDefault { .. }
             )
-            && !self.row_target(&cursor).is_some_and(|target| {
+            && !self.row_target(cursor).is_some_and(|target| {
                 let same_subject = match (&target.kind, &draft.target.kind) {
                     (
                         EditKind::Declaration { field: new, .. },
@@ -682,14 +725,15 @@ impl Page {
             cursor.error = Some("The declaration is no longer available for editing.".into());
             cursor.error_scroll = 0;
         }
-        self.cursor = Some(cursor);
     }
 
     pub(crate) fn restore_instance_action_cursor(&mut self) {
         if self
             .cursor
             .as_ref()
-            .and_then(|c| c.folds.selected_action_child())
+            .and_then(|c| {
+                c.instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+            })
             .and_then(|path| {
                 self.document
                     .outline
@@ -709,7 +753,11 @@ impl Page {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };
-        if cursor.list == PropertyList::Modal && cursor.folds.instance_action_selected() {
+        if cursor.list == PropertyList::Modal
+            && cursor
+                .instance_action_path(&self.document.outline.nodes[self.tree.selected].path)
+                .is_some()
+        {
             let rows = self.fold_rows(cursor.list, None, &cursor.folds);
             if let Some(selected) = rows.get(cursor.folds.position(&rows, cursor.row)) {
                 cursor.row = selected.root;
@@ -723,6 +771,7 @@ impl Page {
             if !cursor.inspections.is_empty() {
                 self.restore_inspections(&mut cursor);
             }
+            self.check_property_draft(&mut cursor);
             if let Some(draft) = cursor.draft.as_ref()
                 && matches!(draft.kind(), EditKind::ActionEnabled { .. })
                 && !draft.saving()

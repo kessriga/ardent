@@ -31,8 +31,8 @@ pub fn run(project: &Path) -> Result<(), String> {
     } else {
         INITIAL.to_owned()
     };
-    let config =
-        Config::from_yaml(&original).map_err(|err| format!("{}: {err}", path.display()))?;
+    let parse = |text: &str| sync::settings::project(root, text, sync::settings::Read::Full);
+    let config = parse(&original).map_err(|err| format!("{}: {err}", path.display()))?;
     sync::validate_patterns(project, &config).map_err(|err| err.to_string())?;
     let installed = plugin::available_for_init(existing.as_ref().map(|_| root))?;
     let mut rows = enabled_rows(&config, &installed);
@@ -49,7 +49,7 @@ pub fn run(project: &Path) -> Result<(), String> {
     if existing.is_some() && selected == config {
         return Ok(());
     }
-    let contents = enablement::edit(&original, &config, &selected)
+    let contents = enablement::edit_with(&original, &config, &selected, parse)
         .map_err(|err| format!("{}: {err}", path.display()))?;
     if project_handle(project, root)? != existing {
         return Err(format!(

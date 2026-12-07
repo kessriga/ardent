@@ -1,17 +1,27 @@
 //! Loads installed format and stored view components, runs them under resource limits, and validates their output.
 
+use std::ops::Range;
+
 mod package;
 pub mod patterns;
 mod runtime;
 
 pub use package::{
-    FormatPlugin, FormatSession, InstalledPackages, Package, PluginError, ViewPlugin,
+    FormatPlugin, FormatSession, InstalledPackages, Package, PluginError, ViewPlugin, ViewTags,
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
 };
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
+
+/// Source ranges approved by the format for one sibling permutation.
+#[derive(Debug)]
+pub struct SiblingPayloads {
+    pub ranges: Vec<Range<usize>>,
+    /// Source-adjacent gap fragments, expressed as offsets within that gap.
+    pub separator: Option<Vec<Range<usize>>>,
+}
 
 /// Source values and their declaring members for the current outline revision.
 #[derive(Debug, Default)]
