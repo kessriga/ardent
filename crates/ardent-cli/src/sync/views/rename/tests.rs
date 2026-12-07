@@ -204,6 +204,133 @@ fn rename_rechecks_views_outside_the_write_set_at_publication() -> Result<(), Bo
 }
 
 #[test]
+fn deletion_removes_only_the_declaring_tags_qualified_uses() -> Result<(), Box<dyn Error>> {
+    let f = Fixture::open()?;
+    let mut target = f.project_target();
+    target.kind = EditKind::DeleteProperty {
+        member: MemberDefinition::Type(ValueType::String),
+    };
+    assert!(commit(&f.dir, &f.report, &target, "", &|| false).is_err());
+    assert_eq!(fs::read_to_string(f.dir.join(config::FILE_NAME))?, CONFIG);
+    commit(&f.dir, &f.report, &target, "", &|| true)?;
+    let saved = fs::read_to_string(f.dir.join(config::FILE_NAME))?;
+    assert!(!saved.contains("review.state"));
+    let cfg = Config::from_yaml(&saved)?;
+    assert!(
+        cfg.tag_definitions
+            .project_property_source("review.state")
+            .is_none()
+    );
+    assert!(
+        cfg.tag_definitions
+            .project_property_source("audit.state")
+            .is_some()
+    );
+    assert!(
+        cfg.tag_definitions
+            .owned_empty_tag_fields("linked")
+            .is_some_and(|s| s.is_empty())
+    );
+    let a = &f.view("a.md")?.entries[0];
+    assert!(!a.fields.contains_key("review.state"));
+    assert_eq!(
+        a.fields[DISABLED_ACTIONS],
+        FieldValue::Texts(vec!["set-property audit.state".into()])
+    );
+    assert_eq!(a.fields["@self.state"], FieldValue::Text("one".into()));
+    assert!(
+        !f.view("b.md")?.entries[0]
+            .owned_empty
+            .contains("review.state")
+    );
+    assert!(commit(&f.dir, &f.report, &target, "", &|| true).is_err());
+    Ok(())
+}
+
+#[test]
+fn deleting_a_reference_prunes_only_metadata_exclusive_to_the_declaration()
+-> Result<(), Box<dyn Error>> {
+    let mut f = Fixture::open()?;
+    let text = CONFIG
+        .replace(
+            "state: string # keep this declaration",
+            "state: {value-type: list<reference>, allowed-values: ['@[only.md]', '@[shared.md]']}",
+        )
+        .replace("review.state: done", "review.state: ['@[only.md]']")
+        .replace("review.state: pending", "review.state: ['@[shared.md]']")
+        .replace(
+            "properties: {state: string}",
+            "properties: {state: reference}",
+        )
+        .replace("audit.state: unrelated", "audit.state: '@[shared.md]'")
+        + "refs:\n  - {path: only.md, fingerprint: '0000000000000001', status: confirmed}\n  - {path: shared.md, fingerprint: '0000000000000002', status: confirmed}\n";
+    let config = Config::from_yaml(&text)?;
+    let member = config
+        .tag_definitions
+        .project_property_source("review.state")
+        .ok_or("missing property")?
+        .1
+        .clone();
+    f.report.tag_definitions = config.tag_definitions;
+    fs::write(f.dir.join(config::FILE_NAME), text)?;
+    let mut target = f.project_target();
+    target.kind = EditKind::DeleteProperty { member };
+    commit(&f.dir, &f.report, &target, "", &|| true)?;
+    let config = Config::from_yaml(&fs::read_to_string(f.dir.join(config::FILE_NAME))?)?;
+    assert_eq!(config.refs.len(), 1);
+    assert_eq!(config.refs[0].path, "shared.md");
+    assert_eq!(config.refs[0].fingerprint, "0000000000000002");
+    Ok(())
+}
+
+#[test]
+fn local_deletion_preserves_other_owners_and_shared_reference_fingerprints()
+-> Result<(), Box<dyn Error>> {
+    let f = Fixture::open()?;
+    let file = f.dir.join(view_path("a.md", TAG_VIEW));
+    let before = fs::read_to_string(&file)?;
+    let before = before
+        .replace(
+            "state: string}",
+            "state: list<reference>, other: reference}",
+        )
+        .replace(
+            "'@self.state': one",
+            "'@self.state': ['@[only.md]', '@[shared.md]'], '@self.other': '@[shared.md]'",
+        );
+    let refs = "    refs:\n      - {path: only.md, fingerprint: '0000000000000001', status: confirmed}\n      - {path: shared.md, fingerprint: '0000000000000002', status: confirmed}\n";
+    fs::write(&file, before + refs)?;
+    let other_path = f.dir.join(view_path("b.md", TAG_VIEW));
+    let other = fs::read(&other_path)?;
+    let mut target = f.project_target();
+    target.plugin = TAG_VIEW.into();
+    target.entry = "0000000000".into();
+    target.field = "state".into();
+    target.row_name = "@self:0000000000.state".into();
+    target.kind = EditKind::DeleteProperty {
+        member: MemberDefinition::Type(ValueType::ReferenceList),
+    };
+    let original = fs::read(&file)?;
+    let source = f.dir.parent().ok_or("missing project")?.join("a.md");
+    let bytes = fs::read(&source)?;
+    fs::write(&source, "stale")?;
+    assert!(commit(&f.dir, &f.report, &target, "", &|| true).is_err());
+    assert_eq!(fs::read(&file)?, original);
+    fs::write(source, bytes)?;
+    commit(&f.dir, &f.report, &target, "", &|| true)?;
+    let a = &f.view("a.md")?.entries[0];
+    assert!(!a.properties.contains_key("state"));
+    assert!(!a.fields.contains_key("@self.state"));
+    assert_eq!(a.fields["review.state"], FieldValue::Text("done".into()));
+    assert_eq!(a.refs.len(), 1);
+    assert_eq!(a.refs[0].path, "shared.md");
+    assert_eq!(a.refs[0].fingerprint, "0000000000000002");
+    assert_eq!(fs::read(other_path)?, other);
+    assert_eq!(fs::read_to_string(f.dir.join(config::FILE_NAME))?, CONFIG);
+    Ok(())
+}
+
+#[test]
 fn local_rename_updates_only_the_identified_entry() -> Result<(), Box<dyn Error>> {
     let f = Fixture::open()?;
     let mut target = f.project_target();

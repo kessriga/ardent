@@ -1,4 +1,4 @@
-//! Rename a project declaration and its qualified config uses before staging the transaction.
+//! Edit a project declaration's name and qualified config uses before staging the transaction.
 use std::collections::BTreeMap;
 use std::io;
 
@@ -12,7 +12,7 @@ use super::mapping_at;
 use crate::config_edit;
 
 fn invalid() -> io::Error {
-    io::Error::other("Renaming the property would change unrelated project settings")
+    io::Error::other("Editing the property declaration would change unrelated project settings")
 }
 
 fn collision(key: &str) -> io::Error {
@@ -23,24 +23,28 @@ fn read(text: &str) -> io::Result<Value> {
     yaml::read_project_record(text).map_err(io::Error::other)
 }
 
-fn rename_key(
+fn edit_key(
     doc: &Document,
     section: &str,
     path: &[&str],
     values: &mut Value,
     old: &str,
-    new: &str,
+    new: Option<&str>,
 ) -> io::Result<()> {
     let Some(fields) = values.as_object_mut() else {
         return Ok(());
     };
-    if fields.contains_key(new) {
+    if let Some(new) = new
+        && fields.contains_key(new)
+    {
         return Err(collision(new));
     }
     let Some(value) = fields.remove(old) else {
         return Ok(());
     };
-    fields.insert(new.into(), value);
+    if let Some(new) = new {
+        fields.insert(new.into(), value);
+    }
     let (mapping, original) = mapping_at(doc, section, path.iter().copied())?;
     if mapping.contains_key("<<") {
         // Removing the local spelling alone could reveal the same key underneath a YAML merge.
@@ -51,8 +55,20 @@ fn rename_key(
         }
         mapping.remove("<<");
     }
-    if !mapping.rename_key(old, new) {
-        return Err(invalid());
+    if let Some(new) = new {
+        if !mapping.rename_key(old, new) {
+            return Err(invalid());
+        }
+    } else {
+        config_edit::detach_aliases(doc, &mapping, old, || {
+            original
+                .as_mapping()
+                .and_then(|v| v.get(old))
+                .cloned()
+                .ok_or_else(|| invalid().to_string())
+        })
+        .map_err(io::Error::other)?;
+        mapping.remove(old);
     }
     Ok(())
 }
@@ -64,7 +80,7 @@ fn edit_list(
     key: &str,
     data: &mut Value,
     old: &str,
-    new: &str,
+    new: Option<&str>,
 ) -> io::Result<()> {
     let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) else {
         return Ok(());
@@ -83,18 +99,28 @@ fn edit_list(
             }
             pair.get_mut(1).ok_or_else(invalid)?
         } else {
-            item
+            &mut *item
         };
-        if target.as_str() == Some(new) {
+        if let Some(new) = new
+            && target.as_str() == Some(new)
+        {
             return Err(collision(new));
         }
         if target.as_str() == Some(old) {
-            *target = Value::String(new.into());
+            if let Some(new) = new {
+                *target = Value::String(new.into());
+            } else {
+                *item = Value::Null;
+            }
             changed = true;
         }
     }
     if !changed {
         return Ok(());
+    }
+    items.retain(|item| !item.is_null());
+    if items.is_empty() && key == "owned-empty" {
+        return edit_key(doc, section, &[owner], data, key, None);
     }
     let (mapping, original) = mapping_at(doc, section, [owner])?;
     let previous = original
@@ -151,15 +177,24 @@ fn preserve_member_order(
     section: &str,
     owner: &str,
     old: &str,
-    new: &str,
+    new: Option<&str>,
 ) -> io::Result<()> {
     // Materializing a YAML alias uses a sorted value map. Restore the original viewer order of its readers.
     let mut expected = member_orders(text)?;
-    let renamed = expected
-        .get_mut(&(section.into(), owner.into()))
-        .and_then(|names| names.iter_mut().find(|name| name.as_str() == old))
+    let identity = (section.into(), owner.into());
+    let names = expected.get_mut(&identity).ok_or_else(invalid)?;
+    let position = names
+        .iter()
+        .position(|name| name == old)
         .ok_or_else(invalid)?;
-    *renamed = new.into();
+    if let Some(new) = new {
+        names[position] = new.into();
+    } else {
+        names.remove(position);
+        if names.is_empty() {
+            expected.remove(&identity);
+        }
+    }
     let actual = member_orders(&doc.to_string())?;
     for ((section, owner), order) in &expected {
         if actual.get(&(section.clone(), owner.clone())) != Some(order) {
@@ -173,12 +208,19 @@ fn preserve_member_order(
     Ok(())
 }
 
-pub(in crate::sync) fn edit(text: &str, section: &str, old: &str, new: &str) -> io::Result<String> {
+pub(in crate::sync) fn edit(
+    text: &str,
+    section: &str,
+    old: &str,
+    new: Option<&str>,
+) -> io::Result<String> {
     let (owner, old_name) = old.rsplit_once('.').ok_or_else(invalid)?;
-    let (new_owner, new_name) = new.rsplit_once('.').ok_or_else(invalid)?;
-    if new_owner != owner {
-        return Err(invalid());
-    }
+    let new_name = new
+        .map(|new| {
+            let (new_owner, name) = new.rsplit_once('.').ok_or_else(invalid)?;
+            (new_owner == owner).then_some(name).ok_or_else(invalid)
+        })
+        .transpose()?;
     let mut expected = read(text)?;
     let file = text.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(invalid)?;
@@ -192,7 +234,7 @@ pub(in crate::sync) fn edit(text: &str, section: &str, old: &str, new: &str) -> 
     if decl.get(old_name).is_none() {
         return Err(invalid());
     }
-    rename_key(
+    edit_key(
         &doc,
         section,
         &[owner, "properties"],
@@ -206,11 +248,11 @@ pub(in crate::sync) fn edit(text: &str, section: &str, old: &str, new: &str) -> 
         };
         for (id, tag) in tags {
             if let Some(fields) = tag.get_mut("fields") {
-                rename_key(&doc, group, &[id, "fields"], fields, old, new)?;
+                edit_key(&doc, group, &[id, "fields"], fields, old, new)?;
             }
             if let Some(children) = tag.get_mut("child-defaults").and_then(Value::as_object_mut) {
                 for (child, fields) in children {
-                    rename_key(
+                    edit_key(
                         &doc,
                         group,
                         &[id, "child-defaults", child],
@@ -219,6 +261,19 @@ pub(in crate::sync) fn edit(text: &str, section: &str, old: &str, new: &str) -> 
                         new,
                     )?;
                 }
+            }
+            if group == "tag-extensions"
+                && id == owner
+                && let Some(overrides) = tag.get_mut("property-overrides")
+            {
+                edit_key(
+                    &doc,
+                    group,
+                    &[id, "property-overrides"],
+                    overrides,
+                    old_name,
+                    new_name,
+                )?;
             }
             edit_list(&doc, group, id, "owned-empty", tag, old, new)?;
             edit_list(&doc, group, id, "actions", tag, old, new)?;
@@ -259,7 +314,7 @@ tag-definitions:
             config,
             "tag-extensions",
             "demo.item.reviewer",
-            "demo.item.author",
+            Some("demo.item.author"),
         )?;
         let data = read(&result)?;
         let tag = &data["tag-definitions"]["review"];
@@ -285,7 +340,12 @@ tag-definitions:
     #[test]
     fn renaming_one_aliased_declaration_preserves_the_other_owner() -> io::Result<()> {
         let config = "schema: 1\ntag-definitions:\n  first: {properties: &p {z: integer, state: string, a: boolean}}\n  second: {properties: *p}\n";
-        let result = edit(config, "tag-definitions", "first.state", "first.status")?;
+        let result = edit(
+            config,
+            "tag-definitions",
+            "first.state",
+            Some("first.status"),
+        )?;
         let orders = member_orders(&result)?;
         assert_eq!(
             orders[&("tag-definitions".into(), "first".into())],

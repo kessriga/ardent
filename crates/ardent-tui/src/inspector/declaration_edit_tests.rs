@@ -1387,3 +1387,174 @@ fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() 
     );
     assert!(snapshot(&browser, 110, 40).0.join("\n").contains("Saving"));
 }
+
+#[test]
+fn delete_the_node_local_list_header_inline_after_confirmation() {
+    let deleted = Cell::new(false);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_entries.insert(1, "entry".into());
+        if !deleted.get() {
+            let member = MemberDefinition::Type(ValueType::StringList);
+            let name = "words";
+            let key = "@self:entry.words";
+            doc.local_members.insert(
+                "entry".into(),
+                (1, [(name.into(), member.clone())].into_iter().collect()),
+            );
+            doc.property_definitions
+                .insert(key.into(), member.property_definition());
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("fixture node");
+            doc.declarations.insert((1, rows.len()), key.into());
+            rows.push(Property {
+                name: name.into(),
+                value: r#"["a","a"]"#.into(),
+                inline: true,
+            });
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, KeyCode::Tab] {
+        press(&mut browser, key);
+    }
+    // The tags, type and priority rows in this fixture are hidden inline.
+    press(&mut browser, Char('d'));
+    let frame = snapshot(&browser, 110, 30).0.join("\n");
+    assert!(frame.contains("Delete property words"), "{frame}");
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+    press(&mut browser, Char('d'));
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |target, _, _| {
+        assert_eq!(
+            target.kind,
+            EditKind::DeleteProperty {
+                member: MemberDefinition::Type(ValueType::StringList)
+            }
+        );
+        assert_eq!(
+            (
+                &*target.entry,
+                &*target.field,
+                &*target.row_name,
+                &*target.original
+            ),
+            ("entry", "words", "@self:entry.words", "words")
+        );
+        deleted.set(true);
+        let (sender, pending) = mpsc::channel();
+        sender.send(Ok(None)).expect("live receiver");
+        Ok(pending)
+    });
+    assert!(browser.poll_save(&load));
+    assert!(deleted.get());
+    assert!(
+        !snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains("no longer available")
+    );
+}
+
+#[test]
+fn only_the_declaring_tag_can_delete_its_property() {
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions: {review: {properties: {priority: list<integer>}}, urgent: {tags: [review]}}"
+        ).map_err(io::Error::other)?.tag_definitions;
+        let member = MemberDefinition::Type(ValueType::IntegerList);
+        let key = "review.priority";
+        let mut copied = editing_document("[7,7]")?
+            .edits
+            .remove(&(1, 2))
+            .expect("fixture target");
+        copied.field = key.into();
+        copied.row_name = key.into();
+        copied.plugin = TAG_VIEW.into();
+        copied.kind = EditKind::Tag {
+            declaration: ValueType::IntegerList,
+            original: ardent_core::view::FieldValue::Values(
+                vec![ardent_core::view::FieldValue::Integer(7); 2],
+            ),
+        };
+        doc.edits.insert((1, 2), copied);
+        doc.property_definitions
+            .insert(key.into(), member.property_definition());
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("fixture row")[2]
+            .value = "[7,7]".into();
+        doc.tags.insert(1, vec!["urgent".into()]);
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p')] {
+        press(&mut browser, key);
+    }
+    for key in ["root.type", "review.priority"] {
+        browser.select_inspector_path(&[key], &load);
+        press(&mut browser, Char('d'));
+        assert!(!browser.typing());
+    }
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["review.priority", "@item/0"], &load);
+    let removed = Cell::new(false);
+    browser.handle_key(
+        Char('d').into(),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert!(matches!(target.kind, EditKind::Tag { .. }));
+            assert_eq!(text, "[7]");
+            removed.set(true);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert!(removed.get());
+    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "urgent"], &load);
+    press(&mut browser, Char('t'));
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(!browser.typing());
+    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "review"], &load);
+    press(&mut browser, Char('t'));
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property review.priority")
+    );
+    let submitted = Cell::new(false);
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |target, _, _| {
+        assert_eq!(
+            target.kind,
+            EditKind::DeleteProperty {
+                member: MemberDefinition::Type(ValueType::IntegerList)
+            }
+        );
+        assert_eq!(
+            (&*target.entry, &*target.field, &*target.original),
+            ("tag-definitions", "review.priority", "priority")
+        );
+        submitted.set(true);
+        Err(io::Error::other("test writer"))
+    });
+    assert!(submitted.get());
+}

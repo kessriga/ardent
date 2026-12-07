@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 20:31'
+updated_date: '2026-12-07 21:06'
 labels: []
 dependencies: []
 references:
@@ -65,6 +65,10 @@ property’s writer with a locally owned, validated default and preserve the req
 
 Inspect the saved item.2 declaration, distinguish allowed choices from its current list, and split List creation into
 container and scalar element selection. Verify the saved example and the creation flow in the browser.
+
+Extend delete-property to owned declarations and retain per-item deletion; render only actual list items; initialize a
+newly created restricted list from its typed choices. Exercise the node and tag writers, reopening, confirmation, and
+inheritance.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -105,4 +109,14 @@ preserved it, and deleting it revealed the choices again.
 
 After the picker and unfolding changes, just check-fast passed 445 tests with the committed examples. All 16 strict
 OpenSpec checks passed.
+
+The property viewer shows only saved list items. Creating a restricted list initializes its choices and its value
+together, including on format tag extensions in schema 1. Browser checks on a copy of notes.md showed only asdf on
+item.2’s existing haha, while the picker retained asdf and zcxv. The d action removes a selected list occurrence or,
+after confirmation, deletes a declaration from its owner. Inherited declarations remained protected even with a local
+copy. Cancelling preserved the data. Deleting a shared declaration removed detached uses and preserved an unrelated
+same-named property.
+
+After the declaration deletion and list creation changes, just check-fast passed 448 tests in a clean checkout with the
+committed example fixture. All 16 strict OpenSpec checks passed. The maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->

@@ -254,6 +254,25 @@ bindings are defaults.
 - **WHEN** the reader removes that last item and saves
 - **THEN** the writable list is empty and can accept another first item
 
+### Requirement: Delete a project property from its declaring owner
+
+In the property viewer and inline, `@delete-property` SHALL offer to delete a project-authored declaration when the
+reader presses `d` on the declaring owner's property row. The confirmation SHALL identify the property and explain that
+its saved values will be removed. An inheriting entity SHALL have no action to delete the declaration, including when it
+owns a copy of the value.
+
+#### Scenario: Confirm deletion of a shared declaration
+
+- **GIVEN** separate tags declare `review.state` and `audit.state`
+- **WHEN** the reader presses `d` on `state` in the viewer for the `review` tag and confirms
+- **THEN** Ardent removes `review.state`, its stored values and its named child defaults, including hidden uses
+- **AND** `audit.state` and its values survive reopening
+
+#### Scenario: Cancel deletion of a node-local property
+
+- **WHEN** the reader presses `d` on a node-local list header and cancels
+- **THEN** the declaration and every saved list item remain available
+
 ### Requirement: Unset a selected property value
 
 The browser SHALL expose `@unset-value`, bound by default to `x` on a property row in the property viewer and inline. It

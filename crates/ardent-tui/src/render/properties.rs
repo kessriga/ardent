@@ -134,10 +134,16 @@ pub(super) fn draw(
             body,
             cursor,
             &browser.keymap,
-            open.list_controls(&rows, selected),
-            open.can_add_property(cursor),
-            rows.get(selected)
-                .is_some_and(|row| row.action_enabled_node().is_some()),
+            controls::RowActions {
+                list: open.list_controls(&rows, selected),
+                can_add_property: open.can_add_property(cursor),
+                can_delete_property: rows
+                    .get(selected)
+                    .is_some_and(|row| row.owned_property_key(&open.document).is_some()),
+                can_edit_action: rows
+                    .get(selected)
+                    .is_some_and(|row| row.action_enabled_node().is_some()),
+            },
         )
     } else {
         body

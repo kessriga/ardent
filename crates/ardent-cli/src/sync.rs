@@ -435,6 +435,7 @@ fn run_with_lock(
                     target.kind,
                     EditKind::FixedChoices { .. }
                         | EditKind::RenameProperty { .. }
+                        | EditKind::DeleteProperty { .. }
                         | EditKind::AddProperty { .. }
                         | EditKind::Declaration {
                             field: DeclarationField::PropertyTargetTag,
@@ -486,7 +487,7 @@ fn run_with_lock(
             EditKind::ChangeInheritance { .. } => {
                 Err(io::Error::other("Invalid nested inheritance edit"))
             }
-            EditKind::RenameProperty { .. } => {
+            EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
                 views::rename::commit(&ardent_dir, &report, target, value, active)
             }
             EditKind::FixedChoices { .. } => {

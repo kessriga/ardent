@@ -1,4 +1,4 @@
-//! Rename a declaration by owner identity and migrate its saved uses under the project write lock.
+//! Rename or remove a declaration and its saved uses under the project write lock.
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,15 +6,15 @@ use std::path::{Path, PathBuf};
 use ardent_core::config;
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
-use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Context, children, files, read_regular, reorder, tags, view_path};
-use crate::sync::{Report, definition_edit, settings};
+use crate::sync::{Report, config_references, definition_edit, settings};
 
 fn stale() -> io::Error {
-    io::Error::other("The property or its saved uses changed. Reopen its declaration to rename it.")
+    io::Error::other("The property or its saved uses changed. Reopen its declaration.")
 }
 
 fn collision(name: &str) -> io::Error {
@@ -35,10 +35,30 @@ fn inventory(root: &Path) -> io::Result<files::Files> {
         .any(|p| tags::is_tag_file(p))
     {
         return Err(io::Error::other(
-            "Sync pending tag view moves before renaming a property",
+            "Sync pending tag view moves before editing a property declaration",
         ));
     }
     Ok(files)
+}
+
+fn remove_fields(entry: &mut ViewEntry, key: &str) -> bool {
+    let removed = entry.fields.shift_remove(key).is_some();
+    let empty = entry.owned_empty.remove(key);
+    let Some(FieldValue::Texts(actions)) = entry.fields.get_mut(DISABLED_ACTIONS) else {
+        return removed || empty;
+    };
+    let before = actions.len();
+    actions.retain(|action| {
+        !action
+            .split_once(' ')
+            .is_some_and(|(verb, field)| matches!(verb, "set" | "set-property") && field == key)
+    });
+    let changed = actions.len() != before;
+    if changed && actions.is_empty() {
+        entry.fields.shift_remove(DISABLED_ACTIONS);
+        entry.disabled_action_candidates.clear();
+    }
+    removed || empty || changed
 }
 
 fn rename_fields(entry: &mut ViewEntry, old: &str, new: &str) -> io::Result<bool> {
@@ -80,35 +100,53 @@ fn project_config(
     report: &Report,
     target: &EditTarget,
     member: &MemberDefinition,
-    name: &str,
+    name: Option<&str>,
     text: &str,
-) -> io::Result<(String, String)> {
+) -> io::Result<(Option<String>, String)> {
     let (owner, previous) = target.field.rsplit_once('.').ok_or_else(stale)?;
     if target.row_name != target.field || previous != target.original || !target.plugin.is_empty() {
         return Err(stale());
     }
-    let parse = |text| -> io::Result<TagDefinitions> {
-        let mut defs = settings::project(root, text, settings::Read::Browse)
-            .map_err(io::Error::other)?
-            .tag_definitions;
-        defs.use_format_metadata(&report.tag_definitions);
-        Ok(defs)
+    let parse = |text| {
+        let mut config =
+            settings::project(root, text, settings::Read::Browse).map_err(io::Error::other)?;
+        config
+            .tag_definitions
+            .use_format_metadata(&report.tag_definitions);
+        Ok::<_, io::Error>(config)
     };
-    let defs = parse(text)?;
+    let config = parse(text)?;
+    let defs = &config.tag_definitions;
     if defs.project_property_source(&target.field) != Some((target.entry.as_str(), member)) {
         return Err(stale());
     }
-    if name == previous {
-        return Ok((target.field.clone(), text.to_owned()));
+    if name == Some(previous) {
+        return Ok((Some(target.field.clone()), text.to_owned()));
     }
-    let new = format!("{owner}.{name}");
-    if defs.declared_property_definition(&new).is_some() {
-        return Err(collision(&new));
+    let new = name.map(|name| format!("{owner}.{name}"));
+    if let Some(new) = &new
+        && defs.declared_property_definition(new).is_some()
+    {
+        return Err(collision(new));
     }
-    let updated = definition_edit::rename_yaml::edit(text, &target.entry, &target.field, &new)?;
-    let candidate = parse(&updated)?;
-    if candidate.project_property_source(&new) != Some((target.entry.as_str(), member))
-        || candidate.project_property_source(&target.field).is_some()
+    let mut updated =
+        definition_edit::rename_yaml::edit(text, &target.entry, &target.field, new.as_deref())?;
+    if new.is_none() && !config.refs.is_empty() {
+        let original = config_references::yaml::paths(text)?;
+        let remaining = config_references::yaml::paths(&updated)?;
+        let kept: Vec<_> = config
+            .refs
+            .into_iter()
+            .filter(|reference| {
+                !original.contains(&reference.path) || remaining.contains(&reference.path)
+            })
+            .collect();
+        updated = config_references::yaml::rewrite(&updated, &BTreeMap::new(), &kept)?;
+    }
+    let candidate = parse(&updated)?.tag_definitions;
+    if new.as_deref().is_some_and(|new| {
+        candidate.project_property_source(new) != Some((target.entry.as_str(), member))
+    }) || candidate.project_property_source(&target.field).is_some()
     {
         return Err(stale());
     }
@@ -175,13 +213,18 @@ pub(in crate::sync) fn commit(
     name: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let EditKind::RenameProperty { member } = &target.kind else {
-        return Err(stale());
+    let (member, name) = match &target.kind {
+        EditKind::RenameProperty { member } => {
+            report
+                .tag_definitions
+                .validate_new_member(name, member)
+                .map_err(io::Error::other)?;
+            (member, Some(name))
+        }
+        EditKind::DeleteProperty { member } => (member, None),
+        _ => return Err(stale()),
     };
-    report
-        .tag_definitions
-        .validate_new_member(name, member)
-        .map_err(io::Error::other)?;
+    let literal_fields = report.tag_definitions.fixed_string_fields();
     let local = target.plugin == TAG_VIEW;
     let text = definition_edit::read_config(&root.join(config::FILE_NAME))?;
     let files = inventory(root)?;
@@ -193,11 +236,11 @@ pub(in crate::sync) fn commit(
     };
     let originals = revisions(&files);
     let mut writes = Writes::new();
-    let unchanged = name == target.original;
+    let unchanged = name == Some(target.original.as_str());
     let (old, new, fingerprint) = if local {
         (
             format!("@self.{}", target.field),
-            format!("@self.{name}"),
+            name.map(|name| format!("@self.{name}")),
             Some(local_anchor(root, report, &files, target)?),
         )
     } else {
@@ -228,13 +271,31 @@ pub(in crate::sync) fn commit(
                 if unchanged {
                     continue;
                 }
-                if !entry.properties.rename(&target.field, name) {
-                    return Err(collision(name));
+                if let Some(name) = name {
+                    if !entry.properties.rename(&target.field, name) {
+                        return Err(collision(name));
+                    }
+                } else {
+                    entry.properties.remove(&target.field);
                 }
                 changed = true;
             }
             if !unchanged {
-                changed |= rename_fields(entry, &old, &new)?;
+                if let Some(new) = &new {
+                    changed |= rename_fields(entry, &old, new)?;
+                } else {
+                    let removed = remove_fields(entry, &old);
+                    if (removed || local) && !entry.refs.is_empty() {
+                        let refs: BTreeMap<_, _> = std::mem::take(&mut entry.refs)
+                            .into_iter()
+                            .map(|r| (r.path.clone(), r))
+                            .collect();
+                        entry.capture_references(Some(&literal_fields), |path| {
+                            refs.get(path).cloned()
+                        });
+                    }
+                    changed |= removed;
+                }
             }
         }
         if changed {

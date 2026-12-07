@@ -46,8 +46,11 @@
 - [x] 4.3 Write schema 1 for all Ardent formats and verify recovery for each journal shape.
 - [x] 4.4 Apply the local default through the owning writer on `x` and verify typed defaults and rejected defaults.
 
-- [x] 4.5 Choose List before the scalar item type and verify that an empty constrained list shows its allowed choices
-      when unfolded on the node.
+- [x] 4.5 Choose List before the scalar item type.
+- [x] 4.6 Seed restricted lists on creation and show only current items when unfolded. Verify removal preserves the
+      choices and check a previously saved list.
+- [x] 4.7 Delete a project property with `d`. Verify cancellation, removal of its values and preservation of independent
+      declarations.
 
 ## Workflow follow-up
 

@@ -98,6 +98,9 @@ pub struct ChoiceChanges {
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    DeleteProperty {
+        member: MemberDefinition,
+    },
     RenameProperty {
         member: MemberDefinition,
     },

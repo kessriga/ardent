@@ -301,6 +301,22 @@ impl Row<'_> {
         })
     }
 
+    pub(crate) fn owned_property_key(&self, doc: &Document) -> Option<&str> {
+        let key = self.declaration.as_deref()?;
+        if let Some((node, _)) = self.node_property {
+            return doc
+                .local_declaration(key)
+                .filter(|(owner, _)| *owner == node)
+                .map(|_| key);
+        }
+        let Contents::TagField(owner, _) = &self.contents else {
+            return None;
+        };
+        (key.rsplit_once('.')?.0 == owner
+            && doc.tag_definitions.project_property_source(key).is_some())
+        .then_some(key)
+    }
+
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
         match &self.contents {
             Contents::Definition(owner, field) => Some((owner, *field)),
@@ -314,37 +330,15 @@ impl Row<'_> {
         selected: usize,
     ) -> Option<EditTarget> {
         if let Contents::FixedChoices(key, ..) | Contents::PropertyName(key) = &self.contents {
-            let (node, plugin, entry, field, member) =
-                if let Some((node, member)) = doc.local_declaration(key) {
-                    (
-                        node,
-                        tags::TAG_VIEW,
-                        doc.tag_entries.get(&node)?.as_str(),
-                        key.rsplit_once('.')?.1,
-                        member,
-                    )
-                } else {
-                    let (section, member) = doc.tag_definitions.project_property_source(key)?;
-                    (selected, "", section, key.as_str(), member)
-                };
-            return Some(EditTarget {
-                kind: if matches!(self.contents, Contents::PropertyName(_)) {
-                    EditKind::RenameProperty {
-                        member: member.clone(),
-                    }
+            return doc.member_edit_target(key, selected, &self.property.value, |member| {
+                if matches!(self.contents, Contents::PropertyName(_)) {
+                    EditKind::RenameProperty { member }
                 } else {
                     EditKind::FixedChoices {
-                        member: member.clone(),
+                        member,
                         changes: None,
                     }
-                },
-                file: doc.outline.nodes.first()?.label.clone(),
-                node: doc.outline.nodes.get(node)?.path.clone(),
-                plugin: plugin.into(),
-                entry: entry.into(),
-                field: field.into(),
-                row_name: key.clone(),
-                original: self.property.value.clone(),
+                }
             });
         }
         let (kind, section, key, row_name, original) =
@@ -580,6 +574,40 @@ impl Folds {
     }
 }
 
+impl Document {
+    fn member_edit_target(
+        &self,
+        key: &str,
+        selected: usize,
+        original: &str,
+        kind: impl FnOnce(tags::MemberDefinition) -> EditKind,
+    ) -> Option<EditTarget> {
+        let (node, plugin, entry, field, member) =
+            if let Some((node, member)) = self.local_declaration(key) {
+                (
+                    node,
+                    tags::TAG_VIEW,
+                    self.tag_entries.get(&node)?.as_str(),
+                    key.rsplit_once('.')?.1,
+                    member,
+                )
+            } else {
+                let (section, member) = self.tag_definitions.project_property_source(key)?;
+                (selected, "", section, key, member)
+            };
+        Some(EditTarget {
+            kind: kind(member.clone()),
+            file: self.outline.nodes.first()?.label.clone(),
+            node: self.outline.nodes.get(node)?.path.clone(),
+            plugin: plugin.into(),
+            entry: entry.into(),
+            field: field.into(),
+            row_name: key.into(),
+            original: original.into(),
+        })
+    }
+}
+
 impl Page {
     pub(crate) fn fold_rows<'a>(
         &'a self,
@@ -633,6 +661,41 @@ impl Page {
             }
         }
         projection.rows
+    }
+
+    pub(crate) fn inline_owned_property(&self, cursor: &PropertyCursor) -> Option<&str> {
+        if cursor.list != PropertyList::Inline || !cursor.inspections.is_empty() {
+            return None;
+        }
+        let position = self.selected_node_property(cursor)?;
+        let key = self.document.declarations.get(&position)?;
+        self.document
+            .local_declaration(key)
+            .filter(|(node, _)| *node == position.0)
+            .map(|_| key.as_str())
+    }
+
+    pub(crate) fn delete_property_target(&self, cursor: &PropertyCursor) -> Option<EditTarget> {
+        let target = |key: &str| {
+            self.document.member_edit_target(
+                key,
+                self.tree.selected,
+                key.rsplit_once('.')?.1,
+                |member| EditKind::DeleteProperty { member },
+            )
+        };
+        let inspection = cursor.inspections.last();
+        if inspection.is_none() && cursor.list != PropertyList::Modal {
+            return target(self.inline_owned_property(cursor)?);
+        }
+        let (root, folds) = inspection.map_or((cursor.row, &cursor.folds), |entry| {
+            (entry.row, &entry.folds)
+        });
+        let rows = self.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
+        target(
+            rows.get(folds.position(&rows, root))?
+                .owned_property_key(&self.document)?,
+        )
     }
 
     pub(crate) fn selected_node_property(&self, cursor: &PropertyCursor) -> Option<(usize, usize)> {

@@ -6,14 +6,19 @@ use crate::editor::PropertyCursor;
 use crate::inspector::ListControls;
 use crate::keymap::{Action, Keymap};
 
+pub(super) struct RowActions {
+    pub list: ListControls,
+    pub can_add_property: bool,
+    pub can_delete_property: bool,
+    pub can_edit_action: bool,
+}
+
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
-    list: ListControls,
-    can_add_property: bool,
-    can_edit_action: bool,
+    row: RowActions,
 ) -> Rect {
     if body.height <= 3 || body.width == 0 {
         return body;
@@ -33,18 +38,21 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
-        if let Some(can_append) = list.can_append {
+        if let Some(can_append) = row.list.can_append {
             if can_append {
                 actions.push((Action::AddProperty, "add item"));
-                if list.can_edit_item {
+                if row.list.can_edit_item {
                     actions.push((Action::Edit, "edit item"));
                     actions.push((Action::DeleteProperty, "delete item"));
                 }
             }
-        } else if can_add_property {
+        } else if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));
         }
-        if can_edit_action {
+        if row.can_delete_property {
+            actions.push((Action::DeleteProperty, "delete property"));
+        }
+        if row.can_edit_action {
             actions.push((Action::Edit, "edit"));
         }
         keymap.list_hints(&actions)

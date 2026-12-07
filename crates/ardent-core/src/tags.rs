@@ -220,7 +220,9 @@ impl ActionVerb {
             Self::UnsetValue => {
                 "Clears the selected optional property and keeps its value empty on this entity."
             }
-            Self::DeleteProperty => "Removes the selected item from a writable list.",
+            Self::DeleteProperty => {
+                "Removes a list item or deletes a property declaration from its owner."
+            }
             Self::AddProperty => {
                 "Appends an item to a writable list or declares a property on the inspected node or tag."
             }

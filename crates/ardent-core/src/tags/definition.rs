@@ -398,6 +398,10 @@ impl Members {
         self.0.insert(name, member)
     }
 
+    pub fn remove(&mut self, name: &str) -> Option<MemberDefinition> {
+        self.0.shift_remove(name)
+    }
+
     /// Move an authored key in place while preserving declaration order.
     pub fn rename(&mut self, old: &str, new: &str) -> bool {
         let Some(index) = self.0.get_index_of(old) else {

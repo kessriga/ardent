@@ -25,7 +25,7 @@ use ardent_core::properties::ChoiceChanges;
 use ardent_core::properties::{
     DeclarationField, EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
 };
-use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, ValueType};
+use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -45,9 +45,14 @@ pub(super) enum PropertyList {
     Modal,
 }
 
+pub(super) enum SavedDeclaration {
+    Renamed(String, String),
+    Deleted,
+}
+
 #[derive(Default)]
 pub(super) struct PropertyCursor {
-    pub(super) renamed_declaration: Option<(String, String)>,
+    pub(super) saved_declaration: Option<SavedDeclaration>,
     pub inspections: Vec<Inspection>,
     pub folds: Folds,
     pub list: PropertyList,
@@ -145,7 +150,7 @@ pub(super) struct Draft {
     pub(crate) append_path: Option<Vec<String>>,
     ordinary_list: Option<ardent_core::tags::PropertyDefinition>,
     replacement: Option<(usize, String)>,
-    confirm_inheritance: Option<String>,
+    confirmation: Option<String>,
     add_property: Option<add_property::DeclarationForm>,
     body: Option<BodyText>,
     editor: ArgumentEditor,
@@ -182,7 +187,7 @@ impl Draft {
             append_path: None,
             ordinary_list: None,
             replacement: None,
-            confirm_inheritance: None,
+            confirmation: None,
             picker: None,
             choices: None,
             pending: None,
@@ -308,7 +313,7 @@ impl Draft {
         if let Some((_, warning)) = &self.replacement {
             return Some(warning);
         }
-        if let Some(warning) = &self.confirm_inheritance {
+        if let Some(warning) = &self.confirmation {
             return Some(warning);
         }
         match self.picker.as_ref()? {
@@ -335,7 +340,7 @@ impl Draft {
         if self.saving() {
             return String::new();
         }
-        if self.confirm_inheritance.is_some() {
+        if self.confirmation.is_some() {
             return "Enter confirm · Esc cancel".into();
         }
         if let Some((_, hint)) = &self.replacement {
@@ -881,6 +886,12 @@ impl Page {
         let Some(mut cursor) = previous.cursor.take() else {
             return;
         };
+        if cursor.draft.as_ref().is_some_and(|draft| {
+            draft.saving() && matches!(draft.kind(), EditKind::DeleteProperty { .. })
+        }) {
+            self.cursor = Some(cursor);
+            return;
+        }
         if cursor
             .draft
             .as_ref()
@@ -893,7 +904,7 @@ impl Page {
         if let Some(draft) = cursor.draft.as_ref()
             && !draft.saving()
             && draft.list.is_none()
-            && draft.confirm_inheritance.is_none()
+            && draft.confirmation.is_none()
             && draft.target.kind != EditKind::RefreshSource
         {
             let error = match self.edit_choices(&draft.target) {
@@ -929,7 +940,12 @@ impl Page {
         let selected = self.tree.selected;
         let concrete = previous.selected_node_property(&cursor);
         let selected_field = concrete.filter(|&(node, _)| node == previous.tree.selected);
-        let renamed_root = cursor.renamed_declaration.take().and_then(|(old, new)| {
+        let saved = cursor.saved_declaration.take();
+        let deleted = matches!(saved, Some(SavedDeclaration::Deleted));
+        let renamed_root = saved.and_then(|change| {
+            let SavedDeclaration::Renamed(old, new) = change else {
+                return None;
+            };
             cursor.follow_declaration_rename(&old, &new);
             let position = concrete?;
             (previous.document.declarations.get(&position) == Some(&old))
@@ -951,7 +967,8 @@ impl Page {
             if restored.is_none() {
                 cursor.field_unavailable();
             }
-        } else if let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected)
+        } else if !deleted
+            && let Some(position) = concrete.filter(|&(node, _)| node != previous.tree.selected)
         {
             let path = &previous.document.outline.nodes[position.0].path;
             let target = previous.document.edits.get(&position);
@@ -972,7 +989,7 @@ impl Page {
             if restored.is_none() && target.is_some() {
                 cursor.field_unavailable();
             }
-        } else {
+        } else if !deleted {
             // An inspected value may have just been hidden inline. Its modal row still anchors the declaration.
             if cursor.list == PropertyList::Inline
                 && !cursor.inspections.is_empty()
@@ -1016,6 +1033,16 @@ impl Page {
     }
 
     fn check_property_draft(&self, cursor: &mut PropertyCursor) {
+        if let Some(draft) = cursor.draft.as_ref()
+            && matches!(draft.kind(), EditKind::DeleteProperty { .. })
+        {
+            if !draft.saving()
+                && self.delete_property_target(cursor).as_ref() != Some(&draft.target)
+            {
+                cursor.field_unavailable();
+            }
+            return;
+        }
         if let Some(draft) = cursor.draft.as_ref().filter(|draft| draft.list.is_some()) {
             let owner = if draft.append_path.is_some() {
                 self.list_for_append(cursor).flatten()
@@ -1317,10 +1344,12 @@ impl Browser {
             if matches!(draft.target.kind, EditKind::RenameProperty { .. })
                 && let Some((owner, _)) = draft.target.row_name.rsplit_once('.')
             {
-                cursor.renamed_declaration = Some((
+                cursor.saved_declaration = Some(SavedDeclaration::Renamed(
                     draft.target.row_name.clone(),
                     format!("{owner}.{}", draft.text),
                 ));
+            } else if matches!(draft.target.kind, EditKind::DeleteProperty { .. }) {
+                cursor.saved_declaration = Some(SavedDeclaration::Deleted);
             }
             let added = draft.add_property.as_ref().map(|_| draft.target.clone());
             let saved = result.ok().flatten().map(|node| super::SavedSelection {
@@ -1411,7 +1440,7 @@ impl Browser {
         if let Some(draft) = &mut cursor.draft {
             match key {
                 _ if draft.saving() => {}
-                _ if draft.confirm_inheritance.is_some()
+                _ if draft.confirmation.is_some()
                     && !matches!(key, KeyCode::Enter | KeyCode::Esc) => {}
                 KeyCode::Enter => {
                     if draft.list.is_none() && draft.value_choices().is_some() {
@@ -1426,14 +1455,13 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
-                    if draft.confirm_inheritance.take().is_none()
-                        && matches!(
-                            draft.target.kind,
-                            EditKind::Declaration {
-                                field: DeclarationField::PropertyInheritValue,
-                                ..
-                            }
-                        )
+                    if matches!(
+                        draft.target.kind,
+                        EditKind::Declaration {
+                            field: DeclarationField::PropertyInheritValue,
+                            ..
+                        }
+                    ) && draft.confirmation.take().is_none()
                         && draft.text != draft.target.original
                     {
                         match page.document.property_uses.inheritance(&draft.target) {
@@ -1445,7 +1473,7 @@ impl Browser {
                                 };
                                 if count > 0 && draft.text == "false" {
                                     let noun = if count == 1 { "entity" } else { "entities" };
-                                    draft.confirm_inheritance = Some(format!(
+                                    draft.confirmation = Some(format!(
                                         "Unlink {count} {noun} from {}? Re-enabling inheritance leaves them independent. Enter confirm · Esc cancel",
                                         draft.target.field
                                     ));
@@ -1534,6 +1562,7 @@ impl Browser {
                 }
                 KeyCode::Esc
                     if draft.target.kind == EditKind::RefreshSource
+                        || draft.confirmation.is_some()
                         || draft.add_property.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
@@ -1570,6 +1599,22 @@ impl Browser {
             // A removed edit target can leave only its diagnostic. Esc dismisses it.
             if cursor.error.is_some() && page.property_rows(node, cursor.list).next().is_some() {
                 cursor.error = None;
+            }
+            if key == KeyCode::Char('d')
+                && let Some(target) = page.delete_property_target(&cursor)
+            {
+                let mut draft = Draft::new(&target, self.property_editor, None);
+                let property = if target.plugin == TAG_VIEW {
+                    &target.field
+                } else {
+                    &target.row_name
+                };
+                draft.confirmation = Some(format!(
+                    "Delete property {property} and its saved values? Enter confirm · Esc cancel"
+                ));
+                cursor.draft = Some(draft);
+                page.cursor = Some(cursor);
+                return true;
             }
             let list_selection = match key {
                 KeyCode::Char('o') => page.list_for_append(&cursor).map(|target| (target, None)),

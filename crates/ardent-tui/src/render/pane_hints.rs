@@ -50,11 +50,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
                 (&[ShowProperties], "property"),
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
+                (&[DeleteProperty], "delete property"),
             ]
         }
         _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
+        [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.node_edits.contains_key(&open.tree.selected)) => None,
         [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
         [AskAgent] if browser.agent.is_none() => None,
