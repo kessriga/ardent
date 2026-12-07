@@ -2,6 +2,51 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Use a fixed Vim preset for property values
+
+For text input, the Vim property editors SHALL open a blank field in Insert and a nonempty field in Normal. The editor
+SHALL indicate the mode with a block cursor in Normal and a vertical bar in Insert. Normal SHALL support `w`, `e`, `b`,
+`i`, `I`, `a`, `A`, `c`, `d`, `x` and `r` as described below. Enter SHALL submit in either mode and keep rejected values
+editable. Esc SHALL leave Insert, cancel a pending command, or discard the draft from idle Normal.
+
+#### Scenario: Append an integer or enter a name
+
+- **WHEN** the reader presses `a` on an unrestricted integer list and types `42` followed by Enter
+- **THEN** the browser appends the integer 42
+- **AND** opening the saved item for editing starts in Normal mode
+- **WHEN** the reader opens a new property declaration
+- **THEN** its blank name field accepts typing immediately in Insert mode
+
+#### Scenario: Insert at the intended position
+
+- **WHEN** the reader chooses `i`, `I`, `a` or `A` in Normal mode
+- **THEN** Insert starts before the cursor, at the first nonblank, after the cursor or at the end, respectively
+- **AND** typing `m z` inserts those literal characters without resizing or folding
+
+#### Scenario: Move across words
+
+- **WHEN** a reader places the cursor on the first character of `pay bill`
+- **THEN** `w` moves to the start of `bill`, `e` there moves to its end, and `b` returns to its start
+
+#### Scenario: Change or delete a word
+
+- **WHEN** the cursor is on the first character of `pay bill` and the reader types `dw`
+- **THEN** the draft contains `bill` and the editor stays in Normal mode
+- **AND** starting at the same position, `cw` enters Insert and leaves the space before `bill` intact
+
+#### Scenario: Cancel an unfinished operator
+
+- **WHEN** the reader types `d` or `c` in Normal mode and presses Esc before a motion
+- **THEN** the pending operation clears and the draft stays open in Normal mode
+
+#### Scenario: Correct one character
+
+- **WHEN** a reader opens the formula `21` in Vim Normal mode and types `xr4`
+- **THEN** the draft contains `4` and the block cursor rests on it
+- **AND** pressing `i` shows a vertical bar before `4` and Esc restores the block cursor
+- **AND** `x` and `r` operate on one grapheme and preserve line breaks
+- **AND** pressing Esc after `r` leaves the text intact and the draft open in Normal mode
+
 ### Requirement: Choose a constrained value
 
 When editing a writable property or supplying a creation field, the browser SHALL offer a keyboard dropdown for Boolean

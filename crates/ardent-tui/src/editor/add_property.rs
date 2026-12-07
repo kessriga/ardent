@@ -174,10 +174,7 @@ impl Page {
                 self.promote_inline_cursor(&mut cursor);
                 let mut draft = Draft::new(&target, preset, None);
                 draft.text.clear();
-                draft.caret = 0;
-                if preset == PropertyEditor::Vim {
-                    draft.mode = Mode::Insert;
-                }
+                (draft.mode, draft.caret) = Mode::for_field(preset, &draft.text);
                 draft.add_property = Some(DeclarationForm::default());
                 let (folds, group) = match cursor.inspections.last_mut() {
                     Some(entry) => {

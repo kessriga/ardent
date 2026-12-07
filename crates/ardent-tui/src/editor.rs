@@ -170,10 +170,7 @@ impl Draft {
             .as_ref()
             .map_or(target.original.as_str(), BodyText::text)
             .to_owned();
-        let (mode, caret) = match preset {
-            PropertyEditor::Standard => (Mode::Standard, text.len()),
-            PropertyEditor::Vim => (Mode::Normal(None), 0),
-        };
+        let (mode, caret) = Mode::for_field(preset, &text);
         Self {
             text,
             body,

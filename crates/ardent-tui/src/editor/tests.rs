@@ -78,7 +78,9 @@ fn insert_positions_and_escape_use_grapheme_boundaries() {
         assert_eq!(d.mode_label(), Some("NORMAL"));
     }
     let mut d = draft("");
-    keys(&mut d, "Aé");
+    assert_eq!(d.mode_label(), Some("INSERT"));
+    keys(&mut d, "é");
+    assert_eq!(d.text, "é");
     assert!(!d.discard_on_escape());
     assert_eq!(d.caret, 0);
     keys(&mut d, "de");
@@ -200,23 +202,23 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
 }
 
 #[test]
-fn vim_list_item_escapes_insert_and_operator_modes_before_canceling() {
+fn vim_append_accepts_digits_immediately_and_escapes_to_normal() {
     use ardent_core::properties::EditKind;
     use ardent_core::tags::{PropertyDefinition, ValueType};
     use ardent_core::view::FieldValue;
 
     let load = |_: &str| {
-        let mut doc = editing_document(r#"["a"]"#)?;
-        doc.declarations.insert((1, 2), "demo.words".into());
+        let mut doc = editing_document("[5]")?;
+        doc.declarations.insert((1, 2), "demo.numbers".into());
         doc.property_definitions.insert(
-            "demo.words".into(),
-            PropertyDefinition::new("List<String>", true),
+            "demo.numbers".into(),
+            PropertyDefinition::new("List<Integer>", true),
         );
         let target = doc.edits.get_mut(&(1, 2)).expect("fixture edit");
-        target.field = "demo.words".into();
+        target.field = "demo.numbers".into();
         target.kind = EditKind::Tag {
-            declaration: ValueType::StringList,
-            original: FieldValue::Texts(vec!["a".into()]),
+            declaration: ValueType::IntegerList,
+            original: FieldValue::Values(vec![FieldValue::Integer(5)]),
         };
         Ok(doc)
     };
@@ -233,8 +235,8 @@ fn vim_list_item_escapes_insert_and_operator_modes_before_canceling() {
         KeyCode::Tab,
         Char('j'),
         Char('a'),
-        Char('i'),
-        Char('b'),
+        Char('4'),
+        Char('2'),
         Esc,
         Char('d'),
         Esc,
@@ -246,7 +248,7 @@ fn vim_list_item_escapes_insert_and_operator_modes_before_canceling() {
         .and_then(|cursor| cursor.draft.as_ref())
         .expect("item draft");
     assert_eq!(item.mode_label(), Some("NORMAL"));
-    assert_eq!(item.text, "b");
+    assert_eq!(item.text, "42");
     press(&mut browser, Esc);
     assert!(browser.property_cursor().expect("cursor").draft.is_none());
 }

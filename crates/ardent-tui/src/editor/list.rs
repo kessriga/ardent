@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use super::{Document, Draft, EditKind, Page, PropertyCursor, ValueChoices};
+use super::{Document, Draft, EditKind, Mode, Page, PropertyCursor, ValueChoices};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::EditTarget;
 use ardent_core::tags::ValueType;
@@ -26,8 +26,8 @@ impl Page {
     ) -> io::Result<Draft> {
         let mut draft = self.property_draft(target, preset, None)?;
         match edit {
-            ItemEdit::Append => draft.begin_list_item(&self.document, None),
-            ItemEdit::Replace(index) => draft.begin_list_item(&self.document, Some(index)),
+            ItemEdit::Append => draft.begin_list_item(&self.document, preset, None),
+            ItemEdit::Replace(index) => draft.begin_list_item(&self.document, preset, Some(index)),
             ItemEdit::Remove(index) => draft
                 .list
                 .as_mut()
@@ -160,6 +160,7 @@ impl Draft {
     pub(super) fn begin_list_item(
         &mut self,
         doc: &Document,
+        preset: PropertyEditor,
         position: Option<usize>,
     ) -> Result<(), String> {
         let text = self
@@ -195,7 +196,7 @@ impl Draft {
                 .ordinary_item_choices(doc, &text)
                 .map_err(|e| e.to_string())?,
         };
-        self.caret = text.len();
+        (self.mode, self.caret) = Mode::for_field(preset, &text);
         self.text = text;
         Ok(())
     }

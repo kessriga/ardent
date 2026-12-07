@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 21:42'
+updated_date: '2026-12-07 22:05'
 labels: []
 dependencies: []
 references:
@@ -76,6 +76,9 @@ deletion in terminal and run the fast gate.
 
 Separate property creation (o) and list append (a) in the inspector and inline. Render restricted values like other
 values until the picker opens. Verify the key routing, hints and display.
+
+Start empty Vim text fields in Insert, including appended list items, and verify direct numeric entry, existing values
+and keyboard pickers.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -137,4 +140,9 @@ Property navigation now binds o to declare and a to append. A restricted scalar 
 choices on edit. Browser checks on a copy of item.2 verified both shortcuts from #review, creation from an inline
 property, and the saved value after reopening. The fast gate passed all 450 tests with the committed example fixture.
 All 16 strict OpenSpec validations passed. The maintainer owns the final full gate.
+
+Blank text fields now start in Vim Insert mode. A terminal check on a copy of the example appended 42 and -7 to the
+integer list, reopened a saved item in Normal, typed a new property name and a blank String directly, and reopened the
+saved list. Tag items still opened their choice picker. All 450 fast tests and 16 strict OpenSpec validations passed.
+The full gate remains with the maintainer.
 <!-- SECTION:NOTES:END -->
