@@ -3,7 +3,7 @@
 use std::{io, path::Path};
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{TAG_VIEW, ValueType};
+use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{AnchorIndex, Status, ViewEntry};
 
 use super::{Report, stale, tags};
@@ -46,11 +46,7 @@ pub(super) fn replace(
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
 
-    if matches!(
-        field,
-        DeclarationField::PropertyAllowedValues | DeclarationField::PropertyTargetTag
-    ) && member.property_definition().kind() == Some(ValueType::Reference)
-    {
+    if *field == DeclarationField::PropertyTargetTag {
         let key = format!("@self.{}", target.field);
         let definition = definitions
             .entry_property_definition(entry, &key)
@@ -58,13 +54,9 @@ pub(super) fn replace(
         reference_choices::declaration::validate_member_references(
             root,
             report,
-            &member.property_definition(),
             &definition,
             entry.fields.get(&key),
         )?;
-        if *field == DeclarationField::PropertyAllowedValues {
-            index.update_refs_after_edit(entry);
-        }
     }
     Ok(())
 }

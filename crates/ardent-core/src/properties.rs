@@ -24,7 +24,6 @@ pub enum DeclarationField {
     PropertyInline,
     PropertyInheritValue,
     PropertyRequired,
-    PropertyAllowedValues,
     PropertyTargetTag,
     PropertyShowWhenEmpty,
     PropertyDescription,
@@ -39,7 +38,6 @@ impl DeclarationField {
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
             Self::PropertyRequired => "required",
-            Self::PropertyAllowedValues => "allowed-values",
             Self::PropertyTargetTag => "target-tag",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
@@ -59,7 +57,6 @@ impl DeclarationField {
             Self::PropertyInline
                 | Self::PropertyInheritValue
                 | Self::PropertyRequired
-                | Self::PropertyAllowedValues
                 | Self::PropertyTargetTag
                 | Self::PropertyShowWhenEmpty
                 | Self::PropertyDescription

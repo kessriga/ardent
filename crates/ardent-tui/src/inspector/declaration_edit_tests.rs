@@ -896,9 +896,7 @@ tag-definitions:
     assert!(declaration.contains("target-tag: review"), "{declaration}");
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
-    assert!(browser.typing());
-    assert!(!screen(&browser).contains("@[notes.md]"));
-    press(&mut browser, Esc);
+    assert!(!browser.typing());
     press(&mut browser, Esc);
     press(&mut browser, Char('e'));
     let choices = browser
@@ -923,7 +921,13 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         };
         let load = |_: &str| {
             let mut doc = document(false)?;
-            let member = MemberDefinition::Type(ValueType::Reference);
+            let member = MemberDefinition::draft(
+                ValueType::Reference,
+                Some(vec![ardent_core::tags::DeclarationValue::Text(
+                    "@[notes.md]".into(),
+                )]),
+                None,
+            );
             if local {
                 doc.tag_entries.insert(1, "entry".into());
                 doc.local_members.insert(
@@ -947,6 +951,15 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&[key], &load);
         press(&mut browser, Char('p'));
+        browser.select_inspector_path(&["property.allowed-values"], &load);
+        press(&mut browser, Char('e'));
+        assert!(!browser.typing());
+        assert!(
+            snapshot(&browser, 100, 40)
+                .0
+                .join("\n")
+                .contains("allowed-values: @[notes.md]")
+        );
         for (row, field, inputs, expected) in [
             (
                 "property.inherit-value",
@@ -959,12 +972,6 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
                 DeclarationField::PropertyTargetTag,
                 "review".chars().map(Char).collect(),
                 "review",
-            ),
-            (
-                "property.allowed-values",
-                DeclarationField::PropertyAllowedValues,
-                r#"["@[notes.md]"]"#.chars().map(Char).collect(),
-                r#"["@[notes.md]"]"#,
             ),
         ] {
             browser.select_inspector_path(&[row], &load);

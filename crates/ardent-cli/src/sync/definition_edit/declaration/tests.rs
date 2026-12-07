@@ -434,59 +434,8 @@ fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::
 }
 
 #[test]
-fn allowed_values_remain_typed_and_clearing_breaks_a_yaml_merge() -> io::Result<()> {
-    let source = r##"schema: 1
-tag-definitions:
-  review:
-    color: "#4477aa"
-    properties:
-      first: &base {value-type: string, allowed-values: [&choice '1', 'true']}
-      second: {<<: *base}
-      other: {value-type: string, allowed-values: [*choice]}
-"##;
-    let formats = TagDefinitions::default();
-    let field = DeclarationField::PropertyAllowedValues;
-    let original_choices = r#"["1","true"]"#;
-    let first = open_target(source, &formats, "review.first", field)?;
-    assert_eq!(first.original, original_choices);
-    let new_choices = r#"["1, 2","false","line\nbreak"]"#;
-    let saved = definition_edit::edit(source, &first, new_choices, &formats)?;
-    assert_eq!(
-        open_target(&saved, &formats, "review.first", field)?.original,
-        new_choices
-    );
-    assert_eq!(
-        open_target(&saved, &formats, "review.second", field)?.original,
-        original_choices
-    );
-    assert_eq!(
-        open_target(&saved, &formats, "review.other", field)?.original,
-        r#"["1"]"#
-    );
-    assert!(definition_edit::edit(&saved, &first, "", &formats).is_err());
-
-    let second = open_target(source, &formats, "review.second", field)?;
-    let cleared = definition_edit::edit(source, &second, "", &formats)?;
-    assert!(
-        open_target(&cleared, &formats, "review.second", field)?
-            .original
-            .is_empty()
-    );
-    assert_eq!(
-        open_target(&cleared, &formats, "review.first", field)?.original,
-        original_choices
-    );
-    let empty = definition_edit::edit(source, &second, "[]", &formats)?;
-    assert_eq!(
-        open_target(&empty, &formats, "review.second", field)?.original,
-        "[]"
-    );
-    Ok(())
-}
-
-#[test]
-fn restrictions_validate_the_kind_and_existing_tag_values() -> io::Result<()> {
-    use DeclarationField::{PropertyAllowedValues, PropertyTargetTag};
+fn target_tag_requires_a_reference_and_a_known_tag() -> io::Result<()> {
+    use DeclarationField::PropertyTargetTag;
     let source = r##"schema: 1
 tag-definitions:
   review:
@@ -501,18 +450,6 @@ tag-definitions:
             .tag_definitions
             .declaration_edit("review.score", PropertyTargetTag)
             .is_none()
-    );
-    let score = open_target(source, &formats, "review.score", PropertyAllowedValues)?;
-    for invalid in ["3", "['3']", "[3, 3]", "[2]"] {
-        assert!(
-            definition_edit::edit(source, &score, invalid, &formats).is_err(),
-            "{invalid}"
-        );
-    }
-    let saved = definition_edit::edit(source, &score, "[2, 3]", &formats)?;
-    assert_eq!(
-        open_target(&saved, &formats, "review.score", PropertyAllowedValues)?.original,
-        "[2,3]"
     );
     let reference = open_target(source, &formats, "review.peer", PropertyTargetTag)?;
     assert!(definition_edit::edit(source, &reference, "missing", &formats).is_err());
@@ -529,7 +466,8 @@ tag-definitions:
 }
 
 #[test]
-fn narrowing_choices_checks_assignments_in_other_files_before_publishing() -> io::Result<()> {
+fn making_a_string_required_checks_assignments_in_other_files_before_publishing() -> io::Result<()>
+{
     use ardent_core::{layout, outline::Outline};
     let project = tempfile::tempdir()?;
     let root = project.path();
@@ -537,7 +475,7 @@ fn narrowing_choices_checks_assignments_in_other_files_before_publishing() -> io
     fs::write(&config_file, CONFIG)?;
     let owner = Outline::build("demo", "other.md", b"", &[]);
     let entry = format!(
-        "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [review], review.score: 3}}\n",
+        "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [review], review.message: ''}}\n",
         owner.nodes[0].fingerprint
     );
     layout::write_atomic(root, "views/other.md/@tags.yaml", entry.as_bytes())?;
@@ -550,14 +488,14 @@ fn narrowing_choices_checks_assignments_in_other_files_before_publishing() -> io
     let target = open_target(
         CONFIG,
         &report.tag_definitions,
-        "review.score",
-        DeclarationField::PropertyAllowedValues,
+        "review.message",
+        DeclarationField::PropertyRequired,
     )?;
-    let reason = definition_edit::commit(root, &target, "[2]", &|| true, &report)
+    let reason = definition_edit::commit(root, &target, "true", &|| true, &report)
         .expect_err("stored selection would become invalid");
     assert!(reason.to_string().contains("other.md"), "{reason}");
     assert_eq!(fs::read_to_string(&config_file)?, CONFIG);
-    definition_edit::commit(root, &target, "[2,3]", &|| true, &report)?;
+    definition_edit::commit(root, &target, "false", &|| true, &report)?;
     Ok(())
 }
 

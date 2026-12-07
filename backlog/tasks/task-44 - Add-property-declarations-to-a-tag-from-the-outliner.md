@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 12:28'
+updated_date: '2026-12-07 12:38'
 labels: []
 dependencies:
   - TASK-43
@@ -73,6 +73,9 @@ references, source actions, repeat sync and the collision where a survivor occup
 
 Verify compact reference labels on focus changes. Exercise declaration setting edits on project and node owners,
 including inheritance, fixed choices and target tags, with rejection of conflicting saved values.
+
+Keep allowed-values visible and read-only after declaration. Check both ownership paths and preserve scalar value
+pickers. Track list editing in TASK-48.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -132,4 +135,7 @@ target tags on project and node-local declarations. A terminal run changed inher
 cleared fixed choices, and rejected a list excluding a prototype value without changing the config. On fn emit the
 viewer saved a local description and markdown.item as a reference target tag, rejected an incompatible tag, and showed
 the full address only on the focused row.
+
+Allowed-values on a saved declaration is read-only in the property viewer. Readers can still supply fixed choices when
+declaring a property and use its picker to select a value. TASK-48 tracks adding, changing and removing list items.
 <!-- SECTION:NOTES:END -->

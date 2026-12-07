@@ -145,7 +145,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde-saphyr",
- "serde_json",
  "tempfile",
 ]
 

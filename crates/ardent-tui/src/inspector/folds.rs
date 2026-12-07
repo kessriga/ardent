@@ -57,7 +57,6 @@ pub(crate) enum Contents {
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags,
-    PropertyTags(String),
     DeclaredTags(BTreeMap<String, bool>),
     Children(String),
 }
@@ -80,7 +79,7 @@ impl Items {
                 };
                 (format!("#{id}"), contents)
             }
-            Self::Tags | Self::PropertyTags(_) => (format!("#{id}"), Contents::Tag(id.into())),
+            Self::Tags => (format!("#{id}"), Contents::Tag(id.into())),
             Self::Children(owner) => (id.into(), Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property("", label), None, contents)
@@ -269,9 +268,6 @@ impl Row<'_> {
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
         match &self.contents {
             Contents::Definition(owner, field) => Some((owner, *field)),
-            Contents::List(Items::PropertyTags(owner), _) => {
-                Some((owner, DeclarationField::PropertyAllowedValues))
-            }
             _ => None,
         }
     }
@@ -909,10 +905,7 @@ pub(super) fn property_fields(
             && kind == Some(tags::ValueType::Tag)
             && allowed.as_ref().is_some_and(|ids| !ids.is_empty())
         {
-            Contents::List(
-                Items::PropertyTags(owner.into()),
-                allowed.clone().unwrap_or_default(),
-            )
+            Contents::List(Items::Tags, allowed.clone().unwrap_or_default())
         } else {
             metadata_contents(&field, Some(key), owner)
         };
@@ -936,9 +929,6 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         Some("property.required") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyRequired)
-        }
-        Some("property.allowed-values") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyAllowedValues)
         }
         Some("property.target-tag") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyTargetTag)

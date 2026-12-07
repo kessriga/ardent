@@ -1,5 +1,5 @@
 //! Check a project declaration against values already using it before publishing the edit.
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -51,10 +51,7 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = target.kind else {
         return Ok(None);
     };
-    if !matches!(
-        field,
-        PropertyRequired | PropertyAllowedValues | PropertyTargetTag
-    ) {
+    if !matches!(field, PropertyRequired | PropertyTargetTag) {
         return Ok(None);
     }
     let key = target.field.as_str();
@@ -63,7 +60,6 @@ pub(in crate::sync) fn validate(
         .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
     let property = member.property_definition();
     if field == PropertyRequired && !property.required
-        || field == PropertyAllowedValues && property.allowed_values.is_none()
         || field == PropertyTargetTag && property.target_tag.is_none()
     {
         return Ok(None);
@@ -91,11 +87,7 @@ pub(in crate::sync) fn validate(
         .transpose()?;
     let targets = catalog.as_ref().map(|catalog| &catalog.targets);
     if let Some(targets) = targets {
-        let previous = report
-            .tag_definitions
-            .project_property_source(key)
-            .map(|(_, member)| member.property_definition());
-        targets.validate_choices(key, previous.as_ref(), &property, definitions)?;
+        targets.validate_choices(key, &property, definitions)?;
     }
 
     let assignments = files
@@ -113,7 +105,7 @@ pub(in crate::sync) fn validate(
             )));
         }
         if let Some(targets) = targets {
-            targets.validate_reference(owner, value, &property, definitions, true)?;
+            targets.validate_reference(owner, value, &property, definitions)?;
         }
         Ok(())
     };
@@ -130,23 +122,11 @@ impl Targets {
     fn validate_choices(
         &self,
         owner: &str,
-        previous: Option<&PropertyDefinition>,
         property: &PropertyDefinition,
         definitions: &TagDefinitions,
     ) -> io::Result<()> {
-        let previous: BTreeSet<_> = previous
-            .and_then(|definition| definition.allowed_values.as_ref())
-            .into_iter()
-            .flatten()
-            .filter_map(|value| match value {
-                FieldValue::Text(marker) => Some(marker.as_str()),
-                _ => None,
-            })
-            .collect();
         for value in property.allowed_values.iter().flatten() {
-            let existing =
-                matches!(value, FieldValue::Text(marker) if previous.contains(marker.as_str()));
-            self.validate_reference(owner, value, property, definitions, existing)?;
+            self.validate_reference(owner, value, property, definitions)?;
         }
         Ok(())
     }
@@ -157,7 +137,6 @@ impl Targets {
         value: &FieldValue,
         property: &PropertyDefinition,
         definitions: &TagDefinitions,
-        existing: bool,
     ) -> io::Result<()> {
         let path = match value {
             FieldValue::Text(marker) => Reference::path_in_text(marker),
@@ -165,7 +144,7 @@ impl Targets {
         }
         .ok_or_else(|| io::Error::other(format!("{owner}: expected a node reference")))?;
         if self.accepts(path, property.target_tag.as_deref(), definitions)
-            || existing && !self.0.contains_key(path)
+            || !self.0.contains_key(path)
         {
             return Ok(());
         }
@@ -179,15 +158,14 @@ impl Targets {
 pub(in crate::sync) fn validate_member_references(
     root: &Path,
     report: &Report,
-    previous: &PropertyDefinition,
     updated: &PropertyDefinition,
     selected: Option<&FieldValue>,
 ) -> io::Result<()> {
     let definitions = &report.tag_definitions;
     let targets = Targets::read(root, &report.files, definitions)?;
-    targets.validate_choices("allowed-values", Some(previous), updated, definitions)?;
+    targets.validate_choices("allowed-values", updated, definitions)?;
     if let Some(selected) = selected {
-        targets.validate_reference("saved value", selected, updated, definitions, true)?;
+        targets.validate_reference("saved value", selected, updated, definitions)?;
     }
     Ok(())
 }

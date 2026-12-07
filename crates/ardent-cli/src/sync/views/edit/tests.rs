@@ -962,12 +962,6 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let stale = target("note", &note, PropertyDescription, "");
     assert!(save_edit(&session, &stale, "raced", &|| true).is_err());
 
-    let options = target("link", &link, PropertyAllowedValues, "");
-    let invalid = r#"["@[notes.md]","@[missing.md]"]"#;
-    let refused = save_edit(&session, &options, invalid, &|| true).expect_err("missing new choice");
-    assert!(refused.to_string().contains("missing.md"), "{refused}");
-    let choices = r#"["@[notes.md]","@[notes.md#list.1/item.2]"]"#;
-    save_edit(&session, &options, choices, &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
     assert_eq!(saved.entries.len(), 1);
     let current = &saved.entries[0];
@@ -978,19 +972,6 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
             .property_definition()
             .inherit_value
     );
-    assert_eq!(
-        current
-            .refs
-            .iter()
-            .map(|reference| reference.path.as_str())
-            .collect::<Vec<_>>(),
-        ["notes.md", "notes.md#list.1/item.2"]
-    );
-    let constrained = &current.properties["link"];
-    let display = constrained
-        .local_declaration_value(PropertyAllowedValues)
-        .ok_or("missing choices")?;
-    let options = target("link", constrained, PropertyAllowedValues, &display);
     let previous = fs::read(&path)?;
     assert!(
         save_edit(
@@ -1001,25 +982,15 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
         )
         .is_err()
     );
-    let restriction = target("link", constrained, PropertyTargetTag, "");
+    let restriction = target("link", &link, PropertyTargetTag, "");
     assert!(save_edit(&session, &restriction, "markdown.checkbox", &|| true).is_err());
     assert_eq!(fs::read(&path)?, previous);
-    save_edit(&session, &options, "", &|| true)?;
-    let cleared = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
-    assert!(
-        cleared.entries[0].properties["link"]
-            .property_definition()
-            .allowed_values
-            .is_none()
-    );
-    assert_eq!(cleared.entries[0].refs.len(), 1);
-    assert_eq!(cleared.entries[0].refs[0].path, "notes.md");
     Ok(())
 }
 
 #[test]
 fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(), Box<dyn Error>> {
-    use ardent_core::properties::DeclarationField::{PropertyAllowedValues, PropertyTargetTag};
+    use ardent_core::properties::DeclarationField::PropertyTargetTag;
     use ardent_core::tags::DeclarationValue;
     use ardent_core::view::{Reference, Status};
 
@@ -1049,33 +1020,34 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     };
     owner.refs.push(orphan.clone());
     layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
-    for field in [PropertyTargetTag, PropertyAllowedValues] {
-        let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
-        let owner = &saved.entries[0];
-        let member = &owner.properties["link"];
-        let id = owner.id.as_ref().ok_or("missing test entry ID")?;
-        let target = EditTarget {
-            kind: EditKind::LocalDeclaration {
-                field,
-                member: member.clone(),
-            },
-            file: "notes.md".into(),
-            node: owner.anchor.link.path.clone(),
-            plugin: TAG_VIEW.into(),
-            entry: id.clone(),
-            row_name: format!("@self:{id}.link"),
-            field: "link".into(),
-            original: member
-                .local_declaration_value(field)
-                .ok_or("missing test constraint")?,
-        };
-        save_edit(&session, &target, "", &|| true)?;
-    }
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let owner = &saved.entries[0];
+    let member = &owner.properties["link"];
+    let id = owner.id.as_ref().ok_or("missing test entry ID")?;
+    let target = EditTarget {
+        kind: EditKind::LocalDeclaration {
+            field: PropertyTargetTag,
+            member: member.clone(),
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: id.clone(),
+        row_name: format!("@self:{id}.link"),
+        field: "link".into(),
+        original: member
+            .local_declaration_value(PropertyTargetTag)
+            .ok_or("missing test constraint")?,
+    };
+    save_edit(&session, &target, "", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
     assert_eq!(saved.entries[0].fields, view.entries[0].fields);
     assert_eq!(saved.entries[0].refs, [orphan]);
     let declaration = saved.entries[0].properties["link"].property_definition();
-    assert!(declaration.allowed_values.is_none());
+    assert_eq!(
+        declaration.allowed_values,
+        Some(vec![FieldValue::Text(marker.into())])
+    );
     assert!(declaration.target_tag.is_none());
     Ok(())
 }

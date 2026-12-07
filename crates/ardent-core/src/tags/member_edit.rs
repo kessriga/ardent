@@ -1,7 +1,5 @@
 //! Editing authored settings on a project or node-local property declaration.
-use std::collections::BTreeSet;
-
-use super::{DeclarationValue, MemberDefinition, TagDefinitions, ValueType};
+use super::{MemberDefinition, TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
 
 impl MemberDefinition {
@@ -9,13 +7,6 @@ impl MemberDefinition {
     pub fn local_declaration_value(&self, field: DeclarationField) -> Option<String> {
         use DeclarationField::*;
         match (field, self) {
-            (
-                PropertyAllowedValues,
-                Self::Detailed {
-                    allowed_values: Some(values),
-                    ..
-                },
-            ) => serde_json::to_string(values).ok(),
             (PropertyTargetTag, Self::Detailed { target_tag, .. }) => target_tag.clone(),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
@@ -74,15 +65,14 @@ impl MemberDefinition {
             }
             Self::Detailed {
                 kind,
-                allowed_values,
                 target_tag,
                 required,
                 inline,
                 inherit_value,
                 show_when_empty,
                 description,
+                ..
             } => match field {
-                PropertyAllowedValues => *allowed_values = parse_choices(*kind, draft)?,
                 PropertyTargetTag if *kind == ValueType::Reference => {
                     *target_tag = (!draft.is_empty()).then(|| draft.to_owned())
                 }
@@ -93,60 +83,6 @@ impl MemberDefinition {
                 PropertyDescription => *description = (!draft.is_empty()).then(|| draft.to_owned()),
                 _ => return Err(format!("{} is unavailable on this property", field.name())),
             },
-        }
-        Ok(())
-    }
-}
-
-fn parse_choices(kind: ValueType, draft: &str) -> Result<Option<Vec<DeclarationValue>>, String> {
-    if draft.trim().is_empty() {
-        return Ok(None);
-    }
-    let values: Vec<DeclarationValue> = serde_saphyr::from_str(draft)
-        .map_err(|error| format!("allowed-values: expected a sequence of values: {error}"))?;
-    let mut seen = BTreeSet::new();
-    for value in &values {
-        let spelling = kind
-            .display(&value.value())
-            .ok_or_else(|| format!("allowed-values: expected a {kind:?} value"))?;
-        if !seen.insert(spelling) {
-            return Err("allowed-values contains a duplicate value".into());
-        }
-    }
-    Ok(Some(values))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typed_choices_round_trip_through_the_inspector_text() -> Result<(), String> {
-        use DeclarationField::PropertyAllowedValues;
-        for (kind, yaml, canonical) in [
-            (
-                ValueType::String,
-                "['true', '1,2', '1']",
-                r#"["true","1,2","1"]"#,
-            ),
-            (ValueType::Boolean, "[true, false]", "[true,false]"),
-            (
-                ValueType::Integer,
-                "[1, 18446744073709551615]",
-                "[1,18446744073709551615]",
-            ),
-            (ValueType::Number, "[-0.2, 1]", "[-0.2,1]"),
-            (ValueType::Reference, "['@[a.md#x]']", r#"["@[a.md#x]"]"#),
-        ] {
-            let mut first = MemberDefinition::Type(kind);
-            first.set_declaration_field(PropertyAllowedValues, yaml)?;
-            let shown = first
-                .local_declaration_value(PropertyAllowedValues)
-                .expect("fixed choices");
-            assert_eq!(shown, canonical);
-            let mut second = MemberDefinition::Type(kind);
-            second.set_declaration_field(PropertyAllowedValues, &shown)?;
-            assert_eq!(first, second);
         }
         Ok(())
     }

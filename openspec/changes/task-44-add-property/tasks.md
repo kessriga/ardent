@@ -40,7 +40,7 @@
       reopens the project and confirms a sibling and the source bytes are unchanged.
 
 - [x] 3.4 Edit project and node-local declaration settings in the viewer. Preserve existing values when a proposed
-  restriction conflicts. Cover inheritance changes, fixed choices and reference target tags.
+  restriction conflicts. Cover inheritance changes, read-only fixed choices and reference target tags.
 - [x] 3.5 Show references as pink target names and reveal each selected address in the viewer and picker.
 
 ## 4. Integration checks

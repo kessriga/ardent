@@ -34,10 +34,10 @@ saved row last in the owner's group, including when this is its first declaratio
 
 ### Requirement: Edit a project property declaration
 
-The property viewer SHALL let readers edit the description, inline visibility, empty visibility, required flag,
-inherit-value flag and allowed values of properties declared in project configuration or directly on a node. Reference
-properties SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner
-SHALL still permit changes to these settings.
+The property viewer SHALL let readers edit the description, inline visibility, empty visibility, required flag and
+inherit-value flag of properties declared in project configuration or directly on a node. Reference properties SHALL
+also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner SHALL still
+permit changes to these settings.
 
 #### Scenario: Change inheritance from a function
 
@@ -48,10 +48,17 @@ SHALL still permit changes to these settings.
 
 #### Scenario: Change restrictions on a node-local Reference
 
-- **WHEN** a reader edits the allowed values or target tag on a node's own Reference property
+- **WHEN** a reader edits the target tag on a node's own Reference property
 - **THEN** saving updates that declaration and subsequent pickers use the new restrictions
 - **AND** a restriction that excludes a saved value produces an error and preserves the previous declaration
 - **AND** clearing the restriction restores unrestricted choices for that setting
+
+#### Scenario: Inspect fixed choices
+
+- **GIVEN** a project tag or an outline node declares a property with fixed choices
+- **WHEN** a reader selects `allowed-values` in the declaration viewer and presses `e`
+- **THEN** the list stays read-only and the viewer preserves its items and their order
+- **AND** editing the property value still offers the declared choices
 
 ### Requirement: Reveal reference addresses on focus
 

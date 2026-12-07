@@ -431,13 +431,11 @@ fn run_with_lock(
                     target.kind,
                     EditKind::AddProperty { .. }
                         | EditKind::Declaration {
-                            field: DeclarationField::PropertyTargetTag
-                                | DeclarationField::PropertyAllowedValues,
+                            field: DeclarationField::PropertyTargetTag,
                             ..
                         }
                         | EditKind::LocalDeclaration {
-                            field: DeclarationField::PropertyTargetTag
-                                | DeclarationField::PropertyAllowedValues,
+                            field: DeclarationField::PropertyTargetTag,
                             ..
                         }
                 ) =>
