@@ -89,6 +89,20 @@ Type checks, ownership and prototype lookup SHALL follow the same rules as on a 
 - **WHEN** the project is reopened
 - **THEN** the tag and its inheriting nodes read the saved integers in order
 
+### Requirement: Store configured integer value types in schema 1
+
+An Integer declaration MAY store a mapping under `value-type` with an `integer` key and optional integer `min` and `max`
+settings. A List of Integer MAY store the same item descriptor under `list`. Ardent SHALL write an unbounded type as
+`integer` or `list<integer>` and preserve existing scalar and sequence values.
+
+#### Scenario: Reopen a configured list declaration
+
+- **GIVEN** a declaration has `value-type: {list: {integer: {min: 1, max: 5}}}`
+- **WHEN** the reader clears max and reopens the project
+- **THEN** the item type retains min 1 and has no upper bound
+- **WHEN** the reader clears min too
+- **THEN** the saved value type is `list<integer>`
+
 ## MODIFIED Requirements
 
 ### Requirement: Record a pending source and tag view creation

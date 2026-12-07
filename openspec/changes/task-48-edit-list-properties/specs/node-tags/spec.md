@@ -169,3 +169,24 @@ contain at least one item. Tag and Reference items SHALL meet their declared eli
 - **WHEN** a node referenced from a list moves and sync reconciles it
 - **THEN** each Reference item follows the node, including items in tag fields and named child defaults
 - **AND** a String item containing identical marker text retains its literal characters
+
+### Requirement: Configure integer ranges on the value type
+
+A value type SHALL describe its editable settings, expose their current values and validate changes to them. Integer
+SHALL offer optional inclusive integer settings named `min` and `max`. The same settings SHALL apply to each item of a
+List of Integer. The host SHALL apply bounds alongside fixed choices on creation and editing.
+
+#### Scenario: Inclusive bounds apply independently
+
+- **GIVEN** Integer has min 1 and max 5
+- **THEN** 1 and 5 are valid and 0 and 6 are invalid
+- **WHEN** a reader clears min
+- **THEN** 0 becomes valid and 6 remains invalid
+
+#### Scenario: Tightening a bound preserves existing uses
+
+- **WHEN** a reader sets a bound that excludes a fixed choice, a tag field, a child default or a saved node value,
+  including an item on a detached or orphaned entry
+- **THEN** the host reports the conflict and preserves the declaration and its values
+- **WHEN** min exceeds max
+- **THEN** the host rejects the edit

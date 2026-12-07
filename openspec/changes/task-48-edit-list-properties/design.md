@@ -115,3 +115,15 @@ enabled. Document the deliberate change for legacy empty fixed lists. Write the 
 when needed. Exercise recovery with a cleared cache. While Ardent is at 0.0.0, use schema 1 for every writer. A source
 move records paths and file identities, a deletion adds its subtree, and a property edit records its intended writes.
 Finish pending operations with the build that created them before upgrading from an earlier development build.
+
+## Type-owned settings
+
+A property declaration carries a configured value type. A settings provider implements the core Rust trait
+`CompositeTypeSettings`. It lists each editable field by name and value type, reads a field, and returns validated
+settings after an edit or clear. `IntegerBounds` is the first provider. The viewer can use this interface to unfold
+`value-type` and edit its children. Integer supplies two optional Integer settings, `min` and `max`. The bounds belong
+to the declaration. Individual values remain ordinary integers. List item validation uses the configured item type.
+
+Both endpoints are inclusive. An absent endpoint leaves that side open. A fixed choice and a saved value must satisfy
+the bounds. Reject a change that would exclude a choice, stored value or child default, including a detached use.
+Clearing a bound removes only that endpoint. Unsetting an optional Integer value still attempts to write zero.

@@ -25,6 +25,8 @@ but cannot rename that choice, see who uses it, or safely replace it.
   `enabled`.
 - Preserve values from a removed tag under their qualified property keys. Reapplying the tag reveals the same saved
   values.
+- Let a value type declare and edit its own settings. Integer supplies optional inclusive `min` and `max`. The same
+  bounds apply to items in a list of Integer.
 
 ## Capabilities
 
@@ -45,5 +47,5 @@ empty fixed lists change meaning on upgrade. The project needs durable evidence 
 including after a cache rebuild. Authored files, caches and recovery records use schema 1. The recovery record
 identifies a property edit by its pending writes.
 
-Integer bounds and the shared value-type API discussed for TASK-32 are separate work. TASK-47 retains project tag
-creation, the tag catalog and the outline shortcut.
+TASK-32 can use the same type settings interface when it adds plugin-defined types and operations. TASK-47 retains
+project tag creation, the tag catalog and the outline shortcut.

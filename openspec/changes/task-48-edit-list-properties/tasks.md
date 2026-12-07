@@ -58,3 +58,11 @@
 ## Workflow follow-up
 
 - Archive the change and close TASK-48 in the implementation PR after its verification gate passes.
+
+## 5. Integer bounds and composite value types
+
+- [x] 5.1 Define the shared type settings interface, implement Integer bounds and retain them through declaration
+      storage, creation and validation.
+- [x] 5.2 Inspect, edit and clear type settings in the viewer. Reject conflicts with fixed choices and saved uses before
+      publishing.
+- [x] 5.3 Verify scalar and list bounds, both endpoints, clearing one bound, persistence and existing projects.

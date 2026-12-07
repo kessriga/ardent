@@ -414,3 +414,15 @@ rules.
   required property, and the third keeps its value
 - **WHEN** an edit to the flag would unlink zero entities
 - **THEN** the reader can save without an unlink warning
+
+### Requirement: Inspect and edit a value type's settings
+
+The property viewer SHALL unfold a declaration's `value-type` when the type exposes settings. The reader SHALL be able
+to edit or clear an optional setting on a writable declaration and inspect the same settings on a read-only one.
+
+#### Scenario: Edit Integer settings from the property viewer
+
+- **WHEN** the reader inspects an Integer or List of Integer declaration and unfolds `value-type`
+- **THEN** the viewer shows `min` and `max`, including when both are empty
+- **WHEN** the reader sets both bounds, clears one with `x` and reopens the viewer
+- **THEN** the remaining bound still applies

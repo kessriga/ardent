@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 22:59'
+updated_date: '2026-12-07 23:37'
 labels: []
 dependencies: []
 references:
@@ -37,6 +37,8 @@ declaration’s allowed-values list is one such list on both project tags and ou
 - [x] #11 Disabling inheritance confirms the affected count. Enabling it again preserves existing owned values.
 - [x] #12 Lists preserve typed values, duplicates and item restrictions after reopening.
 - [x] #13 A cleared tag color uses default styling. Each required flag keeps a concrete Boolean.
+- [x] #14 Integer and List<Integer> expose inclusive min and max through the composite type settings API.
+- [x] #15 Bounds apply alongside fixed choices. A conflicting bound edit preserves the declaration and its saved values.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -84,6 +86,10 @@ Repair ineligible reference lists and equivalent numeric choices, preserve Vim d
 literal strings verbatim. Recheck choice-edit source ownership and preserve YAML property order, verify the inheritance
 catalog and correct the append shortcut in the spec. Cover the review reproductions with regression tests and terminal
 checks.
+
+Extend TASK-48 with a type-owned settings API. Implement inclusive optional integer bounds for scalar and list items,
+expose them under value-type, and check existing choices and saved uses before accepting a tighter bound. Exercise
+editing, unset, creation, and reopening through the browser.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -161,4 +167,9 @@ staging, cancellation and reopening.
 
 After these repairs, just check-fast passed all 457 tests with the committed example fixture. All 16 strict OpenSpec
 validations passed. The maintainer will run the final just check.
+
+Integer and List<Integer> expose optional inclusive bounds through CompositeTypeSettings. Terminal checks covered
+saving, clearing, reopening, rejecting out-of-range values and preserving concurrent edits and unrelated YAML alias
+readers. The approved forms use schema 1. All 467 fast tests and 16 strict OpenSpec checks passed with the committed
+example fixture. The maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->

@@ -470,6 +470,15 @@ exclude a saved value, Ardent reports the conflict and preserves the declaration
 each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails to scan,
 fix it and retry the restriction change.
 
+To set an Integer range, press `p` on the property, unfold `value-type` with `l`, and press `e` on `min` or `max`. Both
+endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound
+to clear it. For example, with min 1 and max 5, you can save 1 or 5. Clearing min also permits 0. If fixed choices are
+present, each choice must fit within the range. Ardent rejects a tighter bound that would exclude a saved value or
+choice.
+
+In project and view YAML, write `value-type: {integer: {min: 1, max: 5}}` for a scalar or
+`value-type: {list: {integer: {min: 1, max: 5}}}` for list items.
+
 Press `d` on a property the node or tag declares to open a confirmation dialog. Enter deletes the declaration and its
 saved values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a
 list item, `d` removes just that occurrence.
