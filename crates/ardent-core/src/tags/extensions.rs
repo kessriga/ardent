@@ -34,6 +34,8 @@ pub(crate) struct TagExtension {
     pub(super) children: Vec<String>,
     #[serde(default)]
     pub(super) properties: Members,
+    #[serde(flatten)]
+    pub(super) values: super::fields::TagFields,
     #[serde(default, rename = "property-overrides")]
     pub(super) property_overrides: BTreeMap<String, PropertyOverride>,
 }
@@ -126,6 +128,11 @@ impl TagDefinitions {
                 }
             }
             if let Some(tag) = self.custom.get(id) {
+                if !extension.values.fields.is_empty() || !extension.values.owned_empty.is_empty() {
+                    return Err(format!(
+                        "{id}: store this project tag's field values in tag-definitions"
+                    ));
+                }
                 extension.validate(id, &tag.children, &tag.properties, tag.is_final)?;
             } else if builtins::description(id).is_some() {
                 extension.validate(id, &[], &Members::default(), true)?;

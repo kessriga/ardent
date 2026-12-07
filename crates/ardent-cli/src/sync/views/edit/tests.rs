@@ -789,6 +789,49 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         dir.join("config.yaml"),
     )?)?;
     assert_eq!(config.refs, entry.refs);
+    let both = MemberDefinition::draft(
+        ValueType::ReferenceList,
+        Some(
+            ["@[notes.md]", "@[notes.md#list.1]"]
+                .map(|v| DeclarationValue::Text(v.into()))
+                .into(),
+        ),
+        None,
+    );
+    let values = FieldValue::Texts(vec!["@[notes.md]".into(), "@[notes.md#list.1]".into()]);
+    let mut list = tag_target.clone();
+    list.field = "related-list".into();
+    list.row_name.clone_from(&list.field);
+    let EditKind::AddProperty { member, .. } = &mut list.kind else {
+        return Err("expected a property draft".into());
+    };
+    *member = both.clone();
+    save_edit(&session, &list, "", &|| true)?;
+    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
+        dir.join("config.yaml"),
+    )?)?;
+    assert_eq!(
+        config
+            .tag_definitions
+            .local_tag_field("review", "review.related-list")
+            .as_deref(),
+        Some(r#"["@[notes.md]","@[notes.md#list.1]"]"#)
+    );
+    list.entry = entry.id.clone().ok_or("missing entry id")?;
+    list.kind = EditKind::AddProperty {
+        owner: PropertyOwner::Node {
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+        },
+        member: both,
+    };
+    save_edit(&session, &list, "", &|| true)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(view.entries[0].fields["@self.related-list"], values);
+    assert!(!view.entries[0].fields.contains_key("@self.related"));
+    assert_eq!(view.entries[0].refs, config.refs);
+    assert_eq!(config.refs.len(), 2);
+
     Ok(())
 }
 

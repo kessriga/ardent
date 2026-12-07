@@ -194,6 +194,13 @@ impl MemberDefinition {
         }
     }
 
+    /// Initial contents of a newly declared list, in authored choice order.
+    pub fn initial_list_value(&self) -> Option<crate::view::FieldValue> {
+        self.settings().0.item_type()?;
+        let items = self.fixed_choices().unwrap_or_default().to_vec();
+        Some(super::DeclarationValue::List(items).value())
+    }
+
     pub fn property_definition(&self) -> PropertyDefinition {
         let (kind, inline) = self.settings();
         let mut definition = PropertyDefinition::new(kind.type_name(), inline);
@@ -312,7 +319,7 @@ impl TagDefinitions {
             .chain(self.extensions.values().map(|tag| &tag.child_defaults))
             .flat_map(|defaults| defaults.values())
             .flat_map(|fields| fields.iter())
-            .chain(self.custom.values().flat_map(|tag| &tag.fields))
+            .chain(self.all_tag_fields().flat_map(|(_, tag)| &tag.fields))
             .filter_map(|(key, value)| {
                 let (_, member) = self.project_property_source(key)?;
                 let kind = member.settings().0;

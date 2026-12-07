@@ -2,73 +2,29 @@ use std::borrow::Cow;
 
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::ValueType;
-use ardent_core::view::FieldValue;
 
 use super::{Contents, Document, Field, Page, PropertyCursor, PropertyList, Row, property};
 
-pub(super) struct OrdinaryList {
-    kind: ValueType,
-    choices: Vec<FieldValue>,
+pub(super) fn ordinary_kind(
+    doc: &Document,
+    declaration: Option<&str>,
+    contents: &Contents,
+) -> Option<ValueType> {
+    let kind = match contents {
+        Contents::TagField(_, kind) => *kind,
+        Contents::ChildDefault(_, _, field) => field.kind,
+        Contents::Scalar => doc.definition(declaration?)?.kind()?,
+        _ => return None,
+    };
+    kind.item_type().map(|_| kind)
 }
 
-impl OrdinaryList {
-    pub(super) fn for_row(
-        doc: &Document,
-        declaration: Option<&str>,
-        contents: &Contents,
-        value: &str,
-    ) -> Option<Self> {
-        let definition = declaration.and_then(|key| doc.definition(key));
-        let kind = match contents {
-            Contents::TagField(_, kind) => *kind,
-            Contents::ChildDefault(_, _, field) => field.kind,
-            Contents::Scalar => definition.as_ref()?.kind()?,
-            _ => return None,
-        };
-        kind.item_type()?;
-        let choices = definition
-            .filter(|_| matches!(value, "" | "[]"))
-            .and_then(|d| d.allowed_values)
-            .unwrap_or_default();
-        Some(Self { kind, choices })
-    }
-
-    pub(super) fn expandable(&self, value: &str) -> bool {
-        !self.choices.is_empty() || !matches!(value, "" | "[]")
-    }
-
-    pub(super) fn fields(&self, value: &str) -> Vec<Field> {
-        let item_kind = self.kind.choice_kind();
-        if !self.choices.is_empty() {
-            return self
-                .choices
-                .iter()
-                .filter_map(|v| item_kind.display(v))
-                .enumerate()
-                .map(|(index, text)| {
-                    let text = if item_kind == ValueType::String && text.is_empty() {
-                        "\"\"".into()
-                    } else {
-                        text
-                    };
-                    (
-                        format!("@choice/{index}"),
-                        property("allowed value", text),
-                        None,
-                        Contents::Scalar,
-                    )
-                })
-                .collect();
-        }
-        let Some(items) = self
-            .kind
-            .list_parse(value)
-            .and_then(|v| self.kind.list_items(&v))
-        else {
-            return Vec::new();
-        };
-        item_fields(item_kind, items.iter().filter_map(|v| item_kind.display(v)))
-    }
+pub(super) fn ordinary_fields(kind: ValueType, value: &str) -> Vec<Field> {
+    let Some(items) = kind.list_parse(value).and_then(|v| kind.list_items(&v)) else {
+        return Vec::new();
+    };
+    let item_kind = kind.choice_kind();
+    item_fields(item_kind, items.iter().filter_map(|v| item_kind.display(v)))
 }
 
 pub(super) fn item_fields(

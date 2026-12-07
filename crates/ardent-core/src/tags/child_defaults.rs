@@ -174,8 +174,7 @@ impl TagDefinitions {
         key: &'a str,
     ) -> impl Iterator<Item = (&'a str, FieldValue)> {
         let fields = self
-            .custom
-            .iter()
+            .all_tag_fields()
             .filter_map(move |(id, tag)| Some((id.as_str(), tag.fields.get(key)?.value())));
         let selection = self
             .declared_property_definition(key)

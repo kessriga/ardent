@@ -55,6 +55,10 @@ Use schema 1 to declare a list with `value-type: list<integer>` or the correspon
 Persist its items in a YAML sequence. Keep order, duplicate items, numeric values and literal String text. Use a JSON
 array where creation or action arguments require a text representation. Both formats preserve item boundaries.
 
+When the reader creates a restricted list, write its entered choices to both the declaration and its owner's field in
+one edit. A node stores its own list in its anchored entry. A project-defined tag stores its list in `tag-definitions`,
+and a format tag uses `tag-extensions`. Subsequent list edits change the saved sequence independently of its choices.
+
 A list's fixed choices restrict individual items. Each occurrence counts as a use during replacement. A required list
 needs at least one item. Tag and Reference items use the same eligibility rules as their scalar counterparts. Capture
 references by node identity in tag fields, named child defaults, and node values. Each String item stays literal.

@@ -482,10 +482,12 @@ tag-definitions:
       review.scores: [2, 1, 2]
 ```
 
+For a list declared on a format tag, place the same qualified `fields` mapping under that tag in `tag-extensions`.
+
 In the property viewer, choose `List` as the value type, then choose its scalar item type. For example, choose `String`
-to create a `List<String>`. If you select `Fixed options`, the values you enter are the choices offered when you add an
-item. An empty list with fixed choices unfolds to show each allowed value. Press `o` and choose one to add it. Once the
-list has items, unfolding shows them in their saved order.
+to create a `List<String>`. If you select `Fixed options`, Ardent saves the values you enter as both the allowed choices
+and the starting items, in order. Unfolding the property shows its current items. To inspect the choices, press `p` on
+the property and unfold `allowed-values`. Removing an item from the property keeps it available in the picker.
 
 Unfold the list to select its items. Press `o` to add the first item to an empty list. An edit on an inheriting node
 keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and

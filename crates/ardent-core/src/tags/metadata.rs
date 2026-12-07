@@ -56,9 +56,8 @@ impl TagDefinitions {
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
         if self
-            .custom
-            .get(owner)
-            .is_some_and(|tag| tag.owned_empty.contains(key))
+            .owned_empty_tag_fields(owner)
+            .is_some_and(|fields| fields.contains(key))
         {
             return None;
         }
@@ -67,7 +66,7 @@ impl TagDefinitions {
     }
 
     pub fn local_tag_field(&self, owner: &str, key: &str) -> Option<String> {
-        let value = self.custom.get(owner)?.fields.get(key)?;
+        let value = self.tag_fields(owner)?.fields.get(key)?;
         self.declared_property_definition(key)?
             .kind()?
             .display(&value.value())
@@ -116,10 +115,12 @@ impl TagDefinitions {
                 .into_iter()
                 .chain(tags.iter().map(String::as_str)),
             |owner| {
-                if let Some(tag) = self.custom.get(owner) {
-                    if key == "tag.color" {
+                if key == "tag.color" {
+                    if let Some(tag) = self.custom.get(owner) {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
-                    } else if tag.owned_empty.contains(key) {
+                    }
+                } else if let Some(tag) = self.tag_fields(owner) {
+                    if tag.owned_empty.contains(key) {
                         inherited = None;
                     } else if let Some(value) = tag.fields.get(key) {
                         inherited = Some(value.value());

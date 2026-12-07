@@ -45,12 +45,10 @@ fn target(section: &str, key: &str) -> EditTarget {
     }
 }
 
-#[test]
-fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Result<()> {
-    use ardent_core::properties::PropertyOwner;
-    use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+const SHARED_PROPERTIES: &str = "schema: 1\nformats: {rust: {}} # enabled\ntag-definitions:\n  review: {color: '#888888', properties: &shared {score: integer}}\n  issue: {color: '#008888', properties: *shared}\n";
 
-    let original = "schema: 1\nformats: {rust: {}} # enabled\ntag-definitions:\n  review: {color: '#888888', properties: &shared {score: integer}}\n  issue: {color: '#008888', properties: *shared}\n";
+fn extensible_format() -> TagDefinitions {
+    use ardent_core::tags::FormatTag;
     let mut formats = TagDefinitions::default();
     formats.extend_format_metadata(
         [(
@@ -62,7 +60,15 @@ fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Res
         )]
         .into(),
     );
+    formats
+}
 
+#[test]
+fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Result<()> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::{MemberDefinition, ValueType};
+    let original = SHARED_PROPERTIES;
+    let formats = extensible_format();
     let extended =
         format!("{original}tag-extensions:\n  review: {{properties: {{extra: boolean}}}}\n");
     for (source, owner, section) in [
@@ -102,6 +108,119 @@ fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Res
         );
         assert!(saved.contains("# enabled"));
         assert!(definition_edit::edit(&saved, &add, "", &formats).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn list_created_on_a_format_tag_preserves_values_across_edits() -> io::Result<()> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::{DeclarationValue, MemberDefinition, ValueType};
+    let original = SHARED_PROPERTIES;
+    let formats = extensible_format();
+    let owner = "rust.struct";
+    let mut list = target("tag-extensions", "labels");
+    list.kind = EditKind::AddProperty {
+        owner: PropertyOwner::Tag(owner.into()),
+        member: MemberDefinition::draft(
+            ValueType::StringList,
+            Some(["b", "a"].map(|v| DeclarationValue::Text(v.into())).into()),
+            None,
+        ),
+    };
+    let saved = definition_edit::edit(original, &list, "", &formats)?;
+    let key = format!("{owner}.labels");
+    let before = r#"["b","a"]"#;
+    let mut field = target("tag-extensions", &key);
+    field.row_name = key.clone();
+    field.original = before.into();
+    field.kind = EditKind::TagField {
+        owner: owner.into(),
+        local: Some(before.into()),
+    };
+    let edited = definition_edit::edit(&saved, &field, r#"["a"]"#, &formats)?;
+    assert!(definition_edit::edit(&edited, &field, "[]", &formats).is_err());
+    let mut reopened = Config::browse_settings(&edited)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    reopened.use_format_metadata(&formats);
+    assert_eq!(
+        reopened.local_tag_field(owner, &key).as_deref(),
+        Some(r#"["a"]"#)
+    );
+    assert_eq!(
+        reopened.project_property_source(&key).ok_or_else(stale)?.0,
+        "tag-extensions"
+    );
+    assert_eq!(
+        reopened.tag_property_value(owner, &key).as_deref(),
+        Some(r#"["a"]"#)
+    );
+    assert!(saved.contains("# enabled"));
+    Ok(())
+}
+
+#[test]
+fn lists_seed_typed_values_on_a_custom_tag_when_declarations_are_extended() -> io::Result<()> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::{DeclarationValue, MemberDefinition, ValueType};
+    let formats = TagDefinitions::default();
+    let extended = format!(
+        "{SHARED_PROPERTIES}tag-extensions:\n  review: {{properties: {{extra: boolean}}}}\n"
+    );
+    for (name, kind, choices, expected) in [
+        (
+            "ordered",
+            ValueType::IntegerList,
+            Some(vec![
+                DeclarationValue::Integer(3),
+                DeclarationValue::Integer(-2),
+            ]),
+            Some("[3,-2]"),
+        ),
+        (
+            "flags",
+            ValueType::BooleanList,
+            Some(vec![
+                DeclarationValue::Flag(false),
+                DeclarationValue::Flag(true),
+            ]),
+            Some("[false,true]"),
+        ),
+        (
+            "labels",
+            ValueType::TagList,
+            Some(vec![
+                DeclarationValue::Text("issue".into()),
+                DeclarationValue::Text("review".into()),
+            ]),
+            Some(r#"["issue","review"]"#),
+        ),
+        ("empty", ValueType::StringList, None, Some("[]")),
+        (
+            "scalar",
+            ValueType::Integer,
+            Some(vec![DeclarationValue::Integer(1)]),
+            None,
+        ),
+    ] {
+        let mut add = target("tag-extensions", name);
+        add.kind = EditKind::AddProperty {
+            owner: PropertyOwner::Tag("review".into()),
+            member: MemberDefinition::draft(kind, choices, None),
+        };
+        let saved = definition_edit::edit(&extended, &add, "", &formats)?;
+        let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
+        let key = format!("review.{name}");
+        assert_eq!(
+            config
+                .tag_definitions
+                .local_tag_field("review", &key)
+                .as_deref(),
+            expected,
+            "{name}"
+        );
+        assert_eq!(config.tag_definitions.local_tag_field("issue", &key), None);
     }
     Ok(())
 }

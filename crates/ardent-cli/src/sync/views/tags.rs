@@ -129,8 +129,11 @@ pub(super) fn validate_config_references(
                 format!("target does not carry #{required}")
             }
         };
+        let section = definitions
+            .tag_field_section(owner)
+            .ok_or_else(|| io::Error::other(format!("Missing field owner #{owner}")))?;
         return Err(io::Error::other(format!(
-            "config.yaml: tag-definitions.{owner}.fields.{key}: @[{path}]: {reason}"
+            "config.yaml: {section}.{owner}.fields.{key}: @[{path}]: {reason}"
         )));
     }
     Ok(())
@@ -338,6 +341,26 @@ mod tests {
     use super::*;
     use ardent_core::config::Config;
     use ardent_core::view::Status;
+
+    #[test]
+    fn reference_diagnostic_identifies_the_extension_that_owns_the_value() -> io::Result<()> {
+        let config = Config::from_yaml(
+            "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {links: list<reference>}\n    fields: {demo.item.links: ['@[missing.md]']}\n"
+        ).map_err(io::Error::other)?;
+        let error = validate_config_references(
+            &Candidates::new(),
+            &config.tag_definitions,
+            &AnchorIndex::new([]),
+            &[],
+        )
+        .expect_err("missing reference target");
+        assert!(
+            error
+                .to_string()
+                .contains("tag-extensions.demo.item.fields.demo.item.links: @[missing.md]")
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_deleted_tag_field_requires_matching_stored_metadata() -> io::Result<()> {

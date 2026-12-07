@@ -217,13 +217,20 @@ bindings are defaults.
 - **THEN** the next picker offers String, Boolean, Integer, Number, Tag and Reference as item types
 - **AND** selecting an item type continues to the restriction prompt and determines the type of the saved list
 
-#### Scenario: Inspect fixed choices on an empty list
+#### Scenario: Create a restricted list
 
-- **GIVEN** item.2 declares a List of String with fixed choices `asdf` and `zcxv` and has no saved items
-- **WHEN** the reader unfolds its list row
-- **THEN** the viewer labels both choices as allowed values and preserves the empty list
+- **WHEN** the reader creates a List of String with fixed choices `asdf` and `zcxv`
+- **THEN** the declaration offers both choices and its owner starts with both items in the entered order
+- **WHEN** the reader removes the second item and reopens the viewer
+- **THEN** unfolding the property shows only `asdf` and the picker still offers both choices
+
+#### Scenario: Inspect a saved list with fixed choices
+
+- **GIVEN** item.2 has an empty List of String with two allowed choices
+- **WHEN** the reader opens the property viewer
+- **THEN** the list has no item rows and the declaration's `allowed-values` lists both choices
 - **WHEN** the reader appends `zcxv` and reopens the viewer
-- **THEN** unfolding the same row shows the single saved item `zcxv`
+- **THEN** unfolding the property shows the single saved item `zcxv`
 
 #### Scenario: Select a list header
 

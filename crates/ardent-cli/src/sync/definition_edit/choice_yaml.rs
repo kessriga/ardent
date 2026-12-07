@@ -159,6 +159,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn list_choice_replacement_reaches_values_owned_by_an_extension() -> io::Result<()> {
+        let config = r#"schema: 1
+tag-extensions:
+  demo.item:
+    properties: {labels: {value-type: list<string>, allowed-values: [old, keep]}}
+    fields: {demo.item.labels: [old, keep, old]}
+tag-definitions:
+  review:
+    properties: {labels: list<string>}
+    fields: {review.labels: [old]}
+"#;
+        let member = serde_json::from_value(
+            json!({"value-type": "list<string>", "allowed-values": ["new", "keep"]}),
+        )?;
+        let text = edit(
+            config,
+            "demo.item.labels",
+            "tag-extensions",
+            &member,
+            |value| {
+                assert_eq!(
+                    value,
+                    &FieldValue::Texts(["old", "keep", "old"].map(String::from).into())
+                );
+                Ok(FieldValue::Texts(
+                    ["new", "keep", "new"].map(String::from).into(),
+                ))
+            },
+        )?;
+        let data = yaml::read_project_record::<Value>(&text).map_err(io::Error::other)?;
+        assert_eq!(
+            data["tag-extensions"]["demo.item"]["fields"]["demo.item.labels"],
+            json!(["new", "keep", "new"])
+        );
+        assert_eq!(
+            data["tag-definitions"]["review"]["fields"]["review.labels"],
+            json!(["old"])
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_rename_updates_qualified_fields_and_defaults_and_preserves_a_shared_declaration()
     -> io::Result<()> {
         let text = r##"schema: 1

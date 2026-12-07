@@ -258,14 +258,8 @@ struct CustomTag {
     description: Option<String>,
     #[serde(default)]
     properties: Members,
-    #[serde(default)]
-    fields: BTreeMap<String, DeclarationValue>,
-    #[serde(
-        default,
-        rename = "owned-empty",
-        deserialize_with = "crate::view::read_owned_empty"
-    )]
-    owned_empty: BTreeSet<String>,
+    #[serde(flatten)]
+    values: fields::TagFields,
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {

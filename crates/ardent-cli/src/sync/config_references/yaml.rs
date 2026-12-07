@@ -402,10 +402,12 @@ tag-extensions:
   review:
     properties: {extra: 'list<reference>'}
     child-defaults: {note: {review.extra: ['@[old]']}}
+  demo.item:
+    fields: {review.peers: ['@[old]', '@[keep]'], review.words: ['@[old]']}
 "##;
         assert_eq!(
             occurrences(config)?.iter().filter(|p| *p == "old").count(),
-            5
+            6
         );
         let rewritten = rewrite(
             config,
@@ -429,6 +431,10 @@ tag-extensions:
         assert_eq!(
             review["child-defaults"]["note"]["review.words"],
             serde_json::json!(["@[old]"])
+        );
+        assert_eq!(
+            document["tag-extensions"]["demo.item"]["fields"],
+            serde_json::json!({"review.peers": ["@[new]", "@[keep]"], "review.words": ["@[old]"]})
         );
         assert_eq!(
             document["tag-extensions"]["review"]["child-defaults"]["note"]["review.extra"],

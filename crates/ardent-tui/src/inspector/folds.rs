@@ -32,7 +32,7 @@ pub(crate) struct Row<'a> {
     pub path: Vec<String>,
     pub declaration: Option<String>,
     pub node_property: Option<(usize, usize)>,
-    ordinary_list: Option<lists::OrdinaryList>,
+    ordinary_list: Option<tags::ValueType>,
     contents: Contents,
     tag_leaf: bool,
 }
@@ -123,8 +123,7 @@ impl<'a> Row<'a> {
                 .cloned()
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
-        let ordinary_list =
-            lists::OrdinaryList::for_row(doc, declaration.as_deref(), &contents, &field.value);
+        let ordinary_list = lists::ordinary_kind(doc, declaration.as_deref(), &contents);
         Self {
             section: None,
             ordinary_list,
@@ -368,12 +367,13 @@ impl Row<'_> {
                 }
                 (_, Contents::TagField(owner, _)) => {
                     let key = self.declaration.as_ref()?;
+                    doc.tag_definitions.tag_field_kind(owner, key)?;
                     (
                         EditKind::TagField {
                             owner: owner.clone(),
                             local: doc.tag_definitions.local_tag_field(owner, key),
                         },
-                        "tag-definitions",
+                        doc.tag_definitions.tag_field_section(owner)?,
                         key.as_str(),
                         key.as_str(),
                         self.property.value.clone(),
@@ -414,8 +414,8 @@ impl Row<'_> {
         if self.tag_value().is_some() {
             return !self.tag_leaf;
         }
-        if let Some(list) = &self.ordinary_list {
-            return list.expandable(&self.property.value);
+        if self.ordinary_list.is_some() {
+            return !matches!(self.property.value.as_str(), "" | "[]");
         }
         if let Contents::FixedChoices(_, _, entries) | Contents::List(_, entries) = &self.contents {
             return !entries.is_empty();
@@ -810,12 +810,8 @@ impl<'a> Projection<'a, '_> {
 
     fn field(&mut self, root: usize, parent: &[String], field: Field, ancestors: &mut Vec<String>) {
         let (id, field, declaration, contents) = field;
-        let ordinary_list = lists::OrdinaryList::for_row(
-            &self.page.document,
-            declaration.as_deref(),
-            &contents,
-            &field.value,
-        );
+        let ordinary_list =
+            lists::ordinary_kind(&self.page.document, declaration.as_deref(), &contents);
         let mut path = parent.to_vec();
         path.push(id);
         self.append(
@@ -865,7 +861,9 @@ impl<'a> Projection<'a, '_> {
             row.contents = contents;
         }
         let fields = match &mut row.contents {
-            _ if open && let Some(list) = &row.ordinary_list => list.fields(&row.property.value),
+            _ if open && let Some(kind) = row.ordinary_list => {
+                lists::ordinary_fields(kind, &row.property.value)
+            }
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Children(nodes) if open => nodes

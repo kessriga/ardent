@@ -239,7 +239,7 @@ impl Affected {
 
     fn project_tags(&mut self, defs: &TagDefinitions, key: &str) -> io::Result<()> {
         let (owner, _) = key.rsplit_once('.').ok_or_else(stale)?;
-        for tag in defs.assignable_tags() {
+        for tag in defs.tag_names() {
             if tag != owner
                 && defs.tag_field_kind(tag, key).is_some()
                 && defs.local_tag_field(tag, key).is_none()

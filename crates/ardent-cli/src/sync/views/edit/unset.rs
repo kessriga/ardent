@@ -114,6 +114,11 @@ fn apply_to_entry(
             entry
                 .properties
                 .insert(target.field.clone(), member.clone());
+            if let Some(value) = member.initial_list_value() {
+                entry
+                    .fields
+                    .insert(format!("@self.{}", target.field), value);
+            }
             if matches!(member, MemberDefinition::Detailed {
                 kind: ValueType::Reference | ValueType::ReferenceList, allowed_values: Some(choices), ..
             } if !choices.is_empty())

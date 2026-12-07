@@ -67,6 +67,17 @@ value SHALL be a flat YAML sequence of items of the declared type.
 - **WHEN** a reader saves a list containing repeated integers or String items containing commas
 - **THEN** reopening restores the same sequence, item types and boundaries
 
+### Requirement: Store typed field values on a format tag extension
+
+A schema 1 project SHALL accept qualified project property values in `fields` on a format tag under `tag-extensions`.
+Type checks, ownership and prototype lookup SHALL follow the same rules as on a project-defined tag.
+
+#### Scenario: Reopen a list supplied by a format tag extension
+
+- **GIVEN** a format tag extension declares an integer list with fixed choices and supplies `[2, 1]` in `fields`
+- **WHEN** the project is reopened
+- **THEN** the tag and its inheriting nodes read the saved integers in order
+
 ## MODIFIED Requirements
 
 ### Requirement: Record a pending source and tag view creation

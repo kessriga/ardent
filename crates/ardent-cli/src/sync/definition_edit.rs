@@ -210,6 +210,19 @@ fn edit_with(
                 .map_err(io::Error::other)?
                 .ok_or_else(stale)?;
             mapping.set(name.as_str(), field);
+            if let Some(value) = member.initial_list_value() {
+                let key = format!("{owner}.{name}");
+                let section = expected
+                    .tag_definitions
+                    .tag_field_section(owner)
+                    .ok_or_else(stale)?;
+                expected
+                    .tag_definitions
+                    .set_typed_tag_field(owner, &key, value.clone())
+                    .map_err(io::Error::other)?;
+                let (fields, resolved) = mapping_at(&doc, section, [owner.as_str(), "fields"])?;
+                child_default::set_value(&doc, &fields, &resolved, &key, Some(value))?;
+            }
         }
         EditKind::Declaration { field, local } => {
             declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
@@ -217,7 +230,8 @@ fn edit_with(
         EditKind::TagField { owner, local } => {
             let key = target.field.as_str();
             let defs = &mut expected.tag_definitions;
-            if target.entry != "tag-definitions"
+            let section = defs.tag_field_section(owner).ok_or_else(stale)?;
+            if target.entry != section
                 || target.row_name != key
                 || defs.local_tag_field(owner, key).as_ref() != local.as_ref()
                 || defs.tag_property_value(owner, key).unwrap_or_default() != target.original
@@ -240,7 +254,7 @@ fn edit_with(
             };
             let keys = defs.owned_empty_tag_fields(owner).ok_or_else(stale)?;
             if was_empty != keys.contains(key) {
-                let (mapping, _) = mapping_at(&doc, "tag-definitions", [owner.as_str()])?;
+                let (mapping, _) = mapping_at(&doc, section, [owner.as_str()])?;
                 if keys.is_empty() {
                     mapping.remove("owned-empty");
                 } else {
@@ -251,8 +265,7 @@ fn edit_with(
                 }
             }
             if typed.is_some() || local.is_some() {
-                let (mapping, resolved) =
-                    mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
+                let (mapping, resolved) = mapping_at(&doc, section, [owner.as_str(), "fields"])?;
                 child_default::set_value(&doc, &mapping, &resolved, key, typed)?;
             }
         }
@@ -293,13 +306,16 @@ pub(in crate::sync) fn inheritance_config(
     let doc = file.document().ok_or_else(stale)?;
     for (owner, copy) in detached {
         let key = target.field.as_str();
+        let section = expected
+            .tag_definitions
+            .tag_field_section(owner)
+            .ok_or_else(stale)?;
         if let Some(copy) = copy {
             expected
                 .tag_definitions
                 .set_typed_tag_field(owner, key, copy.clone())
                 .map_err(io::Error::other)?;
-            let (fields, resolved) =
-                mapping_at(&doc, "tag-definitions", [owner.as_str(), "fields"])?;
+            let (fields, resolved) = mapping_at(&doc, section, [owner.as_str(), "fields"])?;
             child_default::set_value(&doc, &fields, &resolved, key, Some(copy.clone()))?;
         } else {
             expected
@@ -310,7 +326,7 @@ pub(in crate::sync) fn inheritance_config(
                 .tag_definitions
                 .owned_empty_tag_fields(owner)
                 .ok_or_else(stale)?;
-            let (mapping, _) = mapping_at(&doc, "tag-definitions", [owner.as_str()])?;
+            let (mapping, _) = mapping_at(&doc, section, [owner.as_str()])?;
             mapping.set(
                 "owned-empty",
                 YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
