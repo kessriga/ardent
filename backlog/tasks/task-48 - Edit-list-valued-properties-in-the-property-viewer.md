@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 17:59'
+updated_date: '2026-12-07 18:16'
 labels: []
 dependencies: []
 references:
@@ -68,4 +68,7 @@ Verified required integer-list input during Rust node creation, edits on final o
 literal String lists after a rename, and schema 6 recovery after cache loss. Conflicting writes preserve the recovery
 receipt and external edits. Custom tags can clear and restore their color. The Boolean declaration settings required,
 inline, inherit-value and enabled retain concrete values.
+
+Property rows now occupy one line in the viewer and inline. A terminal check on root.tags showed its description ending
+in three dots, allowed-values: [], and a project tag in the assignment picker.
 <!-- SECTION:NOTES:END -->

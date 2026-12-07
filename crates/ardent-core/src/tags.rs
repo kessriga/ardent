@@ -722,7 +722,8 @@ impl TagDefinitions {
         definition
     }
 
-    fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
+    /// Metadata as declared by its owner, before the editor resolves available tag choices.
+    pub fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
         let (owner, name) = key.rsplit_once('.')?;
         let extension = self.extensions.get(owner);
         let mut definition = builtins::property(key).or_else(|| {

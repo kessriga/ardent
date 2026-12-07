@@ -197,7 +197,7 @@ impl Document {
         self.property_definitions
             .get(key)
             .cloned()
-            .or_else(|| self.tag_definitions.property_definition(key))
+            .or_else(|| self.tag_definitions.declared_property_definition(key))
     }
 
     /// Return the declaration as displayed on this row. Legacy providers set visibility per row.
@@ -262,24 +262,11 @@ impl Page {
                 Vec::new(),
             ),
             (InspectionKind::Property, None) if let Some(key) = row.declaration.as_deref() => {
-                let mut definition = if let Some((node, index)) = row.node_property {
+                let definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
                 } else {
                     self.document.definition(key)?
                 };
-                if let Some(member) = self
-                    .document
-                    .local_declaration(key)
-                    .map(|(_, m)| m)
-                    .or_else(|| {
-                        self.document
-                            .tag_definitions
-                            .project_property_source(key)
-                            .map(|(_, m)| m)
-                    })
-                {
-                    definition.allowed_values = member.property_definition().allowed_values;
-                }
                 (
                     InspectionSubject::Property(key.into()),
                     folds::property_fields(definition, key, &self.document.tag_definitions),
@@ -896,6 +883,24 @@ mod tests {
     }
 
     #[test]
+    fn inspecting_root_tags_shows_the_declared_restriction() {
+        let load = |_: &str| {
+            let mut doc = editing_document("tomorrow")?;
+            doc.declarations.insert((1, 1), "root.tags".into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Tab, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(screen.contains("root.tags properties"), "{screen}");
+        assert!(screen.contains("value-type: List<Tag>"), "{screen}");
+        assert!(screen.contains("allowed-values: []"), "{screen}");
+    }
+
+    #[test]
     fn a_long_description_can_be_paged_and_inspected_as_a_declaration() {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
@@ -918,7 +923,12 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 40, 8);
         let (first, mut page) = screen(&browser);
         assert!(page.more);
-        for _ in 0..20 {
+        assert!(
+            first
+                .iter()
+                .any(|row| row.contains("> ⚬ description:") && row.contains("..."))
+        );
+        for _ in 0..100 {
             if !page.more {
                 break;
             }
@@ -938,7 +948,7 @@ mod tests {
             Err(io::Error::other("unexpected edit"))
         });
         assert!(!wide(&browser).0.join("\n").contains("END"));
-        for _ in 0..20 {
+        for _ in 0..100 {
             browser.key(PageUp, page.page_height, false, &load);
         }
         assert_eq!(screen(&browser).0, first);

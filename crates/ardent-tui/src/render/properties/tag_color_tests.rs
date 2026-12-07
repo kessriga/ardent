@@ -241,7 +241,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
             (0..buffer.area.width)
                 .map(|x| buffer[(x, y)].symbol())
                 .collect::<String>()
-                .contains("description:")
+                .contains("descrip")
         })
     };
     let before = description_row(&modal(&browser, 24)?).expect("description below tags");

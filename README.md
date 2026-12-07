@@ -240,8 +240,9 @@ shows the value type `Integer`, the `inline` setting and the description. Press 
 opens `#property`. On an action or argument entry, it opens `#action` or `#argument`. Esc returns to the row you
 selected. Press `p` on `children` to open the `tag.children` declaration. Unfold it, select a child and press `p` to
 open its own properties. On a tag definition, the same key opens the child’s defaults. A child supplied solely by a
-project tag has type `#node`. Select any other property directly and press `p` for its declaration. Use Page Down and
-Page Up to read long scalar values.
+project tag has type `#node`. Select any other property directly and press `p` for its declaration. Each property
+occupies one line. A value that continues beyond the available width ends with `...`. In the viewer, use Page Down and
+Page Up to read a long scalar on that same row.
 
 On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
 `review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept
@@ -353,7 +354,8 @@ needs an eligible target. The same rules apply when creating a node that require
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
 you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
-project's known tags.
+project's known tags. For `List<Tag>`, this rule applies to each item. For example, `root.tags` shows
+`allowed-values: []` and its editor offers the current tags.
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
@@ -727,10 +729,9 @@ Press Tab again to reopen the group. The cursor stays on the separator. Shift+Ta
 any are open and moves the cursor to its group’s separator if folding hides the selection. Press Shift+Tab again to
 unfold them. Only the top level of the current property viewer has separators.
 
-Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
-descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
-declarations and arguments in the inspector follow the same rule. Long node paths also end with `…` in the property
-viewer and move picker. Press `l` to read the full path and `h` to fold it again.
+Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` In the action
+menu, press `l` to read the full description or path and `h` to fold it again. In the property viewer, unfold a long
+node path with `l`, then use Page Down and Page Up to read across it.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and

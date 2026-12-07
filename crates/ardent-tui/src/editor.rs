@@ -718,7 +718,9 @@ impl Page {
         let Some((key, fallback)) = self.choice_declaration(target) else {
             return Ok(None);
         };
-        let definition = doc.definition(&key);
+        let definition = doc
+            .definition(&key)
+            .map(|d| doc.tag_definitions.resolve_member_choices(d));
         let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
             return Ok(None);
         };

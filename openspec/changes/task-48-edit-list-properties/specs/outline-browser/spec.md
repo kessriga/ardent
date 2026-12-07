@@ -15,6 +15,8 @@ text fields SHALL keep the text editor. These dropdowns SHALL use the same borde
 - **AND** a Tag property without a restriction offers the known tag IDs
 - **AND** a nonempty fixed list restricts choices in declaration order. An empty fixed list uses the ordinary editor or
   eligible Tag choices
+- **AND** inspecting `root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags, including
+  newly declared ones
 - **AND** a required property omits the empty string even if it appears in the declared choices
 - **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
 
@@ -51,6 +53,145 @@ SHALL still permit changes to these settings.
 - **WHEN** a reader opens `allowed-values` on a project tag or node-local declaration with `e`, adds a typed choice and
   saves
 - **THEN** the picker immediately offers the new choice in order and still offers it after reopening
+
+### Requirement: Navigate and edit properties in the modal
+
+The modal SHALL use the configured property list actions for previous, next and edit. Movement SHALL stop at the list
+boundaries and keep the selected row visible. The modal SHALL distinguish writable and read-only rows as the inline list
+does. Editing SHALL use the existing editor and validation for the selected property. Saving or discarding a draft SHALL
+return to its row in the modal when the target still exists.
+
+#### Scenario: Navigate a long list
+
+- **WHEN** the reader uses Down or `j` to pass the last row that fits in the window
+- **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
+- **AND** the outline selection and source reading position stay in place
+
+#### Scenario: Keep a read-only property selected on refresh
+
+- **WHEN** the reader selects a read-only property and a refresh inserts another row above it
+- **THEN** the same property stays selected if it can still be identified
+- **AND** an unchanged value keeps its page, while an updated value is shown from the start
+
+#### Scenario: Read a long property
+
+- **WHEN** the reader selects a scalar property whose name and value are wider than the modal
+- **THEN** the selected row stays on one line and ends with `...`. Inline, unselected and nested properties use the same
+  truncation
+- **AND** Page Down and Page Up reveal consecutive portions of the value on that row without moving the selection
+
+#### Scenario: Use remapped property actions
+
+- **WHEN** the reader uses a custom next-property binding and then a custom edit binding
+- **THEN** the modal selects the next row and opens its editor if it is writable
+
+#### Scenario: Respect the selected property's editor
+
+- **WHEN** the reader presses the default edit key `e` on a source property
+- **THEN** that row stays selected and no editor opens
+- **AND** editing a configured formula opens its existing formula editor above the list
+
+#### Scenario: Correct a rejected value
+
+- **WHEN** a writable stored row's editor rejects a draft
+- **THEN** the reader can see the reason and correct the draft even in a four-row terminal
+- **AND** saving a valid replacement returns to the same modal row with its updated value
+
+#### Scenario: Show a formula error once
+
+- **WHEN** the formula editor rejects a draft opened from the property list
+- **THEN** the reason appears once in the formula editor
+
+#### Scenario: Select a list summary
+
+- **WHEN** the selected property contains a list wider than the modal
+- **THEN** its summary occupies one row and unfolding it reveals the individual entries
+
+#### Scenario: Discover the property window controls
+
+- **WHEN** a reader opens the property list or a nested inspection with hints enabled
+- **THEN** the footer shows the configured bindings for navigating, folding values, inspecting properties and tags,
+  toggling one group or all groups, and closing the viewer
+- **AND** during value entry it shows the active editor’s controls
+- **AND** short windows give priority to property values and diagnostics
+
+### Requirement: Inspect properties by contributor
+
+Root values SHALL stay unfolded without a separator. Other inherited properties SHALL appear once under the first direct
+contributor that supplies them, starting with the subject’s type and continuing through its listed tags in order. Local,
+view and computed rows SHALL retain their groups. Only top-level groups SHALL have selectable separators. The viewer
+SHALL provide configurable bindings to toggle one group (Tab) or all groups with separators (Shift+Tab).
+
+#### Scenario: Inspect an action choice
+
+- **WHEN** the reader views an action in the expanded actions property or the action menu
+- **THEN** the row shows the action name followed by its description
+- **AND** each choice, including disabled choices, shows its target, arguments and declaring tags
+- **AND** the arguments row lists names in order and unfolds to show their available details
+
+#### Scenario: Fold the selected property's group
+
+- **WHEN** a reader selects `final` in the `#tag` group of the `#action` definition and presses Tab
+- **THEN** the group’s properties disappear and `>` selects its separator, which reads `#tag...`
+- **AND** pressing Tab on the folded separator reopens the group and keeps `>` on that separator
+- **AND** pressing Tab on the open separator folds the group again and keeps the separator selected
+
+#### Scenario: Navigate between groups
+
+- **WHEN** the reader presses `j` or Down at the last property before a top-level separator
+- **THEN** the cursor selects that separator and pressing `k` or Up returns to the preceding property
+
+#### Scenario: Fold and unfold all groups
+
+- **WHEN** the reader presses Shift+Tab with some groups unfolded and others folded
+- **THEN** only the root values and folded separators remain at that level
+- **AND** if folding hides the selection, `>` moves to the separator of the group that contained it
+- **AND** pressing Shift+Tab again unfolds every group with a separator
+- **AND** the root values stay visible through both keypresses
+
+#### Scenario: Inspect a reviewed Rust function
+
+- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` separator
+- **AND** pressing `t` on the `#review` reference opens its definition with a separator for `#issue`
+- **AND** unfolding that reference in place shows the same property values and order without separators
+
+#### Scenario: Unfold an action in place
+
+- **WHEN** a reader unfolds `actions` and then `@set-property`
+- **THEN** the action row reads `@set-property: Sets a source property on a node.`
+- **AND** the expanded rows include `tag.final` in the same order as opening the action with `p`
+- **AND** the expansion and any further inline expansions show no separators
+
+#### Scenario: Read a long description
+
+- **WHEN** an action, argument or property declaration has a description that exceeds the width of its list row
+- **THEN** the property viewer shows a single row ending in `...`, including after selection or expansion
+- **AND** in the action menu, the preview ends at a word boundary with `…` and unfolding the entry reveals the full
+  description with word wrapping
+- **AND** in the action menu, Enter on `@delete-node` opens deletion confirmation from either fold state
+
+#### Scenario: Inspect the method’s available actions
+
+- **WHEN** the reader expands the trait method’s actions
+- **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
+- **AND** expanding `type: #rust.fn → actions` shows the action declarations of the tag
+- **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
+  value type and applicable constraint
+- **AND** expanding the method's own children reveals its fixed parameter list and body
+
+### Requirement: Preview a node path in one row
+
+The property viewer and action picker SHALL display a collapsed node path on one row. If the path exceeds the available
+width, the preview SHALL retain the visible prefix and end with `...` in the viewer or `…` in the action picker.
+Unfolding the row SHALL make the complete path available.
+
+#### Scenario: Select a move with a long path
+
+- **WHEN** the reader selects a long node path in the property viewer or a placement in the move action picker
+- **THEN** selection keeps the path on one row, unfolding allows the reader to page across it in the property viewer or
+  read it in full in the picker, and folding restores the preview
+- **AND** choosing a placement uses its full node path
 
 ## ADDED Requirements
 

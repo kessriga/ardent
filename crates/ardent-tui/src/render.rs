@@ -436,7 +436,7 @@ fn outline_indent(depth: usize, width: usize) -> usize {
 fn inline_property_prefix(indent: usize, width: usize) -> String {
     format!(
         "{}{PROPERTY_MARKER} ",
-        " ".repeat((indent + 2).min(width.saturating_sub(3)))
+        " ".repeat((indent + 2).min(width.saturating_sub(6)))
     )
 }
 
@@ -478,13 +478,6 @@ fn outline_line(
                 .property_owner_color(key, &property.name)
         });
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
-        if declaration.is_some_and(|id| id == "root.description") && draft.is_none() {
-            return style.description_preview(
-                &format!("{prefix}{}", printable(&property.name)),
-                &property.value,
-                width.saturating_sub(2),
-            );
-        }
         return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];
@@ -545,7 +538,7 @@ fn property_line(
             let value = values
                 .get(chosen)
                 .map_or_else(String::new, |v| dropdown::label(v));
-            return style.line(label + &value, 0);
+            return style.preview(&(label + &value), width.saturating_sub(2));
         }
         return editable_line(
             label,
@@ -561,7 +554,7 @@ fn property_line(
     } else {
         format!("{row_prefix}{}", printable(name))
     };
-    style.line(text, 0)
+    style.preview(&text, width.saturating_sub(2))
 }
 
 fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
@@ -843,13 +836,17 @@ mod tests {
             inline: true,
         };
         let theme = Theme::default();
-        for (width, extra_indent) in [(40, 2), (7, 1)] {
+        for width in [40, 7] {
             let branch = outline_line(&page, 10, None, width, &theme, None).to_string();
             let row =
                 outline_line(&page, 10, Some((0, &property)), width, &theme, None).to_string();
             let marker = branch.find('+').expect("collapsed branch");
             let bullet = row.find('⚬').expect("property marker");
-            assert_eq!(bullet, marker + extra_indent);
+            if width == 7 {
+                assert_eq!(row, " ⚬...");
+            } else {
+                assert_eq!(bullet, marker + 2);
+            }
             assert!(2 + bullet < usize::from(width));
         }
         Ok(())

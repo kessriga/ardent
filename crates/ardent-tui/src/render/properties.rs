@@ -222,41 +222,13 @@ pub(super) fn draw(
                         )
                     });
                 }
-                if draft.is_none()
-                    && !property.name.is_empty()
-                    && row.declaration.as_deref() == Some("root.description")
+                if index == selected
+                    && draft.is_none()
+                    && error.is_none()
+                    && !row.is_list_summary()
+                    && row.path_expanded(folds) != Some(false)
                 {
-                    let label = format!("{prefix}{}", printable(&property.name));
-                    if index == selected {
-                        let (lines, page) = value.description(&prefix, property, cells, height);
-                        paging = page;
-                        return Text::from(lines).style(style.at(0));
-                    }
-                    if row.nested() {
-                        return Text::from(super::description::styled_description_lines(
-                            &format!("{label}: {}", property.value),
-                            cells,
-                            height,
-                            &style,
-                        ));
-                    }
-                    return Text::from(style.description_preview(&label, &property.value, cells));
-                }
-                if let Some(expanded) = row.path_expanded(folds) {
-                    if !expanded {
-                        let label = property_text(&prefix, &property.name, &property.value);
-                        return Text::from(style.preview_line(super::ellipsize(&label, cells)));
-                    }
-                    if index != selected {
-                        return PropertyValue::default()
-                            .page(&prefix, property, &style, cells, height)
-                            .0;
-                    }
-                }
-                if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary()
-                {
-                    let (text, page) =
-                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
+                    let (text, page) = value.page(&prefix, property, &style, cells);
                     paging = page;
                     text
                 } else {
@@ -270,11 +242,7 @@ pub(super) fn draw(
                 .as_ref()
                 .and_then(|draft| draft.value_choices())
         {
-            // Expanded descriptions above the draft can occupy several screen rows.
-            let anchor = list
-                .rows()
-                .position(|row| frame.buffer_mut()[(row.x, row.y)].symbol() == ">")
-                .unwrap_or(0);
+            let anchor = selected.saturating_sub(start);
             let row = &rows[selected];
             let column =
                 2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
@@ -315,30 +283,10 @@ impl PropertyValue {
         let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
-            && rendered.text
-                != if declaration == Some("root.description") {
-                    format!("{prefix}{}: {}", printable(&property.name), property.value)
-                } else {
-                    property_text(prefix, &property.name, &property.value)
-                }
+            && rendered.text != property_text(prefix, &property.name, &property.value)
         {
             *self = Self::default();
         }
-    }
-
-    fn description(
-        &self,
-        prefix: &str,
-        property: &Property,
-        width: usize,
-        height: usize,
-    ) -> (Vec<Line<'static>>, Paging) {
-        let mut rendered = self.rendered.borrow_mut();
-        if rendered.text.is_empty() || rendered.prefix != prefix {
-            rendered.prefix = prefix.into();
-            rendered.text = format!("{prefix}{}: {}", printable(&property.name), property.value);
-        }
-        super::description_page(&rendered.text, width, height, self.scroll)
     }
 
     fn page(
@@ -347,7 +295,6 @@ impl PropertyValue {
         property: &Property,
         style: &PropertyStyle,
         width: usize,
-        height: usize,
     ) -> (Text<'static>, Paging) {
         let mut rendered = self.rendered.borrow_mut();
         if rendered.text.is_empty() || rendered.prefix != prefix {
@@ -358,22 +305,40 @@ impl PropertyValue {
             };
         }
         let text = &rendered.text;
-        if text.len() <= width {
-            return (Text::from(style.line(text.clone(), 0)), Paging::default());
+        if super::prefix(text, width) == text || width <= 3 {
+            return (Text::from(style.preview(text, width)), Paging::default());
         }
-        let mut rows = source::visible_rows(&rendered.index, text, width, self.scroll);
-        let visible: Vec<_> = rows
-            .by_ref()
-            .take(height)
-            .map(|row| row.styled(&mut |offset| style.at(offset)))
-            .collect();
+        let page_width = width - 3;
+        let mut start = self.scroll;
+        let mut pages = source::visible_rows(&rendered.index, text, page_width, start);
+        let row = match pages.next() {
+            Some(row) => row,
+            None => {
+                // A wider terminal can put the saved offset past the last page.
+                let all = source::visible_rows(&rendered.index, text, page_width, 0).enumerate();
+                let Some((last, row)) = all.last() else {
+                    return (Text::default(), Paging::default());
+                };
+                start = last;
+                row
+            }
+        };
+        let remaining = &text[row.start..];
+        let more = super::prefix(remaining, width) != remaining;
+        let line = if more {
+            let mut line = row.styled(&mut |offset| style.at(offset));
+            line.spans.push(Span::raw("..."));
+            line
+        } else {
+            style.line(remaining.into(), row.start)
+        };
         (
-            Text::from(visible),
+            Text::from(line),
             Paging {
                 width,
-                page_height: height,
-                more: rows.next().is_some(),
-                first_row: None,
+                page_height: 1,
+                more,
+                first_row: Some(start),
             },
         )
     }
@@ -558,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_and_wrapped_properties_use_the_same_marker_as_single_line_rows() {
+    fn selected_and_unselected_properties_share_a_single_line_preview() {
         let value = PropertyValue::default();
         let property = Property {
             name: "tags".into(),
@@ -569,16 +534,14 @@ mod tests {
             let expected = format!("{marker}tags: {}", property.value);
             let line = property_line(marker, &property, &PropertyStyle::default(), None, 60);
             assert_eq!(line.to_string(), expected);
-            let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60, 2);
+            let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60);
             assert_eq!(wide.lines[0].to_string(), expected);
-            let (wrapped, page) = value.page(marker, &property, &PropertyStyle::default(), 12, 2);
+            let (narrow, page) = value.page(marker, &property, &PropertyStyle::default(), 12);
             assert!(page.more);
-            assert!(
-                wrapped.lines[0]
-                    .to_string()
-                    .starts_with(&format!("{marker}tags:"))
-            );
-            assert!(!wrapped.lines[1].to_string().contains(['▸', '▾', '⚬']));
+            assert_eq!(narrow.lines.len(), 1);
+            let line = property_line(marker, &property, &PropertyStyle::default(), None, 14);
+            assert_eq!(narrow.lines[0], line);
+            assert_eq!(line.to_string(), format!("{marker}tags:..."));
         }
     }
 
@@ -591,14 +554,14 @@ mod tests {
             inline: false,
         };
         let prefix = "⚬ ";
-        let _ = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
+        let _ = value.page(prefix, &property, &PropertyStyle::default(), 25);
         value.scroll = 40;
         value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
         value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 0);
-        let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
+        let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
     }
 
@@ -616,7 +579,6 @@ mod tests {
             &display_property(&property, key),
             &PropertyStyle::default(),
             12,
-            2,
         );
         assert!(page.more);
         value.scroll = 3;
@@ -738,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_read_only_property_wraps_and_pages_without_moving_selection() {
+    fn a_long_read_only_property_pages_on_one_row_without_moving_selection() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
             let row = &mut Arc::make_mut(&mut doc.properties)
@@ -754,7 +716,7 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         let wide = snapshot(&browser, 160, 30).0.join("\n");
-        assert!(wide.contains("SUFFIX"), "{wide}");
+        assert!(!wide.contains("SUFFIX") && wide.contains("..."), "{wide}");
         assert!(wide.contains("👩‍💻"));
         let screen = |browser: &Browser| snapshot(browser, 40, 6);
         let (initial, first_page) = screen(&browser);
@@ -763,13 +725,22 @@ mod tests {
         let page = |browser: &mut Browser, key, viewport: &Paging| {
             browser.key(key, viewport.page_height, viewport.more, &load);
         };
-        page(&mut browser, PageDown, &first_page);
-        let (last, last_page) = screen(&browser);
+        let mut viewport = first_page;
+        let mut pages = 0;
+        while viewport.more {
+            assert!(pages < 10);
+            page(&mut browser, PageDown, &viewport);
+            viewport = screen(&browser).1;
+            pages += 1;
+        }
+        let (last, _) = screen(&browser);
         assert!(last.join("\n").contains("SUFFIX"), "{last:?}");
-        assert!(!last_page.more);
-        page(&mut browser, PageUp, &last_page);
+        for _ in 0..pages {
+            page(&mut browser, PageUp, &viewport);
+        }
         assert_eq!(screen(&browser).0, initial);
-        page(&mut browser, PageDown, &first_page);
+        let viewport = screen(&browser).1;
+        page(&mut browser, PageDown, &viewport);
         for key in [Down, Up] {
             browser.key(key, 0, false, &load);
         }
@@ -777,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_keeps_a_read_only_row_and_rewraps_its_changed_value() {
+    fn refresh_keeps_a_read_only_row_and_shows_its_changed_value() {
         let version = Cell::new(0);
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
@@ -813,7 +784,12 @@ mod tests {
         version.set(1);
         browser.refresh(files(None), &load);
         assert_eq!(browser.property_cursor().expect("modal").row, 1);
-        assert_eq!(screen(&browser).0, before);
+        let selected = |rows: Vec<String>| {
+            rows.into_iter()
+                .find(|row| row.contains("│> ") && row.contains("..."))
+                .expect("selected property")
+        };
+        assert_eq!(selected(screen(&browser).0), selected(before));
         version.set(2);
         browser.refresh(files(None), &load);
         assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));

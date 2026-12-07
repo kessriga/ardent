@@ -67,12 +67,10 @@ pub(super) fn finish(
         let local = tag_rows.local.get(&node);
         let definition_for = |key: &str| {
             if let Some(name) = key.strip_prefix("@self.") {
-                return Some(
-                    schema.resolve_member_choices(local?.get(name)?.property_definition()),
-                );
+                return Some(local?.get(name)?.property_definition());
             }
             schema
-                .property_definition(key)
+                .declared_property_definition(key)
                 .or_else(|| details.definitions.get(key).cloned())
         };
         let mut order = BTreeMap::new();

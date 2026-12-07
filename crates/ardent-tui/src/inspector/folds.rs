@@ -908,16 +908,10 @@ pub(super) fn property_fields(
         ),
         (
             "property.allowed-values",
-            allowed
-                .as_ref()
-                .map(|values| {
-                    if values.is_empty() {
-                        "[]".into()
-                    } else {
-                        values.join(", ")
-                    }
-                })
-                .or_else(|| editable.then(String::new)),
+            Some(match allowed.as_deref() {
+                None | Some([]) => "[]".into(),
+                Some(values) => values.join(", "),
+            }),
         ),
         (
             "root.show-when-empty",

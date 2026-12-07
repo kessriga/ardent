@@ -174,16 +174,18 @@ impl PropertyStyle {
         description: &str,
         width: usize,
     ) -> Line<'static> {
-        self.preview_line(super::description_preview(label, description, width))
+        let text = format!("{label}: {}", super::printable(description));
+        self.preview(&text, width)
     }
 
-    pub fn preview_line(&self, preview: String) -> Line<'static> {
-        if let Some(text) = preview.strip_suffix('…') {
-            let mut line = self.line(text.into(), 0);
-            line.spans.push(Span::raw("…"));
-            return line;
+    pub fn preview(&self, text: &str, width: usize) -> Line<'static> {
+        if super::prefix(text, width) == text {
+            return self.line(text.into(), 0);
         }
-        self.line(preview, 0)
+        let dots = &"..."[..width.min(3)];
+        let mut line = self.line(super::prefix(text, width - dots.len()).into(), 0);
+        line.spans.push(Span::raw(dots));
+        line
     }
 
     pub fn line(&self, text: String, start: usize) -> Line<'static> {

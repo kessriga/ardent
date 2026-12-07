@@ -206,11 +206,19 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
         .find(|line| line.contains("node-path:"))
         .expect("path row");
     assert!(
-        row.contains("markdown/shift-log.md#") && row.contains('…'),
+        row.contains("markdown/shift-log.md#") && row.contains("..."),
         "{row}"
     );
     assert!(!compact.contains("item.3"));
     browser.key(Char('l'), 12, false, &load);
+    let page = snapshot(&browser, 66, 28).1;
+    assert!(page.more);
+    browser.key(
+        crossterm::event::KeyCode::PageDown,
+        page.page_height,
+        page.more,
+        &load,
+    );
     let expanded = screen(&browser);
     assert!(expanded.contains("item.3"), "{expanded}");
     browser.key(Char('h'), 12, false, &load);
