@@ -4,6 +4,7 @@ use indexmap::IndexMap;
 
 use super::{FieldValue, Reference, Status, ViewEntry, ViewFile};
 use crate::outline::{self, Node, Outline};
+use crate::tags::{DeclarationValue, MemberDefinition, ValueType};
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
@@ -100,6 +101,17 @@ impl<'a> AnchorIndex<'a> {
         (target.node.source_range().is_none()
             || fingerprint == Some(target.node.fingerprint.as_str()))
         .then_some((target, status))
+    }
+
+    /// Capture the current target when a reference is first authored.
+    pub fn reference(&self, path: &str) -> Option<Reference> {
+        let (target, status) = self.exact_target(path, None)?;
+        Some(Reference {
+            path: target.node.path.clone(),
+            fingerprint: target.node.fingerprint.clone(),
+            status,
+            was: (status == Status::Unconfirmed).then(|| path.to_owned()),
+        })
     }
 
     /// All current node paths sharing a fingerprint, across the indexed outlines.
@@ -210,17 +222,7 @@ impl<'a> AnchorIndex<'a> {
             })
             .collect();
         let mut refs = IndexMap::new();
-        for field in entry.fields.values_mut() {
-            match field {
-                FieldValue::Text(text) => self.rewrite_text(text, &previous, &mut refs),
-                FieldValue::Texts(texts) => {
-                    for text in texts {
-                        self.rewrite_text(text, &previous, &mut refs);
-                    }
-                }
-                _ => {}
-            }
-        }
+        entry.visit_reference_texts_mut(|text| self.rewrite_text(text, &previous, &mut refs));
         entry.refs = refs.into_values().collect();
     }
 
@@ -233,15 +235,8 @@ impl<'a> AnchorIndex<'a> {
         rewrite_paths(text, |path| {
             let link = if let Some(link) = previous.get(path) {
                 link.clone()
-            } else if let Some((target, status)) = self.exact_target(path, None) {
-                Reference {
-                    path: target.node.path.clone(),
-                    fingerprint: target.node.fingerprint.clone(),
-                    status,
-                    was: (status == Status::Unconfirmed).then(|| path.to_owned()),
-                }
             } else {
-                return None;
+                self.reference(path)?
             };
             let replacement = (link.path != path).then(|| link.path.clone());
             refs.entry(link.path.clone()).or_insert(link);
@@ -283,6 +278,20 @@ impl ViewEntry {
                 _ => {}
             }
         }
+        for member in self.properties.values() {
+            if let MemberDefinition::Detailed {
+                kind: ValueType::Reference,
+                allowed_values: Some(choices),
+                ..
+            } = member
+            {
+                for choice in choices {
+                    if let DeclarationValue::Text(text) = choice {
+                        visit_text(text);
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
@@ -307,18 +316,32 @@ impl ViewEntry {
                 None => path,
             })
             .collect();
+        self.visit_reference_texts_mut(|text| changed |= rewrite_paths(text, remap));
+        changed
+    }
+
+    fn visit_reference_texts_mut(&mut self, mut visit: impl FnMut(&mut String)) {
         for field in self.fields.values_mut() {
             match field {
-                FieldValue::Text(text) => changed |= rewrite_paths(text, remap),
-                FieldValue::Texts(texts) => {
-                    for text in texts {
-                        changed |= rewrite_paths(text, remap);
-                    }
-                }
+                FieldValue::Text(text) => visit(text),
+                FieldValue::Texts(texts) => texts.iter_mut().for_each(&mut visit),
                 _ => {}
             }
         }
-        changed
+        for member in self.properties.values_mut() {
+            if let MemberDefinition::Detailed {
+                kind: ValueType::Reference,
+                allowed_values: Some(choices),
+                ..
+            } = member
+            {
+                for choice in choices {
+                    if let DeclarationValue::Text(text) = choice {
+                        visit(text);
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -61,3 +61,22 @@ against current project data.
 - **WHEN** another session declares the same name on the same owner, closes the owner to additions, or removes the
   targeted node before a draft is saved
 - **THEN** Ardent rejects the stale addition, identifies the conflict and preserves the other session's edits
+
+### Requirement: Follow references in project configuration
+
+Ardent SHALL track the targets of Reference values in tag fields, named child defaults and fixed choices. It SHALL use
+the same path, fingerprint and resolution rules as references in view entries. Project `config.yaml` SHALL accept an
+optional `refs` list containing those target records. A reader SHALL be able to change or remove an outgoing reference
+by editing its marker. Sync SHALL preserve unrelated settings and comments.
+
+#### Scenario: Rename selected and unselected targets
+
+- **GIVEN** a project property offers Ada and Grace as fixed Reference choices and a node selects Ada
+- **WHEN** the enclosing source file moves and the reader rebuilds the cache
+- **THEN** both choices point to their nodes in the new file, in their original order
+- **AND** tag fields, named child defaults and the selected node value that pointed to Ada use her new path
+
+#### Scenario: Reorder siblings with identical content
+
+- **WHEN** an Ardent action moves two siblings with identical fingerprints and verifies their new positions
+- **THEN** references in project configuration and view entries continue to point to their original siblings

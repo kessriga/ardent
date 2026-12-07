@@ -87,6 +87,12 @@ contributes `review`. Use the reference type's existing identity and the transit
 snapshot of eligible IDs would miss targets created later. Validate the selected target again on save. Preserve existing
 tag-ID values and static lists.
 
+Apply Decision-1 to references in project configuration. Keep each readable marker in its field, default or list of
+choices. Record the path, fingerprint and resolution status of each distinct target in the project's optional `refs`
+list, just as a view entry does. Sync can then recover a target after the cache is removed. Write updated markers and
+their metadata together under the project lock. When an Ardent source action verifies a path change, apply that mapping
+to the config and view entries as part of the same recoverable action.
+
 ### Dispatch on the property viewer's subject
 
 Declare the host-owned `@add-property` action on `#tag`, which also reaches concrete nodes through their type. Offer

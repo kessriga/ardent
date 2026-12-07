@@ -178,6 +178,26 @@ impl TagDefinitions {
         })
     }
 
+    /// Whether project declarations, tag fields or child defaults contain authored node references.
+    pub fn has_project_references(&self) -> bool {
+        self.reference_properties().any(|(_, property)| {
+            property
+                .allowed_values
+                .is_some_and(|values| !values.is_empty())
+        }) || self.tag_field_references().next().is_some()
+            || self
+                .custom
+                .values()
+                .map(|tag| &tag.child_defaults)
+                .chain(self.extensions.values().map(|ext| &ext.child_defaults))
+                .flat_map(|defaults| defaults.values())
+                .flat_map(|fields| fields.keys())
+                .any(|key| {
+                    self.project_property_source(key)
+                        .is_some_and(|(_, member)| member.settings().0 == ValueType::Reference)
+                })
+    }
+
     /// Browsing tag IDs and filtering node references by inherited tags can reach any enabled format.
     pub fn needs_tag_catalog(&self) -> bool {
         self.project_members().any(|(_, members)| {
@@ -290,6 +310,10 @@ impl TagDefinitions {
 pub struct Members(IndexMap<String, MemberDefinition>);
 
 impl Members {
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut MemberDefinition> {
+        self.0.values_mut()
+    }
+
     pub fn insert(&mut self, name: String, member: MemberDefinition) -> Option<MemberDefinition> {
         self.0.insert(name, member)
     }

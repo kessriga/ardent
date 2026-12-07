@@ -1,8 +1,8 @@
 //! Resolve typed node references using the current project outlines and tag assignments.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::outline::Outline;
@@ -10,7 +10,7 @@ use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::{FieldValue, Reference};
 
 use super::{Context, blocked, children, files, tags};
-use crate::sync::{CacheNames, Report};
+use crate::sync::{CacheNames, Report, config_references};
 
 struct Target {
     type_tag: String,
@@ -38,6 +38,32 @@ pub(in crate::sync) fn needs_catalog(root: &Path) -> io::Result<bool> {
         }))
 }
 
+pub(in crate::sync) fn capture_config_references(
+    root: &Path,
+    report: &Report,
+    text: &str,
+) -> io::Result<String> {
+    let mut context = Context::read(root, &report.files)?;
+    project_children(root, &mut context, &report.tag_definitions)?;
+    config_references::resolve_text(text, &context.index(), false)
+}
+
+fn project_children(
+    root: &Path,
+    context: &mut Context,
+    definitions: &TagDefinitions,
+) -> io::Result<(files::Files, HashSet<PathBuf>)> {
+    let (files, mut unreadable) = files::discover_matching(
+        root,
+        CacheNames::default(),
+        &mut Vec::new(),
+        tags::is_tag_file,
+    )?;
+    unreadable.extend(files::pending_endpoints(root)?);
+    children::project(root, context, &files, &unreadable, definitions, false)?;
+    Ok((files, unreadable))
+}
+
 impl Targets {
     fn read(
         root: &Path,
@@ -52,14 +78,7 @@ impl Targets {
         mut context: Context,
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
-        let (files, mut unreadable) = files::discover_matching(
-            root,
-            CacheNames::default(),
-            &mut Vec::new(),
-            tags::is_tag_file,
-        )?;
-        unreadable.extend(files::pending_endpoints(root)?);
-        children::project(root, &mut context, &files, &unreadable, definitions, false)?;
+        let (files, unreadable) = project_children(root, &mut context, definitions)?;
         let index = context.index();
         let mut assignments = BTreeMap::new();
         for (file, stored) in &files {

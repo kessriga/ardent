@@ -855,6 +855,202 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
 }
 
 #[test]
+fn sync_checks_project_tag_reference_values_against_current_targets() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = r##"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    color: '#334455'
+    children: [approval]
+    properties:
+      priority: integer
+      reviewer: {value-type: reference, target-tag: review}
+    fields: {review.reviewer: '@[README.md]'}
+  ready: {tags: [review], color: '#445566'}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"##;
+    let settings = ".ardent/config.yaml";
+    project.write(settings, config)?;
+    // The vanished heading's type supplied review.priority. Its orphan is valid recovery data.
+    project.write(
+        ".ardent/views/docs/spec.md/@tags.yaml",
+        "schema: 1\nentries:\n  - anchor: {path: 'docs/spec.md#gone', fingerprint: 'eeeeeeeeeeeeeeee', status: orphan}\n    fields: {review.priority: 4}\n",
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(
+        invalid.stderr().contains("tag-definitions.review.fields.review.reviewer: @[README.md]: target does not carry #review"),
+        "{}",
+        invalid.stderr()
+    );
+    let outline = Structure::from_yaml(&project.structure("README.md")?)?.outline;
+    let sidecar = ".ardent/views/README.md/@tags.yaml";
+    project.write(sidecar, &format!(
+        "schema: 1\nentries:\n  - anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [ready]}}\n",
+        outline.nodes[0].fingerprint,
+    ))?;
+    project.sync()?.assert_success();
+    project.sync()?.assert_success();
+
+    let removed = config.replace("@[README.md]", "@[missing.md]");
+    project.write(settings, &removed)?;
+    let missing = project.sync()?;
+    assert_eq!(missing.code(), Some(1));
+    assert!(
+        missing
+            .stderr()
+            .contains("@[missing.md]: target is unavailable"),
+        "{}",
+        missing.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, removed);
+    Ok(())
+}
+
+#[test]
+fn an_orphaned_project_tag_field_preserves_an_independent_target_rename() -> TestResult {
+    use ardent_core::config::Config;
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, Status, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let sidecar = ".ardent/views/README.md/@tags.yaml";
+    project.write(
+        settings,
+        r##"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    color: '#334455'
+    properties:
+      reviewer: reference
+      deputy: {value-type: reference, allowed-values: ['@[people.md#Grace]']}
+    fields: {review.reviewer: '@[people.md#Ada]'}
+"##,
+    )?;
+    project.write(
+        "people.md",
+        "# Ada\n\nAda's biography.\n\n# Grace\n\nGrace's biography.\n",
+    )?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    project.write(sidecar, &format!(
+        "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n  fields: {{tags: [review], review.deputy: '@[people.md#Grace]'}}\n",
+        readme.outline.nodes[0].fingerprint,
+    ))?;
+    project.sync()?.assert_success();
+
+    project.write("people.md", "# Grace Hopper\n\nGrace's biography.\n")?;
+    let sync = project.sync()?;
+    assert_eq!(sync.code(), Some(1));
+    assert!(
+        sync.stderr()
+            .contains("@[people.md#Ada]: target is unavailable"),
+        "{}",
+        sync.stderr()
+    );
+    let saved = Config::from_yaml(&fs::read_to_string(project.path(settings))?)?;
+    assert!(
+        saved
+            .refs
+            .iter()
+            .any(|r| r.path == "people.md#Ada" && r.status == Status::Orphan)
+    );
+    assert!(
+        saved
+            .refs
+            .iter()
+            .any(|r| r.path == "people.md#Grace Hopper" && r.status == Status::Confirmed)
+    );
+    let choice = FieldValue::Text("@[people.md#Grace Hopper]".into());
+    let definition = saved
+        .tag_definitions
+        .property_definition("review.deputy")
+        .ok_or("missing deputy")?;
+    assert_eq!(
+        definition.allowed_values.as_deref(),
+        Some(std::slice::from_ref(&choice))
+    );
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+    assert_eq!(view.entries[0].fields["review.deputy"], choice);
+    Ok(())
+}
+
+#[test]
+fn selected_and_unselected_project_references_follow_a_file_move_after_a_cache_rebuild()
+-> TestResult {
+    use ardent_core::config::Config;
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let assignment = ".ardent/views/README.md/@tags.yaml";
+    project.write(
+        settings,
+        r##"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    color: '#334455'
+    properties:
+      reviewer: {value-type: reference, allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+    fields: {review.reviewer: '@[people.md#Ada]'} # default reviewer
+  team:
+    color: '#667788'
+    children: [review]
+    child-defaults: {review: {review.reviewer: '@[people.md#Ada]'}}
+"##,
+    )?;
+    project.write(
+        "people.md",
+        "# Ada\n\nAda's biography.\n\n# Grace\n\nGrace's biography.\n",
+    )?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    project.write(assignment, &format!(
+        "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n  fields: {{tags: [review], review.reviewer: '@[people.md#Ada]'}}\n",
+        readme.outline.nodes[0].fingerprint,
+    ))?;
+    project.sync()?.assert_success();
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    fs::rename(project.path("people.md"), project.path("team.md"))?;
+    project.sync()?.assert_success();
+
+    let saved = fs::read_to_string(project.path(settings))?;
+    assert!(saved.contains("# default reviewer"));
+    let config = Config::from_yaml(&saved)?;
+    let defs = &config.tag_definitions;
+    let ada = FieldValue::Text("@[team.md#Ada]".into());
+    let grace = FieldValue::Text("@[team.md#Grace]".into());
+    let reviewer = defs
+        .property_definition("review.reviewer")
+        .ok_or("missing reviewer")?;
+    assert_eq!(reviewer.allowed_values, Some(vec![ada.clone(), grace]));
+    assert_eq!(
+        defs.local_tag_field("review", "review.reviewer").as_deref(),
+        Some("@[team.md#Ada]")
+    );
+    assert_eq!(
+        defs.effective_child_defaults("team", &[])?["review"]["review.reviewer"],
+        ada
+    );
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(assignment))?)?;
+    assert_eq!(view.entries[0].fields["review.reviewer"], ada);
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(settings))?, saved);
+    Ok(())
+}
+
+#[test]
 fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> TestResult {
     use std::fs;
 

@@ -3,8 +3,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use ardent_core::layout::ARDENT_DIR;
 use ardent_core::view::FieldValue;
+use ardent_core::{config, layout::ARDENT_DIR};
 
 use super::{RECORD, Target, parse, recover, require_settled, stage};
 
@@ -27,6 +27,12 @@ fn interrupted(after: &[u8], at: Interruption) -> io::Result<tempfile::TempDir> 
     let metadata = root.join(ARDENT_DIR);
     fs::create_dir_all(metadata.join("views/notes.md"))?;
     fs::create_dir_all(metadata.join("views/other.md"))?;
+    fs::write(
+        metadata.join(config::FILE_NAME),
+        format!(
+            "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{target: reference}}\n    fields: {{review.target: '@[{ONE}/child]'}}\n"
+        ),
+    )?;
     fs::write(root.join(SOURCE), OLD)?;
     fs::write(
         metadata.join(VIEW),
@@ -79,6 +85,14 @@ fn assert_swapped(root: &Path) -> io::Result<()> {
         incoming.entries[0].fields["note"],
         FieldValue::Text(format!("See @[{TWO}/child] and @[{ONE}]."))
     );
+    let config = config::Config::from_yaml(&fs::read_to_string(metadata.join(config::FILE_NAME))?)
+        .map_err(io::Error::other)?;
+    assert_eq!(
+        config
+            .tag_definitions
+            .tag_property_value("review", "review.target"),
+        Some(format!("@[{TWO}/child]"))
+    );
     require_settled(root)
 }
 
@@ -114,7 +128,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
     let metadata = root.join(ARDENT_DIR);
     let original = fs::read(metadata.join(VIEW))?;
     let receipt: super::Receipt =
-        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 2)
+        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 3)
             .map_err(io::Error::other)?;
     let error = receipt
         .finish_with(root, |path| {
@@ -148,6 +162,20 @@ fn a_conflicting_external_edit_survives_recovery() -> io::Result<()> {
     let error = recover(root).expect_err("view revision conflict");
     assert!(error.to_string().contains("deadlines.yaml"), "{error}");
     assert_eq!(fs::read_to_string(view)?, "external edit");
+    assert!(require_settled(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_conflicting_external_config_edit_survives_recovery() -> io::Result<()> {
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let root = dir.path();
+    let config = root.join(ARDENT_DIR).join(config::FILE_NAME);
+    let unrelated = "schema: 1\n# edited after the source moved\n";
+    fs::write(&config, unrelated)?;
+    let error = recover(root).expect_err("configuration revision conflict");
+    assert!(error.to_string().contains("config.yaml"), "{error}");
+    assert_eq!(fs::read_to_string(config)?, unrelated);
     assert!(require_settled(root).is_err());
     Ok(())
 }

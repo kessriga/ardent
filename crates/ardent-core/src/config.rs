@@ -9,6 +9,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::tags::{TagDefinitions, TagExtension};
+use crate::view::Reference;
 use crate::yaml::{self, ReadError};
 
 mod browser;
@@ -41,6 +42,9 @@ pub struct Config<Selector = String> {
     pub tag_definitions: TagDefinitions,
     #[serde(default, rename = "tag-extensions")]
     tag_extensions: BTreeMap<String, TagExtension>,
+    /// Anchor metadata for node references authored in this project configuration.
+    #[serde(default)]
+    pub refs: Vec<Reference>,
     /// Project CEL formulas and display names selected by format and node kind.
     #[serde(default, deserialize_with = "specified")]
     pub computed: Option<ComputedRules>,
@@ -208,6 +212,7 @@ impl ConfigScope {
             formats,
             views,
             computed,
+            refs,
             tag_definitions,
             exclude,
             compilation_cache,
@@ -218,6 +223,7 @@ impl ConfigScope {
             formats,
             views,
             computed,
+            refs,
             tag_definitions,
             exclude,
             compilation_cache,
@@ -255,6 +261,25 @@ impl<Selector: DeserializeOwned> Config<Selector> {
                 .tag_definitions
                 .validate(namespaces.iter())
                 .map_err(ConfigError::InvalidTags)?;
+        }
+        if !config.refs.is_empty() {
+            if scope == ConfigScope::User {
+                return Err(ConfigError::Read(ReadError::Invalid(
+                    "refs belong in the project configuration".into(),
+                )));
+            }
+            let mut paths = std::collections::BTreeSet::new();
+            for reference in &config.refs {
+                reference
+                    .validate()
+                    .map_err(|why| ConfigError::Read(ReadError::Invalid(format!("refs: {why}"))))?;
+                if !paths.insert(&reference.path) {
+                    return Err(ConfigError::Read(ReadError::Invalid(format!(
+                        "refs: duplicate node path {:?}",
+                        reference.path
+                    ))));
+                }
+            }
         }
         if scope == ConfigScope::Project && config.has_browser_preferences {
             return Err(ConfigError::ProjectBrowserPreferences);
@@ -304,6 +329,26 @@ mod tests {
                 .contains("computed.markdown.notes.md#Tasks")
         );
         assert!(Config::from_yaml("schema: 1")?.computed.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn project_reference_metadata_is_optional_and_validated() -> Result<(), ConfigError> {
+        let legacy = Config::from_yaml("schema: 1")?;
+        assert!(legacy.refs.is_empty());
+        let entry = "{path: notes.md, fingerprint: '0000000000000001', status: confirmed}";
+        let text = format!("schema: 1\nrefs: [{entry}]");
+        let project = Config::from_yaml(&text)?;
+        assert_eq!(project.refs[0].path, "notes.md");
+        assert_eq!(project.refs, Config::browse_settings(&text)?.refs);
+        assert!(ConfigScope::User.parse(&text).is_err());
+        for malformed in [
+            text.replace("confirmed", "unconfirmed"),
+            text.replace("0000000000000001", "invalid"),
+            format!("schema: 1\nrefs: [{entry}, {entry}]"),
+        ] {
+            assert!(Config::browse_settings(&malformed).is_err(), "{malformed}");
+        }
         Ok(())
     }
 

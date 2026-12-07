@@ -41,6 +41,9 @@
 
 ## 4. Integration checks
 
+- [x] Track project configuration Reference values and fixed choices, including unselected choices. Verify first save,
+      rename, recovery after cache removal, and a verified sibling reorder.
+
 - [x] 4.1 Run `just check-fast` during implementation and after the last review fix. Format changed Markdown with
       `just fmt-md` and validate with `openspec validate --all --strict`. Verify the Backlog record through the CLI.
 - [ ] 4.2 At task finalization, record the maintainer's passing `just check` after the final changes, or run it if

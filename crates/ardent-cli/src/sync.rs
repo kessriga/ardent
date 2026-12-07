@@ -24,6 +24,7 @@ use ignore::gitignore::Gitignore;
 
 pub(crate) mod actions;
 mod cache_names;
+mod config_references;
 mod definition_edit;
 mod project_reads;
 pub(crate) use project_reads::SourceSnapshots;
@@ -97,6 +98,7 @@ pub struct Report {
     positions: BTreeMap<String, String>,
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
+    config_reference_source: Option<String>,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -191,13 +193,13 @@ fn run_with_lock(
         Run::Once => settings::Read::Full,
         Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
-    let config = settings::load(root, user_dir.as_deref(), parse)?;
-    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
-    let (mut patterns, overrides) =
-        project_patterns(root, &config).map_err(|source| SyncError::Pattern {
-            path: ardent_dir.join(config::FILE_NAME),
-            source,
-        })?;
+    let settings = || settings::load_snapshot(root, user_dir.as_deref(), parse);
+    let pattern_error = |source| SyncError::Pattern {
+        path: ardent_dir.join(config::FILE_NAME),
+        source,
+    };
+    let (mut config, mut text) = settings()?;
+    let (mut patterns, mut overrides) = project_patterns(root, &config).map_err(pattern_error)?;
     let _lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
@@ -208,7 +210,18 @@ fn run_with_lock(
             path: ardent_dir.clone(),
             source,
         })?;
+    // A competing edit or an interrupted reorder can change the config before we acquire the lock.
+    let path = ardent_dir.join(config::FILE_NAME);
+    if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {
+        drop(overrides);
+        (config, text) = settings()?;
+        (patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
+    }
+    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
     let mut report = Report {
+        config_reference_source: (matches!(mode, Run::Edit { .. })
+            || config_references::has_references(&config))
+        .then_some(text),
         reviewed_tags: track_tags.clone(),
         ..Report::default()
     };
@@ -477,22 +490,14 @@ fn run_with_lock(
                     None => Ok(()),
                 };
                 check.and_then(|()| {
-                    definition_edit::commit(
-                        &ardent_dir,
-                        target,
-                        value,
-                        active,
-                        &report.tag_definitions,
-                    )
+                    definition_edit::commit(&ardent_dir, target, value, active, &report)
                 })
             }
             EditKind::Declaration { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),
                 ..
-            } => {
-                definition_edit::commit(&ardent_dir, target, value, active, &report.tag_definitions)
-            }
+            } => definition_edit::commit(&ardent_dir, target, value, active, &report),
             EditKind::String | EditKind::Formula => {
                 let valid = format.is_some_and(|format| format.name == target.plugin)
                     && report
@@ -501,13 +506,7 @@ fn run_with_lock(
                         .any(|(path, err)| path == &target.file && err.is_none());
                 validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
                     .and_then(|()| {
-                        definition_edit::commit(
-                            &ardent_dir,
-                            target,
-                            value,
-                            active,
-                            &report.tag_definitions,
-                        )
+                        definition_edit::commit(&ardent_dir, target, value, active, &report)
                     })
             }
         }

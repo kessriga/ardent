@@ -1,11 +1,38 @@
 //! Authored values for project member declarations on a tag definition.
 use std::collections::BTreeSet;
 
-use crate::view::FieldValue;
+use crate::view::{FieldValue, Reference};
 
-use super::{DeclarationValue, TagDefinitions, ValueType};
+use super::{DeclarationValue, MemberDefinition, TagDefinitions, ValueType};
 
 impl TagDefinitions {
+    /// Authored reference values that sync must check against current nodes and their tags.
+    pub fn tag_field_references(&self) -> impl Iterator<Item = (&str, &str, &str, Option<&str>)> {
+        self.custom.iter().flat_map(move |(owner, tag)| {
+            tag.fields.iter().filter_map(move |(key, value)| {
+                let DeclarationValue::Text(marker) = value else {
+                    return None;
+                };
+                let (_, member) = self.project_property_source(key)?;
+                let target_tag = match member {
+                    MemberDefinition::Type(ValueType::Reference) => None,
+                    MemberDefinition::Detailed {
+                        kind: ValueType::Reference,
+                        target_tag,
+                        ..
+                    } => target_tag.as_deref(),
+                    _ => return None,
+                };
+                Some((
+                    owner.as_str(),
+                    key.as_str(),
+                    Reference::path_in_text(marker)?,
+                    target_tag,
+                ))
+            })
+        })
+    }
+
     pub fn tag_field_kind(&self, owner: &str, key: &str) -> Option<ValueType> {
         self.custom.get(owner)?;
         let (declaring_tag, _) = key.rsplit_once('.')?;

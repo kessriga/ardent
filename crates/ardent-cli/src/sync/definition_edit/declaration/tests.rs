@@ -1,4 +1,5 @@
 use super::*;
+use crate::sync::Report;
 use crate::sync::definition_edit;
 use ardent_core::properties::EditKind;
 use ardent_core::tags::TagDefinitions;
@@ -154,25 +155,13 @@ fn edits_shorthand_and_both_visibility_spellings_without_rewriting_siblings() ->
         ("tag-extensions", "rust.struct.note"),
     ] {
         let target = target(section, key);
-        definition_edit::commit(
-            dir.path(),
-            &target,
-            "true",
-            &|| true,
-            &TagDefinitions::default(),
-        )?;
+        definition_edit::commit(dir.path(), &target, "true", &|| true, &Report::default())?;
         let saved = fs::read_to_string(&path)?;
         let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
         assert_eq!(visible(&config.tag_definitions, key), Some(true));
         assert!(
-            definition_edit::commit(
-                dir.path(),
-                &target,
-                "false",
-                &|| true,
-                &TagDefinitions::default()
-            )
-            .is_err()
+            definition_edit::commit(dir.path(), &target, "false", &|| true, &Report::default())
+                .is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, saved);
     }
@@ -216,14 +205,8 @@ fn invalid_or_moved_declarations_and_non_booleans_leave_configuration_intact() -
     ] {
         let target = target(section, key);
         assert!(
-            definition_edit::commit(
-                dir.path(),
-                &target,
-                draft,
-                &|| true,
-                &TagDefinitions::default()
-            )
-            .is_err()
+            definition_edit::commit(dir.path(), &target, draft, &|| true, &Report::default())
+                .is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, CONFIG);
     }

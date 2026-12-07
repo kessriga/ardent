@@ -704,6 +704,67 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
     Ok(())
 }
 
+#[test]
+fn first_declaration_save_records_its_unselected_reference_target() -> Result<(), Box<dyn Error>> {
+    use ardent_core::properties::PropertyOwner;
+    use ardent_core::tags::DeclarationValue;
+
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let node = deadline_target(root)?;
+    let EditKind::UnsetStored { fingerprint, .. } = node.kind else {
+        return Err("missing node fingerprint".into());
+    };
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("notes.md")),
+    )?)?;
+    let target = EditTarget {
+        kind: EditKind::AddProperty {
+            owner: PropertyOwner::Node {
+                type_tag: "markdown.checkbox".into(),
+                fingerprint,
+            },
+            member: MemberDefinition::draft(
+                ValueType::Reference,
+                Some(vec![DeclarationValue::Text("@[notes.md]".into())]),
+                None,
+            ),
+        },
+        row_name: "related".into(),
+        field: "related".into(),
+        plugin: TAG_VIEW.into(),
+        original: structure.action_revision(),
+        ..node
+    };
+    save_edit(&sync::Project::new(root), &target, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    let entry = &saved.entries[0];
+    assert!(entry.fields.is_empty());
+    assert_eq!(entry.refs.len(), 1);
+    assert_eq!(entry.refs[0].path, "notes.md");
+    assert_eq!(
+        entry.refs[0].fingerprint,
+        structure.outline.nodes[0].fingerprint
+    );
+    let EditKind::AddProperty { member, .. } = target.kind else {
+        return Err("expected a property draft".into());
+    };
+    let tag_target = EditTarget {
+        kind: EditKind::AddProperty {
+            owner: PropertyOwner::Tag("review".into()),
+            member,
+        },
+        ..target
+    };
+    save_edit(&sync::Project::new(root), &tag_target, "", &|| true)?;
+    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
+        dir.join("config.yaml"),
+    )?)?;
+    assert_eq!(config.refs, entry.refs);
+    Ok(())
+}
+
 fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
     let report = sync::run_at(&sync::Project::new(root), Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;

@@ -168,7 +168,7 @@ pub enum Status {
     Orphan,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reference {
     pub path: String,
@@ -179,7 +179,7 @@ pub struct Reference {
 }
 
 impl Reference {
-    fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.path.is_empty() {
             return Err("empty node path");
         }
@@ -605,6 +605,58 @@ mod tests {
         let first = entry.clone();
         index.resolve_refs(entry);
         assert_eq!(entry, &first);
+        Ok(())
+    }
+
+    #[test]
+    fn local_reference_choices_follow_their_targets_even_before_the_field_is_set()
+    -> Result<(), ReadError> {
+        use crate::tags::{DeclarationValue, MemberDefinition, ValueType};
+        use std::collections::BTreeMap;
+
+        let entry = &mut ViewFile::from_yaml(FIXTURE)?.entries[0];
+        let old = "notes.md#first.1";
+        let renamed = "notes.md#renamed";
+        let other = "notes.md#second.1";
+        let moved = "notes.md#second.2";
+        let choices = |paths: &[&str]| {
+            MemberDefinition::draft(
+                ValueType::Reference,
+                Some(
+                    paths
+                        .iter()
+                        .map(|p| DeclarationValue::Text(format!("@[{p}]")))
+                        .collect(),
+                ),
+                None,
+            )
+        };
+        entry
+            .properties
+            .insert("next".into(), choices(&[old, other]));
+        let mut visited = Vec::new();
+        entry.visit_node_paths(|p| visited.push(p.to_owned()));
+        assert!(visited.ends_with(&[old.to_owned(), other.to_owned()]));
+
+        let before = outline(&[(old, "0000000000000001"), (other, "0000000000000002")]);
+        AnchorIndex::new([("notes.md", &before)]).update_refs_after_edit(entry);
+        assert!(entry.refs.iter().any(|r| r.path == old));
+        assert!(entry.refs.iter().any(|r| r.path == other));
+        let after = outline(&[(renamed, "0000000000000001"), (other, "0000000000000002")]);
+        AnchorIndex::new([("notes.md", &after)]).resolve_refs(entry);
+        assert_eq!(entry.properties["next"], choices(&[renamed, other]));
+        assert!(!entry.fields.contains_key("@self.next"));
+
+        entry
+            .fields
+            .insert("@self.next".into(), FieldValue::Text(format!("@[{other}]")));
+        assert!(entry.remap_node_paths(&BTreeMap::from([(other.into(), moved.into())])));
+        assert_eq!(entry.properties["next"], choices(&[renamed, moved]));
+        assert_eq!(
+            entry.fields["@self.next"],
+            FieldValue::Text(format!("@[{moved}]"))
+        );
+        assert!(entry.refs.iter().any(|r| r.path == moved));
         Ok(())
     }
 

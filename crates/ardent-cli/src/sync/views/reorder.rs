@@ -1,11 +1,11 @@
-//! Preserve the identities of authored entries while a verified permutation changes their paths.
+//! Keep view entries and project references attached to their nodes during verified path changes.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::{outline, structure, yaml};
+use ardent_core::{config, outline, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 use super::{files, parse, parse_view, read_regular};
 use crate::staging::Stage;
 use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
-use crate::sync::{actions, source, source_insertion};
+use crate::sync::{actions, config_references, source, source_insertion};
 
 const RECORD: &str = ".pending-reorder.yaml";
 
@@ -33,6 +33,8 @@ pub(in crate::sync) struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identities: Option<Revisions<FileIdentity>>,
     paths: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    config: Option<Revisions<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
 }
 
@@ -88,7 +90,8 @@ pub(in crate::sync) fn stage(
         let after = structure::content_hash(encoded.as_bytes());
         views.insert(path, Revisions { before, after });
     }
-    if views.is_empty() {
+    let config = stage_config(&dir, paths)?;
+    if views.is_empty() && config.is_none() {
         return Ok(None);
     }
     if files::pending_endpoints(&dir)?
@@ -101,7 +104,7 @@ pub(in crate::sync) fn stage(
     }
     let before = target.identity()?;
     let receipt = Receipt {
-        schema: 2,
+        schema: if config.is_some() { 3 } else { 2 },
         identities: Some(Revisions {
             before,
             after: replacement.map_or(before, |staged| staged.identity),
@@ -112,6 +115,7 @@ pub(in crate::sync) fn stage(
             after: structure::content_hash(candidate),
         },
         paths: paths.clone(),
+        config,
         views,
     };
     receipt.validate()?;
@@ -126,7 +130,7 @@ pub(in crate::sync) fn stage(
     record.write_all(encoded.as_bytes())?;
     record.as_file().sync_all()?;
     require_settled(root)?;
-    receipt.check_original_views(&dir)?;
+    receipt.check_original_files(&dir)?;
     target.verify(original)?;
     record
         .persist_noclobber(dir.join(RECORD))
@@ -137,6 +141,24 @@ pub(in crate::sync) fn stage(
         layout::sync_dir(&dir)?;
     }
     Ok(Some(receipt))
+}
+
+fn stage_config(
+    dir: &Path,
+    paths: &BTreeMap<String, String>,
+) -> io::Result<Option<Revisions<String>>> {
+    let path = Path::new(config::FILE_NAME);
+    let bytes = read_regular(dir, path)?;
+    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    let updated = config_references::remap(text, paths)?;
+    if text == updated {
+        return Ok(None);
+    }
+    Target::open(dir, path, &bytes)?.stage(updated.as_bytes())?;
+    Ok(Some(Revisions {
+        before: structure::content_hash(&bytes),
+        after: structure::content_hash(updated.as_bytes()),
+    }))
 }
 
 fn conflict(path: &Path) -> io::Error {
@@ -153,11 +175,12 @@ impl Receipt {
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
         };
         let destinations: BTreeSet<_> = self.paths.values().collect();
-        if (self.schema == 2) != self.identities.is_some()
+        if (self.schema >= 2) != self.identities.is_some()
+            || (self.schema == 3) != self.config.is_some()
             || self.file.is_empty()
             || !normal(Path::new(&self.file))
             || self.paths.is_empty()
-            || self.views.is_empty()
+            || (self.views.is_empty() && self.config.is_none())
             || destinations.len() != self.paths.len()
             || self.paths.iter().any(|(old, new)| {
                 old == new
@@ -177,8 +200,19 @@ impl Receipt {
         Ok(())
     }
 
-    fn check_original_views(&self, dir: &Path) -> io::Result<()> {
-        for (path, rev) in &self.views {
+    fn files(&self) -> impl Iterator<Item = (&Path, &Revisions<String>)> {
+        self.config
+            .iter()
+            .map(|revision| (Path::new(config::FILE_NAME), revision))
+            .chain(
+                self.views
+                    .iter()
+                    .map(|(path, revision)| (path.as_path(), revision)),
+            )
+    }
+
+    fn check_original_files(&self, dir: &Path) -> io::Result<()> {
+        for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
             if structure::content_hash(&bytes) != rev.before {
@@ -225,7 +259,7 @@ impl Receipt {
         if let Some(parent) = root.join(&self.file).parent() {
             layout::sync_dir(parent)?;
         }
-        for (path, rev) in &self.views {
+        for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
             let digest = structure::content_hash(&bytes);
@@ -238,9 +272,14 @@ impl Receipt {
             if digest != rev.before {
                 return Err(conflict(path));
             }
-            let mut view = parse_view(path, &bytes)?;
-            view.remap_node_paths(&self.paths);
-            let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
+            let encoded = if path == Path::new(config::FILE_NAME) {
+                let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+                config_references::remap(text, &self.paths)?
+            } else {
+                let mut view = parse_view(path, &bytes)?;
+                view.remap_node_paths(&self.paths);
+                files::serialize(&view, MAX_SOURCE_BYTES)?
+            };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));
             }
@@ -271,8 +310,8 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let receipt: Receipt = match yaml::read(text, 2) {
-        Err(yaml::ReadError::UnknownSchema(Some(1))) => yaml::read(text, 1),
+    let receipt: Receipt = match yaml::read(text, 3) {
+        Err(yaml::ReadError::UnknownSchema(Some(version @ (1 | 2)))) => yaml::read(text, version),
         result => result,
     }
     .map_err(io::Error::other)?;
@@ -290,7 +329,7 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     {
         return Err(conflict(Path::new(&receipt.file)));
     }
-    receipt.check_original_views(&dir)?;
+    receipt.check_original_files(&dir)?;
     receipt.discard(root)
 }
 

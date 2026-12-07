@@ -112,7 +112,7 @@ pub(super) fn sync(
             )));
         }
     }
-    if files.is_empty() {
+    if files.is_empty() && report.config_reference_source.is_none() {
         return Ok(());
     }
     let mut signature = context::signature(report, plugins, complete, &files);
@@ -133,6 +133,21 @@ pub(super) fn sync(
         complete,
     )?;
     let index = context.index();
+    let mut repair = if !verified && let Some(original) = &report.config_reference_source {
+        super::config_references::Repair::prepare(
+            root,
+            original,
+            &report.tag_definitions,
+            &index,
+            complete,
+            files
+                .values()
+                .flat_map(|file| &file.view.entries)
+                .flat_map(|entry| &entry.refs),
+        )?
+    } else {
+        None
+    };
     // A move can change backlink ordering. Recheck against the resulting file layout.
     for _ in 0..32 {
         let mut candidates = resolve::entries(
@@ -145,12 +160,33 @@ pub(super) fn sync(
             &mut report.errors,
         )?;
         if !verified {
-            report.conflicting_tag_nodes = tags::validate(
-                &mut candidates,
-                &report.tag_definitions,
-                &index,
-                &mut report.errors,
-            );
+            let definitions = repair
+                .as_ref()
+                .map_or(&report.tag_definitions, |r| &r.definitions);
+            report.conflicting_tag_nodes =
+                tags::validate(&mut candidates, definitions, &index, &mut report.errors);
+            let reference_error = if complete && unreadable.is_empty() {
+                tags::validate_config_references(&candidates, definitions, &index).err()
+            } else {
+                None
+            };
+            let valid = reference_error.is_none();
+            if let Some(error) = reference_error {
+                let message = error.to_string();
+                if !report.errors.contains(&message) {
+                    report.errors.push(message);
+                }
+            }
+            // Existing anchors still follow targets when another configured value has become invalid.
+            if let Some(repair) = repair
+                .take()
+                .filter(|repair| valid || repair.recovers_existing)
+                && let Some(original) = &report.config_reference_source
+            {
+                let (text, definitions) = repair.publish(root, original)?;
+                report.tag_definitions = definitions;
+                report.config_reference_source = Some(text);
+            }
             resolve::normalize(
                 &context,
                 &index,
@@ -175,7 +211,7 @@ pub(super) fn sync(
         }
         if verified {
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(&files);
+                report.positions = identity::positions(root, &files)?;
             }
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
@@ -191,7 +227,7 @@ pub(super) fn sync(
         if next == signature {
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(&files);
+                report.positions = identity::positions(root, &files)?;
             }
             if report.errors.is_empty() {
                 context::save(root, &next)?;

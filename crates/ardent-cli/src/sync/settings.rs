@@ -99,10 +99,22 @@ fn project_with_user(
 }
 
 pub(super) fn load(root: &Path, user_dir: Option<&Path>, mode: Read) -> Result<Config, SyncError> {
+    load_snapshot(root, user_dir, mode).map(|(config, _)| config)
+}
+
+pub(super) fn load_snapshot(
+    root: &Path,
+    user_dir: Option<&Path>,
+    mode: Read,
+) -> Result<(Config, String), SyncError> {
     let dir = root.join(ARDENT_DIR);
-    let mut project = read(&dir.join(config::FILE_NAME), |text| {
-        project_with_user(&dir, user_dir, text, mode)
+    let path = dir.join(config::FILE_NAME);
+    let text = fs::read_to_string(&path).map_err(|source| SyncError::Io {
+        path: path.clone(),
+        source,
     })?;
+    let mut project = project_with_user(&dir, user_dir, &text, mode)
+        .map_err(|source| SyncError::Config { path, source })?;
     if let Some(dir) = user_dir {
         let path = dir.join(config::FILE_NAME);
         match read(&path, |text| match mode {
@@ -118,5 +130,5 @@ pub(super) fn load(root: &Path, user_dir: Option<&Path>, mode: Read) -> Result<C
             Err(error) => return Err(error),
         }
     }
-    Ok(project)
+    Ok((project, text))
 }

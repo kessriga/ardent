@@ -20,6 +20,9 @@ outliner.
 Project tags can also supply typed values for their own or inherited project properties under `fields`. The property
 viewer reads and edits these values. The property's inheritance setting governs what other entities receive.
 
+Node references in project property declarations, tag fields and named child defaults follow their targets through
+renames and moves. A fixed reference choice follows its target even before a reader selects it.
+
 ## Capabilities
 
 ### Modified Capabilities

@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-05 11:14'
-updated_date: '2026-12-07 09:47'
+updated_date: '2026-12-07 10:20'
 labels: []
 dependencies:
   - TASK-43
@@ -60,6 +60,13 @@ declaration on a concrete node belongs to that node alone. An entity with `final
 Implement the approved OpenSpec change in three steps. Resolve value inheritance independently of declarations. Save tag
 and node declarations through their existing project storage. Connect the property viewer and verify creation,
 reopening, recovery and restricted edits.
+
+Address the four review findings. Reconcile fixed Reference choices with their targets, diagnose ineligible project tag
+fields, append declarations after existing extension members, and defer source scans until creation needs Reference
+choices. Add regression tests and rerun just check-fast.
+
+Track every project Reference in fields, named child defaults and fixed choices, even before selection. Store the target
+fingerprints with the project config and use the same path resolution and verified moves as view references.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -96,4 +103,15 @@ Review verification passed with just check-fast (115 core tests, 214 TUI tests a
 packaged Rust terminal, review-note survived reopening on parse alone. A final project tag accepted a priority edit and
 clearing restored the inherited value. Adding a fixed-choice property to review succeeded, and a duplicate preserved
 configuration bytes. The maintainer will run just check on the review branch before archiving and closing the task.
+
+The review fixes passed just check-fast (116 core, 214 TUI and 60 CLI integration tests). After a file rename, sync
+moved a node-local fixed Reference choice and its selected value together. Sync diagnosed an ineligible project tag
+field and accepted its correction. The property viewer saved a new declaration after existing extension properties. A
+source rename preview left an unrelated file unread, and creating a child with a required Reference read that file and
+offered its target. The maintainer owns the full gate.
+
+Project config now stores target fingerprints under refs. A packaged terminal run captured the fingerprint of an
+unselected Reference on its first save. Integration tests moved both choices after a cache rebuild, recovered renamed
+tag fields and named child defaults, and kept references attached through a verified sibling swap. An interrupted swap
+replayed once and preserved a competing config edit.
 <!-- SECTION:NOTES:END -->

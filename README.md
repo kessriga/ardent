@@ -448,6 +448,11 @@ Use `allowed-values` for fixed choices on either owner. A declaration such as
 `reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
 including nodes that inherit it through another tag. A selected reference is stored as `@[node path]`.
 
+When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
+choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in
+the project's `config.yaml` under `refs`. Keep that metadata in version control so sync can recover the same targets
+after a cache rebuild.
+
 Every entity inherits an optional String `description` from `#root`. Describe a custom tag in its project definition and
 a property in its member declaration. To describe an individual node, add `root.description` to its anchored entry’s
 `fields`. Each description belongs to that entity. Every property declaration has type `#property`, which inherits from

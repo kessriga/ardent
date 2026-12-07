@@ -5,11 +5,11 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Status, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -76,6 +76,57 @@ pub(super) fn validate(
         }
     }
     conflicts
+}
+
+/// Check project configuration against the same snapshot used to reconcile tag assignments.
+pub(super) fn validate_config_references(
+    candidates: &Candidates,
+    definitions: &TagDefinitions,
+    index: &AnchorIndex<'_>,
+) -> io::Result<()> {
+    let mut references = definitions.tag_field_references().peekable();
+    if references.peek().is_none() {
+        return Ok(());
+    }
+    let entries: BTreeMap<_, _> = candidates
+        .iter()
+        .filter(|(path, _)| is_tag_file(path))
+        .flat_map(|(_, entries)| entries)
+        .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
+        .collect();
+    for (owner, key, path, required) in references {
+        let reason = match index.node_type(path) {
+            None => {
+                // A failed assignment can be the only declaration of this named child.
+                let mut ancestors = std::iter::successors(outline::parent_path(path), |parent| {
+                    outline::parent_path(parent)
+                });
+                if ancestors.any(|parent| entries.get(parent).is_some_and(|entry| !entry.valid)) {
+                    continue;
+                }
+                "target is unavailable".to_owned()
+            }
+            Some(type_tag) => {
+                let Some(required) = required else { continue };
+                let assigned = match entries.get(path) {
+                    Some(candidate) if !candidate.valid => continue,
+                    Some(candidate) => match candidate.entry.fields.get("tags") {
+                        Some(FieldValue::Texts(tags)) => tags.as_slice(),
+                        _ => &[],
+                    },
+                    None => &[],
+                };
+                if definitions.matches_tag(type_tag, assigned, required) {
+                    continue;
+                }
+                format!("target does not carry #{required}")
+            }
+        };
+        return Err(io::Error::other(format!(
+            "config.yaml: tag-definitions.{owner}.fields.{key}: @[{path}]: {reason}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn duplicate(node: &str) -> String {

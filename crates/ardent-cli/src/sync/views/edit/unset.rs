@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
-use ardent_core::tags::TAG_VIEW;
+use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
 use ardent_core::view::{self, Anchor, FieldValue, Fields, Status, ViewEntry};
 use ardent_core::{outline, structure};
 
@@ -100,6 +100,12 @@ fn apply_to_entry(
             entry
                 .properties
                 .insert(target.field.clone(), member.clone());
+            if matches!(member, MemberDefinition::Detailed {
+                kind: ValueType::Reference, allowed_values: Some(choices), ..
+            } if !choices.is_empty())
+            {
+                context.index().update_refs_after_edit(entry);
+            }
         }
         EditKind::UnsetTag { .. } => {
             let definition = definitions

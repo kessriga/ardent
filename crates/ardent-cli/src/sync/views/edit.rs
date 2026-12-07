@@ -116,7 +116,7 @@ pub(in crate::sync) fn commit(
     }
     if target.entry.is_empty() && matches!(target.kind, EditKind::AddProperty { .. }) {
         let revision = actions::action_revision(format, &hash);
-        let positions = identity::positions(&files).remove(&target.file);
+        let positions = identity::positions(root, &files)?.remove(&target.file);
         if identity::with_suffix(revision, positions) != target.original {
             return Err(stale());
         }

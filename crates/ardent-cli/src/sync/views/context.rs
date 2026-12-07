@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{Candidates, Files, plugin_name, read_regular};
 use crate::sync::{Report, hash_part, source};
 
-const RECORD_SCHEMA: u32 = 6;
+const RECORD_SCHEMA: u32 = 8;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
@@ -75,6 +75,9 @@ pub(super) fn signature(
     let mut tag_hash = DefaultHasher::new();
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
+    if let Some(text) = &report.config_reference_source {
+        hash_part(&mut hash, text.as_bytes());
+    }
     hash.update(&[u8::from(complete)]);
     hash.update(&(plugins.len() as u64).to_le_bytes());
     for plugin in plugins {
