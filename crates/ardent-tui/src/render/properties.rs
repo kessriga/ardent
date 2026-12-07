@@ -192,12 +192,20 @@ pub(super) fn draw(
                 });
                 let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
-                if draft.is_none() && !read_only {
-                    super::property_style::show_choices(
+                if draft.is_none() {
+                    super::property_style::display_string(
                         &mut display,
                         &open.document,
                         row.declaration.as_deref(),
+                        row.supplied_empty_string(&open.document),
                     );
+                    if !read_only {
+                        super::property_style::show_choices(
+                            &mut display,
+                            &open.document,
+                            row.declaration.as_deref(),
+                        );
+                    }
                 }
                 let reference_colors = if index == selected {
                     Vec::new()

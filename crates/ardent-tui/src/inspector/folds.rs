@@ -43,6 +43,7 @@ pub(crate) enum Contents {
     Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
+    SuppliedEmpty,
     NodePath,
     ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
@@ -163,6 +164,33 @@ pub(crate) fn append_declaration_rows(
 }
 
 impl Row<'_> {
+    pub(crate) fn supplied_empty_string(&self, doc: &Document) -> bool {
+        if !self.property.value.is_empty() {
+            return false;
+        }
+        if let Some(position) = self.node_property {
+            return doc.empty_strings.contains(&position);
+        }
+        match &self.contents {
+            Contents::SuppliedEmpty => {
+                self.declaration
+                    .as_deref()
+                    .and_then(|key| doc.definition(key))
+                    .and_then(|d| d.kind())
+                    == Some(tags::ValueType::String)
+            }
+            Contents::TagField(owner, tags::ValueType::String) => self
+                .declaration
+                .as_deref()
+                .and_then(|key| doc.tag_definitions.tag_property_value(owner, key))
+                .is_some(),
+            Contents::ChildDefault(_, _, field) => {
+                field.kind == tags::ValueType::String && field.value.is_some()
+            }
+            _ => false,
+        }
+    }
+
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
@@ -394,6 +422,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::SuppliedEmpty
                 | Contents::ActionEnabled { .. }
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
@@ -1105,6 +1134,12 @@ fn entity_fields(
             }
             _ => {
                 let (value, contents) = value_for(key);
+                let contents =
+                    if matches!(contents, Contents::Scalar) && value.as_deref() == Some("") {
+                        Contents::SuppliedEmpty
+                    } else {
+                        contents
+                    };
                 (value.unwrap_or_default(), contents)
             }
         };

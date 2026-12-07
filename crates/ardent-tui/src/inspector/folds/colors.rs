@@ -57,7 +57,8 @@ impl Row<'_> {
             | Contents::InheritedActions(_)
             | Contents::ActionEnabled { .. }
             | Contents::NodePath
-            | Contents::Scalar => None,
+            | Contents::Scalar
+            | Contents::SuppliedEmpty => None,
         };
         single
             .map(|(end, color)| (0..end, color))

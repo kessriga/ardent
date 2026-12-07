@@ -18,7 +18,8 @@ text fields SHALL keep the text editor. These dropdowns SHALL use the same borde
 - **AND** inspecting `root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags, including
   newly declared ones
 - **AND** a required property omits the empty string even if it appears in the declared choices
-- **AND** an empty writable constrained String shows its choices. It stays empty until the reader chooses a value
+- **AND** an unset writable constrained String shows its choices. Choosing an explicitly permitted empty String displays
+  `(empty)` after saving and reopening
 - **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
 
 ### Requirement: Edit a project property declaration

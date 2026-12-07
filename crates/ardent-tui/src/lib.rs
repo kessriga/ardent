@@ -98,6 +98,8 @@ pub struct Document {
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Supplied String values whose text is empty, indexed by node and property row.
+    pub empty_strings: BTreeSet<(usize, usize)>,
     /// Empty nodes the reader hides, unless needed to reach a visible descendant.
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
@@ -183,7 +185,10 @@ impl Page {
     }
 
     fn shows_inline(&self, node: usize, row: usize, property: &Property) -> bool {
-        if !property.inline || !property.value.is_empty() {
+        if !property.inline
+            || !property.value.is_empty()
+            || self.document.empty_strings.contains(&(node, row))
+        {
             return property.inline;
         }
         let Some(key) = self.document.declarations.get(&(node, row)) else {
@@ -775,6 +780,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             property_uses: Default::default(),

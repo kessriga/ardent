@@ -282,8 +282,7 @@ fn load(
     });
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     presentation.diagnostics.append(&mut tag_rows.diagnostics);
-    let property_definitions =
-        properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
+    let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let reference_choices = sync::views::reference_choices::for_document(
         root.join(ARDENT_DIR),
         plugins.sources.clone(),
@@ -315,7 +314,8 @@ fn load(
             .revision(path, structure.action_revision()),
         hidden_empty_nodes,
         tag_definitions,
-        property_definitions,
+        property_definitions: projection.definitions,
+        empty_strings: projection.empty_strings,
         view_declarations: view.view_declarations,
         local_members: tag_rows
             .local

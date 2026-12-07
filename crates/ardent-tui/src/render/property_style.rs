@@ -22,6 +22,24 @@ pub(super) fn display_property<'a>(
     display
 }
 
+/// Keep the empty String distinct from an unset property and from the literal text "(empty)".
+pub(super) fn display_string(
+    property: &mut Cow<'_, Property>,
+    doc: &crate::Document,
+    key: Option<&str>,
+    supplied_empty: bool,
+) {
+    if supplied_empty
+        || (property.value == "(empty)"
+            && key
+                .and_then(|key| doc.definition(key))
+                .and_then(|d| d.kind())
+                == Some(ardent_core::tags::ValueType::String))
+    {
+        property.to_mut().value = super::dropdown::label(&property.value);
+    }
+}
+
 /// Show the available choices on an empty property without assigning one.
 pub(super) fn show_choices(
     property: &mut Cow<'_, Property>,

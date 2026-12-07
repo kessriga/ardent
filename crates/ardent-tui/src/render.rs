@@ -466,8 +466,16 @@ fn outline_line(
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
         let mut display = property_style::display_property(property, declaration);
-        if draft.is_none() && !read_only {
-            property_style::show_choices(&mut display, &open.document, declaration);
+        if draft.is_none() {
+            property_style::display_string(
+                &mut display,
+                &open.document,
+                declaration,
+                open.document.empty_strings.contains(&(index, row)),
+            );
+            if !read_only {
+                property_style::show_choices(&mut display, &open.document, declaration);
+            }
         }
         let colors = if focused {
             Vec::new()
@@ -822,6 +830,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             property_uses: Default::default(),
@@ -1214,6 +1223,7 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
                 property_uses: Default::default(),
@@ -1265,6 +1275,7 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
                 property_uses: Default::default(),
@@ -1315,6 +1326,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             property_uses: Default::default(),

@@ -219,6 +219,7 @@ mod tests {
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
