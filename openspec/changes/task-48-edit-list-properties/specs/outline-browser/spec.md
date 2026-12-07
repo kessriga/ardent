@@ -211,6 +211,20 @@ The viewer SHALL unfold writable lists and fixed choices into typed rows. On an 
 anywhere inside a list, `o` SHALL append to the nearest enclosing writable list unless a nearer list is read-only. These
 bindings are defaults.
 
+#### Scenario: Declare a list on a node or tag
+
+- **WHEN** the reader selects `List` in the value type picker
+- **THEN** the next picker offers String, Boolean, Integer, Number, Tag and Reference as item types
+- **AND** selecting an item type continues to the restriction prompt and determines the type of the saved list
+
+#### Scenario: Inspect fixed choices on an empty list
+
+- **GIVEN** item.2 declares a List of String with fixed choices `asdf` and `zcxv` and has no saved items
+- **WHEN** the reader unfolds its list row
+- **THEN** the viewer labels both choices as allowed values and preserves the empty list
+- **WHEN** the reader appends `zcxv` and reopens the viewer
+- **THEN** unfolding the same row shows the single saved item `zcxv`
+
 #### Scenario: Select a list header
 
 - **WHEN** the reader presses `e` on a list header

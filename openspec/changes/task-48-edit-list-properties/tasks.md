@@ -46,6 +46,9 @@
 - [x] 4.3 Write schema 1 for all Ardent formats and verify recovery for each journal shape.
 - [x] 4.4 Apply the local default through the owning writer on `x` and verify typed defaults and rejected defaults.
 
+- [x] 4.5 Choose List before the scalar item type and verify that an empty constrained list shows its allowed choices
+      when unfolded on the node.
+
 ## Workflow follow-up
 
 - Archive the change and close TASK-48 in the implementation PR after its verification gate passes.

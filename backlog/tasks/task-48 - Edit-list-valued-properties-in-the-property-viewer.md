@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 20:19'
+updated_date: '2026-12-07 20:31'
 labels: []
 dependencies: []
 references:
@@ -62,6 +62,9 @@ examples and run the fast gate on the clean example fixture.
 Apply the maintainer’s pre-release format decision: write schema 1 for authored records, caches, and all recovery
 operations. Keep move, delete, and property recovery identifiable from their contents. Route x through the selected
 property’s writer with a locally owned, validated default and preserve the required guard.
+
+Inspect the saved item.2 declaration, distinguish allowed choices from its current list, and split List creation into
+container and scalar element selection. Verify the saved example and the creation flow in the browser.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -95,4 +98,11 @@ YAML aliases.
 
 Final review verification passed 443 tests with just check-fast using the committed example data. Strict OpenSpec
 validation passed all 16 items. The maintainer’s full just check and the OpenSpec archive remain outstanding.
+
+The property creation picker now asks for List and then one scalar item type. Replayed item.2 on a copy of the saved
+notes.md example: unfolding its empty haha list showed both allowed choices, appending zcxv saved one item, reopening
+preserved it, and deleting it revealed the choices again.
+
+After the picker and unfolding changes, just check-fast passed 445 tests with the committed examples. All 16 strict
+OpenSpec checks passed.
 <!-- SECTION:NOTES:END -->

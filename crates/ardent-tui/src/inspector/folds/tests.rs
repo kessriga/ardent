@@ -48,6 +48,44 @@ fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Re
 }
 
 #[test]
+fn empty_local_list_shows_fixed_choices_without_exposing_them_as_saved_items() -> io::Result<()> {
+    use ardent_core::view::FieldValue;
+
+    let mut doc = crate::tests::editing_document("")?;
+    let key = "@self:entry.haha";
+    doc.declarations.insert((1, 2), key.into());
+    let mut definition = PropertyDefinition::new("List<String>", true);
+    definition.allowed_values = Some(vec![
+        FieldValue::Text("asdf".into()),
+        FieldValue::Text("zcxv".into()),
+    ]);
+    doc.property_definitions.insert(key.into(), definition);
+    let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
+    target.field = "@self.haha".into();
+    target.kind = EditKind::UnsetTag {
+        type_tag: doc.outline.nodes[1].type_tag.clone(),
+        declaration: tags::ValueType::StringList,
+        fingerprint: doc.outline.nodes[1].fingerprint.clone(),
+    };
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    unfold(&mut page, &[key]);
+    focus(&mut page, &[key, "@choice/0"]);
+    let cursor = page.cursor.as_ref().expect("viewer");
+    let rows = page.fold_rows(cursor.list, None, &cursor.folds);
+    let choices: Vec<_> = rows
+        .iter()
+        .filter(|row| row.property.name == "allowed value")
+        .map(|row| row.property.value.as_str())
+        .collect();
+    assert_eq!(choices, ["asdf", "zcxv"]);
+    assert!(matches!(page.list_row(cursor), Some((Some(_), None))));
+    assert!(matches!(page.list_for_append(cursor), Some(Some(_))));
+    Ok(())
+}
+
+#[test]
 fn list_selection_preserves_duplicate_positions_and_appends_after_existing_rows() -> io::Result<()>
 {
     let text = r#"["a,b","a,b",""]"#;
