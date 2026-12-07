@@ -45,8 +45,9 @@ against this owner's own declarations, including project extensions on the same 
 target so identical labels from a node and its tags stay independently editable.
 
 For a tag, use the existing configuration editor in `ardent-cli::sync::definition_edit`. Write a project-owned member
-under `tag-definitions`. Append a project addition to an eligible plugin tag under `tag-extensions`. Keep both
-representations readable and preserve YAML aliases, unrelated settings and installed packages.
+under `tag-definitions` unless the tag already has properties in `tag-extensions`. In that case, append the member to
+the extension so it follows the other properties in the viewer. Append additions to eligible plugin tags under
+`tag-extensions`. Preserve YAML aliases, unrelated settings and installed packages.
 
 ### Extend the project tag view entry
 

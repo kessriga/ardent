@@ -62,21 +62,36 @@ fn adds_a_declaration_to_its_own_tag_and_preserves_a_shared_mapping() -> io::Res
         .into(),
     );
 
-    for (owner, section) in [
-        ("review", "tag-definitions"),
-        ("rust.struct", "tag-extensions"),
+    let extended =
+        format!("{original}tag-extensions:\n  review: {{properties: {{extra: boolean}}}}\n");
+    for (source, owner, section) in [
+        (original, "review", "tag-definitions"),
+        (extended.as_str(), "review", "tag-extensions"),
+        (original, "rust.struct", "tag-extensions"),
     ] {
         let mut add = target(section, "note");
         add.kind = EditKind::AddProperty {
             owner: PropertyOwner::Tag(owner.into()),
             member: MemberDefinition::Type(ValueType::String),
         };
-        let saved = definition_edit::edit(original, &add, "", &formats)?;
+        let saved = definition_edit::edit(source, &add, "", &formats)?;
         let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
-        let (_, note) = config
+        let (saved_section, note) = config
             .tag_definitions
             .project_property_source(&format!("{owner}.note"))
             .ok_or_else(stale)?;
+        assert_eq!(saved_section, section);
+        if source == extended {
+            let properties = config
+                .tag_definitions
+                .property_keys(owner, &[])
+                .map_err(io::Error::other)?;
+            assert!(properties.ends_with(&[
+                "review.score".into(),
+                "review.extra".into(),
+                "review.note".into()
+            ]));
+        }
         assert_eq!(note.property_definition().value_type, "String");
         assert!(
             config

@@ -65,7 +65,14 @@ impl TagDefinitions {
         {
             return Err(format!("{owner}: property {name:?} is already declared"));
         }
-        let (section, properties) = if let Some(tag) = self.custom.get_mut(owner) {
+        // The viewer lists a tag's extension members after its definition members.
+        let has_extension_members = self
+            .extensions
+            .get(owner)
+            .is_some_and(|ext| !ext.properties.is_empty());
+        let (section, properties) = if let Some(tag) = self.custom.get_mut(owner)
+            && !has_extension_members
+        {
             ("tag-definitions", &mut tag.properties)
         } else {
             (

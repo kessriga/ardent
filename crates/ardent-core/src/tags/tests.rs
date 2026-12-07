@@ -1357,7 +1357,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     let conf = format!(
         "{CONFIG}\ntag-extensions:\n  review: {{children: [approval], properties: {{approved: boolean}}}}\n"
     );
-    let defs = Config::from_yaml(&conf)?.tag_definitions;
+    let mut defs = Config::from_yaml(&conf)?.tag_definitions;
     let review = defs.inspect_tag("review").ok_or("missing review")?;
     assert_eq!(review.type_tag.as_deref(), Some("tag"));
     assert_eq!(review.tags, ["issue"]);
@@ -1368,6 +1368,18 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     assert_eq!(
         review.properties.last().map(String::as_str),
         Some("review.approved")
+    );
+    assert_eq!(
+        defs.add_property("review", "note", MemberDefinition::Type(ValueType::String))?,
+        "tag-extensions"
+    );
+    let mut expected = review.properties;
+    expected.push("review.note".into());
+    assert_eq!(
+        defs.inspect_tag("review")
+            .ok_or("missing review")?
+            .properties,
+        expected
     );
     let root = defs.inspect_tag("root").ok_or("missing root")?;
     assert_eq!(root.type_tag, None);
