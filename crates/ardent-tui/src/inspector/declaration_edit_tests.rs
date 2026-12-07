@@ -719,6 +719,52 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_insert() {
+    use ardent_core::config::PropertyEditor;
+
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Vim;
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Char('n'), Esc] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(
+        frame.contains("root.name: n") && frame.contains("NORMAL"),
+        "{frame}"
+    );
+    for key in [
+        Char('r'),
+        Char('m'),
+        Enter,
+        Enter,
+        Down,
+        Enter,
+        Char('x'),
+        Esc,
+        Enter,
+        Char('y'),
+    ] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    for expected in [
+        "root.name: m",
+        "allowed value: x",
+        "allowed value: y",
+        "INSERT",
+    ] {
+        assert!(frame.contains(expected), "{frame}");
+    }
+    press(&mut browser, Esc);
+    assert!(browser.typing());
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+}
+
+#[test]
 fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
     let load = |_: &str| document(false);
     let mut browser = Browser::new(files(None));

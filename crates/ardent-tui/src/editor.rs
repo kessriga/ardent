@@ -355,10 +355,15 @@ impl Draft {
         if let Some((_, hint)) = &self.replacement {
             return hint.clone();
         }
-        if let Some(hint) = self.declaration_hint() {
-            return hint.into();
-        }
         let hints: &[&str] = match self.mode {
+            _ if let Some(hint) = self.declaration_hint() => {
+                let escape = match self.mode {
+                    Mode::Insert if self.choices.is_none() => "Esc normal",
+                    Mode::Normal(Some(_)) if self.choices.is_none() => "Esc cancel operator",
+                    _ => "Esc cancel",
+                };
+                &[hint, escape]
+            }
             _ if self.value_choices().is_some() => {
                 &["j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
             }
@@ -1508,7 +1513,7 @@ impl Browser {
                             }
                         }
                     }
-                    match draft.advance_declaration() {
+                    match draft.advance_declaration(self.property_editor) {
                         Ok(true) => {}
                         result => {
                             cursor.error = result.err();
@@ -1582,7 +1587,6 @@ impl Browser {
                 KeyCode::Esc
                     if draft.target.kind == EditKind::RefreshSource
                         || draft.confirmation.is_some()
-                        || draft.add_property.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {

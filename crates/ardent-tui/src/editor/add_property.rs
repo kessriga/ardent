@@ -262,16 +262,16 @@ impl Draft {
     pub(super) fn declaration_hint(&self) -> Option<&'static str> {
         let form = self.add_property.as_ref()?;
         Some(match form.field {
-            Field::Option => "Enter add value · Enter on empty save · Esc cancel",
-            Field::TargetTag => "Enter tag ID · Enter save · Esc cancel",
-            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm · Esc cancel",
-            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select · Esc cancel",
-            Field::Name => "Enter next · Esc cancel",
+            Field::Option => "Enter add value · Enter on empty save",
+            Field::TargetTag => "Enter tag ID · Enter save",
+            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm",
+            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select",
+            Field::Name => "Enter next",
         })
     }
 
     /// True once all declaration fields have been confirmed and this edit can be submitted.
-    pub(super) fn advance_declaration(&mut self) -> Result<bool, String> {
+    pub(super) fn advance_declaration(&mut self, preset: PropertyEditor) -> Result<bool, String> {
         let Some(form) = &mut self.add_property else {
             return Ok(true);
         };
@@ -362,7 +362,7 @@ impl Draft {
             .and_then(ValueChoices::value)
             .unwrap_or_default()
             .into();
-        self.caret = self.text.len();
+        (self.mode, self.caret) = Mode::for_field(preset, &self.text);
         Ok(false)
     }
 }
