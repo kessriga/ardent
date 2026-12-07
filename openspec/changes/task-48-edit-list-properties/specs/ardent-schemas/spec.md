@@ -49,6 +49,17 @@ prior revision or absence, and its intended contents.
 - **THEN** the host detects the change before publishing the recovery record and preserves both the declaration and the
   external edit
 
+#### Scenario: A local declaration loses its source during an edit
+
+- **WHEN** a reader changes a node-local fixed choice and the source file changes while Ardent stages the edit
+- **THEN** Ardent reports the stale edit and preserves the saved declaration and values
+
+#### Scenario: Shared declarations keep their order
+
+- **GIVEN** two tags share an ordered property mapping through a YAML alias
+- **WHEN** a reader changes the allowed values on either tag
+- **THEN** each tag keeps its property order and only the selected declaration changes
+
 #### Scenario: An edit cannot be published
 
 - **WHEN** the reader cancels, a value is invalid or an affected record cannot be read

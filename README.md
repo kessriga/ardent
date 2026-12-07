@@ -461,12 +461,14 @@ by the project, including a node's own properties, you can edit `name`, `inherit
 `show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
 Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
 an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
-Normal mode and keeps the text you typed. Renaming a choice updates its uses. If a removed choice is still in use, the
-editor shows the count and asks you to choose its replacement. Removing the last choice allows any value of the declared
-type. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction
-would exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference
-choices, each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails
-to scan, fix it and retry the restriction change.
+Normal mode and keeps the text you typed. When declaring a property, its name and each new blank choice start in Insert
+mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
+to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
+`1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
+Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would
+exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference choices,
+each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails to scan,
+fix it and retry the restriction change.
 
 Press `d` on a property the node or tag declares to open a confirmation dialog. Enter deletes the declaration and its
 saved values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a
@@ -497,7 +499,10 @@ the property and unfold `allowed-values`. Removing an item from the property kee
 Unfold the list to select its items. Press `a` to add the first item to an empty list. An edit on an inheriting node
 keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and
 a required list needs at least one item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference
-list follows its targets when they move. A String list preserves marker-shaped text literally.
+list follows its targets when they move. If several items in a Reference list lose eligibility, edit or remove one and
+the picker prompts for each remaining unavailable item. Enter confirms each correction. Ardent writes the list once all
+items are eligible. Esc cancels the draft. A String list displays marker-shaped text literally, even when the row is
+unfocused.
 
 Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it

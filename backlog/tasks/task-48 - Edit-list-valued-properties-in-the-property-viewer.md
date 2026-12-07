@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 22:05'
+updated_date: '2026-12-07 22:59'
 labels: []
 dependencies: []
 references:
@@ -79,6 +79,11 @@ values until the picker opens. Verify the key routing, hints and display.
 
 Start empty Vim text fields in Insert, including appended list items, and verify direct numeric entry, existing values
 and keyboard pickers.
+
+Repair ineligible reference lists and equivalent numeric choices, preserve Vim declaration drafts on Escape and show
+literal strings verbatim. Recheck choice-edit source ownership and preserve YAML property order, verify the inheritance
+catalog and correct the append shortcut in the spec. Cover the review reproductions with regression tests and terminal
+checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -145,4 +150,15 @@ Blank text fields now start in Vim Insert mode. A terminal check on a copy of th
 integer list, reopened a saved item in Normal, typed a new property name and a blank String directly, and reopened the
 saved list. Tag items still opened their choice picker. All 450 fast tests and 16 strict OpenSpec validations passed.
 The full gate remains with the maintainer.
+
+The browser can repair several unavailable Reference list items in one draft. Cancelling leaves the saved list intact.
+Equivalent Number choices share one identity, and older duplicates can be repaired while retaining saved values. In Vim,
+Esc keeps declaration text in Normal mode and each new blank choice starts in Insert. Literal String list items keep
+their full text in the viewer, inline and in pickers. A node-local choice edit rechecks its source through publication.
+Editing a shared YAML mapping preserves declaration order for every reader. The inheritance preview includes enabled
+format types and nodes reached through #node. Terminal checks exercised each case, including a source replacement during
+staging, cancellation and reopening.
+
+After these repairs, just check-fast passed all 457 tests with the committed example fixture. All 16 strict OpenSpec
+validations passed. The maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->

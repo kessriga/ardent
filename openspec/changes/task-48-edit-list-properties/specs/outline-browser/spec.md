@@ -16,6 +16,7 @@ editable. Esc SHALL leave Insert, cancel a pending command, or discard the draft
 - **AND** opening the saved item for editing starts in Normal mode
 - **WHEN** the reader opens a new property declaration
 - **THEN** its blank name field accepts typing immediately in Insert mode
+- **AND** Esc returns to Normal with the typed name intact, and each new blank text field starts in Insert
 
 #### Scenario: Insert at the intended position
 
@@ -104,7 +105,7 @@ SHALL still permit changes to these settings.
 
 #### Scenario: Inspect fixed choices
 
-- **WHEN** a reader presses `o` on `allowed-values` for a project or node-local declaration, enters a typed choice and
+- **WHEN** a reader presses `a` on `allowed-values` for a project or node-local declaration, enters a typed choice and
   saves
 - **THEN** the picker immediately offers the new choice in order and still offers it after reopening
 
@@ -296,6 +297,18 @@ inline rows SHALL bind `a` to `@append-list-item` and `o` to `@add-property` by 
 - **THEN** the list has no item rows and the declaration's `allowed-values` lists both choices
 - **WHEN** the reader appends `zcxv` and reopens the viewer
 - **THEN** unfolding the property shows the single saved item `zcxv`
+
+#### Scenario: Repair a required Reference list
+
+- **GIVEN** two items in a required Reference list point to targets that lost their required tag
+- **WHEN** the reader corrects one item
+- **THEN** the editor prompts for the other unavailable item
+- **AND** confirming a valid list saves all corrections together, while cancelling preserves the original list
+
+#### Scenario: Show a literal String item
+
+- **WHEN** a reader moves the cursor away from a String list containing `@[notes.md#item.2]`
+- **THEN** its header, item row and fixed-choice picker show the literal String
 
 #### Scenario: Select a list header
 

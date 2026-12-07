@@ -47,6 +47,13 @@ required property SHALL retain its current typed value as a local copy. When a r
 host SHALL identify the entity and preserve the original declaration and values. Enabling it again SHALL apply to newly
 constructed entities and SHALL preserve existing owned values, including empty ones.
 
+#### Scenario: Review an inheritance change across formats
+
+- **GIVEN** `#node` applies a project tag that supplies an optional property, and Markdown and Rust are enabled
+- **WHEN** a reader turns off value inheritance for the property
+- **THEN** the preview includes linked types and nodes from both formats
+- **AND** confirmation detaches each entity listed in that preview
+
 #### Scenario: An open function has a final type
 
 - **WHEN** a reader inspects a fresh function `parse` with final type `rust.fn`
@@ -137,6 +144,13 @@ before publication.
 - **THEN** the replacement check includes distinct saved values and their hidden uses
 - **AND** saving a nonempty restriction that excludes a saved value requires an eligible replacement or cancellation
 
+
+#### Scenario: Repair equivalent Number choices
+
+- **GIVEN** a Number declaration contains both `1` and `1.0`
+- **WHEN** the reader removes one of those choices
+- **THEN** existing uses retain their saved values and the remaining equivalent choice stays available
+- **AND** adding a new choice equivalent to the remaining one is rejected
 
 ### Requirement: Declare a list of typed project values
 
