@@ -2240,9 +2240,9 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"jljj")?;
         session.wait_for(">   ▸ #review")?;
         session.keys(b"t")?;
-        session.wait_for("final: false")?;
+        session.wait_screen(&["#review properties", "final: false"], &[])?;
         session.keys(b"\x1b")?;
-        session.wait_for(">   ▸ #review")?;
+        session.wait_screen(&[">   ▸ #review"], &["#review properties"])?;
         session.keys(b"l")?;
         let definition = session.wait_for("      ⚬ review.priority:")?;
         assert!(definition.lines().any(|line| {
