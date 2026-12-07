@@ -127,8 +127,7 @@ impl Targets {
 }
 
 /// Required project members can also be filled by node creation, before the first sync.
-#[derive(Default)]
-pub(in crate::sync) struct CreationChoices(BTreeMap<String, Vec<FieldValue>>);
+pub(in crate::sync) struct CreationChoices(Targets);
 
 impl CreationChoices {
     pub(in crate::sync) fn from_outlines(
@@ -142,35 +141,37 @@ impl CreationChoices {
             incomplete_children: false,
             moved_parents: Default::default(),
         };
-        let targets = Targets::from_context(root, context, definitions)?;
-        Ok(Self(
-            definitions
-                .reference_properties()
-                .filter(|(_, declaration)| declaration.required)
-                .map(|(key, declaration)| (key, targets.choices(&declaration, definitions)))
-                .collect(),
-        ))
+        Targets::from_context(root, context, definitions).map(Self)
     }
 
-    pub(in crate::sync) fn apply(&self, fields: &mut [DraftProperty]) -> Result<(), String> {
-        for field in fields {
-            if let Some(choices) = self.0.get(&field.declaration) {
-                if choices.is_empty() {
-                    return Err(format!(
-                        "no eligible references for {} on {}",
-                        field.declaration, field.owner
-                    ));
-                }
-                field.allowed_values = Some(choices.clone());
-                if field.default_value.as_ref().is_some_and(|value| {
-                    field
-                        .value_type
-                        .parse_allowed(value, Some(choices))
-                        .is_none()
-                }) {
-                    field.default_value = None;
-                }
+    pub(in crate::sync) fn apply(
+        &self,
+        fields: &mut [DraftProperty],
+        definitions: &TagDefinitions,
+    ) -> Result<(), String> {
+        for field in fields
+            .iter_mut()
+            .filter(|field| field.required && field.value_type == ValueType::Reference)
+        {
+            let definition = definitions
+                .property_definition(&field.declaration)
+                .ok_or_else(|| format!("unknown reference declaration {}", field.declaration))?;
+            let choices = self.0.choices(&definition, definitions);
+            if choices.is_empty() {
+                return Err(format!(
+                    "no eligible references for {} on {}",
+                    field.declaration, field.owner
+                ));
             }
+            if field.default_value.as_ref().is_some_and(|value| {
+                field
+                    .value_type
+                    .parse_allowed(value, Some(&choices))
+                    .is_none()
+            }) {
+                field.default_value = None;
+            }
+            field.allowed_values = Some(choices);
         }
         Ok(())
     }

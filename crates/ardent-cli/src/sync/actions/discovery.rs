@@ -1,20 +1,91 @@
 //! Inspect the current tracked source without publishing structures or reconciling stored views.
 use std::collections::{BTreeMap, HashSet};
 use std::io;
+use std::path::PathBuf;
 
+use ardent_core::actions::DraftProperty;
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, InstalledPackages};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
 use crate::sync::{self, Project, Report, settings, source, tag_definitions};
+use crate::tracked::{Patterns, TrackedFile};
 use crate::{tracked, update, xdg};
+
+pub(super) enum ReferenceFiles {
+    Listed(Vec<TrackedFile>),
+    Scoped(Patterns),
+}
+
+pub(super) enum ReferenceSources {
+    Unneeded,
+    Pending {
+        root: PathBuf,
+        files: ReferenceFiles,
+        formats: Vec<FormatPlugin>,
+    },
+    Ready(CreationChoices),
+}
+
+impl ReferenceSources {
+    pub(super) fn for_fields(
+        &mut self,
+        fields: &[DraftProperty],
+        definitions: &TagDefinitions,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<&CreationChoices>> {
+        if !fields
+            .iter()
+            .any(|field| field.required && field.value_type == ValueType::Reference)
+        {
+            return Ok(None);
+        }
+        if let Self::Pending {
+            root,
+            files,
+            formats,
+        } = self
+        {
+            let walk;
+            let files = match files {
+                ReferenceFiles::Listed(files) => files.as_slice(),
+                ReferenceFiles::Scoped(patterns) => {
+                    walk = patterns.readable_walk(root, None, active)?;
+                    &walk.files
+                }
+            };
+            let mut outlines = BTreeMap::new();
+            for entry in files {
+                if !active() {
+                    return Err(io::Error::other("Planning cancelled"));
+                }
+                if let Ok(bytes) = source::read_relative(root, entry.path.as_ref())
+                    && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
+                {
+                    outlines.insert(entry.path.clone(), outline);
+                }
+            }
+            *self = Self::Ready(CreationChoices::from_outlines(
+                &root.join(ARDENT_DIR),
+                outlines,
+                definitions,
+            )?);
+        }
+        match self {
+            Self::Ready(choices) => Ok(Some(choices)),
+            _ => Err(io::Error::other(
+                "Missing project sources for a required reference",
+            )),
+        }
+    }
+}
 
 pub(super) fn format(
     project: &Project,
     file: &str,
     hosted: Option<&dyn Fn() -> bool>,
-) -> io::Result<(FormatPlugin, TagDefinitions, CreationChoices)> {
+) -> io::Result<(FormatPlugin, TagDefinitions, ReferenceSources)> {
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
@@ -64,15 +135,14 @@ pub(super) fn format(
         .tag_definitions
         .reference_properties()
         .any(|(_, property)| property.required);
+    let schema = &config.tag_definitions;
+    let scoped = hosted.is_some()
+        && view_declarations.is_empty()
+        && !schema.needs_tag_catalog()
+        && !reference_choices::needs_catalog(&dir)?
+        && schema.referenced_format_tags().is_empty();
     let walk = if let Some(active) = hosted {
-        let schema = &config.tag_definitions;
-        let scope = (view_declarations.is_empty()
-            && !required_references
-            && !schema.needs_tag_catalog()
-            && !reference_choices::needs_catalog(&dir)?
-            && schema.referenced_format_tags().is_empty())
-        .then_some(file);
-        patterns.readable_walk(root, scope, active)?
+        patterns.readable_walk(root, scoped.then_some(file), active)?
     } else {
         tracked::walk(root, &patterns)
     };
@@ -100,21 +170,22 @@ pub(super) fn format(
         &mut report.errors,
     )
     .map_err(io::Error::other)?;
-    let choices = if required_references {
-        let mut outlines = BTreeMap::new();
-        for entry in &walk.files {
-            if hosted.is_some_and(|active| !active()) {
-                return Err(io::Error::other("Planning cancelled"));
-            }
-            if let Ok(bytes) = source::read_relative(root, entry.path.as_ref())
-                && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
-            {
-                outlines.insert(entry.path.clone(), outline);
-            }
-        }
-        CreationChoices::from_outlines(&dir, outlines, &definitions)?
-    } else {
-        CreationChoices::default()
+    if !required_references {
+        return Ok((
+            formats.swap_remove(selected.format),
+            definitions,
+            ReferenceSources::Unneeded,
+        ));
+    }
+    let plugin = formats[selected.format].clone();
+    let references = ReferenceSources::Pending {
+        root: root.into(),
+        files: if scoped {
+            ReferenceFiles::Scoped(patterns)
+        } else {
+            ReferenceFiles::Listed(walk.files)
+        },
+        formats,
     };
-    Ok((formats.swap_remove(selected.format), definitions, choices))
+    Ok((plugin, definitions, references))
 }

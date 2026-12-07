@@ -601,7 +601,7 @@ pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), Sync
 fn project_patterns<'a>(
     root: &Path,
     config: &'a Config,
-) -> Result<(Patterns<'a>, Vec<ConfiguredFormat<'a>>), PatternError> {
+) -> Result<(Patterns, Vec<ConfiguredFormat<'a>>), PatternError> {
     Ok((
         Patterns::new(root, config.exclude.as_deref().unwrap_or_default())?,
         configured_patterns(root, config)?,
@@ -661,7 +661,7 @@ fn load_plugins<'a>(
     project: &Project,
     cache_dir: Option<&Path>,
     overrides: Vec<ConfiguredFormat<'a>>,
-    patterns: &mut Patterns<'a>,
+    patterns: &mut Patterns,
     report: &mut Report,
     mut unavailable: HashSet<&'a str>,
     mut load: impl FnMut(&str) -> Result<Option<FormatPlugin>, String>,

@@ -41,17 +41,21 @@ impl Preview {
 }
 
 impl Selection {
-    fn offered_creation(&self, path: &str, child: &str) -> io::Result<&CreateSignature> {
-        if let Some(error) = self.creations.rejected.get(child) {
+    fn offered_creation(
+        &mut self,
+        path: &str,
+        child: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<CreateSignature> {
+        let mut offers = self.create_offers(Some(child), active)?;
+        if let Some(error) = offers.rejected.get(child) {
             return Err(io::Error::other(format!(
                 "Cannot initialize {child} on {path}: {error}"
             )));
         }
-        self.create_offers()
-            .find(|signature| signature.child_type == child)
-            .ok_or_else(|| {
-                io::Error::other(format!("create-node {child} is not permitted on {path}"))
-            })
+        offers.signatures.pop().ok_or_else(|| {
+            io::Error::other(format!("create-node {child} is not permitted on {path}"))
+        })
     }
 
     fn revision(&self) -> String {
@@ -69,7 +73,7 @@ impl Selection {
         child: &str,
         values: &[String],
     ) -> io::Result<PreviewRequest> {
-        let signature = self.offered_creation(path, child)?;
+        let signature = self.offered_creation(path, child, &|| true)?;
         let source_count = signature
             .properties
             .iter()
@@ -79,7 +83,7 @@ impl Selection {
         let mut request = PreviewRequest {
             verb: ActionVerb::CreateNode,
             arguments: vec![child.to_owned()],
-            scope: Some(self.scope(path, signature)?),
+            scope: Some(self.scope(path, &signature)?),
             initialization: signature
                 .bind_positional(native)
                 .map_err(io::Error::other)?,
@@ -131,7 +135,9 @@ impl Selection {
             ));
         }
         let preview = match (request.verb, request.arguments.as_slice()) {
-            (ActionVerb::CreateNode, [child]) => self.preview_creation(path, child, request)?,
+            (ActionVerb::CreateNode, [child]) => {
+                self.preview_creation(path, child, request, active)?
+            }
             (ActionVerb::SetProperty, [key, value]) => {
                 let reviewed = key.contains('.').then_some((key.as_str(), active));
                 Preview::Complete(self.prepare_property(path, key, value, reviewed)?)
@@ -156,8 +162,9 @@ impl Selection {
         path: &str,
         child: &str,
         request: &PreviewRequest,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<Preview> {
-        let signature = self.offered_creation(path, child)?.clone();
+        let signature = self.offered_creation(path, child, active)?;
         let scope = self.scope(path, &signature)?;
         if request.scope.is_none() && !request.initialization.is_empty()
             || request
@@ -195,8 +202,16 @@ impl Selection {
             };
             return Ok(Preview::Outstanding { scope, properties });
         };
-        let (mut edit, outline, resolved) =
+        let (mut edit, outline, mut resolved) =
             self.scan_creation(&signature, &values, &source_bindings)?;
+        if let Some(choices) =
+            self.reference_sources
+                .for_fields(&resolved.properties, &self.definitions, active)?
+        {
+            choices
+                .apply(&mut resolved.properties, &self.definitions)
+                .map_err(io::Error::other)?;
+        }
         let candidate_scope = resolved.scope(&scope, &signature, &values, request)?;
         native
             .properties
@@ -260,10 +275,7 @@ impl Selection {
             &self.definitions,
         )?;
         let defaults = self.creation_defaults(index, visible)?;
-        let mut fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
-        self.reference_choices
-            .apply(&mut fields.properties)
-            .map_err(io::Error::other)?;
+        let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
         Ok((edit, composed.unwrap_or(outline), fields))
     }
 

@@ -28,8 +28,8 @@ mod properties;
 pub(crate) use properties::{owner_grants, unambiguous};
 
 use super::creation_store::StoredInitialization;
-use super::views::reference_choices::CreationChoices;
 use super::{Project, Report, Run, source, source_insertion, views};
+use discovery::ReferenceSources;
 
 pub(crate) struct Selection {
     action_revision: String,
@@ -42,7 +42,7 @@ pub(crate) struct Selection {
     index: Option<usize>,
     plugin: FormatPlugin,
     creations: CreationOffers,
-    reference_choices: CreationChoices,
+    reference_sources: ReferenceSources,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
 }
@@ -115,14 +115,39 @@ impl Selection {
         self.tag_outline.as_ref().unwrap_or(&self.outline)
     }
 
-    fn create_offers(&self) -> impl Iterator<Item = &CreateSignature> {
+    fn create_offers(
+        &mut self,
+        child: Option<&str>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<CreationOffers> {
         let disabled = self
             .index
             .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
-        self.creations.signatures.iter().filter(move |signature| {
-            disabled
-                .is_none_or(|keys| !keys.contains(&format!("create-node {}", signature.child_type)))
-        })
+        let mut offers = CreationOffers {
+            signatures: Vec::new(),
+            rejected: self.creations.rejected.clone(),
+        };
+        for signature in &self.creations.signatures {
+            if child.is_some_and(|id| id != signature.child_type)
+                || disabled.is_some_and(|keys| {
+                    keys.contains(&format!("create-node {}", signature.child_type))
+                })
+            {
+                continue;
+            }
+            let mut signature = signature.clone();
+            if let Some(choices) = self.reference_sources.for_fields(
+                &signature.properties,
+                &self.definitions,
+                active,
+            )? && let Err(error) = choices.apply(&mut signature.properties, &self.definitions)
+            {
+                offers.rejected.insert(signature.child_type, error);
+                continue;
+            }
+            offers.signatures.push(signature);
+        }
+        Ok(offers)
     }
 }
 
@@ -204,7 +229,6 @@ fn permitted_signatures(
     index: usize,
     type_tag: &str,
     definitions: &TagDefinitions,
-    references: &CreationChoices,
     assigned: impl FnOnce(&TagDefinitions) -> io::Result<Vec<String>>,
 ) -> io::Result<CreationOffers> {
     let CreationOffers {
@@ -241,10 +265,7 @@ fn permitted_signatures(
     signatures.retain(|signature| grants.contains(signature.child_type.as_str()));
     rejected.retain(|child, _| grants.contains(child.as_str()));
     signatures.retain_mut(|signature| {
-        if let Err(error) = definitions
-            .resolve_creation(signature)
-            .and_then(|()| references.apply(&mut signature.properties))
-        {
+        if let Err(error) = definitions.resolve_creation(signature) {
             rejected.insert(signature.child_type.clone(), error);
             false
         } else {
@@ -413,7 +434,7 @@ impl Project {
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
-        let (mut plugin, mut definitions, reference_choices) =
+        let (mut plugin, mut definitions, reference_sources) =
             discovery::format(self, &file, hosted)?;
         let bytes = match hosted {
             Some(active) => self.outline_source(&file, active)?,
@@ -456,7 +477,6 @@ impl Project {
                     index,
                     &node.type_tag,
                     &definitions,
-                    &reference_choices,
                     |definitions| {
                         tags.lookup(&file, anchors)
                             .assigned(node, &bytes, definitions)
@@ -479,7 +499,7 @@ impl Project {
                 index,
                 plugin,
                 creations,
-                reference_choices,
+                reference_sources,
                 definitions,
             },
             disk_revision,
@@ -530,9 +550,8 @@ impl Project {
     ) -> io::Result<Vec<CreateSignature>> {
         Ok(self
             .select(parent, revision, None)?
-            .create_offers()
-            .cloned()
-            .collect())
+            .create_offers(None, &|| true)?
+            .signatures)
     }
 
     pub(crate) fn execute(
