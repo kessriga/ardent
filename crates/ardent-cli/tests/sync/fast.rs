@@ -948,14 +948,8 @@ tag-definitions:
     project.sync()?.assert_success();
 
     project.write("people.md", "# Grace Hopper\n\nGrace's biography.\n")?;
-    let sync = project.sync()?;
-    assert_eq!(sync.code(), Some(1));
-    assert!(
-        sync.stderr()
-            .contains("@[people.md#Ada]: target is unavailable"),
-        "{}",
-        sync.stderr()
-    );
+    project.sync()?.assert_success();
+    project.sync()?.assert_success();
     let saved = Config::from_yaml(&fs::read_to_string(project.path(settings))?)?;
     assert!(
         saved

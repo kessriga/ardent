@@ -169,8 +169,15 @@ pub(super) fn sync(
             report.conflicting_tag_nodes =
                 tags::validate(&mut candidates, definitions, &index, &mut report.errors);
             let reference_error = if complete && unreadable.is_empty() {
-                tags::validate_config_references(&candidates, definitions, &index, &config_refs)
-                    .err()
+                tags::validate_config_references(
+                    &candidates,
+                    definitions,
+                    &index,
+                    repair
+                        .as_ref()
+                        .map_or(config_refs.as_ref(), |r| &r.config.refs),
+                )
+                .err()
             } else {
                 None
             };

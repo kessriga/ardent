@@ -9,7 +9,7 @@ use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
-use ardent_core::view::{self, AnchorIndex, FieldValue, Reference, Status, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -95,19 +95,14 @@ pub(super) fn validate_config_references(
         .flat_map(|(_, entries)| entries)
         .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
         .collect();
-    let deleted: BTreeSet<_> = stored
+    let orphans: BTreeSet<_> = stored
         .iter()
-        .filter(|reference| {
-            reference.status == Status::Deleted
-                && view::deleted_original_path(&reference.path).is_some()
-        })
+        .filter(|reference| reference.status.is_orphan())
         .map(|reference| reference.path.as_str())
         .collect();
     for (owner, key, path, required) in references {
-        if deleted.contains(path) {
-            continue;
-        }
         let reason = match index.node_type(path) {
+            None if orphans.contains(path) => continue,
             None => {
                 // A failed assignment can be the only declaration of this named child.
                 let mut ancestors = std::iter::successors(outline::parent_path(path), |parent| {
@@ -334,6 +329,7 @@ pub(crate) fn tag_properties(
 mod tests {
     use super::*;
     use ardent_core::config::Config;
+    use ardent_core::view::Status;
 
     #[test]
     fn a_deleted_tag_field_requires_matching_stored_metadata() -> io::Result<()> {
