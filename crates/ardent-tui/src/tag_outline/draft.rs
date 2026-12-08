@@ -19,7 +19,7 @@ enum Field {
     Name(String),
     Type(ValueChoices),
     Property {
-        field: DraftProperty,
+        field: Box<DraftProperty>,
         text: String,
         choices: Option<ValueChoices>,
     },
@@ -322,7 +322,7 @@ impl TagInput {
             }
             let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, "");
             self.field = Field::Property {
-                field,
+                field: Box::new(field),
                 text: String::new(),
                 choices,
             };
