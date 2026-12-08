@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 19:28'
+updated_date: '2026-12-08 20:22'
 labels: []
 dependencies:
   - TASK-44
@@ -70,6 +70,10 @@ built-in, plugin, project and extension declarations, inherited exclusions, and 
 Wire the tag definition inspector's append action to validated project configuration edits. Move the six host tags and
 their declaration IDs into system.*, migrate persisted references and plugin packages, and verify that project tags can
 reuse the short names.
+
+Recover interrupted writes before tag edits, resolve generated children during deletion, preserve comments during
+migration, separate rename from deletion preview, and use the outline classification in Add Property. Cover all five
+review cases with regression tests.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -119,4 +123,12 @@ Built-in IDs and their properties now use the reserved system namespace. The pro
 
 Group labels use capitalized package names, including Markdown Task. The shared dropdown uses nucleo-matcher to find
 qualified IDs from partial words such as sys ro while keeping selections bound to their original values.
+
+Review regressions cover interrupted creation, tag deletion on generated children, renaming with ambiguous anchors, YAML
+comments during migration, and inherited project properties in Add Property. In the terminal, deleting a tag after
+interrupted creation allowed the next sync to finish. Deleting it from a generated child cleared its inherited value,
+and selecting a project property inherited through tags copied its Integer declaration.
+
+After all five fixes, just check-fast passed 522 tests and strict OpenSpec validation passed all 16 items. The
+maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->
