@@ -1775,7 +1775,10 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
     ] {
         let declaration = MemberDefinition::draft(kind, Some(vec![]), None);
         assert!(declaration.property_definition().parse(input).is_some());
-        assert_eq!(declaration.is_fixed_string(), kind == ValueType::String);
+        assert_eq!(
+            declaration.keeps_reference_markers_literal(),
+            kind == ValueType::String
+        );
     }
     Ok(())
 }

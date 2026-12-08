@@ -898,12 +898,12 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
     );
     assert_eq!(
         draft.value_choices().expect("Boolean dropdown").selected(),
-        0
+        Some(0)
     );
     draft.key(KeyEvent::new(Char('j'), KeyModifiers::CONTROL));
     assert_eq!(
         draft.value_choices().expect("Boolean dropdown").selected(),
-        1
+        Some(1)
     );
     let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
         unreachable!()

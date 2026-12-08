@@ -9,6 +9,7 @@ use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
+use ardent_core::tags::PropertyChoice;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::FieldValue;
 use ardent_format::MAX_SOURCE_BYTES;
@@ -115,6 +116,40 @@ fn add_assignment(
 }
 
 impl Project {
+    pub(crate) fn property_catalog(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<BTreeMap<String, PropertyChoice>> {
+        let dir = self.root.join(ARDENT_DIR);
+        let _lock =
+            sync::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?;
+        let mut choices = discovery::full_property_catalog(self, active)?;
+        // Keep separate declarations on duplicate or detached anchors distinguishable.
+        for (_, stored) in super::rename::inventory(&dir)? {
+            for (index, entry) in stored.view.entries.into_iter().enumerate() {
+                if !active() {
+                    return Err(io::Error::other("Property lookup cancelled"));
+                }
+                for (name, member) in entry.properties.iter() {
+                    let owner = &entry.anchor.link.path;
+                    let mut label = format!("⁘{owner}.{name}");
+                    if choices.contains_key(&label) {
+                        let identity = entry.id.clone().unwrap_or_else(|| (index + 1).to_string());
+                        label = format!("⁘{owner} [{identity}].{name}");
+                    }
+                    choices.insert(
+                        label,
+                        PropertyChoice {
+                            name: name.clone(),
+                            member: Ok(member.clone()),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(choices)
+    }
+
     pub(crate) fn tag_choices(&self) -> io::Result<Vec<String>> {
         let _lock = actions::try_project_lock(&self.root.join(ARDENT_DIR))?;
         Ok(discovery::full_catalog(self, &|| true)?

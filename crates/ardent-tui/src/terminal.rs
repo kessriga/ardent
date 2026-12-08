@@ -164,10 +164,15 @@ fn event_loop(
         let saved = browser.poll_save(&load);
         let dialog_updated = browser.poll_dialog(&load);
         let actions_updated = browser.poll_instance_actions();
+        let properties = browser.poll_property_catalog();
         let completed = browser.poll_actions(&load);
-        if !queued.is_empty() || completed.is_some() {
+        if !queued.is_empty() || completed.is_some() || properties.is_some() {
             frame = paint(&browser)?;
-            for key in queued.into_iter().chain(completed.into_iter().flatten()) {
+            for key in queued
+                .into_iter()
+                .chain(properties.into_iter().flatten())
+                .chain(completed.into_iter().flatten())
+            {
                 // Replay input against the selection and editor returned by the completed operation.
                 if browser
                     .dialog

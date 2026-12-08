@@ -3,9 +3,7 @@
 use std::ops::Range;
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{
-    MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType,
-};
+use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::theme::Rgb;
 
 #[cfg(test)]
@@ -47,7 +45,10 @@ pub(crate) enum InspectionSubject {
         owner: ActionOwner,
         key: String,
     },
-    Property(String),
+    Property {
+        key: String,
+        owned: bool,
+    },
     Node(String),
     Tag(String),
     Child {
@@ -62,7 +63,9 @@ impl InspectionSubject {
             Self::Action { label, .. } | Self::Argument(label) => {
                 InspectionRows::Action(label, fields)
             }
-            Self::Property(key) | Self::Reference(key) => InspectionRows::Property(key, fields),
+            Self::Property { key, .. } | Self::Reference(key) => {
+                InspectionRows::Property(key, fields)
+            }
             Self::Node(path) => InspectionRows::Node(path),
             Self::Tag(id) => InspectionRows::Tag(id),
             Self::Child { owner, child } => InspectionRows::Child(owner, child),
@@ -71,7 +74,7 @@ impl InspectionSubject {
 
     fn title(&self, doc: &Document, row: &folds::Row<'_>) -> String {
         match self {
-            Self::Property(key)
+            Self::Property { key, .. }
                 if let Some(local) = key
                     .strip_prefix("@self:")
                     .and_then(|s| s.split_once('.').map(|(_, name)| name))
@@ -83,7 +86,7 @@ impl InspectionSubject {
             }
             Self::Action { label: key, .. }
             | Self::Argument(key)
-            | Self::Property(key)
+            | Self::Property { key, .. }
             | Self::Tag(key) => key.clone(),
             Self::Node(path) => doc
                 .outline
@@ -100,7 +103,7 @@ impl InspectionSubject {
         match self {
             Self::Action { .. }
             | Self::Argument(_)
-            | Self::Property(_)
+            | Self::Property { .. }
             | Self::Reference(_)
             | Self::Node(_)
             | Self::Child { .. } => InspectionKind::Property,
@@ -146,7 +149,7 @@ impl Inspection {
             | InspectionSubject::Argument(_)
             | InspectionSubject::Reference(_)
             | InspectionSubject::Node(_) => None,
-            InspectionSubject::Property(key) => definitions.property_owner_color(key, key),
+            InspectionSubject::Property { key, .. } => definitions.property_owner_color(key, key),
             InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
                 Some((0..id.len(), definitions.tag_color(id)?))
             }
@@ -163,7 +166,7 @@ impl PropertyCursor {
         };
         self.folds.selected.iter_mut().for_each(rename);
         for inspection in &mut self.inspections {
-            if let InspectionSubject::Property(key) = &mut inspection.subject {
+            if let InspectionSubject::Property { key, .. } = &mut inspection.subject {
                 rename(key);
             }
             match &mut inspection.origin {
@@ -217,11 +220,7 @@ impl Document {
 
     pub(super) fn literal_string_value(&self, key: Option<&str>) -> bool {
         key.and_then(|key| self.definition(key))
-            .is_some_and(|definition| {
-                definition.kind() == Some(ValueType::StringList)
-                    || (definition.kind() == Some(ValueType::String)
-                        && definition.allowed_values.is_some())
-            })
+            .is_some_and(|definition| definition.keeps_reference_markers_literal())
     }
 
     pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
@@ -263,7 +262,7 @@ impl Page {
         if source.is_none() && self.document.is_tag_catalog() {
             let id = self.catalog_tag()?;
             return Some(Inspection {
-                title: format!("#{id}"),
+                title: id.to_owned(),
                 subject: InspectionSubject::Tag(id.into()),
                 origin: InspectionOrigin::Fold(vec![id.into()]),
                 folds: Folds::default(),
@@ -312,7 +311,10 @@ impl Page {
                     self.document.definition(key)?
                 };
                 (
-                    InspectionSubject::Property(key.into()),
+                    InspectionSubject::Property {
+                        key: key.into(),
+                        owned: row.owned_property_key(&self.document).is_some(),
+                    },
                     folds::property_fields(definition, key, &self.document.tag_definitions),
                 )
             }
@@ -792,7 +794,7 @@ mod tests {
             browser.refresh(files(None), &load);
             assert!(
                 browser.property_cursor().and_then(|c| c.inspections.last())
-                    .is_some_and(|e| matches!(&e.subject, InspectionSubject::Property(key) if key == "root.description"))
+                    .is_some_and(|e| matches!(&e.subject, InspectionSubject::Property { key, .. } if key == "root.description"))
             );
             press(&mut browser, Esc);
             assert_eq!(

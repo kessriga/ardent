@@ -47,7 +47,7 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.dialog_key(key, frame) {
+        if self.queue_property_lookup_key(key) || self.dialog_key(key, frame) {
             return false;
         }
         if self

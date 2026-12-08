@@ -2,8 +2,7 @@
 
 use std::cell::RefCell;
 
-use ardent_core::properties::{DeclarationField, EditKind, Property};
-use ardent_core::theme::Rgb;
+use ardent_core::properties::{EditKind, Property};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -84,7 +83,7 @@ pub(super) fn draw(
                 | EditKind::TagField { .. },
             ) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
-                Some(InspectionSubject::Property(_) | InspectionSubject::Reference(_)) => {
+                Some(InspectionSubject::Property { .. } | InspectionSubject::Reference(_)) => {
                     Color::Yellow
                 }
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
@@ -103,7 +102,7 @@ pub(super) fn draw(
                 | InspectionSubject::Action { .. }
                 | InspectionSubject::Argument(_)
                 | InspectionSubject::Reference(_) => "",
-                InspectionSubject::Property(_) => "⁘",
+                InspectionSubject::Property { .. } => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
             let style = title
@@ -132,9 +131,9 @@ pub(super) fn draw(
             controls::RowActions {
                 list: open.list_controls(&rows, selected),
                 can_add_property: open.can_add_property(cursor),
-                can_delete_property: rows
-                    .get(selected)
-                    .is_some_and(|row| row.owned_property_key(&open.document).is_some()),
+                can_delete_property: rows.get(selected).is_some_and(|row| {
+                    row.deletable_property(&open.document, inspection).is_some()
+                }),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -146,22 +145,19 @@ pub(super) fn draw(
     let inset = u16::from(body.width > 1);
     let mut list = Rect::new(body.x, body.y, body.width - inset, body.height);
     let mut paging = Paging::default();
-    if let Some(row) = rows.get(selected)
-        && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
-        && list.height > 2
+    if list.height > 2
+        && let Some(row) = rows.get(selected)
+        && let Some((color, label)) = row.color_preview(
+            &open.document,
+            cursor.draft.as_ref().map(|draft| draft.text.as_str()),
+        )
     {
-        let text = cursor
-            .draft
-            .as_ref()
-            .map_or(&row.property.value, |draft| &draft.text);
-        if let Ok(color) = Rgb::try_from(text.clone()) {
-            list.height -= 1;
-            let sample = Line::from(vec![
-                Span::raw("Preview "),
-                Span::styled(format!("■ #{}", printable(owner)), super::rgb(&color)),
-            ]);
-            frame.render_widget(sample, Rect::new(list.x, list.bottom(), list.width, 1));
-        }
+        list.height -= 1;
+        let sample = Line::from(vec![
+            Span::raw("Preview "),
+            Span::styled(format!("■ {}", printable(&label)), super::rgb(&color)),
+        ]);
+        frame.render_widget(sample, Rect::new(list.x, list.bottom(), list.width, 1));
     }
     let height = usize::from(list.height);
     let start = (selected + 1).saturating_sub(height);

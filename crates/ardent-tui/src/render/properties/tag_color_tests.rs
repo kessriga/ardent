@@ -15,6 +15,35 @@ const RED: Color = Color::Rgb(255, 0, 0);
 const BLUE: Color = Color::Rgb(0, 0, 255);
 const GREEN: Color = Color::Rgb(0, 255, 0);
 
+#[test]
+fn copied_color_properties_preview_their_local_value() -> io::Result<()> {
+    use ardent_core::tags::PropertyDefinition;
+
+    let key = "@self:entry.color";
+    let load = |_: &str| {
+        let mut doc = document(Rgb(0, 0, 255));
+        let properties = Arc::make_mut(&mut doc.properties).entry(0).or_default();
+        doc.declarations.insert((0, properties.len()), key.into());
+        properties.push(Property {
+            name: "color".into(),
+            value: "#00ff00".into(),
+            inline: false,
+        });
+        doc.property_definitions
+            .insert(key.into(), PropertyDefinition::new("Color", false));
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&[key], &load);
+    assert_eq!(
+        value_colors(&modal(&browser, 100)?, "Preview ", "■ #00ff00"),
+        vec![GREEN; 9]
+    );
+    Ok(())
+}
+
 fn document(review: Rgb) -> Document {
     let mut doc = scanned_document("markdown", "notes.md", String::new(), &[]);
     doc.tag_definitions = Config::from_yaml(&format!(

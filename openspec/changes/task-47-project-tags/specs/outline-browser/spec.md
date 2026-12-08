@@ -66,6 +66,8 @@ The reader SHALL be able to return to the source outline.
 - **THEN** Project unfolds and the new tag draft appears after its last tag, in view
 - **WHEN** the reader completes the required fields and confirms
 - **THEN** the new tag appears under Project even if no node carries it
+- **WHEN** the reader presses `p` on `#review`
+- **THEN** the property viewer title identifies `#review` with a single leading hash
 - **WHEN** the reader opens its properties with `p` and adds a property using the existing declaration editor
 - **THEN** nodes carrying the tag show that property
 - **AND** the reader can edit the project tag's name and invoke deletion with `d`. Built-in and plugin declarations keep
@@ -124,12 +126,31 @@ Scrolling SHALL reach every match.
   only an eligible choice
 - **AND** cancelling a search with no match preserves the prior value
 
-### Requirement: Copy a project property onto an entity
+### Requirement: Copy a property onto an entity
 
-Adding a property SHALL open a searchable name dropdown on both nodes and tags. It SHALL offer project properties whose
-type derives from `#property` and a first, selected Create choice for a valid new name. Selecting a project property
-SHALL copy its definition once using the existing local declaration writer. Later edits SHALL affect only the edited
-definition.
+Add Property SHALL open an empty name field, in Insert mode with a visible caret when Vim editing is enabled.
+Suggestions SHALL include built-in, enabled format and view plugin, project, computed and node-local declarations. The
+reader SHALL be able to search by local or qualified name, create a property, or copy a declaration once onto the
+current owner. Later edits SHALL affect only the edited declaration and its own uses.
+
+#### Scenario: Start with an empty search
+
+- **WHEN** a reader opens Add Property with Vim editing enabled and presses Enter before typing or selecting a row
+- **THEN** the empty field stays open in Insert mode and the owner gains no declaration
+- **WHEN** the reader types a prefix and navigates to another suggestion
+- **THEN** the typed text remains available for further editing
+
+#### Scenario: Copy a built-in property or a declaration from another source
+
+- **WHEN** a reader searches for `color` and chooses `⁘tag.color`
+- **THEN** the owner gains an independent Color property named `color`
+- **AND** the reader can also choose a declaration belonging to an enabled plugin unused by the current source, or one
+  belonging to a node in another source
+
+#### Scenario: Remove a copy immediately
+
+- **WHEN** a reader copies `#qa-field` and deletes the new declaration from the owner's list or its property details
+- **THEN** cancelling preserves the copy and confirming removes it, while `#qa-field` remains available to other owners
 
 #### Scenario: Create or copy from a prefix
 

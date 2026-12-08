@@ -50,25 +50,8 @@ impl From<ValueType> for PropertyType {
 
 impl From<&str> for PropertyType {
     fn from(name: &str) -> Self {
-        let kind = match name {
-            "List<String>" => Some(ValueType::StringList),
-            "List<Boolean>" => Some(ValueType::BooleanList),
-            "List<Integer>" => Some(ValueType::IntegerList),
-            "List<Number>" => Some(ValueType::NumberList),
-            "List<Tag>" => Some(ValueType::TagList),
-            "List<Reference>" => Some(ValueType::ReferenceList),
-            "String" => Some(ValueType::String),
-            "Boolean" => Some(ValueType::Boolean),
-            "Number" => Some(ValueType::Number),
-            "Integer" => Some(ValueType::Integer),
-            "Tag" => Some(ValueType::Tag),
-            "Reference" => Some(ValueType::Reference),
-            "Property" => Some(ValueType::Property),
-            "NodePath" => Some(ValueType::NodePath),
-            "TypeReference" => Some(ValueType::TypeReference),
-            _ => None,
-        };
-        kind.map(Self::Typed)
+        ValueType::from_member_type_name(name)
+            .map(Self::Typed)
             .unwrap_or_else(|| Self::Named(name.into()))
     }
 }
@@ -128,7 +111,7 @@ impl PropertyDefinition {
         Some(value)
     }
 
-    /// The local value written by the inspector's reset action. Tag and Reference have no selection.
+    /// The local reset value, or no selection for a type without a default.
     pub fn reset_value(&self, key: &str) -> Result<Option<&'static str>, String> {
         if self.required {
             return Err(format!("{key} is required"));
@@ -138,9 +121,9 @@ impl PropertyDefinition {
             Some(ValueType::Boolean) if key == "root.show-when-empty" => "true",
             Some(ValueType::Boolean) => "false",
             Some(ValueType::Integer | ValueType::Number) => "0",
-            Some(ValueType::Tag | ValueType::Reference) => return Ok(None),
             Some(kind) if kind.item_type().is_some() => "[]",
-            _ => return Err(format!("{key} has no editable default")),
+            Some(_) => return Ok(None),
+            None => return Err(format!("{key} has no editable default")),
         };
         if self.parse(value).is_none() {
             return Err(format!("{key} does not permit its default value {value:?}"));
@@ -151,9 +134,14 @@ impl PropertyDefinition {
     pub fn kind(&self) -> Option<ValueType> {
         match &self.value_type {
             PropertyType::Typed(kind) => Some(*kind),
-            PropertyType::Named(name) if name == "ValueType" => Some(ValueType::TypeReference),
-            PropertyType::Named(_) => None,
+            PropertyType::Named(name) => ValueType::from_member_type_name(name),
         }
+    }
+
+    /// Whether marker-shaped text in this property's value is literal data.
+    pub fn keeps_reference_markers_literal(&self) -> bool {
+        self.kind()
+            .is_some_and(|kind| literal_reference_markers(kind, self.allowed_values.is_some()))
     }
 
     pub fn new(value_type: impl Into<PropertyType>, inline: bool) -> Self {
@@ -168,6 +156,23 @@ impl PropertyDefinition {
             description: None,
         }
     }
+}
+
+fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
+    kind == ValueType::StringList
+        || matches!(
+            kind.choice_kind(),
+            ValueType::Dyn
+                | ValueType::Value
+                | ValueType::Action
+                | ValueType::Argument
+                | ValueType::Node
+                | ValueType::NodePath
+                | ValueType::Property
+                | ValueType::Color
+                | ValueType::TypeReference
+        )
+        || (kind == ValueType::String && has_fixed_options)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -244,16 +249,17 @@ impl MemberDefinition {
         }
     }
 
-    pub(crate) fn is_fixed_string(&self) -> bool {
-        self.settings().0 == ValueType::StringList
-            || matches!(
+    pub(crate) fn keeps_reference_markers_literal(&self) -> bool {
+        literal_reference_markers(
+            self.settings().0,
+            matches!(
                 self,
                 Self::Detailed {
-                    kind: ValueType::String,
                     allowed_values: Some(_),
                     ..
                 }
-            )
+            ),
+        )
     }
 
     pub fn draft(
@@ -338,13 +344,13 @@ impl TagDefinitions {
             )
     }
 
-    /// Qualified project fields whose fixed String choices keep marker-shaped text literal.
+    /// Qualified project fields whose typed contents keep embedded reference markers literal.
     pub fn fixed_string_fields(&self) -> BTreeSet<String> {
         self.project_members()
             .flat_map(|(owner, members)| {
                 members
                     .iter()
-                    .filter(|(_, member)| member.is_fixed_string())
+                    .filter(|(_, member)| member.keeps_reference_markers_literal())
                     .map(move |(name, _)| format!("{owner}.{name}"))
             })
             .collect()

@@ -34,9 +34,8 @@ fn draft_value_type<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     match kind {
-        ValueType::TypeReference | ValueType::NodePath | ValueType::Property => {
-            serializer.serialize_str(kind.type_name())
-        }
+        ValueType::TypeReference => serializer.serialize_str("TypeReference"),
+        ValueType::NodePath | ValueType::Property => serializer.serialize_str(kind.type_name()),
         _ => kind.serialize(serializer),
     }
 }

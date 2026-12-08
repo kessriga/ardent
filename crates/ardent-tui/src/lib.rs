@@ -43,6 +43,10 @@ pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
 pub use value_choices::{PropertyUses, ReferenceChoices};
+pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<String, ardent_core::tags::PropertyChoice>>
+    + Send
+    + Sync;
+
 pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
@@ -128,6 +132,8 @@ pub struct Document {
     pub reference_choices: ReferenceChoices,
     /// Loads tag names from every enabled package when an unrestricted tag picker opens.
     pub tag_choices: Option<Arc<TagChoices>>,
+    /// Loads declarations from every enabled provider and anchored node for Add Property.
+    pub property_catalog: Option<Arc<LoadPropertyCatalog>>,
     pub property_uses: PropertyUses,
     pub source_unsets: BTreeSet<(usize, String)>,
     /// Target paths marked orphaned by sync in view entries or project configuration.
@@ -852,6 +858,7 @@ mod tests {
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             tag_choices: None,
+            property_catalog: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),

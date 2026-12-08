@@ -53,9 +53,11 @@ field-specific eligibility, display of other value types and declaration order.
 Use `browser.dropdown_visible_rows` in the personal settings parsed by `ardent-core`, with a positive integer default of
 seven. A smaller pane shows fewer rows. Give a focused dropdown first use of Ctrl+j/Ctrl+k and arrow keys, so pane
 navigation cannot consume them. Plain printable letters edit the prefix. The tag assignment and add-property name fields
-put an explicit Create choice first for a valid unused name. Selecting a project property of type `#property` copies its
-definition onto the current owner. The copy uses the same config or per-source view representation as a newly declared
-member.
+put an explicit Create choice first for a valid unused name. Add Property opens an empty name field in the configured
+editor and searches declarations by qualified or local name. The host loads enabled package declarations, project
+properties, computed rules and stored node declarations. Selecting a suggestion copies its definition onto the current
+owner. The existing config and per-source writers store the copy with its original type. A copy of an action-valued
+declaration stores ordinary data and grants no actions.
 
 ### Publish a project edit once
 

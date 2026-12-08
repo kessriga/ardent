@@ -68,7 +68,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
-        && draft.value_choices().is_none()
+        && (draft.value_choices().is_none() || draft.editing_property_name())
     {
         if let Some(question) = draft.confirmation_question() {
             let hint = if draft.saving() {
@@ -734,7 +734,10 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
-        if let Some(choices) = draft.value_choices() {
+        if let Some(choices) = draft
+            .value_choices()
+            .filter(|_| !draft.editing_property_name())
+        {
             let value = choices.field_label();
             return style.preview(&(label + &value), width.saturating_sub(2));
         }
@@ -1022,6 +1025,7 @@ mod tests {
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             tag_choices: None,
+            property_catalog: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
@@ -1416,6 +1420,7 @@ mod tests {
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
                 tag_choices: None,
+                property_catalog: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1469,6 +1474,7 @@ mod tests {
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
                 tag_choices: None,
+                property_catalog: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1521,6 +1527,7 @@ mod tests {
             property_definitions: Default::default(),
             reference_choices: Default::default(),
             tag_choices: None,
+            property_catalog: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),

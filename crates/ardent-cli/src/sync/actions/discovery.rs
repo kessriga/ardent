@@ -4,8 +4,9 @@ use std::io;
 use std::path::PathBuf;
 
 use ardent_core::actions::DraftProperty;
+use ardent_core::config::ComputedRules;
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::tags::{PropertyChoice, PropertyDefinition, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, InstalledPackages};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
@@ -82,6 +83,7 @@ impl ReferenceSources {
 }
 
 struct CatalogInputs {
+    computed: ComputedRules,
     schema: TagDefinitions,
     formats: Vec<FormatPlugin>,
     views: tag_definitions::ViewDeclarations,
@@ -138,6 +140,7 @@ fn catalog_inputs(project: &Project, active: &dyn Fn() -> bool) -> io::Result<Ca
     }
     let unavailable = unavailable.into_iter().map(str::to_owned).collect();
     Ok(CatalogInputs {
+        computed: config.computed.unwrap_or_default(),
         schema: config.tag_definitions,
         formats,
         views: view_declarations,
@@ -152,6 +155,39 @@ pub(in crate::sync) fn full_catalog(
     project: &Project,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Report> {
+    resolve_catalog(project, active, catalog_inputs(project, active)?)
+}
+
+pub(in crate::sync) fn full_property_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+) -> io::Result<BTreeMap<String, PropertyChoice>> {
+    let mut inputs = catalog_inputs(project, active)?;
+    let computed = std::mem::take(&mut inputs.computed);
+    let mut choices = resolve_catalog(project, active, inputs)?
+        .tag_definitions
+        .property_catalog();
+    for (format, nodes) in computed {
+        for (path, rule) in nodes {
+            let properties = rule.properties.keys().map(|name| (name.as_str(), "Dyn"));
+            let strings = rule.strings.keys().map(|name| (name.as_str(), "String"));
+            let name_template = rule.name.as_ref().map(|_| ("name", "String"));
+            for (name, kind) in properties.chain(strings).chain(name_template) {
+                choices.insert(
+                    format!("⁘{format}/{path}.@computed.{name}"),
+                    PropertyChoice::from_definition(name, PropertyDefinition::new(kind, true)),
+                );
+            }
+        }
+    }
+    Ok(choices)
+}
+
+fn resolve_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+    inputs: CatalogInputs,
+) -> io::Result<Report> {
     let CatalogInputs {
         mut schema,
         mut formats,
@@ -159,7 +195,7 @@ pub(in crate::sync) fn full_catalog(
         patterns,
         mut report,
         ..
-    } = catalog_inputs(project, active)?;
+    } = inputs;
     let root = &project.root;
     let walk = patterns.readable_walk(root, None, active)?;
     tag_definitions::resolve(
@@ -222,6 +258,7 @@ pub(super) fn format(
         patterns,
         unavailable,
         mut report,
+        ..
     } = catalog_inputs(project, hosted.unwrap_or(&|| true))?;
     let required_references = schema
         .reference_properties()

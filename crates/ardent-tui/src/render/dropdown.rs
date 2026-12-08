@@ -63,12 +63,12 @@ pub(crate) fn values(
     let empty = create.is_none() && values.len() == 0;
     let labels = create
         .into_iter()
-        .map(|name| Line::raw(format!("Create {}", value_label(choices.kind, name))))
+        .map(|name| Line::raw(format!("Create #{}", label(name))))
         .chain(values.enumerate().map(|(index, value)| {
             choice_line(
                 choices.kind,
                 value,
-                index + usize::from(create.is_some()) == chosen,
+                Some(index + usize::from(create.is_some())) == chosen,
                 orphans,
             )
         }))
@@ -79,7 +79,7 @@ pub(crate) fn values(
         row,
         column,
         labels,
-        (!empty).then_some(chosen),
+        chosen.filter(|_| !empty),
         visible_rows,
     );
 }

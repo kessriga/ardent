@@ -62,6 +62,7 @@ impl Document {
             action_revision: catalog.revision,
             reference_choices: references,
             tag_choices: None,
+            property_catalog: None,
             property_uses: uses,
             node_edits: Default::default(),
             highlights: Default::default(),

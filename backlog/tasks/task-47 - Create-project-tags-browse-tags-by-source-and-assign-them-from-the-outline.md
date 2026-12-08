@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 13:17'
+updated_date: '2026-12-08 15:08'
 labels: []
 dependencies:
   - TASK-44
@@ -51,6 +51,12 @@ dropdown completion, outline creation and assignment, rename and deletion, and a
 
 Update tag and property pickers from terminal feedback, place new tag drafts under Project, show the insert cursor, and
 route destructive confirmations through a modal. Exercise the normal editor paths and rerun the fast gate.
+
+Test and correct tag inspector titles and deletion of copied declarations. Broaden Add Property completion to the full
+catalog, open its input empty, and verify both source and tag viewers in the terminal.
+
+Extend stored member types so builtin and provider declarations can be copied without losing their type or metadata.
+Confirm the new wire types round-trip on both tag and node owners and remain usable after reopening.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -76,4 +82,12 @@ preserved the definition. The user chose independent property copies.
 
 After the terminal feedback changes, just check-fast passed all 504 tests. Strict OpenSpec validation passed all 16
 items. The final just check and archive still await finalization.
+
+Add Property now starts empty and searches built-in, plugin, computed, project and node-local declarations. Terminal
+checks on a heading and a project tag confirmed that copies of #qa-field can be deleted immediately and that Color and
+List<Action> copies retain their typed values after reopening. Assigning the tag granted none of the actions stored in
+its copied list. The inspector title shows one tag marker.
+
+After the property catalog and storage fixes, just check-fast passed 511 tests and strict OpenSpec validation passed all
+16 items. The maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->

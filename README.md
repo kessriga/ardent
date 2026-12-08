@@ -391,15 +391,19 @@ are final. A project can still set their declared properties, including `tags`, 
 store `review.decision` in its tag entry. The child and value belong to the outline and leave the Rust file untouched.
 For projects using the earlier extension flags, either flag set to false makes the definition final.
 
-To declare a property on one node, select it in the outline and press `p`, then `o`. Type to filter project properties
-created in the tag outline with type `#property`. Select one to copy its current definition onto the entity. A qualified
-project property such as `#team.severity` creates a local property named `severity`. The copy accepts the same scalar
-and list types as a new declaration. Later changes to either definition affect only its owner. To declare a new
-property, type its name and accept the first Create choice. For example, on the function `parse`, enter `review-note`
-for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`. The empty property appears at
-the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`, or press `e` to give it a
-value. Other functions keep their own declarations. To add a property to a tag shared by several nodes, first inspect
-the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
+To declare a property on one node, select it in the outline and press `p`, then `o`. The name starts empty, in Insert
+mode with the Vim editor. Type a property name or its qualified prefix. Use Ctrl+j/Ctrl+k or the arrow keys to highlight
+a suggestion, then press Enter. The choices include built-in properties, format and view plugin declarations, project
+properties, computed properties and declarations on other nodes. A project property such as `#team.severity` creates a
+local property named `severity`. Selecting `⁘tag.color` creates a local Color property named `color`. Each copy keeps
+the declaration's type and settings. Later edits to the original leave the copy intact. Press `d` on a copy in its
+owner's property viewer to delete it after confirmation.
+
+To declare a new property, type its name and accept the first Create choice. For example, on the function `parse`, enter
+`review-note` for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`. The empty
+property appears at the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`, or press
+`e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by several nodes,
+first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
 
 A declaration controls whether its value passes through the prototype chain. Project members default to
 `inherit-value: true`. The declarations for `tag.final` and `root.description` set it to false. A fresh `parse` starts

@@ -12,6 +12,45 @@ const SOURCE: &str = "# Read this\n";
 const CONFIG: &str = "schema: 1\nformats: {markdown: {}, rust: {}}\n";
 
 #[test]
+fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
+-> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    fs::write(
+        dir.join(config::FILE_NAME),
+        format!(
+            "{CONFIG}computed:\n  markdown:\n    'other.md#Item':\n      properties: {{points: '2'}}\n"
+        ),
+    )?;
+    let entries = dir.join(view_path("other.md", TAG_VIEW));
+    fs::create_dir_all(entries.parent().ok_or("missing view directory")?)?;
+    fs::write(
+        &entries,
+        "schema: 1\nentries:\n  - anchor: {path: 'other.md#Item', fingerprint: '0000000000000000', status: confirmed}\n    properties: {estimate: {value-type: integer, required: true}}\n    fields: {}\n",
+    )?;
+    let choices = project.property_catalog(&|| true)?;
+    for key in [
+        "⁘root.description",
+        "⁘rust.fn.return-type",
+        "⁘markdown.checkbox.checked",
+        "⁘markdown/other.md#Item.@computed.points",
+    ] {
+        assert!(choices.contains_key(key), "{key}");
+    }
+    let estimate = &choices["⁘other.md#Item.estimate"];
+    assert_eq!(estimate.name, "estimate");
+    assert!(
+        estimate
+            .member
+            .as_ref()
+            .expect("copy of a local integer")
+            .property_definition()
+            .required
+    );
+    Ok(())
+}
+
+#[test]
 fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let dir = temp.path().join(ARDENT_DIR);

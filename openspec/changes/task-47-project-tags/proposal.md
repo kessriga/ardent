@@ -13,6 +13,8 @@ defining a tag requires editing project configuration, and the hosted agent cann
   existing tag can serve as its type and supply required properties.
 - Allow project tag renames and confirmed deletions. Show the use count before deletion, repair direct type references
   and retire saved values owned by the deleted tag.
+- Open Add Property with an empty name field and offer independent copies of declarations across the project, including
+  built-in and plugin properties. Extend the stored member types to preserve those copies.
 - Give the hosted agent the same project tag creation and validation through its reviewed plan.
 - **BREAKING** In dropdowns, plain `j` and `k` enter text. Ctrl+j/Ctrl+k and Down/Up select prefix matches. Show full
   tag names and default to seven visible suggestions.

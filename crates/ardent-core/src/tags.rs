@@ -35,6 +35,7 @@ pub use definition::{MemberDefinition, Members, PropertyDefinition, PropertyType
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use project_properties::PropertyChoice;
 pub use references::TagReference;
 
 #[cfg(test)]
@@ -329,6 +330,16 @@ pub enum ValueType {
     NumberList,
     TagList,
     ReferenceList,
+    ActionList,
+    ArgumentList,
+    NodeList,
+    ValueList,
+    Action,
+    Argument,
+    Node,
+    Value,
+    Dyn,
+    Color,
     TypeReference,
     Tag,
     Reference,
@@ -347,6 +358,11 @@ impl ValueType {
         "Reference",
         "Property",
         "NodePath",
+        "Action",
+        "Argument",
+        "Node",
+        "Value",
+        "List<Node>",
         "List<Value>",
         "List<Argument>",
         "List<Action>",
@@ -366,9 +382,27 @@ impl ValueType {
         }
         match (self, value) {
             (
-                Self::TypeReference | Self::Tag | Self::Reference | Self::Property | Self::NodePath,
+                Self::TypeReference
+                | Self::Tag
+                | Self::Reference
+                | Self::Property
+                | Self::NodePath
+                | Self::Color
+                | Self::Action
+                | Self::Argument
+                | Self::Node,
                 FieldValue::Text(v),
             ) => self.parse(v).map(|_| v.clone()),
+            (
+                Self::Value | Self::Dyn,
+                FieldValue::Text(_)
+                | FieldValue::Flag(_)
+                | FieldValue::Integer(_)
+                | FieldValue::Unsigned(_),
+            ) => serde_json::to_string(value).ok(),
+            (Self::Value | Self::Dyn, FieldValue::Number(number)) if number.is_finite() => {
+                serde_json::to_string(value).ok()
+            }
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
@@ -384,6 +418,12 @@ impl ValueType {
 
     /// Identity of a typed choice, including equivalent integer, float, and signed zero spellings.
     pub fn choice_key(self, value: &FieldValue) -> Option<String> {
+        if let (Self::Color, FieldValue::Text(text)) = (self, value) {
+            return Rgb::try_from(text.clone()).ok().map(|rgb| rgb.to_string());
+        }
+        if let (Self::TypeReference, FieldValue::Text(text)) = (self, value) {
+            return Self::from_member_type_name(text).map(|kind| kind.type_name().to_owned());
+        }
         if self == Self::Number && matches!(value, FieldValue::Number(v) if *v == 0.0) {
             return Some("0".into());
         }
@@ -440,6 +480,25 @@ impl ValueType {
             Self::Tag | Self::Property | Self::NodePath | Self::String => {
                 Some(FieldValue::Text(draft.to_owned()))
             }
+            Self::Color => Rgb::try_from(draft.to_owned())
+                .ok()
+                .map(|_| FieldValue::Text(draft.to_owned())),
+            Self::Argument => {
+                valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
+            }
+            Self::Node => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned())),
+            Self::Action => {
+                let action = draft.strip_prefix('@')?;
+                let (name, target) = action.split_once(' ').unwrap_or((action, ""));
+                (valid_property_name(name)
+                    && !draft.ends_with(' ')
+                    && !target.contains(['\n', '\r']))
+                .then(|| FieldValue::Text(draft.to_owned()))
+            }
+            Self::Value | Self::Dyn => {
+                let scalar: FieldValue = serde_json::from_str(draft).ok()?;
+                self.display(&scalar).map(|_| scalar)
+            }
             Self::Boolean => draft.parse().ok().map(FieldValue::Flag),
             Self::Integer => draft
                 .parse()
@@ -462,11 +521,14 @@ impl ValueType {
             | Self::BoundedIntegerList(_)
             | Self::NumberList
             | Self::TagList
-            | Self::ReferenceList => self.list_parse(draft),
-            Self::TypeReference => Self::TYPE_NAMES
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(draft))
-                .then(|| FieldValue::Text(draft.to_owned())),
+            | Self::ReferenceList
+            | Self::ActionList
+            | Self::ArgumentList
+            | Self::NodeList
+            | Self::ValueList => self.list_parse(draft),
+            Self::TypeReference => {
+                Self::from_member_type_name(draft).map(|_| FieldValue::Text(draft.to_owned()))
+            }
         }
     }
 }

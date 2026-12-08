@@ -239,7 +239,7 @@ fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
         key(&mut browser, k);
     }
     assert!(
-        view(&browser).contains("#issue properties"),
+        view(&browser).contains("┌─#issue properties─"),
         "{}",
         view(&browser)
     );
@@ -345,7 +345,7 @@ fn pending_catalog_can_close_and_inline_assignment_replays_typed_input() {
         browser.key(Char(c), 25, false, &pending);
     }
     ready(&mut browser);
-    assert!(view(&browser).contains("#issue properties"));
+    assert!(view(&browser).contains("┌─#issue properties─"));
     key(&mut browser, Esc);
     key(&mut browser, Esc);
     browser.key(Char('t'), 25, false, &pending);

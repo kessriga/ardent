@@ -1,8 +1,116 @@
-//! Copy a project tag of type `#property` into an owner's ordinary member declaration.
+//! Declarations available to copy to a tag or node.
 
-use super::{MemberDefinition, PROPERTY, TagDefinitions, ValueType};
+use std::collections::BTreeMap;
+
+use crate::properties::DeclarationField;
+
+use super::{
+    DeclarationValue, MemberDefinition, PROPERTY, PropertyDefinition, TagDefinitions, ValueType,
+    builtins,
+};
+
+/// A declaration's name on the destination and the independent snapshot its storage supports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropertyChoice {
+    pub name: String,
+    pub member: Result<MemberDefinition, String>,
+}
+
+impl PropertyChoice {
+    /// Include provider declarations in the picker, retaining the reason an unsupported type cannot be copied.
+    pub fn from_definition(name: &str, definition: PropertyDefinition) -> Self {
+        Self {
+            name: name.to_owned(),
+            member: stored_definition(definition),
+        }
+    }
+}
+
+fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition, String> {
+    let kind = definition.kind().ok_or_else(|| {
+        format!(
+            "The value type {} cannot be stored on a project property",
+            definition.value_type
+        )
+    })?;
+    let allowed_values = definition
+        .allowed_values
+        .map(|values| {
+            values
+                .into_iter()
+                .map(DeclarationValue::try_from)
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    Ok(MemberDefinition::Detailed {
+        kind,
+        allowed_values,
+        required: definition.required,
+        inline: definition.inline,
+        inherit_value: definition.inherit_value,
+        description: definition.description,
+        show_when_empty: definition.show_when_empty,
+        target_tag: definition.target_tag,
+    })
+}
 
 impl TagDefinitions {
+    /// Collect standalone property tags and the members declared by each owner in the resolved catalog.
+    pub fn property_catalog(&self) -> BTreeMap<String, PropertyChoice> {
+        let mut choices = BTreeMap::new();
+        for owner in self.tag_names() {
+            for &(key, _, _) in builtins::properties(owner) {
+                if let Some((_, name)) = key.rsplit_once('.')
+                    && let Some(definition) = self.declared_property_definition(key)
+                {
+                    choices.insert(
+                        format!("⁘{key}"),
+                        PropertyChoice::from_definition(name, definition),
+                    );
+                }
+            }
+            for (name, member) in self.declared_members(owner) {
+                choices.insert(
+                    format!("⁘{owner}.{name}"),
+                    PropertyChoice {
+                        name: name.clone(),
+                        member: self.member_snapshot(owner, name, member),
+                    },
+                );
+            }
+        }
+        for id in self.project_property_names() {
+            choices.insert(
+                format!("#{id}"),
+                PropertyChoice {
+                    name: id.rsplit('.').next().unwrap_or(id).to_owned(),
+                    member: self.project_property_member(id),
+                },
+            );
+        }
+        choices
+    }
+
+    fn member_snapshot(
+        &self,
+        owner: &str,
+        name: &str,
+        source: &MemberDefinition,
+    ) -> Result<MemberDefinition, String> {
+        let mut member = source.clone();
+        if let Some(setting) = self
+            .extensions
+            .get(owner)
+            .and_then(|ext| ext.property_overrides.get(name))
+        {
+            member.set_declaration_field(
+                DeclarationField::PropertyShowWhenEmpty,
+                &setting.show_when_empty.to_string(),
+            )?;
+        }
+        Ok(member)
+    }
+
     /// Project tag IDs whose type is `#property`, directly or through another project tag.
     pub fn project_property_names(&self) -> impl Iterator<Item = &str> {
         self.custom
@@ -43,7 +151,223 @@ impl TagDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::{config::Config, tags::FormatTag};
+
+    #[test]
+    fn catalog_lists_distinct_owners_and_copies_their_declared_constraints()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut defs = Config::from_yaml(
+            "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  issue:
+    properties:
+      score: {value-type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], required: true, inline: true, inherit-value: false, description: Risk score}
+      target: {value-type: reference, target-tag: issue}
+      shortcode: {value-type: string, allowed-values: []}
+  issue.score: {type: property, fields: {property.value-type: Boolean}}
+tag-extensions:
+  issue: {properties: {category: tag}}
+  demo.section: {property-overrides: {title: {show-when-empty: false}}}
+",
+        )?.tag_definitions;
+        let format = FormatTag {
+            format_plugin: Some("demo".into()),
+            properties: [("title".into(), MemberDefinition::Type(ValueType::String))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let view = FormatTag {
+            view_plugin: Some("review".into()),
+            is_node: false,
+            properties: [(
+                "accepted".into(),
+                MemberDefinition::Type(ValueType::Boolean),
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        defs.resolve_formats(
+            [
+                ("demo.section".into(), format),
+                ("review.item".into(), view),
+            ]
+            .into(),
+            Default::default(),
+        )?;
+
+        let catalog = defs.property_catalog();
+        let standalone = &catalog["#issue.score"];
+        assert_eq!(standalone.name, "score");
+        assert_eq!(
+            standalone
+                .member
+                .as_ref()
+                .map(|member| member.property_definition().kind()),
+            Ok(Some(ValueType::Boolean))
+        );
+        for key in [
+            "root.name",
+            "node.content",
+            "issue.score",
+            "issue.target",
+            "issue.category",
+            "demo.section.title",
+            "review.item.accepted",
+        ] {
+            let item = &catalog[&format!("⁘{key}")];
+            assert_eq!(item.name, key.rsplit('.').next().ok_or("missing name")?);
+            let member = item.member.as_ref().map_err(String::as_str)?;
+            let wire = serde_json::to_string(member)?;
+            let reopened: MemberDefinition = serde_json::from_str(&wire)?;
+            assert_eq!(
+                Some(reopened.property_definition()),
+                defs.declared_property_definition(key),
+                "{key}"
+            );
+        }
+        let shortcode = catalog["⁘issue.shortcode"]
+            .member
+            .as_ref()
+            .map_err(String::as_str)?;
+        assert!(shortcode.keeps_reference_markers_literal());
+        assert_eq!(
+            shortcode,
+            defs.project_property_source("issue.shortcode")
+                .ok_or("missing source")?
+                .1
+        );
+        let score = catalog["⁘issue.score"]
+            .member
+            .as_ref()
+            .map_err(String::as_str)?
+            .property_definition();
+        assert!(score.required && score.inline && !score.inherit_value);
+        assert!(matches!(score.kind(), Some(ValueType::BoundedInteger(_))));
+        assert_eq!(score.description.as_deref(), Some("Risk score"));
+        assert_eq!(
+            catalog["⁘demo.section.title"]
+                .member
+                .as_ref()
+                .map_err(String::as_str)?
+                .property_definition()
+                .show_when_empty,
+            Some(false)
+        );
+        for owner in defs.tag_names() {
+            for &(key, _, _) in builtins::properties(owner) {
+                let member = catalog[&format!("⁘{key}")]
+                    .member
+                    .as_ref()
+                    .map_err(String::as_str)?;
+                let reopened: MemberDefinition =
+                    serde_json::from_str(&serde_json::to_string(member)?)?;
+                assert_eq!(
+                    Some(reopened.property_definition()),
+                    defs.declared_property_definition(key),
+                    "{key}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn copied_host_types_store_native_values_without_granting_actions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::view::FieldValue;
+        use serde_json::json;
+
+        let mut properties = serde_json::Map::new();
+        let mut fields = serde_json::Map::new();
+        let catalog = TagDefinitions::default().property_catalog();
+        for (key, value) in [
+            ("tag.color", json!("#12ABcd")),
+            (
+                "tag.actions",
+                json!(["@delete-node", "@set-property root.name"]),
+            ),
+            ("node.edit-action", json!("@delete-node")),
+            ("tag.children", json!(["a.md#Node"])),
+            ("action.arguments", json!(["child-type"])),
+            ("property.allowed-values", json!(["1", 1, false])),
+            ("property.value-type", json!("Color")),
+        ] {
+            let choice = &catalog[&format!("⁘{key}")];
+            properties.insert(
+                choice.name.clone(),
+                serde_json::to_value(choice.member.as_ref().map_err(String::as_str)?)?,
+            );
+            fields.insert(format!("copy.{}", choice.name), value);
+        }
+        let mut config = json!({"schema":1,"tag-definitions":{"copy":{"properties":properties}}});
+        let read = |config: &serde_json::Value| {
+            Config::from_yaml(&config.to_string()).map(|conf| conf.tag_definitions)
+        };
+        let before = read(&config)?;
+        let literals = before.fixed_string_fields();
+        assert!(literals.contains("copy.actions") && literals.contains("copy.allowed-values"));
+        config["tag-definitions"]["copy"]["fields"] = fields.into();
+        let reopened = read(&config)?;
+        assert_eq!(
+            reopened.action_declarations("copy", &[])?,
+            before.action_declarations("copy", &[])?
+        );
+        assert_eq!(
+            reopened
+                .tag_property_value("copy", "copy.actions")
+                .as_deref(),
+            Some(r#"["@delete-node","@set-property root.name"]"#)
+        );
+        assert_eq!(
+            reopened
+                .tag_property_value("copy", "copy.allowed-values")
+                .as_deref(),
+            Some(r#"["1",1,false]"#)
+        );
+        assert_eq!(
+            reopened.tag_property_value("copy", "copy.color").as_deref(),
+            Some("#12ABcd")
+        );
+        config["tag-definitions"]["copy"]["fields"]["copy.color"] = json!("red");
+        assert!(read(&config).is_err());
+        for (spelling, draft, value) in [
+            ("Dyn", r#""false""#, FieldValue::Text("false".into())),
+            ("Dyn", "false", FieldValue::Flag(false)),
+            (
+                "Property",
+                "copy.color",
+                FieldValue::Text("copy.color".into()),
+            ),
+            (
+                "NodePath",
+                "a.md#Node",
+                FieldValue::Text("a.md#Node".into()),
+            ),
+            (
+                "TypeReference",
+                "List<Action>",
+                FieldValue::Text("List<Action>".into()),
+            ),
+        ] {
+            let mut definition = PropertyDefinition::new(spelling, true);
+            definition.allowed_values = Some(vec![value.clone()]);
+            let member = PropertyChoice::from_definition("local", definition.clone()).member?;
+            let saved = serde_json::to_string(&member)?;
+            let reopened: MemberDefinition = serde_json::from_str(&saved)?;
+            assert_eq!(reopened.property_definition(), definition);
+            assert_eq!(reopened.property_definition().parse(draft), Some(value));
+        }
+        assert!(ValueType::Dyn.parse("[1]").is_none());
+        assert!(
+            ValueType::TypeReference
+                .parse("unknown-format-type")
+                .is_none()
+        );
+        Ok(())
+    }
 
     #[test]
     fn copied_property_uses_resolved_settings_and_survives_without_its_template()
@@ -64,17 +388,23 @@ tag-definitions:
     description: Routes for the support team
   other: {tags: [property]}
   incomplete: {type: property}
-  unsupported: {type: property, fields: {property.value-type: Color}}
+  tint: {type: property, fields: {property.value-type: Color}}
 ",
         )?;
         let defs = config.tag_definitions;
         assert_eq!(
             defs.project_property_names().collect::<Vec<_>>(),
-            ["incomplete", "team.routes", "template", "unsupported"]
+            ["incomplete", "team.routes", "template", "tint"]
         );
-        for name in ["other", "property", "incomplete", "unsupported", "missing"] {
+        for name in ["other", "property", "incomplete", "missing"] {
             assert!(defs.project_property_member(name).is_err(), "{name}");
         }
+        assert_eq!(
+            defs.project_property_member("tint")?
+                .property_definition()
+                .kind(),
+            Some(ValueType::Color)
+        );
         let member = defs.project_property_member("team.routes")?;
         assert!(member.initial_list_value().is_none());
         let metadata = member.property_definition();

@@ -12,7 +12,7 @@ mod colors;
 mod lists;
 pub(crate) use lists::{ListControls, append_list_draft_row};
 mod sections;
-use super::{ActionOwner, InspectionRows};
+use super::{ActionOwner, Inspection, InspectionRows, InspectionSubject};
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::Action;
 use crate::{Document, Page};
@@ -317,6 +317,20 @@ impl Row<'_> {
         (key.rsplit_once('.')?.0 == owner
             && doc.tag_definitions.project_property_source(key).is_some())
         .then_some(key)
+    }
+
+    pub(crate) fn deletable_property<'r>(
+        &'r self,
+        doc: &Document,
+        inspection: Option<&'r Inspection>,
+    ) -> Option<&'r str> {
+        if self.path.len() == 1
+            && let Some(InspectionSubject::Property { key, owned: true }) =
+                inspection.map(|entry| &entry.subject)
+        {
+            return Some(key);
+        }
+        self.owned_property_key(doc)
     }
 
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
@@ -680,6 +694,7 @@ impl Page {
                 projection.entity(child, fields, None, &[], &mut Vec::new());
             }
             Some(InspectionRows::Tag(id)) => projection.tag(id, None, &[], &mut Vec::new()),
+            None if self.document.is_tag_catalog() => {}
             None if list == PropertyList::Modal => {
                 projection.sections(self.tree.selected, None, &[])
             }
@@ -732,7 +747,7 @@ impl Page {
         let rows = self.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
         target(
             rows.get(folds.position(&rows, root))?
-                .owned_property_key(&self.document)?,
+                .deletable_property(&self.document, inspection)?,
         )
     }
 

@@ -6,7 +6,10 @@ use std::ops::Range;
 use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
-use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions, builtins};
+use super::{
+    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, ROOT, TAG, TagDefinitions,
+    builtins,
+};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -400,21 +403,32 @@ impl TagDefinitions {
             edges,
             |owner| {
                 keys.extend(
-                    super::builtins::properties(owner)
+                    builtins::properties(owner)
                         .iter()
                         .map(|(key, _, _)| (*key).to_owned()),
                 );
-                for members in self
-                    .declaration(owner)
-                    .map(|(_, p)| p)
-                    .into_iter()
-                    .chain(self.extensions.get(owner).map(|ext| &ext.properties))
-                {
-                    keys.extend(members.keys().map(|name| format!("{owner}.{name}")));
-                }
+                keys.extend(
+                    self.declared_members(owner)
+                        .map(|(name, _)| format!("{owner}.{name}")),
+                );
             },
         )?;
         Ok(keys.into_iter().collect())
+    }
+
+    pub(super) fn declared_members(
+        &self,
+        owner: &str,
+    ) -> impl Iterator<Item = (&String, &MemberDefinition)> {
+        self.declaration(owner)
+            .map(|(_, properties)| properties)
+            .into_iter()
+            .chain(
+                self.extensions
+                    .get(owner)
+                    .map(|extension| &extension.properties),
+            )
+            .flat_map(|properties| properties.iter())
     }
 
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {

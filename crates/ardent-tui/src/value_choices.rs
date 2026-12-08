@@ -96,7 +96,7 @@ pub(crate) struct ValueChoices {
     pub(crate) kind: ValueType,
     values: Vec<String>,
     matches: Vec<usize>,
-    selected: usize,
+    selected: Option<usize>,
     prefix: String,
     create_row: CreateRow,
 }
@@ -200,7 +200,7 @@ impl ValueChoices {
             kind,
             matches: (0..values.len()).collect(),
             values,
-            selected,
+            selected: Some(selected),
             prefix: String::new(),
             create_row: CreateRow::Disabled,
         }
@@ -216,13 +216,13 @@ impl ValueChoices {
             .map(|&index| self.values[index].as_str())
     }
 
-    pub fn selected(&self) -> usize {
+    pub fn selected(&self) -> Option<usize> {
         self.selected
     }
 
     pub fn selected_value_index(&self) -> Option<usize> {
         let index = self
-            .selected
+            .selected?
             .checked_sub(usize::from(self.creation_name().is_some()))?;
         self.matches.get(index).copied()
     }
@@ -251,11 +251,21 @@ impl ValueChoices {
     }
 
     pub fn selected_creation(&self) -> Option<&str> {
-        self.creation_name().filter(|_| self.selected == 0)
+        self.creation_name().filter(|_| self.selected == Some(0))
     }
 
     pub fn prefix(&self) -> &str {
         &self.prefix
+    }
+
+    /// Keep a typed search field independent of the suggestion it highlights.
+    pub fn set_query(&mut self, text: &str) {
+        self.prefix.clear();
+        self.prefix.push_str(text);
+        self.filter();
+        if text.is_empty() {
+            self.selected = None;
+        }
     }
 
     pub fn field_label(&self) -> String {
@@ -273,7 +283,7 @@ impl ValueChoices {
             self.matches.push(self.values.len());
             self.values.push(String::new());
             if current.is_empty() {
-                self.selected = self.values.len() - 1;
+                self.selected = Some(self.values.len() - 1);
             }
         }
     }
@@ -302,10 +312,14 @@ impl ValueChoices {
         let last =
             (self.matches.len() + usize::from(self.creation_name().is_some())).saturating_sub(1);
         match key {
-            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down => self.selected = (self.selected + 1).min(last),
-            KeyCode::Home => self.selected = 0,
-            KeyCode::End => self.selected = last,
+            KeyCode::Up => {
+                self.selected = Some(self.selected.unwrap_or_default().saturating_sub(1))
+            }
+            KeyCode::Down => {
+                self.selected = Some(self.selected.map_or(0, |row| (row + 1).min(last)))
+            }
+            KeyCode::Home => self.selected = Some(0),
+            KeyCode::End => self.selected = Some(last),
             KeyCode::Char(c) if !c.is_control() => {
                 self.prefix.push(c);
                 self.filter();
@@ -320,19 +334,26 @@ impl ValueChoices {
     }
 
     fn filter(&mut self) {
-        let prefix = if self.kind == ValueType::Tag {
-            self.prefix.strip_prefix('#').unwrap_or(&self.prefix)
-        } else {
-            &self.prefix
+        let prefix = match self.kind {
+            ValueType::Tag => self.prefix.strip_prefix('#').unwrap_or(&self.prefix),
+            ValueType::Property => self.prefix.strip_prefix(['#', '⁘']).unwrap_or(&self.prefix),
+            _ => &self.prefix,
         };
         self.matches.clear();
-        self.matches.extend(
-            self.values
-                .iter()
-                .enumerate()
-                .filter_map(|(index, value)| value.starts_with(prefix).then_some(index)),
-        );
-        self.selected = 0;
+        self.matches
+            .extend(self.values.iter().enumerate().filter_map(|(index, value)| {
+                let matches = if self.kind == ValueType::Property {
+                    let id = value.trim_start_matches(['#', '⁘']);
+                    id.starts_with(prefix)
+                        || id
+                            .rsplit_once('.')
+                            .is_some_and(|(_, name)| name.starts_with(prefix))
+                } else {
+                    value.starts_with(prefix)
+                };
+                matches.then_some(index)
+            }));
+        self.selected = Some(0);
     }
 }
 
@@ -390,7 +411,7 @@ mod tests {
         let choices = create(None);
         assert_eq!(
             (choices.values(), choices.selected()),
-            (&[String::from("false"), String::from("true")][..], 1)
+            (&[String::from("false"), String::from("true")][..], Some(1))
         );
         assert_eq!(
             create(Some(&[FieldValue::Flag(false)])).value(),

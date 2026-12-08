@@ -303,7 +303,7 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             .value_choices()
             .expect("dropdown");
         assert_eq!(choices.values(), offered);
-        assert_eq!(choices.selected(), usize::from(!offered.is_empty()));
+        assert_eq!(choices.selected(), Some(usize::from(!offered.is_empty())));
         for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
             press(&mut browser, key);
         }
@@ -353,7 +353,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
             .draft
             .as_ref()
             .and_then(Draft::value_choices)
-            .map(|choices| choices.selected()),
+            .and_then(|choices| choices.selected()),
         Some(1)
     );
     allowed.borrow_mut().clear();

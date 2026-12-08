@@ -59,16 +59,21 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             if let Some(definitions) = after_save.try_iter().last() {
                 plugins.tag_definitions = definitions;
             }
-            if path == ardent_tui::TAG_CATALOG {
+            let mut document = if path == ardent_tui::TAG_CATALOG {
                 let catalog = catalog_read.borrow_mut().load(&catalog_project)?;
                 let (references, uses) = property_services(&root, &plugins, &catalog.definitions);
-                return Ok(Document::tag_catalog(catalog, references, uses));
-            }
-            let mut document = open_document(&root, path, &mut plugins, |preview| {
-                observed.set(Some(preview))
-            })?;
+                Document::tag_catalog(catalog, references, uses)
+            } else {
+                let mut document = open_document(&root, path, &mut plugins, |preview| {
+                    observed.set(Some(preview))
+                })?;
+                let project = catalog_project.clone();
+                document.tag_choices = Some(Arc::new(move || project.tag_choices()));
+                document
+            };
             let project = catalog_project.clone();
-            document.tag_choices = Some(Arc::new(move || project.tag_choices()));
+            document.property_catalog =
+                Some(Arc::new(move |active| project.property_catalog(active)));
             Ok(document)
         },
         |open_path| {
@@ -344,6 +349,7 @@ fn load(
         property_uses,
         reference_choices,
         tag_choices: None,
+        property_catalog: None,
         orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),
         action_revision: plugins

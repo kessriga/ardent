@@ -239,9 +239,9 @@ pub(super) fn action_list(
     definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
-        InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::Scalar),
+        InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::LiteralText),
         InstanceActions::Failed if is_type || declared => {
-            ("Unavailable".to_owned(), Contents::Scalar)
+            ("Unavailable".to_owned(), Contents::LiteralText)
         }
         InstanceActions::Ready(actions) | InstanceActions::Loading(Some(actions)) => {
             let verbs = if is_type {
@@ -287,6 +287,21 @@ mod tests {
     use crate::instance_actions::{InspectorAction, Signature};
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
+
+    #[test]
+    fn action_lookup_statuses_have_no_expandable_items() -> std::io::Result<()> {
+        let doc = crate::tests::editing_document("")?;
+        for offers in [InstanceActions::Loading(None), InstanceActions::Failed] {
+            let (_, _, declaration, contents) =
+                action_list("node", "root", true, true, &offers, &doc.tag_definitions)
+                    .expect("action lookup status");
+            assert!(
+                super::super::lists::ordinary_kind(&doc, declaration.as_deref(), &contents)
+                    .is_none()
+            );
+        }
+        Ok(())
+    }
 
     fn description(field: &super::super::Field) -> &str {
         let Contents::Argument(_, fields) = &field.3 else {

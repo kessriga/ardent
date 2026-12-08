@@ -376,7 +376,7 @@ impl Draft {
     }
 
     pub(super) fn mode_label(&self) -> Option<&'static str> {
-        if self.choices.is_some() {
+        if self.choices.is_some() && !self.editing_property_name() {
             return None;
         }
         match self.mode {
@@ -1495,12 +1495,18 @@ impl Browser {
             page.cursor = Some(cursor);
             return false;
         }
-        if ((key == KeyCode::Enter && cursor.draft.is_some())
-            || (key == KeyCode::Char('x') && cursor.draft.is_none()))
-            && cursor
-                .instance_action_path(&page.document.outline.nodes[node].path)
-                .is_some_and(|path| !page.action_restriction_ready(path))
-        {
+        let restriction = match (key, &cursor.draft) {
+            (KeyCode::Enter, Some(draft))
+                if matches!(draft.kind().writer(), EditKind::ActionEnabled { .. }) =>
+            {
+                Some(draft.target.node.as_str())
+            }
+            (KeyCode::Char('x'), None) => {
+                cursor.instance_action_path(&page.document.outline.nodes[node].path)
+            }
+            _ => None,
+        };
+        if restriction.is_some_and(|path| !page.action_restriction_ready(path)) {
             page.cursor = Some(cursor);
             return true;
         }
@@ -1523,8 +1529,10 @@ impl Browser {
                             page.cursor = Some(cursor);
                             return true;
                         };
-                        draft.text = value.to_owned();
-                        draft.caret = draft.text.len();
+                        if !draft.editing_property_name() {
+                            draft.text = value.to_owned();
+                            draft.caret = draft.text.len();
+                        }
                     }
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
@@ -1648,13 +1656,16 @@ impl Browser {
                 }
                 KeyCode::Esc => {}
                 _ if draft.target.kind == EditKind::RefreshSource => {}
+                key if draft.editing_property_name() => {
+                    draft.edit_property_name(key, &page.document);
+                    cursor.error = None;
+                }
                 key if draft.choices.is_some() => {
                     if draft
                         .choices
                         .as_mut()
                         .is_some_and(|choices| choices.navigate(key))
                     {
-                        draft.update_property_creation_choice(&page.document);
                         if draft.picker.is_some() {
                             draft.picker = Some(PickerPreview::Editing);
                         }

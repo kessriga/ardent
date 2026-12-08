@@ -65,6 +65,14 @@
 - [x] 7.2 Offer project properties in the name dropdown and copy the selected definition onto the current entity.
 - [x] 7.3 Use modal confirmations for destructive edits and verify cancellation and confirmation.
 
+## 8. Apply feedback from property viewer testing
+
+- [x] 8.1 Show a single tag marker in viewer titles and open Add Property with an empty editable Vim Insert field.
+- [x] 8.2 Include built-in, enabled package, project, computed and node-local properties. Persist independent copies of
+      host value types and lists on nodes and tags. Verify type and value round trips.
+- [x] 8.3 Delete copied declarations from their owner's list or property details. Verify confirmation, cancellation and
+      preservation of the original definition.
+
 ## Workflow follow-up
 
 - Reconcile the task-36 hierarchy delta with the final main spec before archiving TASK-47 in the implementation PR.

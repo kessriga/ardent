@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use ardent_core::properties::DeclarationField;
 use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_core::theme::Rgb;
 
@@ -11,6 +12,28 @@ use crate::Document;
 type ColorRange = (Range<usize>, Rgb);
 
 impl Row<'_> {
+    pub(crate) fn color_preview(
+        &self,
+        doc: &Document,
+        draft: Option<&str>,
+    ) -> Option<(Rgb, String)> {
+        let value = draft.unwrap_or(&self.property.value);
+        if !value.starts_with('#') {
+            return None;
+        }
+        let owner = self
+            .declaration_owner()
+            .and_then(|(owner, field)| (field == DeclarationField::TagColor).then_some(owner));
+        if owner.is_none()
+            && doc.definition(self.declaration.as_deref()?)?.kind()? != ValueType::Color
+        {
+            return None;
+        }
+        let color = Rgb::try_from(value.to_owned()).ok()?;
+        let label = owner.map_or_else(|| color.to_string(), |owner| format!("#{owner}"));
+        Some((color, label))
+    }
+
     pub(crate) fn name_tag_color(&self, definitions: &TagDefinitions) -> Option<ColorRange> {
         definitions.property_owner_color(self.declaration.as_deref()?, &self.property.name)
     }

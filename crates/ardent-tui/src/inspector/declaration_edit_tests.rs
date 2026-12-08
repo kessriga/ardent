@@ -720,6 +720,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 
 #[test]
 fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io::Result<()> {
+    use ratatui::backend::Backend;
     let load = |_: &str| {
         let mut doc = document(false)?;
         doc.tag_definitions = Config::from_yaml(
@@ -728,9 +729,29 @@ fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io
         Ok(doc)
     };
     let mut browser = Browser::new(files(None));
+    browser.property_editor = ardent_core::config::PropertyEditor::Vim;
     browser.enter(&load);
     let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
-    for key in [Down, Char('p'), Char('o'), Char('s')] {
+    for key in [Down, Char('p'), Char('o'), Enter] {
+        press(&mut browser, key);
+    }
+    let mut terminal = Terminal::new(TestBackend::new(110, 50)).expect("test terminal");
+    terminal
+        .draw(|frame| {
+            crate::render::draw(frame, &browser);
+        })
+        .expect("draw the name input");
+    let position = terminal
+        .backend_mut()
+        .get_cursor_position()
+        .expect("visible caret");
+    let buffer = terminal.backend().buffer();
+    let before_caret: String = (0..position.x)
+        .map(|x| buffer[(x, position.y)].symbol())
+        .collect();
+    assert!(before_caret.ends_with("name: "), "{before_caret:?}");
+    assert_eq!(buffer[position].symbol(), " ");
+    for key in [Char('x'), KeyCode::Left, Char('s'), KeyCode::Delete] {
         press(&mut browser, key);
     }
     let frame = snapshot(&browser, 110, 50).0.join("\n");
@@ -774,6 +795,43 @@ fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io
         },
     );
     assert!(saved.get());
+    Ok(())
+}
+
+#[test]
+fn cancelling_catalog_lookup_discards_its_buffered_keys() -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_catalog = Some(Arc::new(|_| Ok(Default::default())));
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [
+        Down,
+        Char('p'),
+        Char('o'),
+        Char('a'),
+        Enter,
+        Esc,
+        Char('o'),
+        Char('b'),
+    ] {
+        browser.key(key, 5, false, &load);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let queued = loop {
+        if let Some(keys) = browser.poll_property_catalog() {
+            break keys;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second property lookup timed out"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(queued, [KeyEvent::from(Char('b'))]);
     Ok(())
 }
 
@@ -1781,6 +1839,16 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
     );
     press(&mut browser, Esc);
     assert!(!browser.typing());
+    press(&mut browser, Char('p'));
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property words")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Esc);
     press(&mut browser, Char('d'));
     browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
         Err(io::Error::other("Deletion failed"))
@@ -1892,11 +1960,27 @@ fn only_the_declaring_tag_can_delete_its_property() {
     browser.select_inspector_path(&["review.priority"], &load);
     press(&mut browser, Char('d'));
     assert!(!browser.typing());
+    press(&mut browser, Char('p'));
+    press(&mut browser, Char('d'));
+    assert!(
+        !browser.typing(),
+        "an inherited declaration remains owned by its tag"
+    );
+    press(&mut browser, Esc);
     browser.select_inspector_path(&["root.tags"], &load);
     press(&mut browser, Right);
     browser.select_inspector_path(&["root.tags", "review"], &load);
     press(&mut browser, Char('t'));
     browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property review.priority")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Char('p'));
     press(&mut browser, Char('d'));
     assert!(
         snapshot(&browser, 110, 30)

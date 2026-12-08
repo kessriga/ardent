@@ -56,3 +56,28 @@ and preserve invalid data for correction.
 - **THEN** the definition of `bug` records `type: issue`, its inspector shows `#issue`, and the older declaration still
   resolves to `#tag`
 - **AND** omitting a color permits the ordinary uncolored presentation
+
+#### Scenario: Store a copy of a built-in declaration
+
+- **WHEN** a reader copies a property with a host type onto a tag or node, including Color, ValueType, NodePath,
+  Property or Dyn
+- **THEN** the stored member retains the declared type and settings after reopening
+- **AND** copying a declaration copies its metadata. Its local values use the ordinary member writer.
+
+### Requirement: Encode typed list declarations and values
+
+Project config and local view declarations SHALL use schema 1 for a typed list declaration. The value type SHALL accept
+`list<string>`, `list<boolean>`, `list<integer>`, `list<number>`, `list<tag>`, `list<reference>`, `list<action>`,
+`list<argument>`, `list<node>` and `list<value>`. A supplied list value SHALL be a flat YAML sequence of items of the
+declared type.
+
+#### Scenario: Round-trip a typed list
+
+- **WHEN** a reader saves a list containing repeated integers or String items containing commas
+- **THEN** reopening restores the same sequence, item types and boundaries
+
+#### Scenario: Copy an action list
+
+- **WHEN** a reader copies `tag.actions` onto a node and saves action references on that copy
+- **THEN** reopening restores its List<Action> declaration and the saved references in order
+- **AND** the copy contributes no action grants
