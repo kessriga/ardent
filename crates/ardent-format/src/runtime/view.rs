@@ -100,7 +100,7 @@ impl ViewRuntime {
 
     /// Validates the entry through the component, preserving the normalized field order.
     pub fn check(&mut self, host: &Arc<ViewHost>, fields: &Fields) -> Result<Fields, RuntimeError> {
-        let input = guest_fields(fields);
+        let input = guest_fields(fields)?;
         let result = self
             .call(host, |i| i.stored.call_check(&mut i.store, &input))?
             .map_err(|error| RuntimeError::ViewFields(diagnostic::summary(error)))?;
@@ -133,9 +133,8 @@ impl ViewRuntime {
         host: &Arc<ViewHost>,
         fields: &Fields,
     ) -> Result<String, RuntimeError> {
-        self.call(host, |i| {
-            i.stored.call_summary(&mut i.store, &guest_fields(fields))
-        })
+        let fields = guest_fields(fields)?;
+        self.call(host, |i| i.stored.call_summary(&mut i.store, &fields))
     }
 
     /// Requests display values from already checked fields and the target node’s source properties.
@@ -146,12 +145,13 @@ impl ViewRuntime {
         format: &str,
         source: &[Property],
     ) -> Result<Vec<Property>, RuntimeError> {
+        let fields = guest_fields(fields)?;
         let result = self.call(host, |i| {
             let Some(bindings) = &i.properties else {
                 return Ok(Vec::new());
             };
             let properties = guest_properties(source);
-            bindings.call_properties(&mut i.store, &guest_fields(fields), format, &properties)
+            bindings.call_properties(&mut i.store, &fields, format, &properties)
         })?;
         let mut names = HashSet::new();
         for property in &result {
@@ -176,16 +176,13 @@ impl ViewRuntime {
         format: &str,
         source: &[Property],
     ) -> Result<Vec<(usize, String)>, RuntimeError> {
+        let fields = guest_fields(fields)?;
         self.call(host, |i| {
             let Some(edits) = &i.edits else {
                 return Ok(Vec::new());
             };
-            let bindings = edits.call_bindings(
-                &mut i.store,
-                &guest_fields(fields),
-                format,
-                &guest_properties(source),
-            )?;
+            let bindings =
+                edits.call_bindings(&mut i.store, &fields, format, &guest_properties(source))?;
             Ok(bindings
                 .into_iter()
                 .map(|b| (b.row as usize, b.field_name))
@@ -218,19 +215,26 @@ fn guest_properties(source: &[Property]) -> Vec<inline_properties::Property> {
         .collect()
 }
 
-fn guest_fields(fields: &Fields) -> Vec<Field> {
+fn guest_fields(fields: &Fields) -> Result<Vec<Field>, RuntimeError> {
     fields
         .iter()
-        .map(|(name, value)| Field {
-            name: name.clone(),
-            value: match value {
-                FieldValue::Text(text) => Value::Text(text.clone()),
-                FieldValue::Integer(number) => Value::Number(*number as f64),
-                FieldValue::Unsigned(number) => Value::Number(*number as f64),
-                FieldValue::Number(number) => Value::Number(*number),
-                FieldValue::Flag(flag) => Value::Flag(*flag),
-                FieldValue::Texts(texts) => Value::Texts(texts.clone()),
-            },
+        .map(|(name, value)| {
+            Ok(Field {
+                name: name.clone(),
+                value: match value {
+                    FieldValue::Text(text) => Value::Text(text.clone()),
+                    FieldValue::Integer(number) => Value::Number(*number as f64),
+                    FieldValue::Unsigned(number) => Value::Number(*number as f64),
+                    FieldValue::Number(number) => Value::Number(*number),
+                    FieldValue::Flag(flag) => Value::Flag(*flag),
+                    FieldValue::Texts(texts) => Value::Texts(texts.clone()),
+                    FieldValue::Values(_) => {
+                        return Err(RuntimeError::Invalid(
+                            "view plugin cannot receive a non-text list",
+                        ));
+                    }
+                },
+            })
         })
         .collect()
 }

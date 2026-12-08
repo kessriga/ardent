@@ -10,7 +10,6 @@ use ardent_core::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use ratatui::text::Line;
 
 use super::{Paging, page};
 use crate::body::BodyText;
@@ -139,11 +138,7 @@ pub(super) fn draw(
         return page(frame, area, std::iter::empty());
     };
     let Some(bytes) = open.document.bytes.get(range) else {
-        return page(
-            frame,
-            area,
-            std::iter::once(Line::from("Invalid source range")),
-        );
+        return Paging::default();
     };
     let body = open.body_preview.as_ref();
     let text = passage_text(bytes, body);
@@ -261,8 +256,11 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

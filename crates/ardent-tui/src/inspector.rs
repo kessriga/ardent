@@ -3,13 +3,15 @@
 use std::ops::Range;
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{
+    MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType,
+};
 use ardent_core::theme::Rgb;
 
 #[cfg(test)]
 mod declaration_edit_tests;
 mod folds;
-pub(crate) use folds::{Folds, append_declaration_rows};
+pub(crate) use folds::{Folds, ListControls, append_declaration_rows, append_list_draft_row};
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
@@ -152,6 +154,27 @@ impl Inspection {
     }
 }
 
+impl PropertyCursor {
+    pub(super) fn follow_declaration_rename(&mut self, old: &str, new: &str) {
+        let rename = |key: &mut String| {
+            if key == old {
+                new.clone_into(key);
+            }
+        };
+        self.folds.selected.iter_mut().for_each(rename);
+        for inspection in &mut self.inspections {
+            if let InspectionSubject::Property(key) = &mut inspection.subject {
+                rename(key);
+            }
+            match &mut inspection.origin {
+                InspectionOrigin::NodeProperty { key, .. } => rename(key),
+                InspectionOrigin::Fold(path) => path.iter_mut().for_each(rename),
+            }
+            inspection.folds.selected.iter_mut().for_each(rename);
+        }
+    }
+}
+
 impl Document {
     fn local_declaration(&self, key: &str) -> Option<(usize, &MemberDefinition)> {
         let (entry, name) = key.strip_prefix("@self:")?.split_once('.')?;
@@ -192,12 +215,21 @@ impl Document {
         self.view_declarations.get(key).map_or(key, String::as_str)
     }
 
+    pub(super) fn literal_string_value(&self, key: Option<&str>) -> bool {
+        key.and_then(|key| self.definition(key))
+            .is_some_and(|definition| {
+                definition.kind() == Some(ValueType::StringList)
+                    || (definition.kind() == Some(ValueType::String)
+                        && definition.allowed_values.is_some())
+            })
+    }
+
     pub(super) fn definition(&self, key: &str) -> Option<PropertyDefinition> {
         let key = self.declaration_for_row(key);
         self.property_definitions
             .get(key)
             .cloned()
-            .or_else(|| self.tag_definitions.property_definition(key))
+            .or_else(|| self.tag_definitions.declared_property_definition(key))
     }
 
     /// Return the declaration as displayed on this row. Legacy providers set visibility per row.
@@ -262,24 +294,11 @@ impl Page {
                 Vec::new(),
             ),
             (InspectionKind::Property, None) if let Some(key) = row.declaration.as_deref() => {
-                let mut definition = if let Some((node, index)) = row.node_property {
+                let definition = if let Some((node, index)) = row.node_property {
                     self.document.property_definition(node, index)?.1
                 } else {
                     self.document.definition(key)?
                 };
-                if let Some(member) = self
-                    .document
-                    .local_declaration(key)
-                    .map(|(_, m)| m)
-                    .or_else(|| {
-                        self.document
-                            .tag_definitions
-                            .project_property_source(key)
-                            .map(|(_, m)| m)
-                    })
-                {
-                    definition.allowed_values = member.property_definition().allowed_values;
-                }
                 (
                     InspectionSubject::Property(key.into()),
                     folds::property_fields(definition, key, &self.document.tag_definitions),
@@ -312,6 +331,7 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
+            self.inspected_actions.retry_failures();
             self.cursor = Some(PropertyCursor {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()
@@ -528,9 +548,9 @@ mod tests {
         for text in [
             "#rust.fn properties",
             "type: #node",
-            "tags: #rust.vis-item",
+            "tags: [#rust.vis-item",
             "final: true",
-            "children: generic-params, params, where, body",
+            "children: [generic-params, params, where, body]",
         ] {
             assert!(definition.contains(text), "{definition}");
         }
@@ -896,6 +916,24 @@ mod tests {
     }
 
     #[test]
+    fn inspecting_root_tags_shows_the_declared_restriction() {
+        let load = |_: &str| {
+            let mut doc = editing_document("tomorrow")?;
+            doc.declarations.insert((1, 1), "root.tags".into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Tab, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(screen.contains("root.tags properties"), "{screen}");
+        assert!(screen.contains("value-type: List<Tag>"), "{screen}");
+        assert!(screen.contains("allowed-values: []"), "{screen}");
+    }
+
+    #[test]
     fn a_long_description_can_be_paged_and_inspected_as_a_declaration() {
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
@@ -918,7 +956,12 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 40, 8);
         let (first, mut page) = screen(&browser);
         assert!(page.more);
-        for _ in 0..20 {
+        assert!(
+            first
+                .iter()
+                .any(|row| row.contains("> ⚬ description:") && row.contains("..."))
+        );
+        for _ in 0..100 {
             if !page.more {
                 break;
             }
@@ -938,7 +981,7 @@ mod tests {
             Err(io::Error::other("unexpected edit"))
         });
         assert!(!wide(&browser).0.join("\n").contains("END"));
-        for _ in 0..20 {
+        for _ in 0..100 {
             browser.key(PageUp, page.page_height, false, &load);
         }
         assert_eq!(screen(&browser).0, first);

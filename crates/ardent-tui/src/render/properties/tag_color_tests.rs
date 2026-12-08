@@ -93,8 +93,8 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
     press(&mut browser, Char('p'));
     let folded = modal(&browser, 100)?;
-    assert_eq!(value_colors(&folded, "tags: ", "#urgent"), vec![RED; 7]);
-    assert_eq!(value_colors(&folded, "#urgent ", "#review"), vec![BLUE; 7]);
+    assert_eq!(value_colors(&folded, "tags: [", "#urgent"), vec![RED; 7]);
+    assert_eq!(value_colors(&folded, "#urgent, ", "#review"), vec![BLUE; 7]);
     assert!(!value_colors(&folded, "description: ", "#review").contains(&BLUE));
 
     browser.select_inspector_path(&["root.tags"], &load);
@@ -107,7 +107,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     for (prefix, value, color) in [
         ("▸ ", "#urgent", RED),
         ("▾ ", "#review", BLUE),
-        ("children: ", "review", Color::DarkGray),
+        ("children: [", "review", Color::DarkGray),
         ("▸ ", "review", Color::DarkGray),
     ] {
         assert_eq!(
@@ -119,9 +119,12 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
     assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
-    assert_eq!(value_colors(&definition, "tags: ", "#urgent"), vec![RED; 7]);
     assert_eq!(
-        value_colors(&definition, "children: ", "review"),
+        value_colors(&definition, "tags: [", "#urgent"),
+        vec![RED; 7]
+    );
+    assert_eq!(
+        value_colors(&definition, "children: [", "review"),
         vec![Color::DarkGray; 6]
     );
     Ok(())
@@ -186,7 +189,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     let open = screen(&browser);
     assert!(
         open.contains("┄ #review ┄")
-            && open.contains("│> ▸ children: review")
+            && open.contains("│> ▸ children: [review]")
             && open.contains("priority: 7"),
         "{open}"
     );
@@ -195,14 +198,14 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     let mixed = screen(&browser);
     assert!(
         mixed.contains("│> ┄ #review... ┄")
-            && !mixed.contains("children: review")
+            && !mixed.contains("children: [review]")
             && mixed.contains("priority: 7"),
         "{mixed}"
     );
     press(&mut browser, Tab);
     let reopened = screen(&browser);
     assert!(
-        reopened.contains("│> ┄ #review ┄") && reopened.contains("children: review"),
+        reopened.contains("│> ┄ #review ┄") && reopened.contains("children: [review]"),
         "{reopened}"
     );
     press(&mut browser, Tab);
@@ -215,14 +218,14 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     }
     assert!(
         !folded.contains("priority: 7")
-            && !folded.contains("children: review")
+            && !folded.contains("children: [review]")
             && folded.contains("│> ┄ #issue... ┄"),
         "{folded}"
     );
     press(&mut browser, BackTab);
     let restored = screen(&browser);
     assert!(
-        restored.contains("children: review") && restored.contains("priority: 7"),
+        restored.contains("children: [review]") && restored.contains("priority: 7"),
         "{restored}"
     );
     assert!(restored.contains("│> ┄ #issue ┄"), "{restored}");
@@ -241,7 +244,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
             (0..buffer.area.width)
                 .map(|x| buffer[(x, y)].symbol())
                 .collect::<String>()
-                .contains("description:")
+                .contains("descrip")
         })
     };
     let before = description_row(&modal(&browser, 24)?).expect("description below tags");
@@ -252,9 +255,9 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
         review.set(rgb);
         browser.refresh(files(None), &load);
         let selected = modal(&browser, 50)?;
-        assert_eq!(value_colors(&selected, "tags: ", "#urgent"), vec![RED; 7]);
+        assert_eq!(value_colors(&selected, "tags: [", "#urgent"), vec![RED; 7]);
         assert_eq!(
-            value_colors(&selected, "#urgent ", "#review"),
+            value_colors(&selected, "#urgent, ", "#review"),
             vec![color; 7]
         );
     }

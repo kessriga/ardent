@@ -282,14 +282,30 @@ fn load(
     });
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     presentation.diagnostics.append(&mut tag_rows.diagnostics);
-    let property_definitions =
-        properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
+    let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let reference_choices = sync::views::reference_choices::for_document(
         root.join(ARDENT_DIR),
         plugins.sources.clone(),
         tag_definitions.clone(),
     );
+    let property_dir = root.join(ARDENT_DIR);
+    let inheritance_dir = property_dir.clone();
+    let choice_sources = plugins.sources.clone();
+    let inheritance_sources = plugins.sources.clone();
+    let inheritance_defs = tag_definitions.clone();
     let mut document = Document {
+        source_unsets: details.unsets,
+        property_uses: ardent_tui::PropertyUses::new(
+            move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
+            move |target| {
+                sync::views::inheritance::preview(
+                    &inheritance_dir,
+                    target,
+                    &inheritance_sources,
+                    &inheritance_defs,
+                )
+            },
+        ),
         reference_choices,
         orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),
@@ -298,7 +314,8 @@ fn load(
             .revision(path, structure.action_revision()),
         hidden_empty_nodes,
         tag_definitions,
-        property_definitions,
+        property_definitions: projection.definitions,
+        empty_strings: projection.empty_strings,
         view_declarations: view.view_declarations,
         local_members: tag_rows
             .local

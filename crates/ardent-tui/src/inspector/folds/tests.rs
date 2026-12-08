@@ -8,6 +8,116 @@ use super::*;
 use crate::tests::scanned_document;
 
 #[test]
+fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Result<()> {
+    let mut doc = crate::tests::editing_document("#implied #review")?;
+    doc.tag_definitions = ardent_core::config::Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  review: {color: '#112233'}\n",
+    )
+    .expect("project tag")
+    .tag_definitions;
+    let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
+    target.field = "root.tags".into();
+    target.kind = EditKind::AssignedTags {
+        type_tag: doc.outline.nodes[1].type_tag.clone(),
+        fingerprint: doc.outline.nodes[1].fingerprint.clone(),
+        original: vec!["review".into()],
+        tags: vec!["review".into()],
+    };
+    doc.declarations.insert((1, 2), "root.tags".into());
+    doc.tags.insert(1, vec!["implied".into(), "review".into()]);
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    unfold(&mut page, &["root.tags"]);
+    for (tag, index) in [("implied", None), ("review", Some(0))] {
+        focus(&mut page, &["root.tags", tag]);
+        let current = page.cursor.as_ref().expect("viewer");
+        let (owner, position) = page.list_row(current).expect("tag item");
+        assert!(owner.is_some());
+        assert_eq!(position, index);
+    }
+    unfold(&mut page, &["root.tags", "review"]);
+    focus(&mut page, &["root.tags", "review", "root.name"]);
+    let current = page.cursor.as_ref().expect("viewer");
+    assert!(page.list_row(current).is_none());
+    assert!(page.list_for_append(current).is_some());
+    focus(&mut page, &["root.tags", "review", "root.tags"]);
+    let current = page.cursor.as_ref().expect("viewer");
+    assert!(page.list_for_append(current).is_none());
+    Ok(())
+}
+
+#[test]
+fn restricted_local_list_shows_only_saved_items() -> io::Result<()> {
+    use ardent_core::view::FieldValue;
+
+    let key = "@self:entry.haha";
+    for (saved, expected) in [("", vec![]), ("[]", vec![]), (r#"["asdf"]"#, vec!["asdf"])] {
+        let mut doc = crate::tests::editing_document(saved)?;
+        doc.declarations.insert((1, 2), key.into());
+        let mut definition = PropertyDefinition::new("List<String>", true);
+        definition.allowed_values = Some(vec![
+            FieldValue::Text("asdf".into()),
+            FieldValue::Text("zcxv".into()),
+        ]);
+        doc.property_definitions.insert(key.into(), definition);
+        let mut page = Page::new(doc)?;
+        page.tree.navigate(Action::Next);
+        page.show_properties();
+        unfold(&mut page, &[key]);
+        let visible = rows(&page);
+        let values: Vec<_> = visible
+            .iter()
+            .filter(|row| row.path.len() == 2 && row.path[0] == key)
+            .map(|row| row.property.value.as_str())
+            .collect();
+        assert_eq!(values, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn list_selection_preserves_duplicate_positions_and_appends_after_existing_rows() -> io::Result<()>
+{
+    let text = r#"["a,b","a,b",""]"#;
+    let mut doc = crate::tests::editing_document(text)?;
+    let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
+    target.field = "review.labels".into();
+    target.kind = EditKind::UnsetTag {
+        type_tag: doc.outline.nodes[1].type_tag.clone(),
+        declaration: tags::ValueType::StringList,
+        fingerprint: doc.outline.nodes[1].fingerprint.clone(),
+    };
+    doc.declarations.insert((1, 2), "review.labels".into());
+    doc.property_definitions.insert(
+        "review.labels".into(),
+        PropertyDefinition::new("List<String>", true),
+    );
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    unfold(&mut page, &["review.labels"]);
+    focus(&mut page, &["review.labels", "@item/1"]);
+    let mut cursor = page.cursor.take().expect("viewer");
+    assert!(matches!(page.list_row(&cursor), Some((Some(_), Some(1)))));
+    let old = cursor.folds.selected.clone();
+    let parent = page
+        .open_list_for_insert(&mut cursor)
+        .expect("appendable header");
+    assert_eq!(cursor.folds.selected, old);
+    let mut rows = page.fold_rows(cursor.list, None, &cursor.folds);
+    let index = append_list_draft_row(&mut rows, &parent).expect("draft row");
+    assert_eq!(rows[index - 3].property.value, "a,b");
+    assert_eq!(rows[index - 2].property.value, "a,b");
+    assert_eq!(rows[index - 1].property.value, "\"\"");
+    assert_eq!(
+        rows[index].path.last().map(String::as_str),
+        Some("@new-list-item")
+    );
+    Ok(())
+}
+
+#[test]
 fn set_property_and_its_arguments_show_transitively_inherited_declarations() {
     let schema = ardent_core::config::Config::from_yaml(
         "schema: 1
@@ -206,11 +316,19 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
         .find(|line| line.contains("node-path:"))
         .expect("path row");
     assert!(
-        row.contains("markdown/shift-log.md#") && row.contains('…'),
+        row.contains("markdown/shift-log.md#") && row.contains("..."),
         "{row}"
     );
     assert!(!compact.contains("item.3"));
     browser.key(Char('l'), 12, false, &load);
+    let page = snapshot(&browser, 66, 28).1;
+    assert!(page.more);
+    browser.key(
+        crossterm::event::KeyCode::PageDown,
+        page.page_height,
+        page.more,
+        &load,
+    );
     let expanded = screen(&browser);
     assert!(expanded.contains("item.3"), "{expanded}");
     browser.key(Char('h'), 12, false, &load);
@@ -1462,6 +1580,10 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
         .iter()
         .find(|row| row.property.name == "children")
         .expect("required child names");
+    assert_eq!(
+        children.list_preview().as_deref(),
+        Some(r#"["🍎, note", helper]"#)
+    );
     assert!(
         children
             .value_tag_colors(&page.document, &children.property.value)

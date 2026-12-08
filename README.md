@@ -240,8 +240,9 @@ shows the value type `Integer`, the `inline` setting and the description. Press 
 opens `#property`. On an action or argument entry, it opens `#action` or `#argument`. Esc returns to the row you
 selected. Press `p` on `children` to open the `tag.children` declaration. Unfold it, select a child and press `p` to
 open its own properties. On a tag definition, the same key opens the child’s defaults. A child supplied solely by a
-project tag has type `#node`. Select any other property directly and press `p` for its declaration. Use Page Down and
-Page Up to read long scalar values.
+project tag has type `#node`. Select any other property directly and press `p` for its declaration. Each property
+occupies one line. A value that continues beyond the available width ends with `...`. In the viewer, use Page Down and
+Page Up to read a long scalar on that same row.
 
 On `fn observe #review` in the gauge example, press `p` and select `description`, `issue.priority`, or
 `review.priority`. Press `e` to fill an empty value and Enter to save it on this function. The two priorities accept
@@ -300,11 +301,11 @@ such as `2026-12-04` and press Enter to save.
 
 To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
 first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
-`2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the plugin’s reason. In the
-standard editor, press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
-also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
-command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
-removes the node or its file while you type, the browser tells you why the draft closed.
+`2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and the bottom message bar shows the
+plugin’s reason. In the standard editor, press Esc while typing to discard the draft. Press Esc from the row to return
+to the outline. You can also use these steps to correct an older deadline that contains free text. While a save waits
+for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft.
+If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
 optional `deadline` through that type. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
@@ -347,13 +348,17 @@ node carrying that tag a `review` child. If no source child has that name, Arden
 leaves the source preview empty. A child required through more than one tag appears once.
 
 When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
-Enter to accept the selection and Esc to cancel. A property with `allowed-values` offers only its declared choices, in
-order. Required properties omit the empty string. The same choices appear when creating a node that requires the
-property.
+Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list offers its choices in declaration
+order. An empty list permits any otherwise valid value. Required properties omit the empty string, and a Reference still
+needs an eligible target. The same rules apply when creating a node that requires the property.
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
-you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` to choose from the project's known
-tags.
+you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
+project's known tags. For `List<Tag>`, this rule applies to each item. For example, `root.tags` shows
+`allowed-values: []` and its editor offers the current tags.
+
+A newly declared constrained String starts unset. Its value stays blank until you press `e` and pick a choice. If you
+choose the empty String, the row shows `(empty)`.
 
 A property declaration can set `required: true`. For example, `root.name` is required on every node, and both named and
 tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot supply. A
@@ -452,11 +457,81 @@ including nodes that inherit it through another tag. In a property value or pick
 the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
-by the project, including a node's own properties, you can edit `inherit-value`, `required`, `inline`, `show-when-empty`
-and `description`. The viewer shows `allowed-values` as a read-only list. Press `e` on the property value to choose from
-that list. Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new
-restriction would exclude a saved value, Ardent reports the conflict and preserves the declaration. If a target file
-fails to scan, fix it and retry the restriction change.
+by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
+`show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
+Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
+an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
+Normal mode and keeps the text you typed. When declaring a property, its name and each new blank choice start in Insert
+mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
+to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
+`1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
+Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would
+exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference choices,
+each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails to scan,
+fix it and retry the restriction change.
+
+To set an Integer range, press `p` on the property, unfold `value-type` with `l`, and press `e` on `min` or `max`. Both
+endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound
+to clear it. For example, with min 1 and max 5, you can save 1 or 5. Clearing min also permits 0. If fixed choices are
+present, each choice must fit within the range. Ardent rejects a tighter bound that would exclude a saved value or
+choice.
+
+In project and view YAML, write `value-type: {integer: {min: 1, max: 5}}` for a scalar or
+`value-type: {list: {integer: {min: 1, max: 5}}}` for list items.
+
+Press `d` on a property the node or tag declares to open a confirmation dialog. Enter deletes the declaration and its
+saved values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a
+list item, `d` removes just that occurrence.
+
+To declare a project list, use a type such as `list<integer>`. The item types are `string`, `boolean`, `integer`,
+`number`, `tag` and `reference`. For example, a tag can declare and supply an ordered list like this:
+
+```yaml
+schema: 1
+tag-definitions:
+  review:
+    color: "#4477aa"
+    properties:
+      scores: {value-type: list<integer>, allowed-values: [1, 2, 3]}
+    fields:
+      review.scores: [2, 1, 2]
+```
+
+For a list declared on a format tag, place the same qualified `fields` mapping under that tag in `tag-extensions`.
+
+In the property viewer, choose `List` as the value type, then choose its scalar item type. For example, choose `String`
+to create a `List<String>`. If you select `Fixed options`, Ardent saves the values you enter as both the allowed choices
+and the starting items, in order. List properties show their items in square brackets, such as `[#urgent, #review]`. An
+empty list shows `[]`. Unfolding the property shows its current items one per row. To inspect the choices, press `p` on
+the property and unfold `allowed-values`. Removing an item from the property keeps it available in the picker.
+
+Unfold the list to select its items. Press `a` to add the first item to an empty list. An edit on an inheriting node
+keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and
+a required list needs at least one item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference
+list follows its targets when they move. If several items in a Reference list lose eligibility, edit or remove one and
+the picker prompts for each remaining unavailable item. Enter confirms each correction. Ardent writes the list once all
+items are eligible. Esc cancels the draft. A String list displays marker-shaped text literally, even when the row is
+unfocused.
+
+Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
+the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
+shows their saved values again. Required tags continue to come from the node's declarations.
+
+A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
+optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers
+become zero, and Booleans default to false unless their declaration supplies a different default. For example,
+`show-when-empty` defaults to true. A Tag or Reference can have no selection. If the default is outside the permitted
+values, the edit leaves the current value in place. Later changes on the provider leave a local default alone.
+
+When turning inheritance off, review the number of entities that will detach. Each required property keeps a local copy
+of its current value. Optional properties become empty. Turning inheritance on again lets new entities inherit.
+Previously detached entities keep their local ownership. Ardent stores typed values in `fields` and uses `owned-empty`
+when the entity owns an empty value without a stored field. Ardent writes schema 1 throughout the project. Inside a text
+draft, the editor keeps its usual key bindings.
+
+A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
+choose a new RGB color. The Boolean declaration settings `required`, `inline` and `inherit-value` and the action setting
+`enabled` always have values.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in
@@ -464,6 +539,9 @@ the project's `config.yaml` under `refs`. Keep that metadata in version control 
 after a cache rebuild. Fixed String choices keep their exact text, including text that looks like a reference. If a move
 or deletion is interrupted, run `ardent sync`. It finishes the tag view updates using the fixed String declarations in
 effect when the action began.
+
+If you are switching from an earlier development build with a pending operation, run `ardent sync` with that build
+before updating. Its recovery record identifies the exact file revisions that build approved.
 
 If a previously referenced node disappears outside Ardent, sync keeps its last known address and fingerprint. You can
 continue working and sync other changes while the reference is orphaned.
@@ -529,7 +607,9 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `a` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
-| Property viewer for a node or tag | `o` | Declare a property on the inspected entity. |
+| Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
+| Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
+| Property viewer, writable list item | `e` / `d` | Edit or remove this item. |
 | Property viewer | `l` / `h` or Right / Left | Unfold a value / fold it or move to its parent. |
 | Property viewer | Tab / Shift+Tab | Toggle the selected group or the group containing the selected property / toggle all groups with separators. |
 | Action list | `j` / `k` or Down / Up | Move through the list. Use `l` / `h` or Right / Left to unfold or fold an action. Press `q` or Esc to return to the outline. |
@@ -554,6 +634,9 @@ When you save a tracked file, change your user configuration, or install, repair
 runs sync in the background. You can navigate or quit while it waits for the project lock. If the watcher cannot read a
 path, the message bar shows a warning and other files stay available. Changes to Git ignore rules also update the file
 list. If the project loses its `.ardent/` directory, the browser exits and reports the missing project file.
+
+The bottom message bar reports errors, including errors from open dialogs. After a property edit, the viewer keeps the
+node’s action list visible while Ardent checks which actions are available.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
@@ -690,10 +773,9 @@ Press Tab again to reopen the group. The cursor stays on the separator. Shift+Ta
 any are open and moves the cursor to its group’s separator if folding hides the selection. Press Shift+Tab again to
 unfold them. Only the top level of the current property viewer has separators.
 
-Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` Long
-descriptions end with `…` in the preview. Press `l` on an action to read its full, word-wrapped description. Property
-declarations and arguments in the inspector follow the same rule. Long node paths also end with `…` in the property
-viewer and move picker. Press `l` to read the full path and `h` to fold it again.
+Each action row shows its name and description, such as `@set-property: Sets a source property on a node.` In the action
+menu, press `l` to read the full description or path and `h` to fold it again. In the property viewer, unfold a long
+node path with `l`, then use Page Down and Page Up to read across it.
 
 To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
@@ -866,12 +948,13 @@ restores the built-in controls for that session. For example, assigning Ctrl+h t
 
 ### Edit a property with Vim keys
 
-The optional `vim` preset opens each value in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e`
-and `b` for the next word start, word end and previous word start. Use `i` to insert before the cursor, `I` at the first
-nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its
-text. Use `x` to delete the character under the cursor, or `r` followed by a character to replace it. Esc cancels a
-pending replacement. Inline fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert
-mode.
+With the `vim` preset, a blank text field opens in Insert mode so you can type a name or value immediately. Pressing `a`
+on an unrestricted integer list lets you type the next number and press Enter to save it. A field that already contains
+text opens in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e` and `b` for the next word start,
+word end and previous word start. Use `i` to insert before the cursor, `I` at the first nonblank, `a` after the cursor
+or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its text. Use `x` to delete the
+character under the cursor, or `r` followed by a character to replace it. Esc cancels a pending replacement. Inline
+fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value

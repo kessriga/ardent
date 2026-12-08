@@ -1,5 +1,6 @@
 use std::{fs, io, process::Output};
 
+use ardent_core::outline;
 use ardent_core::structure::{self, Structure};
 use ardent_core::view::{FieldValue, ViewFile};
 use serde_json::{Value, json};
@@ -421,7 +422,8 @@ tag-extensions:
     let settings = ".ardent/config.yaml";
     project.write(settings, config)?;
     project.write(FILE, SOURCE)?;
-    project.write("guide.md", "# Guide\n")?;
+    let guide = "# Guide\n";
+    project.write("guide.md", guide)?;
     let start = json_preview(create(&project, "preview", None, &[], None)?)?;
     let scope = Some(start["scope"].as_str().ok_or("missing scope")?);
     let name = binding("root.name", "count");
@@ -480,5 +482,18 @@ tag-extensions:
         json!(["@[guide.md]"])
     );
     assert_eq!(fs::read_to_string(project.path(settings))?, stale);
+
+    project.write(settings, config)?;
+    successful(create(&project, "run", scope, &values, digest)?)?;
+    let stored = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    let entry = stored.entries.first().ok_or("missing created field")?;
+    let [reference] = entry.refs.as_slice() else {
+        return Err("expected one reference on the created field before sync".into());
+    };
+    assert_eq!(reference.path, "guide.md");
+    assert_eq!(
+        reference.fingerprint,
+        outline::fingerprint(guide.as_bytes(), 0..guide.len(), &[])
+    );
     Ok(())
 }

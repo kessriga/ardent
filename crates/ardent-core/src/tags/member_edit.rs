@@ -7,6 +7,11 @@ impl MemberDefinition {
     pub fn local_declaration_value(&self, field: DeclarationField) -> Option<String> {
         use DeclarationField::*;
         match (field, self) {
+            (ValueTypeSetting { owner, setting }, member)
+                if owner == member.settings().0.unconfigured() =>
+            {
+                member.settings().0.setting_value(setting)
+            }
             (PropertyTargetTag, Self::Detailed { target_tag, .. }) => target_tag.clone(),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
@@ -48,6 +53,15 @@ impl MemberDefinition {
         })
     }
 
+    pub fn own_empty_description(&mut self) {
+        if let Self::Type(kind) = self {
+            *self = Self::detailed(*kind, None, None);
+        }
+        if let Self::Detailed { description, .. } = self {
+            *description = Some(String::new());
+        }
+    }
+
     /// Edit a setting in place, retaining a shorthand declaration when the draft matches its default.
     pub fn set_declaration_field(
         &mut self,
@@ -73,7 +87,10 @@ impl MemberDefinition {
                 description,
                 ..
             } => match field {
-                PropertyTargetTag if *kind == ValueType::Reference => {
+                ValueTypeSetting { owner, setting } if owner == kind.unconfigured() => {
+                    *kind = kind.with_setting(setting, draft)?
+                }
+                PropertyTargetTag if kind.choice_kind() == ValueType::Reference => {
                     *target_tag = (!draft.is_empty()).then(|| draft.to_owned())
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,

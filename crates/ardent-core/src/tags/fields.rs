@@ -1,47 +1,122 @@
 //! Authored values for project member declarations on a tag definition.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
 
 use crate::view::{FieldValue, Reference};
 
 use super::{DeclarationValue, MemberDefinition, TagDefinitions, ValueType};
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+pub(super) struct TagFields {
+    #[serde(default)]
+    pub(super) fields: BTreeMap<String, DeclarationValue>,
+    #[serde(
+        default,
+        rename = "owned-empty",
+        deserialize_with = "crate::view::read_owned_empty"
+    )]
+    pub(super) owned_empty: BTreeSet<String>,
+}
+
 impl TagDefinitions {
+    /// Configuration section that stores values authored by this tag.
+    pub fn tag_field_section(&self, owner: &str) -> Option<&'static str> {
+        if self.custom.contains_key(owner) {
+            Some("tag-definitions")
+        } else {
+            (self.extensions.contains_key(owner) || self.contains_tag(owner))
+                .then_some("tag-extensions")
+        }
+    }
+
+    pub(super) fn tag_fields(&self, owner: &str) -> Option<&TagFields> {
+        self.custom
+            .get(owner)
+            .map(|tag| &tag.values)
+            .or_else(|| self.extensions.get(owner).map(|tag| &tag.values))
+    }
+
+    fn tag_fields_mut(&mut self, owner: &str) -> Option<&mut TagFields> {
+        self.tag_field_section(owner)?;
+        if let Some(tag) = self.custom.get_mut(owner) {
+            Some(&mut tag.values)
+        } else {
+            Some(&mut self.extensions.entry(owner.into()).or_default().values)
+        }
+    }
+
+    pub(super) fn all_tag_fields(&self) -> impl Iterator<Item = (&String, &TagFields)> {
+        self.custom
+            .iter()
+            .map(|(owner, tag)| (owner, &tag.values))
+            .chain(
+                self.extensions
+                    .iter()
+                    .map(|(owner, tag)| (owner, &tag.values)),
+            )
+    }
+
     /// Authored reference values that sync must check against current nodes and their tags.
     pub fn tag_field_references(&self) -> impl Iterator<Item = (&str, &str, &str, Option<&str>)> {
-        self.custom.iter().flat_map(move |(owner, tag)| {
-            tag.fields.iter().filter_map(move |(key, value)| {
-                let DeclarationValue::Text(marker) = value else {
-                    return None;
+        self.all_tag_fields().flat_map(move |(owner, tag)| {
+            tag.fields.iter().flat_map(move |(key, value)| {
+                let items = match value {
+                    DeclarationValue::List(items) => items.as_slice(),
+                    scalar => std::slice::from_ref(scalar),
                 };
-                let (_, member) = self.project_property_source(key)?;
-                let target_tag = match member {
-                    MemberDefinition::Type(ValueType::Reference) => None,
-                    MemberDefinition::Detailed {
-                        kind: ValueType::Reference,
-                        target_tag,
-                        ..
-                    } => target_tag.as_deref(),
-                    _ => return None,
-                };
-                Some((
-                    owner.as_str(),
-                    key.as_str(),
-                    Reference::path_in_text(marker)?,
-                    target_tag,
-                ))
+                items.iter().filter_map(move |item| {
+                    let DeclarationValue::Text(marker) = item else {
+                        return None;
+                    };
+                    let member = self.project_property_source(key)?.1;
+                    if member.settings().0.choice_kind() != ValueType::Reference {
+                        return None;
+                    }
+                    let target = match member {
+                        MemberDefinition::Detailed { target_tag, .. } => target_tag.as_deref(),
+                        _ => None,
+                    };
+                    Some((
+                        owner.as_str(),
+                        key.as_str(),
+                        Reference::path_in_text(marker)?,
+                        target,
+                    ))
+                })
             })
         })
     }
 
     pub fn tag_field_kind(&self, owner: &str, key: &str) -> Option<ValueType> {
-        self.custom.get(owner)?;
+        self.tag_field_section(owner)?;
         let (declaring_tag, _) = key.rsplit_once('.')?;
         let (_, member) = self.project_property_source(key)?;
         self.matches_tag(owner, &[], declaring_tag)
             .then(|| member.settings().0)
     }
 
-    /// Edit or clear the value supplied by a project tag for an existing project property.
+    pub fn owned_empty_tag_fields(&self, owner: &str) -> Option<&BTreeSet<String>> {
+        Some(&self.tag_fields(owner)?.owned_empty)
+    }
+
+    pub fn unset_tag_field(&mut self, owner: &str, key: &str) -> Result<(), String> {
+        if self.tag_field_kind(owner, key).is_none()
+            || self
+                .declared_property_definition(key)
+                .is_none_or(|definition| definition.required)
+        {
+            return Err(format!("{owner}: cannot unset {key}"));
+        }
+        let tag = self
+            .tag_fields_mut(owner)
+            .ok_or("expected a project tag or extension")?;
+        tag.fields.remove(key);
+        tag.owned_empty.insert(key.into());
+        Ok(())
+    }
+
+    /// Edit the value supplied by a project tag for an existing project property.
     pub fn set_tag_field(
         &mut self,
         owner: &str,
@@ -51,30 +126,47 @@ impl TagDefinitions {
         if self.tag_field_kind(owner, key).is_none() {
             return Err(format!("{owner} has no writable property {key:?}"));
         }
-        let value = if draft.is_empty() {
-            None
-        } else {
-            Some(
-                self.property_definition(key)
-                    .and_then(|definition| definition.parse(draft))
-                    .ok_or_else(|| format!("{owner}: invalid value for {key}"))?,
-            )
-        };
-        let fields = &mut self
-            .custom
-            .get_mut(owner)
-            .ok_or("expected a project tag")?
-            .fields;
-        if let Some(value) = &value {
-            fields.insert(key.into(), DeclarationValue::try_from(value.clone())?);
-        } else {
-            fields.remove(key);
+        let value = self
+            .property_definition(key)
+            .and_then(|definition| definition.parse(draft))
+            .ok_or_else(|| format!("{owner}: invalid value for {key}"))?;
+        self.set_typed_tag_field(owner, key, value.clone())?;
+        Ok(Some(value))
+    }
+
+    pub fn set_typed_tag_field(
+        &mut self,
+        owner: &str,
+        key: &str,
+        value: FieldValue,
+    ) -> Result<(), String> {
+        let kind = self
+            .tag_field_kind(owner, key)
+            .ok_or_else(|| format!("{owner} has no writable property {key:?}"))?;
+        let definition = self
+            .property_definition(key)
+            .ok_or_else(|| format!("unknown property {key}"))?;
+        if kind
+            .display(&value)
+            .and_then(|text| definition.parse(&text))
+            .is_none()
+        {
+            return Err(format!("{owner}: invalid value for {key}"));
         }
-        Ok(value)
+        let tag = self
+            .tag_fields_mut(owner)
+            .ok_or("expected a project tag or extension")?;
+        tag.fields
+            .insert(key.into(), DeclarationValue::try_from(value)?);
+        tag.owned_empty.remove(key);
+        Ok(())
     }
 
     pub(super) fn validate_tag_fields(&self) -> Result<(), String> {
-        for (id, tag) in self.custom.iter().filter(|(_, tag)| !tag.fields.is_empty()) {
+        for (id, tag) in self
+            .all_tag_fields()
+            .filter(|(_, tag)| !tag.fields.is_empty() || !tag.owned_empty.is_empty())
+        {
             let mut owners = BTreeSet::new();
             // The hierarchy is checked first. Missing plugin metadata can defer reachability,
             // but the project already supplies the declaration and its value constraints.
@@ -83,6 +175,19 @@ impl TagDefinitions {
                     owners.insert(owner);
                 })
                 .is_ok();
+            for key in &tag.owned_empty {
+                let Some((owner, _)) = key.rsplit_once('.') else {
+                    return Err(format!("{id}: invalid owned-empty key {key:?}"));
+                };
+                if tag.fields.contains_key(key)
+                    || (complete && !owners.contains(owner))
+                    || self
+                        .project_property_source(key)
+                        .is_none_or(|(_, member)| member.property_definition().required)
+                {
+                    return Err(format!("{id}: cannot mark {key:?} owned-empty"));
+                }
+            }
             for (key, value) in &tag.fields {
                 let Some(((owner, _), (_, member))) =
                     key.rsplit_once('.').zip(self.project_property_source(key))
@@ -103,7 +208,8 @@ impl TagDefinitions {
                     .is_none()
                 {
                     return Err(format!(
-                        "{id}: field {key:?} must have a permitted {kind:?} value"
+                        "{id}: field {key:?} must have a permitted {} value",
+                        kind.type_name()
                     ));
                 }
             }
@@ -147,11 +253,11 @@ tag-definitions:
             BTreeSet::new(),
         )?;
         assert_eq!(
-            defs.custom["ready"].fields["review.score"].value(),
+            defs.custom["ready"].values.fields["review.score"].value(),
             FieldValue::Integer(2)
         );
         assert_eq!(
-            defs.custom["review"].fields["review.score"].value(),
+            defs.custom["review"].values.fields["review.score"].value(),
             FieldValue::Integer(1)
         );
 
@@ -177,6 +283,59 @@ tag-definitions:
         }
         let optional = PROJECT.replace("tags: [review]", "tags: [{tag: review, required: false}]");
         assert!(Config::from_yaml(&optional).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn format_extension_values_are_checked_and_inherited() -> Result<(), Box<dyn Error>> {
+        let source = "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {scores: {value-type: list<integer>, allowed-values: [1, 2]}}\n    fields: {demo.item.scores: [2, 1]}\n";
+        let mut defs = Config::from_yaml(source)?.tag_definitions;
+        defs.resolve_formats(
+            [
+                (
+                    "demo.item".into(),
+                    FormatTag {
+                        is_final: false,
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "demo.child".into(),
+                    FormatTag {
+                        tags: vec!["demo.item".into()],
+                        ..Default::default()
+                    },
+                ),
+            ]
+            .into(),
+            BTreeSet::new(),
+        )?;
+        let key = "demo.item.scores";
+        let saved = defs
+            .prototype_field_value("demo.item", &[], key)
+            .ok_or("missing list")?;
+        assert_eq!(
+            defs.configured_property_values(key).collect::<Vec<_>>(),
+            [("demo.item", saved)]
+        );
+        assert_eq!(defs.tag_field_section("demo.item"), Some("tag-extensions"));
+        assert_eq!(
+            defs.tag_property_value("demo.child", key).as_deref(),
+            Some("[2,1]")
+        );
+        defs.set_tag_field("demo.child", key, "[2]")?;
+        assert_eq!(
+            defs.local_tag_field("demo.child", key).as_deref(),
+            Some("[2]")
+        );
+        defs.set_tag_field("demo.item", key, "[1]")?;
+        assert_eq!(
+            defs.local_tag_field("demo.item", key).as_deref(),
+            Some("[1]")
+        );
+        defs.unset_tag_field("demo.item", key)?;
+        assert!(defs.prototype_field_value("demo.item", &[], key).is_none());
+        assert!(Config::from_yaml(&source.replace("[2, 1]", "[3]")).is_err());
         Ok(())
     }
 

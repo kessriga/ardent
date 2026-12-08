@@ -59,29 +59,6 @@ fn wrapped_line(mut rest: &str, width: usize) -> impl Iterator<Item = (usize, St
     })
 }
 
-pub(super) fn styled_description_lines(
-    text: &str,
-    width: usize,
-    height: usize,
-    style: &super::property_style::PropertyStyle,
-) -> Vec<Line<'static>> {
-    let mut last_byte = 0;
-    let mut printable_byte = 0;
-    description_rows(text, width)
-        .take(height)
-        .map(|(byte, row)| {
-            printable_byte += super::property_style::printable_len(&text[last_byte..byte]);
-            last_byte = byte;
-            // A replacement for a wide glyph in a one-cell pane can differ in UTF-8 length.
-            if row == "�" {
-                Line::styled(row, style.at(printable_byte))
-            } else {
-                style.line(row, printable_byte)
-            }
-        })
-        .collect()
-}
-
 fn description_rows(text: &str, width: usize) -> impl Iterator<Item = (usize, String)> + '_ {
     let mut start = 0;
     text.split('\n').flat_map(move |line| {
@@ -117,6 +94,7 @@ pub(crate) fn description_page(
             page_height: height,
             first_row: Some(start),
             more: visible.next().is_some(),
+            ..Paging::default()
         },
     )
 }

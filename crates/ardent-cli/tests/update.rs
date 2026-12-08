@@ -295,7 +295,7 @@ fn invalid_config_prevents_replacement_and_recovery() -> io::Result<()> {
     fs::create_dir_all(&marker)?;
     fs::rename(ardent.join("plugins/rust"), marker.join("previous"))?;
     for config in [
-        "schema: 2\n",
+        "schema: 3\n",
         "schema: 1\nformats: {}\nviews: {}\nexclude: ['[z-a]']\n",
     ] {
         fs::write(ardent.join("config.yaml"), config)?;

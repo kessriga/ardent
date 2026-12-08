@@ -234,7 +234,15 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     press(&mut browser, Char('y'));
     finish(&mut browser);
     let before = snapshot(&browser, 85, 22).0.join("\n");
-    assert!(before.contains("Step 2 wrote notes.md#fn reset. Sync failed: busy"));
+    let failure = "Step 2 wrote notes.md#fn reset. Sync failed: busy";
+    assert_eq!(before.matches(failure).count(), 1);
+    assert!(
+        before
+            .lines()
+            .last()
+            .expect("message bar")
+            .contains(failure)
+    );
     assert!(before.contains("Enter retry sync"));
     press(&mut browser, Enter);
     finish(&mut browser);
@@ -452,12 +460,13 @@ fn a_move_picker_reports_when_its_file_disappears_before_submission() {
     browser.refresh(updated, &load);
     press(&mut browser, Enter);
     let dialog = browser.dialog.as_ref().expect("stale picker");
-    assert!(matches!(dialog.stage, Stage::Done));
+    assert!(matches!(dialog.stage, Stage::Failed(_)));
     assert!(
-        dialog
-            .log
-            .iter()
-            .any(|message| message.contains("Reopen the action list"))
+        snapshot(&browser, 100, 26)
+            .0
+            .last()
+            .expect("message bar")
+            .contains("Reopen the action list")
     );
     assert!(browser.pending_action.is_none());
 }
@@ -538,7 +547,8 @@ fn narrow_delete_confirmation_requires_paging_to_the_end_even_with_hints_hidden(
     assert!(last.contains("descendants?") && last.contains("Delete? Y/N"));
     browser.dialog_key(KeyCode::PageUp.into(), &paging);
     assert!(snapshot(&browser, 80, 6).1.more);
-    browser.dialog.as_mut().expect("action dialog").stage = Stage::Refresh("guide.md".into());
+    browser.dialog.as_mut().expect("action dialog").stage =
+        Stage::Refresh("guide.md".into(), "Sync failed".into());
     assert!(
         snapshot(&browser, 80, 12)
             .0
@@ -754,12 +764,13 @@ fn losing_the_target_while_composing_does_not_submit_on_another_node() {
     });
     press(&mut browser, Enter);
     let dialog = browser.dialog.as_ref().expect("feedback");
-    assert!(matches!(dialog.stage, Stage::Done) && dialog.worker.is_none());
+    assert!(matches!(dialog.stage, Stage::Failed(_)) && dialog.worker.is_none());
     assert!(
-        dialog
-            .log
+        snapshot(&browser, 100, 26)
+            .0
             .last()
-            .is_some_and(|line| line.contains("target is no longer available"))
+            .expect("message bar")
+            .contains("target is no longer available")
     );
 }
 
@@ -1027,5 +1038,42 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         press(&mut browser, Char('q'));
         assert!(browser.dialog.is_none());
         assert_eq!(browser.open_path(), Some("notes.md"));
+    }
+}
+
+#[test]
+fn paging_a_failed_run_reaches_the_last_completed_step() {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+    browser.enter(&load);
+    press(&mut browser, Char('g'));
+    for message in [
+        "failed".into(),
+        format!("{}End of error", "long error message ".repeat(100)),
+    ] {
+        let dialog = browser.dialog.as_mut().expect("agent");
+        let long = message.contains("End of error");
+        dialog.stage = Stage::Failed(message);
+        dialog.reset_scroll();
+        dialog.log = (0..35).map(|i| format!("finished step {i}")).collect();
+        let mut reached_last = false;
+        let mut read_error = false;
+        for _ in 0..50 {
+            let (rows, paging) = snapshot(&browser, 60, 12);
+            let text = rows.join("\n");
+            read_error |= text.contains("End of error");
+            reached_last |= text.contains("finished step 34");
+            if reached_last {
+                break;
+            }
+            browser.dialog_key(KeyCode::PageDown.into(), &paging);
+        }
+        assert!(reached_last && (!long || read_error));
+        for _ in 0..50 {
+            let (_, paging) = snapshot(&browser, 70, 14);
+            browser.dialog_key(KeyCode::PageUp.into(), &paging);
+        }
+        let dialog = browser.dialog.as_ref().expect("agent");
+        assert_eq!((dialog.scroll, dialog.error_scroll), (0, 0));
     }
 }

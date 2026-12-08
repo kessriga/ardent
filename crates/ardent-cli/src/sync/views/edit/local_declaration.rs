@@ -17,7 +17,7 @@ pub(super) fn replace(
     draft: &str,
     index: &AnchorIndex<'_>,
 ) -> io::Result<()> {
-    let EditKind::LocalDeclaration { field, member } = &target.kind else {
+    let EditKind::LocalDeclaration { field, member } = target.kind.writer() else {
         return Err(stale());
     };
     let link = &entry.anchor.link;
@@ -39,9 +39,19 @@ pub(super) fn replace(
         return Err(stale());
     }
     let mut updated = current.clone();
-    updated
-        .set_declaration_field(*field, draft)
-        .map_err(io::Error::other)?;
+    if let Some(key) = target.kind.unset_declaration() {
+        if *field != DeclarationField::PropertyDescription
+            || key != "root.description"
+            || !draft.is_empty()
+        {
+            return Err(stale());
+        }
+        updated.own_empty_description();
+    } else {
+        updated
+            .set_declaration_field(*field, draft)
+            .map_err(io::Error::other)?;
+    }
     entry.properties.insert(target.field.clone(), updated);
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;

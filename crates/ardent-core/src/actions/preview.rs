@@ -29,6 +29,22 @@ pub struct DraftProperty {
 }
 
 impl DraftProperty {
+    pub fn parse_value(&self, draft: &str) -> Option<FieldValue> {
+        let value = self
+            .value_type
+            .parse_allowed(draft, self.allowed_values.as_deref())?;
+        if self.required
+            && (draft.is_empty()
+                || self
+                    .value_type
+                    .list_items(&value)
+                    .is_some_and(|items| items.is_empty()))
+        {
+            return None;
+        }
+        Some(value)
+    }
+
     pub fn label(&self) -> String {
         let name = self
             .declaration
@@ -134,13 +150,9 @@ impl CreateSignature {
                 if property.required && value.is_empty() {
                     return Err(format!("{} is required", property.label()));
                 }
-                if property
-                    .value_type
-                    .parse_allowed(value, property.allowed_values.as_deref())
-                    .is_none()
-                {
+                if property.parse_value(value).is_none() {
                     return Err(format!(
-                        "{} expects a permitted {:?} value",
+                        "{} expects a permitted {} value",
                         property.label(),
                         property.value_type
                     ));

@@ -68,18 +68,21 @@ impl TagDefinitions {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
                     if definition.target_tag.is_some()
-                        && member.settings().0 != super::ValueType::Reference
+                        && member.settings().0.choice_kind() != super::ValueType::Reference
                     {
                         return Err(format!(
                             "{owner}.{name}: target-tag requires a reference property"
                         ));
                     }
+                    let kind = member.settings().0.choice_kind();
                     if let Some(choices) = definition.allowed_values
-                        && choices
-                            .iter()
-                            .any(|v| member.settings().0.display(v).is_none())
+                        && let Some(value) =
+                            choices.iter().find(|value| kind.display(value).is_none())
                     {
-                        return Err(format!("{owner}.{name}: allowed value has the wrong type"));
+                        return Err(format!(
+                            "{owner}.{name}: allowed value {value:?} is outside its {} declaration",
+                            kind.type_name()
+                        ));
                     }
                 }
             }
@@ -326,21 +329,31 @@ impl TagDefinitions {
         let kind = definition
             .kind()
             .ok_or_else(|| format!("unsupported value type for {key}"))?;
-        if field.value_type != kind {
+        let offered = field.value_type;
+        if offered != kind && offered != kind.unconfigured() {
             return Err(format!("value type mismatch for {key} on {}", node.owner));
         }
-        if field
-            .allowed_values
-            .as_ref()
-            .is_some_and(|choices| choices.iter().any(|choice| kind.display(choice).is_none()))
-        {
+        field.value_type = kind;
+        if field.allowed_values.as_ref().is_some_and(|choices| {
+            choices
+                .iter()
+                .any(|choice| offered.choice_kind().display(choice).is_none())
+        }) {
             return Err(format!("invalid contextual allowed value for {key}"));
+        }
+        if offered != kind
+            && let Some(choices) = &mut field.allowed_values
+        {
+            choices.retain(|choice| kind.choice_kind().display(choice).is_some());
         }
         if let Some(restriction) = definition.allowed_values {
             if let Some(choices) = &mut field.allowed_values {
                 choices.retain(|choice| {
-                    kind.display(choice)
-                        .and_then(|text| kind.parse_allowed(&text, Some(&restriction)))
+                    kind.choice_kind()
+                        .display(choice)
+                        .and_then(|text| {
+                            kind.choice_kind().parse_allowed(&text, Some(&restriction))
+                        })
                         .is_some()
                 });
             } else {
@@ -356,10 +369,7 @@ impl TagDefinitions {
             );
         }
         if let Some(value) = &field.default_value
-            && (field.required && value.is_empty()
-                || kind
-                    .parse_allowed(value, field.allowed_values.as_deref())
-                    .is_none())
+            && field.parse_value(value).is_none()
         {
             return Err(format!(
                 "default for {key} on {} is outside its declaration",
@@ -376,8 +386,9 @@ fn validate_required_choices(field: &DraftProperty) -> Result<(), String> {
             !choices.iter().any(|value| {
                 field
                     .value_type
+                    .choice_kind()
                     .display(value)
-                    .is_some_and(|text| !text.is_empty())
+                    .is_some_and(|text| field.value_type.item_type().is_some() || !text.is_empty())
             })
         })
     {

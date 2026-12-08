@@ -8,7 +8,7 @@ use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, Sourc
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, ViewPlugin};
 
 use super::{
     Context, Contribution, SourceInputs, context, files, identity, read_regular, resolve, tags,
@@ -33,13 +33,32 @@ pub(crate) fn save_edit_with_result(
     active: &dyn Fn() -> bool,
     saved_definitions: impl FnOnce(TagDefinitions),
 ) -> io::Result<Option<String>> {
-    match &target.kind {
+    if target.kind.unset_declaration().is_some()
+        && !matches!(
+            target.kind.writer(),
+            EditKind::Source { .. }
+                | EditKind::Tag { .. }
+                | EditKind::UnsetTag { .. }
+                | EditKind::TagField { .. }
+                | EditKind::Stored
+                | EditKind::UnsetStored { .. }
+                | EditKind::AssignedTags { .. }
+                | EditKind::Declaration { .. }
+                | EditKind::LocalDeclaration { .. }
+                | EditKind::ChildDefault { .. }
+        )
+    {
+        return Err(stale());
+    }
+    match target.kind.writer() {
         EditKind::ActionEnabled { revision } => {
             project.set_action_enabled(target, revision, value, active)?;
             return Ok(None);
         }
         EditKind::Source { revision } | EditKind::ReviewedSource { revision, .. } => {
-            let changed = if let EditKind::ReviewedSource { digest, .. } = &target.kind {
+            let changed = if target.kind.unset_declaration().is_some() {
+                project.unset_source_field(target, revision, active)?
+            } else if let EditKind::ReviewedSource { digest, .. } = &target.kind {
                 project.set_reviewed_source_field(target, revision, value, digest, active)?
             } else {
                 project.set_source_field(target, revision, value, active)?
@@ -128,15 +147,15 @@ pub(in crate::sync) fn commit(
         }
     }
     if matches!(
-        target.kind,
-        EditKind::UnsetTag { .. } | EditKind::AddProperty { .. }
+        target.kind.writer(),
+        EditKind::UnsetTag { .. } | EditKind::AssignedTags { .. } | EditKind::AddProperty { .. }
     ) {
         return unset::save(root, report, &mut files, &context, target, draft, active);
     }
     let mut plugin = plugins
         .iter_mut()
         .find(|plugin| plugin.name == target.plugin);
-    let first_save = matches!(target.kind, EditKind::UnsetStored { .. });
+    let first_save = matches!(target.kind.writer(), EditKind::UnsetStored { .. });
     let new_entry = if first_save {
         stored::candidate(
             report,
@@ -177,7 +196,7 @@ pub(in crate::sync) fn commit(
         .target(outline)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    if matches!(target.kind, EditKind::LocalDeclaration { .. }) {
+    if matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }) {
         local_declaration::replace(root, report, entry, target, draft, &index)?;
     } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
@@ -197,6 +216,28 @@ pub(in crate::sync) fn commit(
         let properties = source_index
             .map(|i| source.for_view(i, &outline.nodes[node].type_tag))
             .unwrap_or_default();
+        if let EditKind::ResetValue { .. } = target.kind {
+            let key = plugin
+                .property_declaration(&target.row_name)
+                .ok_or_else(stale)?;
+            target
+                .kind
+                .validate_reset(
+                    key,
+                    report.tag_definitions.property_definition(key).as_ref(),
+                    draft,
+                )
+                .map_err(io::Error::other)?;
+        }
+        if let Some(key) = target.kind.unset_declaration()
+            && (plugin.property_declaration(&target.row_name) != Some(key)
+                || report
+                    .tag_definitions
+                    .property_definition(key)
+                    .is_none_or(|d| d.required))
+        {
+            return Err(stale());
+        }
         stored::apply(
             plugin,
             entry,
@@ -207,18 +248,20 @@ pub(in crate::sync) fn commit(
             &properties,
         )?;
     }
-    if !active() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "The edit closed.",
-        ));
-    }
-    if (first_save || matches!(target.kind, EditKind::LocalDeclaration { .. }))
-        && read_regular(project, Path::new(&target.file))? != bytes
-    {
-        return Err(stale());
-    }
-    stored.save(root, &path, view)
+    stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
+        if !active() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "The edit closed.",
+            ));
+        }
+        if (first_save || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
+            && read_regular(project, Path::new(&target.file))? != bytes
+        {
+            return Err(stale());
+        }
+        Ok(())
+    })
 }
 
 fn snapshot(
@@ -257,14 +300,14 @@ fn snapshot(
         &mut errors,
     )?;
     if super::blocked(root, &path, &unreadable)
-        || (matches!(target.kind, EditKind::UnsetStored { .. })
+        || (matches!(target.kind.writer(), EditKind::UnsetStored { .. })
             && super::blocked(root, &view_path(&target.file, TAG_VIEW), &unreadable))
     {
         return Err(stale());
     }
     if matches!(
-        target.kind,
-        EditKind::UnsetTag { .. } | EditKind::AddProperty { .. }
+        target.kind.writer(),
+        EditKind::UnsetTag { .. } | EditKind::AssignedTags { .. } | EditKind::AddProperty { .. }
     ) {
         unset::validate(report, &context, &files, target)?;
     } else if target.plugin == TAG_VIEW {
@@ -302,7 +345,7 @@ fn replace_tag_field(
     let EditKind::Tag {
         declaration,
         original,
-    } = &target.kind
+    } = target.kind.writer()
     else {
         return Err(stale());
     };
@@ -318,6 +361,19 @@ fn replace_tag_field(
     let definition = definitions
         .entry_property_definition(entry, &target.field)
         .ok_or_else(stale)?;
+    target
+        .kind
+        .validate_reset(&target.field, Some(&definition), draft)
+        .map_err(io::Error::other)?;
+    if let Some(key) = target.kind.unset_declaration() {
+        if key != target.field || definition.required {
+            return Err(stale());
+        }
+        entry.fields.shift_remove(key);
+        entry.owned_empty.insert(key.into());
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+        return Ok(());
+    }
     super::reference_choices::validate(root, report, &definition, draft)?;
     if draft == target.original {
         return Ok(());
@@ -327,7 +383,7 @@ fn replace_tag_field(
             io::Error::other(format!("{} is required", target.field))
         } else {
             io::Error::other(format!(
-                "{}: expected a permitted {declaration:?} value",
+                "{}: expected a permitted {declaration} value",
                 target.field
             ))
         }

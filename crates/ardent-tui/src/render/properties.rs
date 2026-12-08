@@ -16,9 +16,7 @@ use super::source::{self, RowIndex};
 mod controls;
 #[cfg(test)]
 mod tag_color_tests;
-use super::{
-    Paging, modal_errors, pane_with_border, printable, property_line, property_text, selected_list,
-};
+use super::{Paging, pane_with_border, printable, property_line, property_text, selected_list};
 use crate::Browser;
 use crate::Page;
 use crate::editor::PropertyCursor;
@@ -63,13 +61,17 @@ pub(super) fn draw(
         };
         crate::inspector::append_declaration_rows(&mut rows, heading, label, fields);
         rows.len() - 1
+    } else if let Some(index) = cursor
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.append_path.as_deref())
+        .and_then(|parent| crate::inspector::append_list_draft_row(&mut rows, parent))
+    {
+        index
     } else {
         folds.position(&rows, root)
     };
-    let error = cursor.row_error();
-    let body = if error.is_some() && area.height < 4 {
-        area
-    } else {
+    let body = {
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
@@ -127,16 +129,23 @@ pub(super) fn draw(
             body,
             cursor,
             &browser.keymap,
-            open.can_add_property(cursor),
-            rows.get(selected)
-                .is_some_and(|row| row.action_enabled_node().is_some()),
+            controls::RowActions {
+                list: open.list_controls(&rows, selected),
+                can_add_property: open.can_add_property(cursor),
+                can_delete_property: rows
+                    .get(selected)
+                    .is_some_and(|row| row.owned_property_key(&open.document).is_some()),
+                can_edit_action: rows
+                    .get(selected)
+                    .is_some_and(|row| row.action_enabled_node().is_some()),
+            },
         )
     } else {
         body
     };
     let inset = u16::from(body.width > 1);
-    let content = Rect::new(body.x, body.y, body.width - inset, body.height);
-    let (mut list, mut paging) = modal_errors(frame, content, error, cursor.error_scroll);
+    let mut list = Rect::new(body.x, body.y, body.width - inset, body.height);
+    let mut paging = Paging::default();
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
         && list.height > 2
@@ -177,20 +186,35 @@ pub(super) fn draw(
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
+                let draft = cursor.draft.as_ref().filter(|draft| {
+                    index == selected
+                        && draft.delete_confirmation().is_none()
+                        && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
+                            || row.action_enabled_node().is_some())
+                });
+                let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
-                let reference_colors = if index == selected {
+                if draft.is_none() {
+                    if let Some(label) = row.list_preview() {
+                        display.to_mut().value = label;
+                    }
+                    super::property_style::display_empty_value(
+                        &mut display,
+                        &open.document,
+                        row.declaration.as_deref(),
+                        row.supplied_empty_string(&open.document),
+                    );
+                }
+                let reference_colors = if index == selected
+                    || !display.value.contains("@[")
+                    || row.literal_string_value(&open.document)
+                {
                     Vec::new()
                 } else {
                     compact_references(&mut display, &open.document.orphaned_references)
                 };
                 let property = &display;
                 let prefix = row.prefix(folds);
-                let draft = cursor.draft.as_ref().filter(|draft| {
-                    index == selected
-                        && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
-                            || row.action_enabled_node().is_some())
-                });
-                let read_only = draft.is_none() && !writable(index);
                 let value_tags = if !reference_colors.is_empty() {
                     reference_colors
                 } else if draft.is_none() {
@@ -222,41 +246,12 @@ pub(super) fn draw(
                         )
                     });
                 }
-                if draft.is_none()
-                    && !property.name.is_empty()
-                    && row.declaration.as_deref() == Some("root.description")
+                if index == selected
+                    && draft.is_none()
+                    && !row.is_list_summary()
+                    && row.path_expanded(folds) != Some(false)
                 {
-                    let label = format!("{prefix}{}", printable(&property.name));
-                    if index == selected {
-                        let (lines, page) = value.description(&prefix, property, cells, height);
-                        paging = page;
-                        return Text::from(lines).style(style.at(0));
-                    }
-                    if row.nested() {
-                        return Text::from(super::description::styled_description_lines(
-                            &format!("{label}: {}", property.value),
-                            cells,
-                            height,
-                            &style,
-                        ));
-                    }
-                    return Text::from(style.description_preview(&label, &property.value, cells));
-                }
-                if let Some(expanded) = row.path_expanded(folds) {
-                    if !expanded {
-                        let label = property_text(&prefix, &property.name, &property.value);
-                        return Text::from(style.preview_line(super::ellipsize(&label, cells)));
-                    }
-                    if index != selected {
-                        return PropertyValue::default()
-                            .page(&prefix, property, &style, cells, height)
-                            .0;
-                    }
-                }
-                if index == selected && draft.is_none() && error.is_none() && !row.is_list_summary()
-                {
-                    let (text, page) =
-                        value.page(&prefix, property, &style, width.saturating_sub(2), height);
+                    let (text, page) = value.page(&prefix, property, &style, cells);
                     paging = page;
                     text
                 } else {
@@ -270,11 +265,7 @@ pub(super) fn draw(
                 .as_ref()
                 .and_then(|draft| draft.value_choices())
         {
-            // Expanded descriptions above the draft can occupy several screen rows.
-            let anchor = list
-                .rows()
-                .position(|row| frame.buffer_mut()[(row.x, row.y)].symbol() == ">")
-                .unwrap_or(0);
+            let anchor = selected.saturating_sub(start);
             let row = &rows[selected];
             let column =
                 2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
@@ -315,30 +306,10 @@ impl PropertyValue {
         let property = display_property(property, declaration);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
-            && rendered.text
-                != if declaration == Some("root.description") {
-                    format!("{prefix}{}: {}", printable(&property.name), property.value)
-                } else {
-                    property_text(prefix, &property.name, &property.value)
-                }
+            && rendered.text != property_text(prefix, &property.name, &property.value)
         {
             *self = Self::default();
         }
-    }
-
-    fn description(
-        &self,
-        prefix: &str,
-        property: &Property,
-        width: usize,
-        height: usize,
-    ) -> (Vec<Line<'static>>, Paging) {
-        let mut rendered = self.rendered.borrow_mut();
-        if rendered.text.is_empty() || rendered.prefix != prefix {
-            rendered.prefix = prefix.into();
-            rendered.text = format!("{prefix}{}: {}", printable(&property.name), property.value);
-        }
-        super::description_page(&rendered.text, width, height, self.scroll)
     }
 
     fn page(
@@ -347,7 +318,6 @@ impl PropertyValue {
         property: &Property,
         style: &PropertyStyle,
         width: usize,
-        height: usize,
     ) -> (Text<'static>, Paging) {
         let mut rendered = self.rendered.borrow_mut();
         if rendered.text.is_empty() || rendered.prefix != prefix {
@@ -358,22 +328,41 @@ impl PropertyValue {
             };
         }
         let text = &rendered.text;
-        if text.len() <= width {
-            return (Text::from(style.line(text.clone(), 0)), Paging::default());
+        if super::prefix(text, width) == text || width <= 3 {
+            return (Text::from(style.preview(text, width)), Paging::default());
         }
-        let mut rows = source::visible_rows(&rendered.index, text, width, self.scroll);
-        let visible: Vec<_> = rows
-            .by_ref()
-            .take(height)
-            .map(|row| row.styled(&mut |offset| style.at(offset)))
-            .collect();
+        let page_width = width - 3;
+        let mut start = self.scroll;
+        let mut pages = source::visible_rows(&rendered.index, text, page_width, start);
+        let row = match pages.next() {
+            Some(row) => row,
+            None => {
+                // A wider terminal can put the saved offset past the last page.
+                let all = source::visible_rows(&rendered.index, text, page_width, 0).enumerate();
+                let Some((last, row)) = all.last() else {
+                    return (Text::default(), Paging::default());
+                };
+                start = last;
+                row
+            }
+        };
+        let remaining = &text[row.start..];
+        let more = super::prefix(remaining, width) != remaining;
+        let line = if more {
+            let mut line = row.styled(&mut |offset| style.at(offset));
+            line.spans.push(Span::raw("..."));
+            line
+        } else {
+            style.line(remaining.into(), row.start)
+        };
         (
-            Text::from(visible),
+            Text::from(line),
             Paging {
                 width,
-                page_height: height,
-                more: rows.next().is_some(),
-                first_row: None,
+                page_height: 1,
+                more,
+                first_row: Some(start),
+                ..Paging::default()
             },
         )
     }
@@ -385,8 +374,10 @@ mod tests {
     use std::io;
     use std::sync::{Arc, mpsc};
 
+    use crate::value_choices::ValueChoices;
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
+    use ardent_core::tags::ValueType;
     use crossterm::event::KeyCode::{Char, Down, Enter, Esc, PageDown, PageUp, Tab, Up};
     use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 
@@ -401,7 +392,14 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let mut terminal = Terminal::new(TestBackend::new(28, 6))?;
         terminal.draw(|frame| {
-            super::super::dropdown::values(frame, frame.area(), 0, 0, (&[], 0), &Default::default())
+            super::super::dropdown::values(
+                frame,
+                frame.area(),
+                0,
+                0,
+                &ValueChoices::from_values(ValueType::String, vec![], ""),
+                &Default::default(),
+            )
         })?;
         let cells = terminal.backend().buffer().content();
         let text: String = cells.iter().map(|cell| cell.symbol()).collect();
@@ -418,7 +416,7 @@ mod tests {
                 frame.area(),
                 0,
                 0,
-                (&choices, 1),
+                &ValueChoices::from_values(ValueType::String, choices.to_vec(), "(empty)"),
                 &Default::default(),
             )
         })?;
@@ -457,7 +455,11 @@ mod tests {
                     frame.area(),
                     0,
                     0,
-                    (&choices, selected),
+                    &ValueChoices::from_values(
+                        ValueType::Reference,
+                        choices.to_vec(),
+                        &choices[selected],
+                    ),
                     &Default::default(),
                 )
             })?;
@@ -558,7 +560,76 @@ mod tests {
     }
 
     #[test]
-    fn selected_and_wrapped_properties_use_the_same_marker_as_single_line_rows() {
+    fn unfocused_string_list_rows_and_items_preserve_literal_reference_markers() {
+        let marker = "@[notes.md#item.2]";
+        let load = |_: &str| {
+            let mut doc = editing_document(r#"["@[notes.md#item.2]"]"#)?;
+            doc.declarations.insert((1, 2), "demo.words".into());
+            doc.property_definitions.insert(
+                "demo.words".into(),
+                ardent_core::tags::PropertyDefinition::new("List<String>", true),
+            );
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 6, false, &load);
+        browser.key(Tab, 6, false, &load);
+        assert!(snapshot(&browser, 140, 50).0.join("\n").contains(marker));
+        browser.key(Esc, 6, false, &load);
+        browser.key(Char('p'), 6, false, &load);
+        browser.select_inspector_path(&["demo.words"], &load);
+        browser.key(Char('l'), 6, false, &load);
+        for key in [Down, Up] {
+            browser.key(key, 6, false, &load);
+            let frame = snapshot(&browser, 140, 50).0.join("\n");
+            assert!(frame.matches(marker).count() >= 2, "{frame}");
+        }
+        let line = super::super::dropdown::choice_line(
+            ValueType::String,
+            marker,
+            false,
+            &Default::default(),
+        );
+        assert_eq!(line.to_string(), marker);
+    }
+
+    #[test]
+    fn unset_restricted_property_only_shows_choices_while_editing() {
+        use ardent_core::{tags::PropertyDefinition, view::FieldValue};
+
+        let load = |_: &str| {
+            let mut doc = editing_document("")?;
+            doc.declarations.insert((1, 2), "demo.deadline".into());
+            doc.property_definitions.insert(
+                "demo.deadline".into(),
+                PropertyDefinition {
+                    allowed_values: Some(vec![FieldValue::Text("Friday".into())]),
+                    ..PropertyDefinition::new("String", true)
+                },
+            );
+            Ok(doc)
+        };
+        for key in [Tab, Char('p')] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            browser.key(Down, 6, false, &load);
+            browser.key(key, 6, false, &load);
+            if key == Tab {
+                browser.key(Down, 6, false, &load);
+            } else {
+                browser.select_inspector_path(&["demo.deadline"], &load);
+            }
+            let screen = snapshot(&browser, 100, 40).0.join("\n");
+            assert!(screen.contains("deadline:"), "{screen}");
+            assert!(!screen.contains("Friday"), "{screen}");
+            browser.key(Char('e'), 6, false, &load);
+            assert!(snapshot(&browser, 100, 40).0.join("\n").contains("Friday"));
+        }
+    }
+
+    #[test]
+    fn selected_and_unselected_properties_share_a_single_line_preview() {
         let value = PropertyValue::default();
         let property = Property {
             name: "tags".into(),
@@ -569,16 +640,14 @@ mod tests {
             let expected = format!("{marker}tags: {}", property.value);
             let line = property_line(marker, &property, &PropertyStyle::default(), None, 60);
             assert_eq!(line.to_string(), expected);
-            let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60, 2);
+            let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60);
             assert_eq!(wide.lines[0].to_string(), expected);
-            let (wrapped, page) = value.page(marker, &property, &PropertyStyle::default(), 12, 2);
+            let (narrow, page) = value.page(marker, &property, &PropertyStyle::default(), 12);
             assert!(page.more);
-            assert!(
-                wrapped.lines[0]
-                    .to_string()
-                    .starts_with(&format!("{marker}tags:"))
-            );
-            assert!(!wrapped.lines[1].to_string().contains(['▸', '▾', '⚬']));
+            assert_eq!(narrow.lines.len(), 1);
+            let line = property_line(marker, &property, &PropertyStyle::default(), None, 14);
+            assert_eq!(narrow.lines[0], line);
+            assert_eq!(line.to_string(), format!("{marker}tags:..."));
         }
     }
 
@@ -591,14 +660,14 @@ mod tests {
             inline: false,
         };
         let prefix = "⚬ ";
-        let _ = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
+        let _ = value.page(prefix, &property, &PropertyStyle::default(), 25);
         value.scroll = 40;
         value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
         value.refresh_text(prefix, &property, None);
         assert_eq!(value.scroll, 0);
-        let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25, 4);
+        let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
     }
 
@@ -616,7 +685,6 @@ mod tests {
             &display_property(&property, key),
             &PropertyStyle::default(),
             12,
-            2,
         );
         assert!(page.more);
         value.scroll = 3;
@@ -738,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_read_only_property_wraps_and_pages_without_moving_selection() {
+    fn a_long_read_only_property_pages_on_one_row_without_moving_selection() {
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
             let row = &mut Arc::make_mut(&mut doc.properties)
@@ -754,7 +822,7 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         let wide = snapshot(&browser, 160, 30).0.join("\n");
-        assert!(wide.contains("SUFFIX"), "{wide}");
+        assert!(!wide.contains("SUFFIX") && wide.contains("..."), "{wide}");
         assert!(wide.contains("👩‍💻"));
         let screen = |browser: &Browser| snapshot(browser, 40, 6);
         let (initial, first_page) = screen(&browser);
@@ -763,13 +831,22 @@ mod tests {
         let page = |browser: &mut Browser, key, viewport: &Paging| {
             browser.key(key, viewport.page_height, viewport.more, &load);
         };
-        page(&mut browser, PageDown, &first_page);
-        let (last, last_page) = screen(&browser);
+        let mut viewport = first_page;
+        let mut pages = 0;
+        while viewport.more {
+            assert!(pages < 10);
+            page(&mut browser, PageDown, &viewport);
+            viewport = screen(&browser).1;
+            pages += 1;
+        }
+        let (last, _) = screen(&browser);
         assert!(last.join("\n").contains("SUFFIX"), "{last:?}");
-        assert!(!last_page.more);
-        page(&mut browser, PageUp, &last_page);
+        for _ in 0..pages {
+            page(&mut browser, PageUp, &viewport);
+        }
         assert_eq!(screen(&browser).0, initial);
-        page(&mut browser, PageDown, &first_page);
+        let viewport = screen(&browser).1;
+        page(&mut browser, PageDown, &viewport);
         for key in [Down, Up] {
             browser.key(key, 0, false, &load);
         }
@@ -777,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_keeps_a_read_only_row_and_rewraps_its_changed_value() {
+    fn refresh_keeps_a_read_only_row_and_shows_its_changed_value() {
         let version = Cell::new(0);
         let load = |_: &str| {
             let mut doc = editing_document("Friday")?;
@@ -813,7 +890,12 @@ mod tests {
         version.set(1);
         browser.refresh(files(None), &load);
         assert_eq!(browser.property_cursor().expect("modal").row, 1);
-        assert_eq!(screen(&browser).0, before);
+        let selected = |rows: Vec<String>| {
+            rows.into_iter()
+                .find(|row| row.contains("│> ") && row.contains("..."))
+                .expect("selected property")
+        };
+        assert_eq!(selected(screen(&browser).0), selected(before));
         version.set(2);
         browser.refresh(files(None), &load);
         assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));
@@ -865,7 +947,7 @@ mod tests {
     #[test]
     fn hidden_targets_use_their_own_editor_and_return_to_the_modal() -> io::Result<()> {
         let prefs = BrowserPreferences::from_yaml(
-            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x}}}",
+            "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x, unset_value: z}}}",
         ).expect("test bindings");
         for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
             let value = RefCell::new(String::from("123"));
@@ -928,7 +1010,13 @@ mod tests {
             key(&mut browser, Char('4'));
             key(&mut browser, Enter);
             for (width, height) in [(100, 30), (80, 4)] {
-                let rejected = snapshot(&browser, width, height).0.join("\n");
+                let rows = snapshot(&browser, width, height).0;
+                assert!(
+                    rows.last()
+                        .expect("message bar")
+                        .contains("no save callback")
+                );
+                let rejected = rows.join("\n");
                 assert_eq!(
                     rejected.matches("no save callback").count(),
                     1,

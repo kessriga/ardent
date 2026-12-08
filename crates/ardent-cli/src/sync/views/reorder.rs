@@ -17,6 +17,8 @@ use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, config_references, source, source_insertion};
 use ardent_core::tags::TagDefinitions;
 
+pub(in crate::sync) mod property;
+
 const RECORD: &str = ".pending-reorder.yaml";
 
 #[derive(Deserialize, Serialize)]
@@ -138,15 +140,7 @@ pub(in crate::sync) fn stage(
     }
     let before = target.identity()?;
     let receipt = Receipt {
-        schema: if recorded_strings.is_some() {
-            5
-        } else if deleted.is_some() {
-            4
-        } else if config.is_some() {
-            3
-        } else {
-            2
-        },
+        schema: 1,
         identities: Some(Revisions {
             before,
             after: replacement.map_or(before, |staged| staged.identity),
@@ -238,13 +232,13 @@ impl Receipt {
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
         };
         let destinations: BTreeSet<_> = self.paths.values().collect();
-        if (self.schema >= 2) != self.identities.is_some()
-            || (self.schema < 3 && self.config.is_some())
-            || (self.schema == 3 && self.config.is_none())
-            || (self.schema < 4 && self.deleted.is_some())
-            || (self.schema == 4 && self.deleted.is_none())
-            || (self.schema == 5) != self.fixed_string_fields.is_some()
-            || (self.schema == 5 && !self.views.keys().any(|path| tags::is_tag_file(path)))
+        let needs_identity = self.source.before == self.source.after
+            || self.config.is_some()
+            || self.deleted.is_some()
+            || self.fixed_string_fields.is_some();
+        if (needs_identity && self.identities.is_none())
+            || (self.fixed_string_fields.is_some()
+                && !self.views.keys().any(|path| tags::is_tag_file(path)))
             || self.deleted.as_ref().is_some_and(|deleted| {
                 !deleted.is_valid()
                     || outline::parent_path(&deleted.root).is_none()
@@ -410,11 +404,16 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let receipt: Receipt = match yaml::read(text, 5) {
-        Err(yaml::ReadError::UnknownSchema(Some(version @ 1..=4))) => yaml::read(text, version),
-        result => result,
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Pending {
+        Source(Box<Receipt>),
+        Property(property::Receipt),
     }
-    .map_err(io::Error::other)?;
+    let receipt = match yaml::read(text, 1).map_err(io::Error::other)? {
+        Pending::Source(receipt) => receipt,
+        Pending::Property(receipt) => return receipt.recover(&dir, text),
+    };
     receipt.validate()?;
     let (identity, current) = receipt.current_source(root)?;
     // For byte-identical siblings the durable record itself commits the reviewed permutation.

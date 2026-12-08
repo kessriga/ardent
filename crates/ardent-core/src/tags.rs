@@ -13,19 +13,24 @@ use crate::view::{FieldValue, Fields, ViewEntry};
 
 mod builtins;
 mod child_defaults;
+mod choice_edit;
+pub use choice_edit::{ChoiceEdit, ChoiceRemapError};
+mod composite;
 mod creation;
 mod definition;
 mod edit;
 mod extensions;
 mod fields;
+mod lists;
 mod local;
 mod member_edit;
 mod metadata;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
+pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use definition::{MemberDefinition, Members, PropertyDefinition, PropertyType};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
@@ -200,6 +205,12 @@ pub enum ActionVerb {
     #[serde(skip)]
     AddProperty,
     #[serde(skip)]
+    AppendListItem,
+    #[serde(skip)]
+    UnsetValue,
+    #[serde(skip)]
+    DeleteProperty,
+    #[serde(skip)]
     SetContents,
     #[serde(skip)]
     DeleteNode,
@@ -210,7 +221,14 @@ pub enum ActionVerb {
 impl ActionVerb {
     pub fn description(self) -> &'static str {
         match self {
+            Self::UnsetValue => {
+                "Clears the selected optional property and keeps its value empty on this entity."
+            }
+            Self::DeleteProperty => {
+                "Removes a list item or deletes a property declaration from its owner."
+            }
             Self::AddProperty => "Declares a property on the inspected node or tag.",
+            Self::AppendListItem => "Appends an item to the selected list.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
             Self::SetContents => "Replaces the editable contents of the selected node.",
@@ -235,7 +253,8 @@ struct CustomTag {
     show_when_empty: Option<bool>,
     #[serde(flatten, deserialize_with = "references::read_tags")]
     tags: Vec<TagReference>,
-    color: Rgb,
+    #[serde(default)]
+    color: Option<Rgb>,
     #[serde(default)]
     children: Vec<String>,
     #[serde(flatten, deserialize_with = "references::project_final")]
@@ -244,8 +263,8 @@ struct CustomTag {
     description: Option<String>,
     #[serde(default)]
     properties: Members,
-    #[serde(default)]
-    fields: BTreeMap<String, DeclarationValue>,
+    #[serde(flatten)]
+    values: fields::TagFields,
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -274,20 +293,24 @@ fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ValueType {
     String,
     Boolean,
     Integer,
+    BoundedInteger(IntegerBounds),
     Number,
-    #[serde(skip)]
+    StringList,
+    BooleanList,
+    IntegerList,
+    BoundedIntegerList(IntegerBounds),
+    NumberList,
+    TagList,
+    ReferenceList,
     TypeReference,
     Tag,
     Reference,
-    #[serde(skip)]
     Property,
-    #[serde(skip)]
     NodePath,
 }
 
@@ -305,12 +328,20 @@ impl ValueType {
         "List<Value>",
         "List<Argument>",
         "List<Action>",
+        "List<String>",
+        "List<Boolean>",
+        "List<Integer>",
+        "List<Number>",
         "List<Tag>",
+        "List<Reference>",
         "Color",
         "Dyn",
     ];
 
     pub fn display(self, value: &FieldValue) -> Option<String> {
+        if self.item_type().is_some() {
+            return self.list_display(value);
+        }
         match (self, value) {
             (
                 Self::TypeReference | Self::Tag | Self::Reference | Self::Property | Self::NodePath,
@@ -318,11 +349,38 @@ impl ValueType {
             ) => self.parse(v).map(|_| v.clone()),
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
+            (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
+                Self::Integer.display(value)
+            }
             (Self::Integer | Self::Number, FieldValue::Integer(v)) => Some(v.to_string()),
             (Self::Integer | Self::Number, FieldValue::Unsigned(v)) => Some(v.to_string()),
+            (Self::Number, FieldValue::Number(v)) if v.fract() == 0.0 => Some(format!("{v:.0}")),
             (Self::Number, FieldValue::Number(v)) if v.is_finite() => Some(v.to_string()),
             _ => None,
         }
+    }
+
+    /// Identity of a typed choice, including equivalent integer, float, and signed zero spellings.
+    pub fn choice_key(self, value: &FieldValue) -> Option<String> {
+        if self == Self::Number && matches!(value, FieldValue::Number(v) if *v == 0.0) {
+            return Some("0".into());
+        }
+        self.display(value)
+    }
+
+    /// Keep the first occurrence of each saved choice when restricting an unrestricted property.
+    pub fn distinct_choices(self, values: &[FieldValue]) -> Result<Vec<FieldValue>, String> {
+        let mut distinct = Vec::new();
+        let mut seen = BTreeSet::new();
+        for value in values {
+            let key = self
+                .choice_key(value)
+                .ok_or_else(|| format!("Expected a permitted {} choice.", self.type_name()))?;
+            if seen.insert(key) {
+                distinct.push(value.clone());
+            }
+        }
+        Ok(distinct)
     }
 
     /// Parse the wire spelling and enforce the declaration's contextual membership rule.
@@ -331,10 +389,23 @@ impl ValueType {
         let Some(choices) = allowed else {
             return Some(value);
         };
-        let spelling = self.display(&value)?;
+        if let Some(item) = self.item_type() {
+            let items = self.list_items(&value)?;
+            return items
+                .iter()
+                .all(|v| {
+                    item.choice_key(v).is_some_and(|key| {
+                        choices
+                            .iter()
+                            .any(|choice| item.choice_key(choice).as_ref() == Some(&key))
+                    })
+                })
+                .then_some(value);
+        }
+        let key = self.choice_key(&value)?;
         choices
             .iter()
-            .find(|choice| **choice == value || self.display(choice).as_deref() == Some(&spelling))
+            .find(|choice| self.choice_key(choice).as_ref() == Some(&key))
             .cloned()
     }
 
@@ -353,6 +424,9 @@ impl ValueType {
                 .ok()
                 .map(FieldValue::Integer)
                 .or_else(|| draft.parse().ok().map(FieldValue::Unsigned)),
+            Self::BoundedInteger(bounds) => {
+                Self::Integer.parse(draft).filter(|v| bounds.contains(v))
+            }
             Self::Number => Self::Integer.parse(draft).or_else(|| {
                 draft
                     .parse::<f64>()
@@ -360,6 +434,13 @@ impl ValueType {
                     .filter(|v| v.is_finite())
                     .map(FieldValue::Number)
             }),
+            Self::StringList
+            | Self::BooleanList
+            | Self::IntegerList
+            | Self::BoundedIntegerList(_)
+            | Self::NumberList
+            | Self::TagList
+            | Self::ReferenceList => self.list_parse(draft),
             Self::TypeReference => Self::TYPE_NAMES
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(draft))
@@ -379,7 +460,7 @@ pub struct TagProperty {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TagAssignment {
-    pub tags: Vec<(String, Rgb)>,
+    pub tags: Vec<(String, Option<Rgb>)>,
     pub properties: Vec<TagProperty>,
     /// Includes inherited declarations whose values have not been set on this node.
     pub member_keys: Vec<String>,
@@ -591,6 +672,10 @@ impl TagDefinitions {
             .map(|tag| (tag.tags.as_slice(), &tag.properties))
     }
 
+    pub fn assignable_tags(&self) -> impl Iterator<Item = &str> {
+        self.custom.keys().map(String::as_str)
+    }
+
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
         [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION]
@@ -649,7 +734,7 @@ impl TagDefinitions {
     }
 
     pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
-        if definition.kind() == Some(ValueType::Tag) {
+        if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag) {
             match &mut definition.allowed_values {
                 Some(choices) => {
                     choices.retain(|v| matches!(v, FieldValue::Text(tag) if self.contains_tag(tag)))
@@ -666,7 +751,8 @@ impl TagDefinitions {
         definition
     }
 
-    fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
+    /// Metadata as declared by its owner, before the editor resolves available tag choices.
+    pub fn declared_property_definition(&self, key: &str) -> Option<PropertyDefinition> {
         let (owner, name) = key.rsplit_once('.')?;
         let extension = self.extensions.get(owner);
         let mut definition = builtins::property(key).or_else(|| {
@@ -805,6 +891,10 @@ impl TagDefinitions {
             visit(ActionVerb::SetProperty, "root.name");
         } else if owner == TAG {
             visit(ActionVerb::AddProperty, "");
+        } else if owner == PROPERTY {
+            visit(ActionVerb::UnsetValue, "");
+            visit(ActionVerb::DeleteProperty, "");
+            visit(ActionVerb::AppendListItem, "");
         } else if owner == NODE {
             visit(ActionVerb::DeleteNode, "subtree");
             visit(ActionVerb::MoveNode, "subtree");
@@ -1007,6 +1097,19 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         entry: &ViewEntry,
     ) -> Result<TagAssignment, AssignmentError> {
+        if entry.fields.contains_key("tags") && entry.owned_empty.contains("root.tags") {
+            return Err(AssignmentError::Invalid(
+                "tags cannot be both populated and owned-empty".into(),
+            ));
+        }
+        for key in &entry.owned_empty {
+            if self
+                .entry_property_definition(entry, key)
+                .is_none_or(|definition| definition.required)
+            {
+                return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
+            }
+        }
         self.assignment_with_members(type_tag, &entry.fields, &entry.properties)
     }
 
@@ -1056,16 +1159,30 @@ impl TagDefinitions {
         }
         let mut declarations = self.node_members(type_tag, ids)?;
         for (name, member) in local.iter() {
-            self.validate_new_member(name, member)
+            self.validate_member(name, member)
                 .map_err(AssignmentError::Invalid)?;
             declarations.insert(format!("@self.{name}"), member);
         }
-        if let Some(key) = fields.keys().find(|key| {
-            !matches!(key.as_str(), "tags" | DISABLED_ACTIONS) && !declarations.contains_key(*key)
-        }) {
-            return Err(AssignmentError::Invalid(format!(
-                "undeclared or read-only property {key:?}"
-            )));
+        for (key, value) in fields {
+            if matches!(key.as_str(), "tags" | DISABLED_ACTIONS) || declarations.contains_key(key) {
+                continue;
+            }
+            // An unassigned tag's saved fields remain typed and are hidden until it is applied again.
+            let member = key
+                .rsplit_once('.')
+                .filter(|(owner, _)| {
+                    self.custom.contains_key(*owner)
+                        || self
+                            .custom
+                            .keys()
+                            .any(|tag| self.matches_tag(tag, &[], owner))
+                })
+                .and_then(|_| self.project_property_source(key))
+                .map(|(_, member)| member)
+                .ok_or_else(|| {
+                    AssignmentError::Invalid(format!("undeclared or read-only property {key:?}"))
+                })?;
+            self.checked_assignment_value(local, key, member, value)?;
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
         label_keys.extend(["root.type", "root.tags", "root.name"].map(String::from));
@@ -1075,18 +1192,7 @@ impl TagDefinitions {
                 continue;
             };
             let (ty, inline) = declaration.settings();
-            let value = ty
-                .display(value)
-                .ok_or_else(|| AssignmentError::Invalid(format!("{key}: expected {ty:?}")))?;
-            if self
-                .member_definition(local, key)
-                .and_then(|definition| definition.parse(&value))
-                .is_none()
-            {
-                return Err(AssignmentError::Invalid(format!(
-                    "{key}: value is outside its declaration"
-                )));
-            }
+            let value = self.checked_assignment_value(local, key, declaration, value)?;
             assignment.properties.push(TagProperty {
                 kind: ty,
                 inline,
@@ -1097,6 +1203,25 @@ impl TagDefinitions {
         }
         assignment.member_keys = declarations.into_keys().collect();
         Ok(assignment)
+    }
+
+    fn checked_assignment_value(
+        &self,
+        local: &Members,
+        key: &str,
+        member: &MemberDefinition,
+        value: &FieldValue,
+    ) -> Result<String, AssignmentError> {
+        let kind = member.settings().0;
+        let text = kind.display(value).ok_or_else(|| {
+            AssignmentError::Invalid(format!("{key}: expected a permitted {}", kind.type_name()))
+        })?;
+        self.member_definition(local, key)
+            .and_then(|definition| definition.parse(&text))
+            .ok_or_else(|| {
+                AssignmentError::Invalid(format!("{key}: value is outside its declaration"))
+            })?;
+        Ok(text)
     }
 
     /// Validate a replacement against the current assignment and its declaration.
@@ -1118,7 +1243,7 @@ impl TagDefinitions {
             .ok_or_else(|| format!("unknown declaration {key}"))?;
         definition
             .parse(draft)
-            .ok_or_else(|| format!("{key}: expected {ty:?}"))
+            .ok_or_else(|| format!("{key}: expected {ty}"))
     }
 }
 

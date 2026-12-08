@@ -3,6 +3,7 @@
 mod action_list;
 mod agent;
 mod display;
+pub(crate) use display::review_text;
 #[cfg(test)]
 mod tests;
 
@@ -41,7 +42,8 @@ enum Stage {
     LoadingActions,
     Available(ActionList),
     ConfirmDelete,
-    Refresh(String),
+    Refresh(String, String),
+    Failed(String),
     Updated(String),
     Done,
 }
@@ -58,13 +60,28 @@ pub(super) struct Dialog {
     stage: Stage,
     input: Arguments,
     log: Vec<String>,
-    scroll: usize,
+    pub(super) scroll: usize,
+    pub(super) error_scroll: usize,
     pub(super) minimized: bool,
     worker: Option<Worker>,
     lifetime: Option<Arc<()>>,
 }
 
 impl Dialog {
+    pub(super) fn problem(&self) -> Option<(&str, usize)> {
+        let message = match &self.stage {
+            Stage::Failed(error) | Stage::Refresh(_, error) => error,
+            Stage::Available(list) => list.selected_problem()?,
+            _ => return None,
+        };
+        Some((message, self.error_scroll))
+    }
+
+    fn reset_scroll(&mut self) {
+        self.scroll = 0;
+        self.error_scroll = 0;
+    }
+
     fn command(&self) -> Action {
         match self.kind {
             DialogKind::Agent => Action::AskAgent,
@@ -90,6 +107,7 @@ impl Dialog {
             },
             log: Vec::new(),
             scroll: 0,
+            error_scroll: 0,
             minimized: false,
             worker: None,
             lifetime: Some(Arc::new(())),
@@ -110,12 +128,12 @@ impl Dialog {
             messages: tx,
             lifetime: Arc::downgrade(lifetime),
         };
-        if !matches!(self.stage, Stage::Refresh(_)) {
+        if !matches!(self.stage, Stage::Refresh(..)) {
             self.log.clear();
         }
         self.log.push(status.into());
         self.stage = Stage::Waiting;
-        self.scroll = 0;
+        self.reset_scroll();
         match thread::Builder::new()
             .name("outline-dialog".into())
             .spawn(move || {
@@ -132,8 +150,7 @@ impl Dialog {
                 })
             }
             Err(error) => {
-                self.log.push(error.to_string());
-                self.stage = Stage::Done;
+                self.stage = Stage::Failed(error.to_string());
             }
         }
     }
@@ -165,10 +182,10 @@ impl Dialog {
     }
 
     fn unavailable_action(&mut self) {
-        self.log =
-            vec!["The selected action is no longer available. Reopen the action list.".into()];
-        self.stage = Stage::Done;
-        self.scroll = 0;
+        self.stage = Stage::Failed(
+            "The selected action is no longer available. Reopen the action list.".into(),
+        );
+        self.reset_scroll();
     }
 
     fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
@@ -189,8 +206,7 @@ impl Dialog {
         match &mut self.stage {
             Stage::Prompt => {
                 let Some(revision) = self.target_revision(opened) else {
-                    self.log.push("The target is no longer available. Select a node and submit a new request.".into());
-                    self.stage = Stage::Done;
+                    self.stage = Stage::Failed("The target is no longer available. Select a node and submit a new request.".into());
                     return;
                 };
                 self.request.revision = revision.to_owned();
@@ -232,10 +248,7 @@ impl Dialog {
                     feedback.status(format!("Synced {path}"));
                     Ok(Stage::Updated(path))
                 }
-                Err(error) => {
-                    feedback.status(format!("Sync failed: {error}"));
-                    Ok(Stage::Refresh(path))
-                }
+                Err(error) => Ok(Stage::Refresh(path, format!("Sync failed: {error}"))),
             }
         });
     }
@@ -249,8 +262,10 @@ impl Dialog {
                 .map_err(|_| io::Error::other("Source actions unavailable"))?
                 .delete(&target, &revision)?;
             if let Some(error) = result.refresh_error {
-                feedback.status(format!("Deleted {target}. Sync failed: {error}"));
-                return Ok(Stage::Refresh(result.node_path));
+                return Ok(Stage::Refresh(
+                    result.node_path,
+                    format!("Deleted {target}. Sync failed: {error}"),
+                ));
             }
             feedback.status(format!("Deleted {target}"));
             Ok(Stage::Updated(result.node_path))
@@ -281,17 +296,16 @@ impl Dialog {
             .result
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Project worker stopped")));
-        self.scroll = 0;
+        self.reset_scroll();
         self.stage = match result {
             Ok(next) => next,
             Err(error) => {
-                self.log.push(error.to_string());
                 match error
                     .get_ref()
                     .and_then(|e| e.downcast_ref::<CommittedAgentEdit>())
                 {
-                    Some(edit) => Stage::Refresh(edit.node_path.clone()),
-                    None => Stage::Done,
+                    Some(edit) => Stage::Refresh(edit.node_path.clone(), error.to_string()),
+                    None => Stage::Failed(error.to_string()),
                 }
             }
         };
@@ -337,7 +351,11 @@ impl Browser {
         if let Some(dialog) = &mut self.dialog
             && dialog.command() == restore
         {
-            if command == Action::Delete && matches!(dialog.stage, Stage::Done | Stage::Updated(_))
+            if command == Action::Delete
+                && matches!(
+                    dialog.stage,
+                    Stage::Done | Stage::Failed(_) | Stage::Updated(_)
+                )
             {
                 if let Some(next) = self.new_dialog(command) {
                     self.dialog = Some(next);
@@ -424,7 +442,7 @@ impl Browser {
                     action @ (Action::Next | Action::Previous | Action::Fold | Action::Unfold),
                 ) => {
                     list.navigate(action);
-                    dialog.scroll = 0;
+                    dialog.reset_scroll();
                     return true;
                 }
                 Some(Action::PageDown) => KeyCode::PageDown.into(),
@@ -462,19 +480,27 @@ impl Browser {
             }
             return true;
         }
+        let history_start = paging.first_row.unwrap_or(dialog.scroll);
+        if let Some(error) = &paging.dialog_error {
+            match (key.code, error.next) {
+                (KeyCode::PageDown, Some(next)) => {
+                    dialog.error_scroll = next;
+                    return true;
+                }
+                (KeyCode::PageUp, _) if history_start == 0 || paging.page_height == 0 => {
+                    dialog.error_scroll = error.previous;
+                    return true;
+                }
+                _ => {}
+            }
+        }
         match key.code {
             KeyCode::PageUp => {
-                dialog.scroll = paging
-                    .first_row
-                    .unwrap_or(dialog.scroll)
-                    .saturating_sub(paging.page_height.max(1));
+                dialog.scroll = history_start.saturating_sub(paging.page_height);
                 return true;
             }
             KeyCode::PageDown if paging.more => {
-                dialog.scroll = paging
-                    .first_row
-                    .unwrap_or(dialog.scroll)
-                    .saturating_add(paging.page_height.max(1));
+                dialog.scroll = history_start.saturating_add(paging.page_height);
                 return true;
             }
             _ => {}
@@ -504,7 +530,7 @@ impl Browser {
                     }
                     Invocation::Delete => {
                         dialog.stage = Stage::ConfirmDelete;
-                        dialog.scroll = 0;
+                        dialog.reset_scroll();
                         return true;
                     }
                     Invocation::Create { parent, child_type } => {
@@ -551,7 +577,7 @@ impl Browser {
                     dialog.plan(agent.clone(), self.opened.as_ref());
                 }
             }
-            (Stage::Refresh(path), KeyCode::Enter) => {
+            (Stage::Refresh(path, _), KeyCode::Enter) => {
                 let path = path.clone();
                 if let Some(actions) = &self.actions {
                     dialog.refresh(actions.clone(), path);
@@ -572,7 +598,7 @@ impl Browser {
                 }
             }
             (Stage::ConfirmDelete | Stage::Review(_), KeyCode::Char('n' | 'N'))
-            | (Stage::Done | Stage::Updated(_), KeyCode::Enter) => {
+            | (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter) => {
                 self.dialog = self.background_dialog.take()
             }
             (Stage::Waiting, KeyCode::Tab)

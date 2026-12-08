@@ -325,7 +325,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     let action = session.wait_selected_property("▸ arguments:")?;
     assert_eq!(
         selected_property_row(&action),
-        Some("▸ arguments: child-type")
+        Some("▸ arguments: [child-type]")
     );
     session.keys(b"ljl")?;
     session.select_lower_property_row("▾ child-type", "▸ allowed-values:")?;
@@ -334,7 +334,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
         &[
             "#rust.fn reference properties",
             "enabled: true",
-            "granted-by: rust.inherent-impl",
+            "granted-by: [rust.inherent-impl",
         ],
         &[],
     )?;
@@ -593,18 +593,19 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     session.wait_for("@set-property: Sets a source property on a node.")?;
     session.resize(&slave, 42, 43)?;
-    session.wait_screen(&["@set-property: Sets a…"], &["a node."])?;
+    session.wait_screen(&["@set-property: Sets a so..."], &["a node."])?;
     session.keys(b"l")?;
-    session.wait_screen(&["description: Sets a", "property on a node."], &[])?;
-    session.keys(b"h")?;
+    session.wait_screen(&["description: Sets a"], &["property on a node."])?;
     session.resize(&slave, 42, 110)?;
+    session.wait_for("description: Sets a source property on a node.")?;
+    session.keys(b"h")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
             "@set-property properties",
             "name: set-property",
             "type: #action ",
-            "arguments: property, value",
+            "arguments: [property, value]",
         ],
         &[],
     )?;
@@ -1002,7 +1003,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         .write_all(
             b"tag-definitions:
   issue: {color: '#888888', properties: {priority: integer}}
-  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer, blocked: {value-type: string, allowed-values: []}}}
+  review: {tags: [issue], color: '#0000ff', properties: {reviewer: string, priority: integer, status: {value-type: string, allowed-values: []}}}
 ",
         )?;
     let source = include_str!("../../../examples/rust/gauge.rs");
@@ -1044,15 +1045,12 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
 
     {
         let mut session = open()?;
-        let before = fs::read(&tags)?;
-        session.select_lower_property_row("> ▸ type:", "⚬ blocked:")?;
-        session.keys(b"e")?;
-        session.wait_for("No allowed values")?;
-        session.keys(b"jx\r")?;
-        session.wait_for("No allowed values")?;
-        session.keys(b"\x1b")?;
-        session.wait_screen(&["⚬ blocked:"], &["No allowed values"])?;
-        assert_eq!(fs::read(&tags)?, before);
+        session.select_lower_property_row("> ▸ type:", "⚬ status:")?;
+        session.keys(b"epaused\r")?;
+        session.wait_screen(&["⚬ status: paused"], &["Editing", "Saving…"])?;
+        session.keys(b"qq")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
     }
     let mut session = open()?;
     let mut selected = "> ▸ type:".to_owned();
@@ -1080,6 +1078,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         ("issue.priority", FieldValue::Integer(3)),
         ("review.priority", FieldValue::Integer(1)),
         ("review.reviewer", FieldValue::Text("Ada".into())),
+        ("review.status", FieldValue::Text("paused".into())),
     ] {
         assert_eq!(fields.get(key), Some(&value));
     }
@@ -1123,7 +1122,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.keys(b"lj")?;
     reopened.wait_selected_property("⚬ enabled: false")?;
     reopened.wait_screen(
-        &["granted-by: rust.vis-item", "arguments: property, value"],
+        &["granted-by: [rust.vis-item", "arguments: [property, value]"],
         &[],
     )?;
     reopened.keys(b"e")?;
@@ -1134,8 +1133,8 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     reopened.wait_screen(
         &[
             "enabled: true",
-            "granted-by: rust.fn",
-            "arguments: property, value",
+            "granted-by: [rust.fn",
+            "arguments: [property, value]",
         ],
         &[],
     )?;
@@ -1410,7 +1409,7 @@ fn an_unsupported_config_schema_ends_a_live_browser() -> io::Result<()> {
         "schema: 1\nformats: {html: {}}\ntheme: [daylight]\n",
     )?;
     session.wait_screen(&["config.yaml", "has no plugin"], &[])?;
-    fs::write(&config, "schema: 2\n")?;
+    fs::write(&config, "schema: 3\n")?;
     session.wait_restored()?;
     assert!(!session.child.wait()?.success());
     Ok(())
@@ -2053,7 +2052,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         &["#markdown.task", "View markdown-task"],
     )?;
     session.keys(b"t")?;
-    session.wait_for("tags: #markdown.task")?;
+    session.wait_for("tags: [#markdown.task")?;
     session.keys(b"\x1b")?;
     session.wait_for("item.1 properties")?;
     session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ deadline:")?;
@@ -2221,7 +2220,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             ],
             &[
                 "type: #markdown.checkbox",
-                "tags: #urgent",
+                "tags: [#urgent",
                 "item.2 properties",
             ],
         )?;
@@ -2231,7 +2230,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.wait_for("> ▸ type: #markdown.checkbox")?;
         session.wait_screen(
             &[
-                "tags: #urgent #review",
+                "tags: [#urgent, #review]",
                 "⚬ issue.priority: 3",
                 "⚬ review.priority:",
             ],

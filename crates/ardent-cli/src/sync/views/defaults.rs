@@ -76,7 +76,7 @@ impl<'a> Defaults<'a> {
     fn apply(&mut self, node: usize, type_tag: &str, tags: &[String], fields: &Fields) {
         for (key, value) in fields {
             if let Ok(Some((kind, _))) = self.schema.writable_child_property(type_tag, tags, key)
-                && let Some(value) = kind.display(value)
+                && let Some(value) = kind.display_child_default(value)
             {
                 self.children
                     .entry(node)

@@ -3,7 +3,7 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
-use ardent_core::properties::{DeclarationField, EditKind, Property, PropertyOwner};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property, PropertyOwner};
 use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
@@ -464,6 +464,27 @@ fn edit_format_default_without_a_declaration_hint() {
     );
     assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
     assert!(!screen(&browser).contains("Project default"));
+    browser.handle_key(
+        KeyEvent::from(Char('x')),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert_eq!(text, "true");
+            defs.borrow_mut()
+                .set_declaration_field(
+                    &target.entry,
+                    &target.field,
+                    DeclarationField::TagShowWhenEmpty,
+                    text,
+                )
+                .map_err(io::Error::other)?;
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
 }
 
 #[test]
@@ -477,7 +498,7 @@ tag-definitions:
     color: '#123456'
     properties: {priority: integer}";
     let tag = format!(
-        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2}}}}"
+        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2, root.description: note}}}}"
     );
     let definitions = RefCell::new(
         Config::from_yaml(&tag)
@@ -524,6 +545,23 @@ tag-definitions:
             .contains("type: #node")
     );
     assert_border(&browser, Color::LightBlue);
+    select(&mut browser, "> ⚬ description: note", &load);
+    browser.handle_key(KeyEvent::from(Char('x')), &Paging::default(), &load, |target, text, _| {
+        assert!(text.is_empty());
+        assert!(matches!(target.kind.writer(), EditKind::ChildDefault { local: Some(previous), .. } if previous == "note"));
+        assert_eq!(target.kind.unset_declaration(), Some("root.description"));
+        definitions.borrow_mut().reset_child_default("review", "params", "root.description").map_err(io::Error::other)?;
+        let (sender, pending) = mpsc::channel();
+        sender.send(Ok(None)).expect("live receiver");
+        Ok(pending)
+    });
+    assert!(browser.poll_save(&load));
+    assert!(
+        !snapshot(&browser, 90, 32)
+            .0
+            .join("\n")
+            .contains("description: note")
+    );
     select(&mut browser, "> ⚬ priority: 2", &load);
     press(&mut browser, Char('e'));
     press(&mut browser, Backspace);
@@ -681,6 +719,148 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_insert() {
+    use ardent_core::config::PropertyEditor;
+
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Vim;
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Char('n'), Esc] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(
+        frame.contains("root.name: n") && frame.contains("NORMAL"),
+        "{frame}"
+    );
+    for key in [
+        Char('r'),
+        Char('m'),
+        Enter,
+        Enter,
+        Down,
+        Enter,
+        Char('x'),
+        Esc,
+        Enter,
+        Char('y'),
+    ] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    for expected in [
+        "root.name: m",
+        "allowed value: x",
+        "allowed value: y",
+        "INSERT",
+    ] {
+        assert!(frame.contains(expected), "{frame}");
+    }
+    press(&mut browser, Esc);
+    assert!(browser.typing());
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+}
+
+#[test]
+fn creating_numeric_choices_rejects_equivalent_spellings_and_preserves_the_draft() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [
+        Down,
+        Char('p'),
+        Char('o'),
+        Char('n'),
+        Enter,
+        Down,
+        Down,
+        Down,
+        Enter,
+        Down,
+        Enter,
+        Char('1'),
+        Enter,
+    ] {
+        press(&mut browser, key);
+    }
+    for key in "1.0".chars().map(Char).chain([Enter]) {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(frame.contains("already in the list"), "{frame}");
+    let form = browser
+        .property_cursor()
+        .expect("viewer")
+        .draft
+        .as_ref()
+        .expect("open form");
+    assert_eq!(
+        form.declaration_rows()
+            .expect("declaration")
+            .iter()
+            .filter(|(label, value)| *label == "allowed value" && value == "1")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Char('p'), Enter, KeyCode::End] {
+        press(&mut browser, key);
+    }
+    let choices = |b: &Browser| {
+        b.property_cursor()
+            .expect("viewer")
+            .draft
+            .as_ref()
+            .expect("creation draft")
+            .value_choices()
+            .expect("type picker")
+            .options()
+            .0
+            .to_vec()
+    };
+    let scalars = ["String", "Boolean", "Integer", "Number", "Tag", "Reference"];
+    assert_eq!(choices(&browser), [scalars.as_slice(), &["List"]].concat());
+    press(&mut browser, Enter);
+    assert_eq!(choices(&browser), scalars);
+    assert!(
+        snapshot(&browser, 110, 50)
+            .0
+            .join("\n")
+            .contains("item type:")
+    );
+    press(&mut browser, KeyCode::End);
+    press(&mut browser, Enter);
+    assert_eq!(
+        choices(&browser),
+        ["Unrestricted", "Fixed options", "Target tag"]
+    );
+    let submitted = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, _, _| {
+            assert!(matches!(&target.kind, EditKind::AddProperty { member, .. }
+            if member.property_definition().kind() == Some(ValueType::ReferenceList)));
+            submitted.set(true);
+            Err(io::Error::other("keep the draft open"))
+        },
+    );
+    assert!(submitted.get());
+}
+
+#[test]
 fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
     let owner = Cell::new("parse");
     let load = |_: &str| {
@@ -766,11 +946,17 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
     press(&mut browser, Char('t'));
     press(&mut browser, Char('o'));
     assert!(browser.typing());
-    for key in "next"
-        .chars()
-        .map(Char)
-        .chain([Enter, KeyCode::End, Enter, KeyCode::End, Enter])
-    {
+    for key in "next".chars().map(Char).chain([
+        Enter,
+        Down,
+        Down,
+        Down,
+        Down,
+        Down,
+        Enter,
+        KeyCode::End,
+        Enter,
+    ]) {
         press(&mut browser, key);
     }
     for ch in "rust.fn".chars() {
@@ -832,7 +1018,7 @@ fn edit_an_existing_noninheriting_field_on_a_final_tag_and_inspect_its_reference
     let load = |_: &str| {
         let mut doc = document(false)?;
         let own = if cleared.get() {
-            "{}"
+            "{audit.private: false}"
         } else {
             "{audit.private: true}"
         };
@@ -859,7 +1045,7 @@ tag-definitions:
         let attempts = attempts.clone();
         doc.reference_choices = crate::ReferenceChoices::new(move |definition| {
             assert_eq!(definition.target_tag.as_deref(), Some("review"));
-            if attempts.fetch_add(1, Ordering::Relaxed) == 1 {
+            if matches!(attempts.fetch_add(1, Ordering::Relaxed), 0 | 2) {
                 return Ok(vec![FieldValue::Text("@[notes.md]".into())]);
             }
             Err(io::Error::other("Reference targets could not be loaded"))
@@ -876,24 +1062,22 @@ tag-definitions:
     assert!(screen(&browser).contains("team: core"));
     browser.select_inspector_path(&["audit.private"], &load);
     assert!(screen(&browser).contains("> ⚬ private: true"));
-    press(&mut browser, Char('e'));
-    assert!(browser.typing());
-    press(&mut browser, KeyCode::End);
-    browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, text, _| {
+    browser.handle_key(KeyEvent::from(Char('x')), &Paging::default(), &load, |target, text, _| {
         assert_eq!(target.plugin, TAG_VIEW);
         assert_eq!(target.entry, "tag-definitions");
         assert_eq!(target.field, "audit.private");
         assert_eq!(target.row_name, "audit.private");
         assert_eq!(target.original, "true");
-        assert!(matches!(&target.kind, EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
-        assert!(text.is_empty());
+        assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
+        assert_eq!(target.kind.unset_declaration(), None);
+        assert_eq!(text, "false");
         cleared.set(true);
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
     });
     assert!(browser.poll_save(&load));
-    assert!(screen(&browser).contains("> ⚬ private: "));
+    assert!(screen(&browser).contains("> ⚬ private: false"));
     assert!(!screen(&browser).contains("private: true"));
 
     browser.select_inspector_path(&["review.next"], &load);
@@ -903,12 +1087,26 @@ tag-definitions:
     browser.select_inspector_path(&["property.allowed-values"], &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
+    press(&mut browser, Right);
     assert_eq!(attempts.load(Ordering::Relaxed), 0);
+    press(&mut browser, Char('a'));
+    let append = browser
+        .property_cursor()
+        .expect("viewer")
+        .draft
+        .as_ref()
+        .expect("reference item");
+    assert_eq!(
+        append.value_choices().expect("eligible items").options().0,
+        ["@[notes.md]"]
+    );
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    press(&mut browser, Esc);
     press(&mut browser, Esc);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
     assert!(screen(&browser).contains("Reference targets could not be loaded"));
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
     press(&mut browser, Char('e'));
     let choices = browser
         .property_cursor()
@@ -918,19 +1116,191 @@ tag-definitions:
         .expect("reference editor")
         .value_choices()
         .expect("eligible references")
+        .options()
         .0;
-    assert_eq!(choices, ["@[notes.md]", ""]);
+    assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
     browser.refresh(files(None), &load);
     assert!(!browser.typing());
     assert!(screen(&browser).contains("Reference targets could not be loaded"));
-    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    assert_eq!(attempts.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> {
+    for (key, kind) in [
+        ("review.limit", ValueType::Integer),
+        ("@self:entry.limit", ValueType::Integer),
+        ("@self:entry.limit", ValueType::IntegerList),
+    ] {
+        let local = key.starts_with("@self:");
+        let min = kind.setting_fields()[0];
+        let configured = kind.with_setting(min, "-5").map_err(io::Error::other)?;
+        let saved_kind = Cell::new(configured);
+        let load = |_: &str| {
+            let member = MemberDefinition::Type(saved_kind.get());
+            let mut doc = document(false)?;
+            let field = if local { "@self.limit" } else { key };
+            let node = &doc.outline.nodes[1];
+            doc.edits.insert(
+                (1, 2),
+                EditTarget {
+                    kind: EditKind::UnsetTag {
+                        type_tag: node.type_tag.clone(),
+                        declaration: saved_kind.get(),
+                        fingerprint: node.fingerprint.clone(),
+                    },
+                    file: "notes.md".into(),
+                    node: node.path.clone(),
+                    plugin: TAG_VIEW.into(),
+                    entry: "entry".into(),
+                    row_name: field.into(),
+                    field: field.into(),
+                    original: String::new(),
+                },
+            );
+            if local {
+                doc.tag_entries.insert(1, "entry".into());
+                doc.local_members.insert(
+                    "entry".into(),
+                    (1, [("limit".into(), member.clone())].into_iter().collect()),
+                );
+            } else {
+                doc.tag_definitions
+                    .add_property("review", "limit", member.clone())
+                    .map_err(io::Error::other)?;
+            }
+            doc.property_definitions
+                .insert(key.into(), member.property_definition());
+            doc.declarations.insert((1, 2), key.into());
+            Ok(doc)
+        };
+        for (setting, action, expected) in [
+            (min, Char('x'), ""),
+            (kind.setting_fields()[1], Char('e'), "9"),
+        ] {
+            saved_kind.set(configured);
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Char('p')] {
+                browser.key(key, 5, false, &load);
+            }
+            browser.select_inspector_path(&[key], &load);
+            browser.key(Char('p'), 5, false, &load);
+            browser.select_inspector_path(&["property.value-type"], &load);
+            browser.key(Right, 5, false, &load);
+            let screen = snapshot(&browser, 110, 50).0.join("\n");
+            assert!(
+                screen.contains(&format!("value-type: {}", kind.type_name()))
+                    && screen.contains("min: -5")
+                    && screen.contains("max:"),
+                "{screen}"
+            );
+            browser.select_inspector_path(&["property.value-type", setting.name], &load);
+            let submit = if action == Char('e') {
+                browser.key(action, 5, false, &load);
+                assert!(browser.typing());
+                browser.key(Char('9'), 5, false, &load);
+                Enter
+            } else {
+                action
+            };
+            let submitted = Cell::new(false);
+            browser.handle_key(
+                KeyEvent::from(submit),
+                &Paging::default(),
+                &load,
+                |target, draft, _| {
+                    submitted.set(true);
+                    assert_eq!(draft, expected);
+                    assert_eq!(target.original, if action == Char('x') { "-5" } else { "" });
+                    match &target.kind {
+                        EditKind::LocalDeclaration {
+                            field,
+                            member: saved,
+                        } if local => {
+                            assert_eq!(
+                                (*field, saved),
+                                (
+                                    DeclarationField::type_setting(kind, setting),
+                                    &MemberDefinition::Type(configured)
+                                )
+                            );
+                            assert_eq!((&*target.entry, &*target.field), ("entry", "limit"));
+                        }
+                        EditKind::Declaration { field, .. } if !local => {
+                            assert_eq!(*field, DeclarationField::type_setting(kind, setting));
+                            assert_eq!(
+                                (&*target.entry, &*target.field),
+                                ("tag-definitions", "review.limit")
+                            );
+                        }
+                        _ => unreachable!("unexpected setting writer"),
+                    }
+                    saved_kind.set(
+                        configured
+                            .with_setting(setting, draft)
+                            .map_err(io::Error::other)?,
+                    );
+                    let (sender, pending) = mpsc::channel();
+                    sender.send(Ok(None)).expect("live receiver");
+                    Ok(pending)
+                },
+            );
+            assert!(submitted.get());
+            assert!(browser.poll_save(&load));
+            let screen = snapshot(&browser, 110, 50).0.join("\n");
+            let selected = format!(">   ⚬ {}: {}", setting.name, expected);
+            assert!(screen.contains(&selected), "{screen}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn provider_owned_integer_bound_rows_are_visible_and_read_only() {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_definitions.insert(
+            "format.rank".into(),
+            MemberDefinition::Type(ValueType::Integer).property_definition(),
+        );
+        doc.declarations.insert((1, 2), "format.rank".into());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, Char('p')] {
+        browser.key(key, 5, false, &load);
+    }
+    browser.select_inspector_path(&["format.rank"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["property.value-type"], &load);
+    browser.key(Right, 5, false, &load);
+    browser.select_inspector_path(&["property.value-type", "min"], &load);
+    browser.key(Char('e'), 5, false, &load);
+    assert!(!browser.typing());
+    let saved = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Char('x')),
+        &Paging::default(),
+        &load,
+        |_, _, _| {
+            saved.set(true);
+            Err(io::Error::other("no writable bound"))
+        },
+    );
+    assert!(!saved.get());
 }
 
 #[test]
 fn edit_inheritance_and_constraints_on_project_and_node_properties() {
+    use ardent_core::view::FieldValue;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     for local in [false, true] {
+        let lookups = Arc::new(AtomicUsize::new(0));
         let key = if local {
             "@self:entry.owner"
         } else {
@@ -938,6 +1308,14 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         };
         let load = |_: &str| {
             let mut doc = document(false)?;
+            let lookups = lookups.clone();
+            doc.reference_choices = crate::ReferenceChoices::new(move |_| {
+                lookups.fetch_add(1, Ordering::Relaxed);
+                Ok(vec![
+                    FieldValue::Text("@[notes.md]".into()),
+                    FieldValue::Text("@[other.md]".into()),
+                ])
+            });
             let member = MemberDefinition::draft(
                 ValueType::Reference,
                 Some(vec![ardent_core::tags::DeclarationValue::Text(
@@ -971,12 +1349,43 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         browser.select_inspector_path(&["property.allowed-values"], &load);
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
+        press(&mut browser, Char('l'));
+        browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
+        assert_eq!(lookups.load(Ordering::Relaxed), 0);
+        press(&mut browser, Char('e'));
+        assert!(browser.typing());
+        assert_eq!(lookups.load(Ordering::Relaxed), 1);
+        browser.refresh(files(None), &load);
         assert!(
-            snapshot(&browser, 100, 40)
-                .0
-                .join("\n")
-                .contains("allowed-values: @[notes.md]")
+            browser.typing(),
+            "refresh must preserve the open list draft"
         );
+        press(&mut browser, Down);
+        let submitted = Cell::new(false);
+        browser.handle_key(
+            KeyEvent::from(Enter),
+            &Paging::default(),
+            &load,
+            |target, _, _| {
+                let EditKind::FixedChoices {
+                    changes: Some(changes),
+                    ..
+                } = &target.kind
+                else {
+                    return Err(io::Error::other("expected a direct item edit"));
+                };
+                assert_eq!(target.row_name, key);
+                assert_eq!(changes.baseline, [FieldValue::Text("@[notes.md]".into())]);
+                assert_eq!(
+                    changes.items,
+                    [(Some(0), FieldValue::Text("@[other.md]".into()))]
+                );
+                submitted.set(true);
+                Err(io::Error::other("keep the draft open"))
+            },
+        );
+        assert!(submitted.get());
+        press(&mut browser, Esc);
         for (row, field, inputs, expected) in [
             (
                 "property.inherit-value",
@@ -1003,7 +1412,7 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
                     assert!(matches!(target.kind, EditKind::LocalDeclaration {field: actual, ..} if actual == field));
                     assert_eq!((&*target.entry, &*target.field, &*target.row_name), ("entry", "owner", key));
                 } else {
-                    assert!(matches!(target.kind, EditKind::Declaration {field: actual, ..} if actual == field));
+                    assert!(matches!(target.kind.writer(), EditKind::Declaration {field: actual, ..} if *actual == field));
                     assert_eq!(target.field, key);
                 }
                 Err(io::Error::other("keep the draft open"))
@@ -1011,4 +1420,422 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
             press(&mut browser, Esc);
         }
     }
+}
+
+#[test]
+fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
+    use std::cell::RefCell;
+
+    use ardent_core::tags::DeclarationValue;
+    use ardent_core::view::FieldValue;
+
+    let saved = RefCell::new(vec!["first".to_owned(), "x,y".to_owned()]);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        let choices = saved
+            .borrow()
+            .iter()
+            .cloned()
+            .map(DeclarationValue::Text)
+            .collect();
+        let member = MemberDefinition::draft(ValueType::String, Some(choices), None);
+        doc.tag_definitions
+            .add_property("review", "state", member.clone())
+            .map_err(io::Error::other)?;
+        doc.declarations.insert((1, 2), "review.state".into());
+        doc.property_definitions
+            .insert("review.state".into(), member.property_definition());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["review.state"], &load);
+    press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["property.allowed-values"], &load);
+    press(&mut browser, Char('e'));
+    assert!(!browser.typing());
+    press(&mut browser, Char('a'));
+    press(&mut browser, Char('z'));
+    press(&mut browser, Esc);
+    assert_eq!(*saved.borrow(), ["first", "x,y"]);
+
+    let submit = |browser: &mut Browser, key, expected: &[&str]| {
+        browser.handle_key(
+            KeyEvent::from(key),
+            &Paging::default(),
+            &load,
+            |target, _, _| {
+                let EditKind::FixedChoices {
+                    changes: Some(changes),
+                    ..
+                } = &target.kind
+                else {
+                    return Err(io::Error::other("expected a fixed-choice edit"));
+                };
+                let next: Vec<_> = changes
+                    .items
+                    .iter()
+                    .map(|(_, item)| {
+                        let FieldValue::Text(text) = item else {
+                            unreachable!("string item")
+                        };
+                        text.clone()
+                    })
+                    .collect();
+                assert_eq!(next, expected);
+                *saved.borrow_mut() = next;
+                let (sender, pending) = mpsc::channel();
+                sender.send(Ok(None)).expect("live receiver");
+                Ok(pending)
+            },
+        );
+        assert!(browser.poll_save(&load));
+        assert_eq!(*saved.borrow(), expected);
+    };
+    browser.select_inspector_path(&["property.allowed-values"], &load);
+    press(&mut browser, Char('a'));
+    press(&mut browser, Char('z'));
+    submit(&mut browser, Enter, &["first", "x,y", "z"]);
+    browser.select_inspector_path(&["property.allowed-values", "@item/1"], &load);
+    press(&mut browser, Char('e'));
+    press(&mut browser, Char('!'));
+    submit(&mut browser, Enter, &["first", "x,y!", "z"]);
+    browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
+    submit(&mut browser, Char('d'), &["x,y!", "z"]);
+}
+
+#[test]
+fn rename_a_project_or_local_declaration_from_its_name_row() {
+    for local in [false, true] {
+        let owner = if local { "@self:entry" } else { "review" };
+        let original_key = format!("{owner}.state");
+        let saved = Cell::new(false);
+        let load = |_: &str| {
+            let mut doc = document(false)?;
+            let name = if saved.get() { "status" } else { "state" };
+            let key = format!("{owner}.{name}");
+            let member = MemberDefinition::Type(ValueType::String);
+            if local {
+                doc.tag_entries.insert(1, "entry".into());
+                doc.local_members.insert(
+                    "entry".into(),
+                    (1, [(name.into(), member.clone())].into_iter().collect()),
+                );
+            } else {
+                doc.tag_definitions
+                    .add_property(owner, name, member.clone())
+                    .map_err(io::Error::other)?;
+            }
+            Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("properties")[2]
+                .name = name.into();
+            doc.property_definitions
+                .insert(key.clone(), member.property_definition());
+            doc.declarations.insert((1, 2), key);
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&[&original_key], &load);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&["root.name"], &load);
+        press(&mut browser, Char('e'));
+        assert!(browser.typing());
+        for key in [Backspace, Char('u'), Char('s')] {
+            press(&mut browser, key);
+        }
+        browser.handle_key(
+            KeyEvent::from(Enter),
+            &Paging::default(),
+            &load,
+            |target, text, _| {
+                assert_eq!(text, "status");
+                assert_eq!(
+                    target.kind,
+                    EditKind::RenameProperty {
+                        member: MemberDefinition::Type(ValueType::String)
+                    }
+                );
+                assert_eq!(target.row_name, original_key);
+                assert_eq!(target.original, "state");
+                if local {
+                    assert_eq!(
+                        (&*target.entry, &*target.field, &*target.plugin),
+                        ("entry", "state", TAG_VIEW)
+                    );
+                } else {
+                    assert_eq!(
+                        (&*target.entry, &*target.field, &*target.plugin),
+                        ("tag-definitions", "review.state", "")
+                    );
+                }
+                saved.set(true);
+                let (sender, pending) = mpsc::channel();
+                sender.send(Ok(None)).expect("live receiver");
+                Ok(pending)
+            },
+        );
+        assert!(browser.poll_save(&load));
+        assert!(saved.get());
+        let screen = snapshot(&browser, 100, 40).0.join("\n");
+        assert!(screen.contains("> ⚬ name: status"), "{screen}");
+    }
+}
+
+#[test]
+fn the_builtin_property_name_has_no_rename_writer() {
+    let load = |_: &str| document(false);
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Down, 5, false, &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["root.type"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["root.name"], &load);
+    browser.key(Char('e'), 5, false, &load);
+    assert!(!browser.typing());
+}
+
+#[test]
+fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_uses = crate::PropertyUses::new(
+            |_| Ok(Default::default()),
+            |_| {
+                Ok(ardent_core::properties::InheritanceEffects {
+                    entities: vec!["notes.md".into()],
+                    ..Default::default()
+                })
+            },
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Down, 5, false, &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["review.priority"], &load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&["property.inherit-value"], &load);
+    for key in [Char('e'), KeyCode::Home, Enter] {
+        browser.key(key, 5, false, &load);
+    }
+    assert!(
+        snapshot(&browser, 110, 40)
+            .0
+            .join("\n")
+            .contains("Unlink 1 entity")
+    );
+    let (_sender, pending) = mpsc::channel();
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |_, text, _| {
+            assert_eq!(text, "false");
+            Ok(pending)
+        },
+    );
+    assert!(snapshot(&browser, 110, 40).0.join("\n").contains("Saving"));
+}
+
+#[test]
+fn delete_the_node_local_list_header_inline_after_confirmation() {
+    let deleted = Cell::new(false);
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_entries.insert(1, "entry".into());
+        if !deleted.get() {
+            let member = MemberDefinition::Type(ValueType::StringList);
+            let name = "words";
+            let key = "@self:entry.words";
+            doc.local_members.insert(
+                "entry".into(),
+                (1, [(name.into(), member.clone())].into_iter().collect()),
+            );
+            doc.property_definitions
+                .insert(key.into(), member.property_definition());
+            let rows = Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("fixture node");
+            doc.declarations.insert((1, rows.len()), key.into());
+            rows.push(Property {
+                name: name.into(),
+                value: r#"["a","a"]"#.into(),
+                inline: true,
+            });
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, KeyCode::Tab] {
+        press(&mut browser, key);
+    }
+    // The tags, type and priority rows in this fixture are hidden inline.
+    press(&mut browser, Char('d'));
+    let rows = snapshot(&browser, 110, 30).0;
+    let title = rows
+        .iter()
+        .position(|row| row.contains("Confirm deletion"))
+        .expect("confirmation dialog");
+    assert!(title > 0 && title < 15);
+    assert!(rows[title + 1].contains("│ Delete property words and its saved values?"));
+    assert!(rows[title + 3].contains("│ Enter confirm · Esc cancel"));
+    assert!(
+        !rows
+            .last()
+            .expect("message bar")
+            .contains("Delete property")
+    );
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+    press(&mut browser, Char('d'));
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
+        Err(io::Error::other("Deletion failed"))
+    });
+    let rows = snapshot(&browser, 110, 30).0;
+    assert!(
+        rows.last()
+            .expect("message bar")
+            .contains("Deletion failed")
+    );
+    assert_eq!(rows.join("\n").matches("Deletion failed").count(), 1);
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |target, _, _| {
+        assert_eq!(
+            target.kind,
+            EditKind::DeleteProperty {
+                member: MemberDefinition::Type(ValueType::StringList)
+            }
+        );
+        assert_eq!(
+            (
+                &*target.entry,
+                &*target.field,
+                &*target.row_name,
+                &*target.original
+            ),
+            ("entry", "words", "@self:entry.words", "words")
+        );
+        deleted.set(true);
+        let (sender, pending) = mpsc::channel();
+        sender.send(Ok(None)).expect("live receiver");
+        Ok(pending)
+    });
+    assert!(browser.poll_save(&load));
+    assert!(deleted.get());
+    assert!(
+        !snapshot(&browser, 100, 30)
+            .0
+            .join("\n")
+            .contains("no longer available")
+    );
+}
+
+#[test]
+fn only_the_declaring_tag_can_delete_its_property() {
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions: {review: {properties: {priority: list<integer>}}, urgent: {tags: [review]}}"
+        ).map_err(io::Error::other)?.tag_definitions;
+        let member = MemberDefinition::Type(ValueType::IntegerList);
+        let key = "review.priority";
+        let mut copied = editing_document("[7,7]")?
+            .edits
+            .remove(&(1, 2))
+            .expect("fixture target");
+        copied.field = key.into();
+        copied.row_name = key.into();
+        copied.plugin = TAG_VIEW.into();
+        copied.kind = EditKind::Tag {
+            declaration: ValueType::IntegerList,
+            original: ardent_core::view::FieldValue::Values(
+                vec![ardent_core::view::FieldValue::Integer(7); 2],
+            ),
+        };
+        doc.edits.insert((1, 2), copied);
+        doc.property_definitions
+            .insert(key.into(), member.property_definition());
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("fixture row")[2]
+            .value = "[7,7]".into();
+        doc.tags.insert(1, vec!["urgent".into()]);
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p')] {
+        press(&mut browser, key);
+    }
+    for key in ["root.type", "review.priority"] {
+        browser.select_inspector_path(&[key], &load);
+        press(&mut browser, Char('d'));
+        assert!(!browser.typing());
+    }
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["review.priority", "@item/0"], &load);
+    let removed = Cell::new(false);
+    browser.handle_key(
+        Char('d').into(),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert!(matches!(target.kind, EditKind::Tag { .. }));
+            assert_eq!(text, "[7]");
+            removed.set(true);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert!(removed.get());
+    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "urgent"], &load);
+    press(&mut browser, Char('t'));
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(!browser.typing());
+    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["root.tags", "review"], &load);
+    press(&mut browser, Char('t'));
+    browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property review.priority")
+    );
+    let submitted = Cell::new(false);
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |target, _, _| {
+        assert_eq!(
+            target.kind,
+            EditKind::DeleteProperty {
+                member: MemberDefinition::Type(ValueType::IntegerList)
+            }
+        );
+        assert_eq!(
+            (&*target.entry, &*target.field, &*target.original),
+            ("tag-definitions", "review.priority", "priority")
+        );
+        submitted.set(true);
+        Err(io::Error::other("test writer"))
+    });
+    assert!(submitted.get());
 }

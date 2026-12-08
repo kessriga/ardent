@@ -202,12 +202,17 @@ impl Selection {
             };
             return Ok(Preview::Outstanding { scope, properties });
         };
-        let (mut edit, outline, mut resolved) =
+        let (insertion, mut resolved) =
             self.scan_creation(&signature, &values, &source_bindings)?;
-        if let Some(choices) =
+        let source_insertion::Insertion {
+            mut edit,
+            outline,
+            moved,
+        } = insertion;
+        let references =
             self.reference_sources
-                .for_fields(&resolved.properties, &self.definitions, active)?
-        {
+                .for_fields(&resolved.properties, &self.definitions, active)?;
+        if let Some(choices) = references {
             choices
                 .apply(&mut resolved.properties, &self.definitions)
                 .map_err(io::Error::other)?;
@@ -227,7 +232,14 @@ impl Selection {
         }
         let stored = resolved.stored(&request.initialization)?;
         if !stored.is_empty() {
-            edit.stored = Some(creation_store::prepare(&self.tags, &outline, stored)?);
+            edit.stored = Some(creation_store::prepare(
+                &self.tags,
+                &outline,
+                stored,
+                references,
+                &moved,
+                &self.definitions,
+            )?);
         }
         Ok(Preview::Complete(edit))
     }
@@ -237,7 +249,7 @@ impl Selection {
         signature: &CreateSignature,
         values: &[String],
         source_bindings: &[PropertyBinding],
-    ) -> io::Result<(PreparedEdit, Outline, initialization::ResolvedFields)> {
+    ) -> io::Result<(source_insertion::Insertion, initialization::ResolvedFields)> {
         let index = self
             .index
             .ok_or_else(|| io::Error::other("The selected parent has no source"))?;
@@ -245,7 +257,7 @@ impl Selection {
             .plugin
             .prepare_create(&self.bytes, index, &signature.child_type, values)
             .map_err(io::Error::other)?;
-        let (edit, outline) = source_insertion::prepare(
+        let mut insertion = source_insertion::prepare(
             &self.file,
             &self.bytes,
             &self.outline,
@@ -254,19 +266,21 @@ impl Selection {
             insertion,
             &mut self.plugin,
         )?;
+        let edit = &insertion.edit;
+        let outline = &insertion.outline;
         let rows = self
             .plugin
-            .source_properties(&edit.bytes, &outline)
+            .source_properties(&edit.bytes, outline)
             .map_err(io::Error::other)?;
-        let composed = self.tags.compose_local(&outline, &self.definitions)?;
+        let composed = self.tags.compose_local(outline, &self.definitions)?;
         let scanned = initialization::ScannedCreation::new(
             &self.plugin,
-            &outline,
+            outline,
             composed.as_ref(),
             &rows,
             &self.definitions,
         );
-        let visible = composed.as_ref().unwrap_or(&outline);
+        let visible = composed.as_ref().unwrap_or(outline);
         creation_store::check_unassigned(
             &self.tags,
             &self.file,
@@ -276,7 +290,10 @@ impl Selection {
         )?;
         let defaults = self.creation_defaults(index, visible)?;
         let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
-        Ok((edit, composed.unwrap_or(outline), fields))
+        if let Some(composed) = composed {
+            insertion.outline = composed;
+        }
+        Ok((insertion, fields))
     }
 
     fn creation_defaults(&self, index: usize, visible: &Outline) -> io::Result<Defaults<'_>> {
@@ -311,6 +328,9 @@ impl Selection {
                 ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
                 ActionVerb::MoveNode => "move-node",
+                ActionVerb::UnsetValue => "unset-value",
+                ActionVerb::DeleteProperty => "delete-property",
+                ActionVerb::AppendListItem => "append-list-item",
                 ActionVerb::AddProperty => "add-property",
             },
             &request.arguments,

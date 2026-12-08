@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::property_style::reference_markers;
+use crate::value_choices::ValueChoices;
+use ardent_core::tags::ValueType;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -23,8 +25,16 @@ pub(crate) fn label(value: &str) -> String {
     }
 }
 
-pub(crate) fn choice_line(value: &str, focused: bool, orphans: &BTreeSet<String>) -> Line<'static> {
-    if !focused && let Some(line) = super::reference_preview_line(value, orphans) {
+pub(crate) fn choice_line(
+    kind: ValueType,
+    value: &str,
+    focused: bool,
+    orphans: &BTreeSet<String>,
+) -> Line<'static> {
+    if kind == ValueType::Reference
+        && !focused
+        && let Some(line) = super::reference_preview_line(value, orphans)
+    {
         return line;
     }
     Line::raw(label(value))
@@ -35,13 +45,14 @@ pub(super) fn values(
     pane: Rect,
     row: usize,
     column: usize,
-    (values, chosen): (&[String], usize),
+    choices: &ValueChoices,
     orphans: &BTreeSet<String>,
 ) {
+    let (values, chosen) = choices.options();
     let labels = values
         .iter()
         .enumerate()
-        .map(|(index, value)| choice_line(value, index == chosen, orphans))
+        .map(|(index, value)| choice_line(choices.kind, value, index == chosen, orphans))
         .chain(values.is_empty().then(|| "No allowed values".into()));
     draw(
         frame,

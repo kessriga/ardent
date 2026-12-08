@@ -178,7 +178,15 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (_, kind, description) = properties(owner).iter().find(|(id, _, _)| *id == key)?;
     Some(PropertyDefinition {
         description: Some((*description).into()),
-        required: matches!(key, "root.name" | "property.value-type"),
+        required: matches!(
+            key,
+            "root.name"
+                | "property.value-type"
+                | "property.required"
+                | "property.inline"
+                | "property.inherit-value"
+                | "action.enabled"
+        ),
         inherit_value: !matches!(key, "tag.final" | "root.description"),
         ..PropertyDefinition::new(*kind, false)
     })

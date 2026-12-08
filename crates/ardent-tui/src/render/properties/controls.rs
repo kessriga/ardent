@@ -3,15 +3,22 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::editor::PropertyCursor;
+use crate::inspector::ListControls;
 use crate::keymap::{Action, Keymap};
+
+pub(super) struct RowActions {
+    pub list: ListControls,
+    pub can_add_property: bool,
+    pub can_delete_property: bool,
+    pub can_edit_action: bool,
+}
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     body: Rect,
     cursor: &PropertyCursor,
     keymap: &Keymap,
-    can_add_property: bool,
-    can_edit_action: bool,
+    row: RowActions,
 ) -> Rect {
     if body.height <= 3 || body.width == 0 {
         return body;
@@ -22,7 +29,7 @@ pub(super) fn draw(
             return body;
         }
         vec![status]
-    } else if cursor.row_error().is_some() {
+    } else if cursor.error.is_some() {
         vec!["q/Esc close".into()]
     } else {
         let mut actions = vec![
@@ -31,10 +38,20 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
-        if can_add_property {
+        if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));
         }
-        if can_edit_action {
+        if row.list.can_append {
+            actions.push((Action::AppendListItem, "append item"));
+        }
+        if row.list.can_edit_item {
+            actions.push((Action::Edit, "edit item"));
+            actions.push((Action::DeleteProperty, "delete item"));
+        }
+        if row.can_delete_property {
+            actions.push((Action::DeleteProperty, "delete property"));
+        }
+        if row.can_edit_action {
             actions.push((Action::Edit, "edit"));
         }
         keymap.list_hints(&actions)

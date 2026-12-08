@@ -17,6 +17,7 @@ mod placement;
 mod placement_discovery;
 mod properties;
 mod property_actions;
+mod property_unsets;
 mod tags;
 
 struct Component;
@@ -100,6 +101,8 @@ guest::creation_drafts::export!(Component with_types_in guest::creation_drafts);
 guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
 #[cfg(target_arch = "wasm32")]
 guest::property_actions::export!(Component with_types_in guest::property_actions);
+#[cfg(target_arch = "wasm32")]
+guest::property_unsets::export!(Component with_types_in guest::property_unsets);
 #[cfg(target_arch = "wasm32")]
 guest::editable_properties::export!(Component with_types_in guest::editable_properties);
 

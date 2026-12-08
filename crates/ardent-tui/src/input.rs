@@ -68,13 +68,23 @@ impl Browser {
             self.show_key_hints = !self.show_key_hints;
             return false;
         }
-        if action == Some(Action::AddProperty) && context == Context::Inspector {
-            self.start_add_property();
-            return false;
+        if matches!(context, Context::Properties | Context::Inspector) {
+            let edit = match action {
+                Some(Action::AppendListItem) => Some('a'),
+                Some(Action::AddProperty) => Some('o'),
+                Some(Action::DeleteProperty) => Some('d'),
+                Some(Action::UnsetValue) => Some('x'),
+                _ => None,
+            };
+            if let Some(key) = edit {
+                self.edit_key(KeyCode::Char(key), submit);
+                return false;
+            }
         }
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
-        let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
+        let list_modal = inspecting
+            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_deletion());
         let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.multiline_name().is_some());
@@ -133,7 +143,11 @@ impl Browser {
                         cursor.inspections.pop();
                     }
                     Some(action @ (Action::PageUp | Action::PageDown)) => {
-                        scroll(&mut inspection.value.scroll, action, frame);
+                        if cursor.error.is_some() {
+                            scroll(&mut cursor.error_scroll, action, frame);
+                        } else {
+                            scroll(&mut inspection.value.scroll, action, frame);
+                        }
                     }
                     _ => {}
                 }
@@ -160,7 +174,7 @@ impl Browser {
             Some(action @ (Action::PageUp | Action::PageDown)) if context == Context::Editor => {
                 if self
                     .property_cursor()
-                    .is_some_and(|cursor| cursor.error.is_some())
+                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_deletion())
                 {
                     self.navigate(action, frame);
                 }
@@ -250,6 +264,19 @@ impl Browser {
         };
         if paging
             && self.focus == Focus::Outline
+            && let Screen::Unavailable {
+                previous: Some(page),
+                ..
+            } = &mut file.screen
+            && page.recovering_source_edit()
+            && let Some(cursor) = &mut page.cursor
+            && cursor.error.is_some()
+        {
+            scroll(&mut cursor.error_scroll, action, frame);
+            return;
+        }
+        if paging
+            && self.focus == Focus::Outline
             && !matches!(&file.screen, Screen::Outline(page) if page.cursor.is_some() || page.create.is_some())
             && let Some(failure) = self.refresh_failures.get_mut(&file.path)
         {
@@ -288,11 +315,7 @@ impl Browser {
             {
                 // Promote a suspended inline row, including its draft, to the full list.
                 if let Some(mut cursor) = page.cursor.take() {
-                    cursor.row = page
-                        .property_rows(page.tree.selected, PropertyList::Inline)
-                        .nth(cursor.row)
-                        .map_or(0, |(index, _)| index);
-                    cursor.list = PropertyList::Modal;
+                    page.promote_inline_cursor(&mut cursor);
                     page.cursor = Some(cursor);
                 }
                 return;
@@ -308,7 +331,7 @@ impl Browser {
             _ => {}
         }
         if let Some(cursor) = &mut page.cursor
-            && cursor.error.is_some()
+            && (cursor.error.is_some() || cursor.confirming_deletion())
         {
             if paging {
                 scroll(&mut cursor.error_scroll, action, frame);
@@ -366,6 +389,7 @@ impl Browser {
             more,
             width: 32,
             first_row: None,
+            ..Paging::default()
         };
         self.handle_key(KeyEvent::from(key), &frame, load, |_, _, _| {
             Err(io::Error::other("no save callback in navigation test"))

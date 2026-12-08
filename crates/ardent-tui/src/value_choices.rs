@@ -9,6 +9,59 @@ use crossterm::event::KeyCode;
 
 type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync;
 
+type LoadUses =
+    dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::ChoiceUses> + Send + Sync;
+
+type LoadInheritance = dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::InheritanceEffects>
+    + Send
+    + Sync;
+
+#[derive(Clone)]
+pub struct PropertyUses {
+    uses: Arc<LoadUses>,
+    inheritance: Arc<LoadInheritance>,
+}
+
+impl PropertyUses {
+    pub fn new(
+        uses: impl Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::ChoiceUses>
+        + Send
+        + Sync
+        + 'static,
+        inheritance: impl Fn(
+            &crate::EditTarget,
+        ) -> io::Result<ardent_core::properties::InheritanceEffects>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            uses: Arc::new(uses),
+            inheritance: Arc::new(inheritance),
+        }
+    }
+
+    pub(crate) fn load(
+        &self,
+        target: &crate::EditTarget,
+    ) -> io::Result<ardent_core::properties::ChoiceUses> {
+        (self.uses)(target)
+    }
+
+    pub(crate) fn inheritance(
+        &self,
+        target: &crate::EditTarget,
+    ) -> io::Result<ardent_core::properties::InheritanceEffects> {
+        (self.inheritance)(target)
+    }
+}
+
+impl Default for PropertyUses {
+    fn default() -> Self {
+        Self::new(|_| Ok(Default::default()), |_| Ok(Default::default()))
+    }
+}
+
 /// Supplies the eligible targets for a reference property in the current document snapshot.
 #[derive(Clone)]
 pub struct ReferenceChoices(Arc<LoadReferences>);
@@ -32,6 +85,7 @@ impl Default for ReferenceChoices {
 }
 
 pub(crate) struct ValueChoices {
+    pub(crate) kind: ValueType,
     values: Vec<String>,
     selected: usize,
 }
@@ -58,12 +112,29 @@ impl ValueChoices {
             (None, ValueType::Tag) => definitions.tag_names().map(str::to_owned).collect(),
             _ => return None,
         };
-        Some(Self::from_values(values, current))
+        Some(Self::from_values(kind, values, current))
     }
 
-    pub fn from_values(values: Vec<String>, current: &str) -> Self {
-        let selected = values.iter().position(|v| v == current).unwrap_or_default();
-        Self { values, selected }
+    pub fn from_values(kind: ValueType, values: Vec<String>, current: &str) -> Self {
+        let numeric_key = |text: &str| kind.parse(text).and_then(|v| kind.choice_key(&v));
+        let selected = values
+            .iter()
+            .position(|v| v == current)
+            .or_else(|| {
+                if kind != ValueType::Number {
+                    return None;
+                }
+                let key = numeric_key(current)?;
+                values
+                    .iter()
+                    .position(|v| numeric_key(v).as_ref() == Some(&key))
+            })
+            .unwrap_or_default();
+        Self {
+            kind,
+            values,
+            selected,
+        }
     }
 
     pub fn options(&self) -> (&[String], usize) {
@@ -81,6 +152,21 @@ impl ValueChoices {
 
     pub fn value(&self) -> Option<&str> {
         self.values.get(self.selected).map(String::as_str)
+    }
+
+    pub fn value_for<'a>(&'a self, original: &'a str) -> Option<&'a str> {
+        let selected = self.value()?;
+        if self.kind == ValueType::Number {
+            let key = |value: &str| {
+                self.kind
+                    .parse(value)
+                    .and_then(|v| self.kind.choice_key(&v))
+            };
+            if key(original).is_some_and(|original| key(selected).as_ref() == Some(&original)) {
+                return Some(original);
+            }
+        }
+        Some(selected)
     }
 
     pub fn navigate(&mut self, key: KeyCode) -> bool {
@@ -122,5 +208,18 @@ mod tests {
         empty.navigate(KeyCode::Down);
         assert_eq!(empty.value(), None);
         assert!(ValueChoices::new(ValueType::String, None, false, &tags, "").is_none());
+    }
+
+    #[test]
+    fn preselects_the_equivalent_number_with_either_signed_zero_spelling() {
+        for (current, choice) in [("-0", "0"), ("0", "-0")] {
+            let picker = ValueChoices::from_values(
+                ValueType::Number,
+                vec!["2".into(), choice.into()],
+                current,
+            );
+            assert_eq!(picker.value(), Some(choice));
+            assert_eq!(picker.value_for(current), Some(current));
+        }
     }
 }

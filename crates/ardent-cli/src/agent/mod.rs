@@ -207,7 +207,10 @@ fn choice_signature(choice: &ActionChoice) -> Value {
 }
 
 fn parameter(argument: &ActionParameter) -> Value {
-    let mut value = json!({"name":argument.name,"type":format!("{:?}",argument.value_type),"required":argument.required});
+    let mut value = json!({"name":argument.name,"type":format!("{:?}",argument.value_type.unconfigured()),"required":argument.required});
+    if argument.value_type != argument.value_type.unconfigured() {
+        value["value-type"] = json!(argument.value_type);
+    }
     if let Some(description) = &argument.description {
         value["description"] = json!(description);
     }

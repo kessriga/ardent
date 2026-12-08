@@ -112,6 +112,65 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 }
 
 #[test]
+fn required_reference_list_repair_checks_the_whole_draft_before_writing()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = sync::Project::new(root);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {links: {value-type: list<reference>, required: true, target-tag: markdown.file}}\n",
+    )?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry.properties = Default::default();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let old_marker = "@[notes.md#list.1]";
+    let old = FieldValue::Texts(vec![old_marker.into(), old_marker.into()]);
+    entry.fields.insert("review.links".into(), old.clone());
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::ReferenceList,
+            original: old.clone(),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "review.links".into(),
+        row_name: "review.links".into(),
+        original: ValueType::ReferenceList
+            .display(&old)
+            .ok_or("invalid reference fixture")?,
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    sync::run_at(&session, Run::Browse { verify: None }).map_err(|why| why.to_string())?;
+    let saved = fs::read(dir.join(TAG_PATH))?;
+    for draft in ["[]", r#"["@[notes.md]","@[notes.md#list.1]"]"#] {
+        assert!(save_edit(&session, &target, draft, &|| true).is_err());
+        assert_eq!(fs::read(dir.join(TAG_PATH))?, saved);
+    }
+    save_edit(
+        &session,
+        &target,
+        r#"["@[notes.md]","@[notes.md]"]"#,
+        &|| true,
+    )?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["review.links"],
+        FieldValue::Texts(vec!["@[notes.md]".into(); 2])
+    );
+    assert_eq!(saved.entries[0].refs.len(), 1);
+    assert_eq!(saved.entries[0].refs[0].path, "notes.md");
+    Ok(())
+}
+
+#[test]
 fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
@@ -741,7 +800,30 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         original: structure.action_revision(),
         ..node
     };
-    save_edit(&sync::Project::new(root), &target, "", &|| true)?;
+    let session = sync::Project::new(root);
+    let mut invalid = target.clone();
+    let EditKind::AddProperty { member, .. } = &mut invalid.kind else {
+        return Err("expected a property draft".into());
+    };
+    *member = MemberDefinition::draft(
+        ValueType::ReferenceList,
+        Some(vec![DeclarationValue::Text("@[missing.md]".into())]),
+        None,
+    );
+    let project_declaration = EditKind::AddProperty {
+        owner: PropertyOwner::Tag("review".into()),
+        member: member.clone(),
+    };
+    let config_before = fs::read(dir.join("config.yaml"))?;
+    for kind in [invalid.kind.clone(), project_declaration] {
+        invalid.kind = kind;
+        let why = save_edit(&session, &invalid, "", &|| true)
+            .expect_err("cannot restrict a declaration to an unknown target");
+        assert!(why.to_string().contains("@[missing.md]"), "{why}");
+        assert!(!dir.join(TAG_PATH).exists());
+        assert_eq!(fs::read(dir.join("config.yaml"))?, config_before);
+    }
+    save_edit(&session, &target, "", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     let entry = &saved.entries[0];
     assert!(entry.fields.is_empty());
@@ -766,6 +848,49 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         dir.join("config.yaml"),
     )?)?;
     assert_eq!(config.refs, entry.refs);
+    let both = MemberDefinition::draft(
+        ValueType::ReferenceList,
+        Some(
+            ["@[notes.md]", "@[notes.md#list.1]"]
+                .map(|v| DeclarationValue::Text(v.into()))
+                .into(),
+        ),
+        None,
+    );
+    let values = FieldValue::Texts(vec!["@[notes.md]".into(), "@[notes.md#list.1]".into()]);
+    let mut list = tag_target.clone();
+    list.field = "related-list".into();
+    list.row_name.clone_from(&list.field);
+    let EditKind::AddProperty { member, .. } = &mut list.kind else {
+        return Err("expected a property draft".into());
+    };
+    *member = both.clone();
+    save_edit(&session, &list, "", &|| true)?;
+    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
+        dir.join("config.yaml"),
+    )?)?;
+    assert_eq!(
+        config
+            .tag_definitions
+            .local_tag_field("review", "review.related-list")
+            .as_deref(),
+        Some(r#"["@[notes.md]","@[notes.md#list.1]"]"#)
+    );
+    list.entry = entry.id.clone().ok_or("missing entry id")?;
+    list.kind = EditKind::AddProperty {
+        owner: PropertyOwner::Node {
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+        },
+        member: both,
+    };
+    save_edit(&session, &list, "", &|| true)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(view.entries[0].fields["@self.related-list"], values);
+    assert!(!view.entries[0].fields.contains_key("@self.related"));
+    assert_eq!(view.entries[0].refs, config.refs);
+    assert_eq!(config.refs.len(), 2);
+
     Ok(())
 }
 
@@ -941,6 +1066,12 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let link = MemberDefinition::Type(ValueType::Reference);
     owner.properties.insert("note".into(), note.clone());
     owner.properties.insert("link".into(), link.clone());
+    let scores = MemberDefinition::Type(ValueType::IntegerList);
+    owner.properties.insert("scores".into(), scores.clone());
+    owner.fields.insert(
+        "@self.scores".into(),
+        FieldValue::Values(vec![FieldValue::Integer(3), FieldValue::Integer(5)]),
+    );
     let id = owner.id.clone().ok_or("missing test entry ID")?;
     let node = owner.anchor.link.path.clone();
     let target = |name: &str, member: &MemberDefinition, field, original: &str| EditTarget {
@@ -980,6 +1111,65 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let restriction = target("link", &link, PropertyTargetTag, "");
     assert!(save_edit(&session, &restriction, "markdown.checkbox", &|| true).is_err());
     assert_eq!(fs::read(&path)?, previous);
+
+    let max = ValueType::Integer
+        .setting_fields()
+        .iter()
+        .find(|setting| setting.name == "max")
+        .copied()
+        .ok_or("missing Integer max")?;
+    let setting =
+        ardent_core::properties::DeclarationField::type_setting(ValueType::IntegerList, max);
+    let bound = target("scores", &scores, setting, "");
+    assert!(save_edit(&session, &bound, "4", &|| true).is_err());
+    assert_eq!(fs::read(&path)?, previous);
+    save_edit(&session, &bound, "5", &|| true)?;
+    assert!(save_edit(&session, &bound, "9", &|| true).is_err());
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let configured = &saved.entries[0].properties["scores"];
+    let kind = configured
+        .property_definition()
+        .kind()
+        .ok_or("missing type")?;
+    assert_eq!(kind.setting_value(max).as_deref(), Some("5"));
+    assert_eq!(saved.entries[0].fields, current.fields);
+    save_edit(
+        &session,
+        &target("scores", configured, setting, "5"),
+        "",
+        &|| true,
+    )?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(
+        saved.entries[0].properties["scores"]
+            .property_definition()
+            .kind(),
+        Some(ValueType::IntegerList)
+    );
+    let after_clear = fs::read(&path)?;
+    let owner = &saved.entries[0].properties["scores"];
+    let result = save_edit(
+        &session,
+        &target("scores", owner, setting, ""),
+        "8",
+        &|| {
+            let staged = fs::read_dir(path.parent().expect("view directory"))
+                .expect("list staging directory")
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(".ardent-"));
+            if staged {
+                fs::write(root.join("notes.md"), "# Replaced owner\n")
+                    .expect("external source edit");
+            }
+            true
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("notes.md"))?,
+        "# Replaced owner\n"
+    );
+    assert_eq!(fs::read(&path)?, after_clear);
     Ok(())
 }
 

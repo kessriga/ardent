@@ -17,10 +17,22 @@ impl TagDefinitions {
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
         let (section, local) = match field {
-            PropertyDescription | PropertyInline | PropertyRequired | PropertyInheritValue
-            | PropertyTargetTag => {
+            PropertyDescription
+            | PropertyInline
+            | PropertyRequired
+            | PropertyInheritValue
+            | PropertyTargetTag
+            | ValueTypeSetting { .. } => {
                 let (section, member) = self.project_property_source(key)?;
-                if field == PropertyTargetTag && member.settings().0 != ValueType::Reference {
+                if let ValueTypeSetting { owner, setting } = field
+                    && (owner != member.settings().0.unconfigured()
+                        || !owner.setting_fields().contains(&setting))
+                {
+                    return None;
+                }
+                if field == PropertyTargetTag
+                    && member.settings().0.choice_kind() != ValueType::Reference
+                {
                     return None;
                 }
                 (section, member.local_declaration_value(field))
@@ -56,7 +68,7 @@ impl TagDefinitions {
             TagDescription => ("tag-definitions", self.custom.get(key)?.description.clone()),
             TagColor => (
                 "tag-definitions",
-                Some(self.custom.get(key)?.color.to_string()),
+                self.custom.get(key)?.color.map(|color| color.to_string()),
             ),
             TagShowWhenEmpty => {
                 let (section, local) = self.visibility_destination(key)?;
@@ -89,6 +101,28 @@ impl TagDefinitions {
             return Some(("tag-definitions", tag.show_when_empty));
         }
         Some(("tag-extensions", None))
+    }
+
+    pub fn own_empty_description(
+        &mut self,
+        key: &str,
+        field: DeclarationField,
+    ) -> Result<(), String> {
+        match field {
+            DeclarationField::TagDescription => {
+                self.custom
+                    .get_mut(key)
+                    .ok_or("missing custom tag")?
+                    .description = Some(String::new());
+            }
+            DeclarationField::PropertyDescription => {
+                self.project_member_mut(key)
+                    .ok_or("missing property declaration")?
+                    .own_empty_description();
+            }
+            _ => return Err(format!("{key} has no editable description")),
+        }
+        Ok(())
     }
 
     /// Apply one edit to the typed config so the writer can verify its YAML changes.
@@ -124,15 +158,16 @@ impl TagDefinitions {
             | PropertyDescription
             | PropertyRequired
             | PropertyInheritValue
-            | PropertyTargetTag => {
+            | PropertyTargetTag
+            | ValueTypeSetting { .. } => {
                 let (_, member) = self
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(field, value)?;
-                if field == PropertyTargetTag {
+                if matches!(field, PropertyTargetTag | ValueTypeSetting { .. }) {
                     let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
-                    self.validate_new_member(name, &updated)?;
+                    self.validate_member(name, &updated)?;
                 }
                 *self
                     .project_member_mut(key)
@@ -145,7 +180,10 @@ impl TagDefinitions {
                     .description = (!value.is_empty()).then(|| value.to_owned());
             }
             TagColor => {
-                let color = Rgb::try_from(value.to_owned()).map_err(|error| error.to_string())?;
+                let color = (!value.is_empty())
+                    .then(|| Rgb::try_from(value.to_owned()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
                 self.custom.get_mut(key).ok_or("missing custom tag")?.color = color;
             }
             TagShowWhenEmpty => {

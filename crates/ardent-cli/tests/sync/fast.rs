@@ -92,6 +92,37 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
 }
 
 #[test]
+fn rust_unset_ranges_preserve_adjacent_keywords_and_comments() -> TestResult {
+    use ardent_format::FormatPlugin;
+    let project = Project::new()?;
+    let mut plugin =
+        FormatPlugin::load(&project.path(".ardent"), "rust")?.ok_or("missing Rust format")?;
+    let source = b"pub async fn f() -> bool { true }\nfn g() -> /* keep */ bool { true }";
+    let outline = plugin.outline("a.rs", source)?;
+    let offers = plugin.property_unsets(source, &outline)?;
+    let mut actual = Vec::new();
+    for ((_, key), unset) in offers {
+        actual.push((key, &source[unset.removal], &source[unset.value]));
+    }
+    assert_eq!(
+        actual,
+        [
+            (
+                "rust.fn.return-type".into(),
+                b" -> bool".as_slice(),
+                b"bool".as_slice()
+            ),
+            (
+                "rust.vis-item.visibility".into(),
+                b"pub ".as_slice(),
+                b"pub".as_slice()
+            ),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn format_namespace_governs_catalog_outline_and_source_action_revisions() -> TestResult {
     use ardent_core::structure::Structure;
     use std::fs;
@@ -1056,7 +1087,7 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
     let cache = ".ardent/cache/verified/tags/rust.yaml";
     let current = fs::read_to_string(project.path(cache))?;
     let old = current
-        .replacen("schema: 9", "schema: 8", 1)
+        .replacen("schema: 1", "schema: 9", 1)
         .replace("final: true", "final: false");
     assert_ne!(old, current);
     project.write(cache, &old)?;

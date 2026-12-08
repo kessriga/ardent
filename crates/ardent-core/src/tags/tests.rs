@@ -461,7 +461,13 @@ tag-definitions:
     assert!(defs.action_verbs("root", &[])?.is_empty());
     assert!(defs.grants_property("root", &[], "root.name")?);
     for id in ["tag", "action", "argument", "property", "demo.mixin"] {
-        assert_eq!(defs.action_verbs(id, &[])?, [SetProperty, AddProperty]);
+        let mut expected = vec![SetProperty, AddProperty];
+        if id == "property" {
+            expected.push(ActionVerb::UnsetValue);
+            expected.push(ActionVerb::DeleteProperty);
+            expected.push(ActionVerb::AppendListItem);
+        }
+        assert_eq!(defs.action_verbs(id, &[])?, expected);
         let keys = defs.property_keys(id, &[])?;
         assert!(keys.iter().any(|key| key == "tag.children"));
     }
@@ -614,8 +620,8 @@ fn diamond_inheritance_and_edits_keep_per_node_values() -> Result<(), Box<dyn Er
     assert_eq!(
         node.tags,
         [
-            ("urgent".into(), Rgb(255, 0, 0)),
-            ("review".into(), Rgb(0, 0, 255))
+            ("urgent".into(), Some(Rgb(255, 0, 0))),
+            ("review".into(), Some(Rgb(0, 0, 255)))
         ]
     );
     assert_eq!(node.properties.len(), 2);
@@ -788,6 +794,25 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
     assert!(defs.assignment(&fields).is_err());
     fields.shift_remove("issue.priority");
     fields.insert("type".into(), FieldValue::Text("arbitrary".into()));
+    assert!(defs.assignment(&fields).is_err());
+    Ok(())
+}
+
+#[test]
+fn removing_and_reapplying_a_tag_keeps_its_typed_value() -> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml(CONFIG)?.tag_definitions;
+    let mut fields = Fields::from([("issue.priority".into(), FieldValue::Integer(3))]);
+    for _ in 0..2 {
+        let hidden = defs.assignment(&fields)?;
+        assert!(hidden.properties.is_empty());
+        assert!(!hidden.member_keys.iter().any(|key| key == "issue.priority"));
+        fields.insert("tags".into(), FieldValue::Texts(vec!["urgent".into()]));
+        let shown = defs.assignment(&fields)?;
+        assert_eq!(shown.properties.len(), 1);
+        assert_eq!(shown.properties[0].value, "3");
+        fields.shift_remove("tags");
+    }
+    fields.insert("issue.priority".into(), FieldValue::Flag(false));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -1641,6 +1666,28 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
 }
 
 #[test]
+fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<dyn Error>> {
+    let definitions = Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  review:\n    color: '#abcdef'\n    properties:\n      tag: {value-type: tag, allowed-values: []}",
+    )?
+    .tag_definitions;
+    assert!(definitions.needs_tag_catalog());
+    let tag = definitions.property_definition("review.tag").ok_or("tag")?;
+    assert!(tag.parse("review").is_some());
+    assert!(tag.parse("missing").is_none());
+    for (kind, input) in [
+        (ValueType::String, "later"),
+        (ValueType::Boolean, "false"),
+        (ValueType::Reference, "@[notes.md]"),
+    ] {
+        let declaration = MemberDefinition::draft(kind, Some(vec![]), None);
+        assert!(declaration.property_definition().parse(input).is_some());
+        assert_eq!(declaration.is_fixed_string(), kind == ValueType::String);
+    }
+    Ok(())
+}
+
+#[test]
 fn property_and_argument_rules_distinguish_types_and_empty_choices() {
     let mut property = PropertyDefinition::new("String", false);
     assert_eq!(
@@ -1686,4 +1733,40 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         );
         assert!(kind.parse_allowed("other.name", choices).is_none());
     }
+}
+
+#[test]
+fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: {value-type: {integer: {min: 1, max: 5}}}\n      scores: {value-type: {list: {integer: {min: 1, max: 5}}}}\n    fields: {review.score: 1, review.scores: [5, 1, 5]}\n";
+    let config = Config::from_yaml(source)?;
+    let defs = &config.tag_definitions;
+    let scalar = defs
+        .property_definition("review.score")
+        .ok_or("missing scalar")?;
+    let list = defs
+        .property_definition("review.scores")
+        .ok_or("missing list")?;
+    let kind = scalar.kind().ok_or("no scalar type")?;
+    assert_eq!(list.kind().and_then(ValueType::item_type), Some(kind));
+    assert_eq!(kind.to_string(), "Integer (min 1, max 5)");
+    assert!(scalar.reset_value("review.score").is_err());
+    assert_eq!(list.reset_value("review.scores")?, Some("[]"));
+    let wire = serde_json::to_value(MemberDefinition::Type(kind))?;
+    assert_eq!(
+        wire,
+        serde_json::json!({"value-type": {"integer": {"min": 1, "max": 5}}})
+    );
+    let restored: MemberDefinition = serde_json::from_value(wire)?;
+    assert_eq!(restored.property_definition(), scalar);
+    assert!(Config::from_yaml(&source.replace("review.score: 1", "review.score: 0")).is_err());
+    assert!(Config::from_yaml(&source.replace("[5, 1, 5]", "[5, 6, 5]")).is_err());
+    assert!(
+        Config::from_yaml(&source.replace(
+            "{value-type: {integer: {min: 1, max: 5}}}",
+            "{integer: {min: 1, max: 5}}"
+        ))
+        .is_err()
+    );
+    Ok(())
 }

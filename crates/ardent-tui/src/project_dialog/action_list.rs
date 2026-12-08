@@ -14,6 +14,7 @@ use crate::render::{self, Paging};
 
 pub(super) struct ActionList {
     entries: Vec<Entry>,
+    rejections: std::collections::BTreeMap<usize, String>,
     selected: usize,
 }
 
@@ -69,22 +70,29 @@ impl Entry {
             row,
             Self::detail(child, format!("name: {}", parameter.name)),
             Self::detail(child, format!("required: {}", parameter.required)),
-            Self::detail(child, format!("value-type: {:?}", parameter.value_type)),
+            Self::detail(child, format!("value-type: {}", parameter.value_type)),
         ];
         if let Some(constraint) = &parameter.constraint {
             rows.push(Self::detail(child, format!("constraint: {constraint}")));
         }
         if let Some(values) = &parameter.allowed_values {
-            if values.is_empty() {
-                rows.push(Self::detail(child, "allowed-values: []".into()));
+            let items: Vec<_> = values
+                .iter()
+                .filter_map(|value| parameter.value_type.choice_kind().display(value))
+                .collect();
+            let label = format!(
+                "allowed-values: {}",
+                crate::render::list_label(items.iter())
+            );
+            if items.is_empty() {
+                rows.push(Self::detail(child, label));
             } else {
-                rows.push(Self::branch(child, "allowed-values".into(), None));
-                rows.extend(values.iter().filter_map(|value| {
-                    parameter
-                        .value_type
-                        .display(value)
-                        .map(|value| Self::detail(child + 1, value))
-                }));
+                rows.push(Self::branch(child, label, None));
+                rows.extend(
+                    items
+                        .into_iter()
+                        .map(|value| Self::detail(child + 1, value)),
+                );
             }
         }
         rows
@@ -118,6 +126,7 @@ impl ActionList {
         choices: Vec<ActionChoice>,
     ) -> Self {
         let mut entries = Vec::new();
+        let mut rejections = std::collections::BTreeMap::new();
         for (verb, label) in [
             (ActionVerb::CreateNode, "create-node"),
             (ActionVerb::SetProperty, "set-property"),
@@ -143,6 +152,7 @@ impl ActionList {
                 (key, local)
             }));
             for choice in choices {
+                let branch = entries.len();
                 Self::push_choice(
                     &mut entries,
                     target,
@@ -152,7 +162,7 @@ impl ActionList {
                 if verb == ActionVerb::CreateNode
                     && let Some(reason) = actions.rejected_creations.get(&choice.declaration.target)
                 {
-                    entries.push(Entry::detail(2, reason.clone()));
+                    rejections.insert(branch, reason.clone());
                 }
             }
         }
@@ -206,6 +216,7 @@ impl ActionList {
         }
         Self {
             entries,
+            rejections,
             selected: 0,
         }
     }
@@ -248,7 +259,10 @@ impl ActionList {
         if !declaration.granted_by.is_empty() {
             entries.push(Entry::detail(
                 2,
-                format!("granted-by: {}", declaration.granted_by.join(", ")),
+                format!(
+                    "granted-by: {}",
+                    crate::render::list_label(declaration.granted_by.iter())
+                ),
             ));
         }
         entries.extend(arguments.flat_map(|arg| Entry::parameter(2, arg, arg.name.clone())));
@@ -270,6 +284,10 @@ impl ActionList {
                 };
                 Some(index)
             })
+    }
+
+    pub(super) fn selected_problem(&self) -> Option<&str> {
+        self.rejections.get(&self.selected).map(String::as_str)
     }
 
     pub(super) fn selected_invocation(&self) -> Option<&Invocation> {
@@ -506,6 +524,7 @@ mod tests {
         let mut list = ActionList {
             entries: Entry::parameter(1, &parameter, parameter.name.clone()),
             selected: 0,
+            rejections: Default::default(),
         };
         let (compact, _) = view(&list, 30, 2, 0);
         assert!(compact.contains("▸ value: Choose one.…"), "{compact}");

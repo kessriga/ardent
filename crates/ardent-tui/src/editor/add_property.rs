@@ -9,20 +9,27 @@ use crate::inspector::InspectionSubject;
 use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Page, Screen};
 
-const KINDS: &[ValueType] = &[
-    ValueType::String,
-    ValueType::Boolean,
-    ValueType::Integer,
-    ValueType::Number,
-    ValueType::Tag,
-    ValueType::Reference,
+const LIST_TYPES: &[ValueType] = &[
+    ValueType::StringList,
+    ValueType::BooleanList,
+    ValueType::IntegerList,
+    ValueType::NumberList,
+    ValueType::TagList,
+    ValueType::ReferenceList,
 ];
+
+fn scalar_names() -> impl Iterator<Item = String> {
+    LIST_TYPES
+        .iter()
+        .map(|kind| kind.choice_kind().type_name().to_owned())
+}
 
 #[derive(Default, PartialEq)]
 enum Field {
     #[default]
     Name,
     Kind,
+    ItemKind,
     Restriction,
     Option,
     TargetTag,
@@ -62,7 +69,7 @@ impl Page {
                 .position(|node| node.path == *path)
                 .ok_or("The inspected node has moved.")?,
             Some(InspectionSubject::Tag(_)) => self.tree.selected,
-            None if cursor.list == PropertyList::Modal => self.tree.selected,
+            None if cursor.list != PropertyList::Node => self.tree.selected,
             _ => return Err("Open a node or tag's property viewer to add a property.".into()),
         };
         let node = &doc.outline.nodes[index];
@@ -164,12 +171,10 @@ impl Page {
         };
         match self.declaration_target(&cursor) {
             Ok(target) => {
+                self.promote_inline_cursor(&mut cursor);
                 let mut draft = Draft::new(&target, preset, None);
                 draft.text.clear();
-                draft.caret = 0;
-                if preset == PropertyEditor::Vim {
-                    draft.mode = Mode::Insert;
-                }
+                (draft.mode, draft.caret) = Mode::for_field(preset, &draft.text);
                 draft.add_property = Some(DeclarationForm::default());
                 let (folds, group) = match cursor.inspections.last_mut() {
                     Some(entry) => {
@@ -224,19 +229,26 @@ impl Draft {
         if form.field != Field::Name {
             rows.push((
                 "property.value-type",
-                form.kind
-                    .map(|kind| format!("{kind:?}"))
-                    .unwrap_or_default(),
+                if form.field == Field::ItemKind {
+                    "List".into()
+                } else {
+                    form.kind
+                        .map(|kind| kind.type_name().to_owned())
+                        .unwrap_or_default()
+                },
             ));
         }
         match form.field {
+            Field::ItemKind => rows.push(("item type", String::new())),
             Field::Restriction => rows.push(("restriction", String::new())),
             Field::Option => {
                 let kind = form.kind?;
                 for option in &form.options {
                     rows.push((
                         "allowed value",
-                        kind.display(&option.clone().into()).unwrap_or_default(),
+                        kind.choice_kind()
+                            .display(&option.clone().into())
+                            .unwrap_or_default(),
                     ));
                 }
                 rows.push(("allowed value", String::new()));
@@ -250,16 +262,16 @@ impl Draft {
     pub(super) fn declaration_hint(&self) -> Option<&'static str> {
         let form = self.add_property.as_ref()?;
         Some(match form.field {
-            Field::Option => "Enter add value · Enter on empty save · Esc cancel",
-            Field::TargetTag => "Enter tag ID · Enter save · Esc cancel",
-            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm · Esc cancel",
-            Field::Kind => "j/k or ↑/↓ choose · Enter select · Esc cancel",
-            Field::Name => "Enter next · Esc cancel",
+            Field::Option => "Enter add value · Enter on empty save",
+            Field::TargetTag => "Enter tag ID · Enter save",
+            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm",
+            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select",
+            Field::Name => "Enter next",
         })
     }
 
     /// True once all declaration fields have been confirmed and this edit can be submitted.
-    pub(super) fn advance_declaration(&mut self) -> Result<bool, String> {
+    pub(super) fn advance_declaration(&mut self, preset: PropertyEditor) -> Result<bool, String> {
         let Some(form) = &mut self.add_property else {
             return Ok(true);
         };
@@ -276,23 +288,43 @@ impl Draft {
                 self.target.field = current.to_owned();
                 self.target.row_name = current.to_owned();
                 self.choices = Some(ValueChoices::from_values(
-                    KINDS.iter().map(|kind| format!("{kind:?}")).collect(),
+                    ValueType::TypeReference,
+                    scalar_names()
+                        .chain(std::iter::once("List".into()))
+                        .collect(),
                     "String",
                 ));
                 form.field = Field::Kind;
             }
-            Field::Kind => {
-                let kind = KINDS
+            Field::Kind if current == "List" => {
+                self.choices = Some(ValueChoices::from_values(
+                    ValueType::TypeReference,
+                    scalar_names().collect(),
+                    "String",
+                ));
+                form.field = Field::ItemKind;
+            }
+            Field::Kind | Field::ItemKind => {
+                let list = LIST_TYPES
                     .iter()
                     .copied()
-                    .find(|kind| format!("{kind:?}") == current)
+                    .find(|kind| kind.choice_kind().type_name() == current)
                     .ok_or("Choose a supported value type.")?;
+                let kind = if form.field == Field::ItemKind {
+                    list
+                } else {
+                    list.choice_kind()
+                };
                 form.kind = Some(kind);
                 let mut restrictions = vec!["Unrestricted".into(), "Fixed options".into()];
-                if kind == ValueType::Reference {
+                if kind.choice_kind() == ValueType::Reference {
                     restrictions.push("Target tag".into());
                 }
-                self.choices = Some(ValueChoices::from_values(restrictions, "Unrestricted"));
+                self.choices = Some(ValueChoices::from_values(
+                    ValueType::String,
+                    restrictions,
+                    "Unrestricted",
+                ));
                 form.field = Field::Restriction;
             }
             Field::Restriction if current == "Fixed options" => {
@@ -304,15 +336,19 @@ impl Draft {
                 self.choices = None;
             }
             Field::Option if !current.is_empty() => {
-                let value = form
-                    .kind
-                    .and_then(|kind| kind.parse(current))
+                let kind = form.kind.ok_or("Choose a value type.")?.choice_kind();
+                let value = kind
+                    .parse(current)
                     .ok_or("Enter a value of the declared type.")?;
-                let option = DeclarationValue::try_from(value)?;
-                if form.options.contains(&option) {
+                let key = kind.choice_key(&value);
+                if form
+                    .options
+                    .iter()
+                    .any(|option| kind.choice_key(&option.clone().into()) == key)
+                {
                     return Err("This option is already in the list.".into());
                 }
-                form.options.push(option);
+                form.options.push(DeclarationValue::try_from(value)?);
             }
             _ => {
                 if form.field == Field::TargetTag {
@@ -336,7 +372,7 @@ impl Draft {
             .and_then(ValueChoices::value)
             .unwrap_or_default()
             .into();
-        self.caret = self.text.len();
+        (self.mode, self.caret) = Mode::for_field(preset, &self.text);
         Ok(false)
     }
 }

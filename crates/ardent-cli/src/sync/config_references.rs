@@ -24,7 +24,7 @@ fn metadata(text: &str) -> io::Result<Vec<Reference>> {
         #[serde(default)]
         refs: Vec<Reference>,
     }
-    ardent_core::yaml::read::<Metadata>(text, 1)
+    ardent_core::yaml::read_project_record::<Metadata>(text)
         .map(|config| config.refs)
         .map_err(io::Error::other)
 }
@@ -170,7 +170,7 @@ impl Repair {
     }
 
     pub(super) fn publish(self, root: &Path, original: &str) -> io::Result<(String, Config)> {
-        definition_edit::publish(root, original, &self.text, &|| true)?;
+        definition_edit::publish(root, original, &self.text, || Ok(()))?;
         Ok((self.text, self.config))
     }
 }

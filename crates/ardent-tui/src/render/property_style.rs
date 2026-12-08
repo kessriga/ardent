@@ -11,6 +11,30 @@ use ratatui::text::{Line, Span};
 
 use super::{display, rgb};
 
+pub(crate) fn list_items(items: impl Iterator<Item = impl AsRef<str>>) -> String {
+    let mut label = String::new();
+    for (index, item) in items.enumerate() {
+        if index != 0 {
+            label.push_str(", ");
+        }
+        let value = item.as_ref();
+        if value.is_empty()
+            || value.contains([',', '[', ']', '"', '\\'])
+            || value.trim() != value
+            || value.chars().any(char::is_control)
+        {
+            label.push_str(&format!("{value:?}"));
+        } else {
+            label.push_str(value);
+        }
+    }
+    label
+}
+
+pub(crate) fn list_label(items: impl Iterator<Item = impl AsRef<str>>) -> String {
+    format!("[{}]", list_items(items))
+}
+
 pub(super) fn display_property<'a>(
     property: &'a Property,
     declaration: Option<&str>,
@@ -19,7 +43,35 @@ pub(super) fn display_property<'a>(
     if declaration == Some("root.type") && !property.name.is_empty() && !property.value.is_empty() {
         display.to_mut().value.insert(0, '#');
     }
+    if declaration == Some("root.tags") && !property.name.is_empty() {
+        display.to_mut().value = list_label(property.value.split_whitespace());
+    }
     display
+}
+
+/// Show empty lists and distinguish an empty String from the literal text "(empty)".
+pub(super) fn display_empty_value(
+    property: &mut Cow<'_, Property>,
+    doc: &crate::Document,
+    key: Option<&str>,
+    supplied_empty: bool,
+) {
+    if property.value.is_empty()
+        && key
+            .and_then(|key| doc.definition(key))
+            .is_some_and(|definition| definition.value_type.as_str().starts_with("List<"))
+        && !property.name.is_empty()
+    {
+        property.to_mut().value = "[]".into();
+    } else if supplied_empty
+        || (property.value == "(empty)"
+            && key
+                .and_then(|key| doc.definition(key))
+                .and_then(|d| d.kind())
+                == Some(ardent_core::tags::ValueType::String))
+    {
+        property.to_mut().value = super::dropdown::label(&property.value);
+    }
 }
 
 pub(super) const REFERENCE_COLOR: Rgb = Rgb(244, 154, 193);
@@ -174,16 +226,18 @@ impl PropertyStyle {
         description: &str,
         width: usize,
     ) -> Line<'static> {
-        self.preview_line(super::description_preview(label, description, width))
+        let text = format!("{label}: {}", super::printable(description));
+        self.preview(&text, width)
     }
 
-    pub fn preview_line(&self, preview: String) -> Line<'static> {
-        if let Some(text) = preview.strip_suffix('…') {
-            let mut line = self.line(text.into(), 0);
-            line.spans.push(Span::raw("…"));
-            return line;
+    pub fn preview(&self, text: &str, width: usize) -> Line<'static> {
+        if super::prefix(text, width) == text {
+            return self.line(text.into(), 0);
         }
-        self.line(preview, 0)
+        let dots = &"..."[..width.min(3)];
+        let mut line = self.line(super::prefix(text, width - dots.len()).into(), 0);
+        line.spans.push(Span::raw(dots));
+        line
     }
 
     pub fn line(&self, text: String, start: usize) -> Line<'static> {

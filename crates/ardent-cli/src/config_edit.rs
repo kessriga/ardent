@@ -2,6 +2,21 @@
 use yaml_edit::anchor_resolution::DocumentResolvedExt;
 use yaml_edit::{AsYaml, Document, Mapping, YamlNode, YamlValue};
 
+/// Keep the current schema header when saving a project configuration, preserving other uses of its old value.
+pub(crate) fn set_project_schema(doc: &Document) -> Result<(), String> {
+    let schema = doc
+        .get_resolved("schema")
+        .map_err(|error| error.to_string())?
+        .ok_or("missing project schema")?;
+    let current = i64::from(ardent_core::config::SCHEMA);
+    if schema != YamlValue::from(current) {
+        let root = doc.as_mapping().ok_or("expected a project mapping")?;
+        detach_aliases(doc, &root, "schema", || Ok(schema))?;
+        root.set("schema", current);
+    }
+    Ok(())
+}
+
 /// Give a shared section and its readers independent values before changing its entries.
 pub(crate) fn detach_aliases(
     doc: &Document,

@@ -17,6 +17,7 @@ pub enum DeclarationValue {
     Unsigned(u64),
     Number(u64),
     Flag(bool),
+    List(Vec<DeclarationValue>),
 }
 
 impl TryFrom<FieldValue> for DeclarationValue {
@@ -29,7 +30,18 @@ impl TryFrom<FieldValue> for DeclarationValue {
             FieldValue::Unsigned(v) => Ok(Self::Unsigned(v)),
             FieldValue::Number(v) if v.is_finite() => Ok(Self::Number(v.to_bits())),
             FieldValue::Flag(v) => Ok(Self::Flag(v)),
-            _ => Err("expected a string, Boolean or finite number"),
+            FieldValue::Texts(v) => Ok(Self::List(v.into_iter().map(Self::Text).collect())),
+            FieldValue::Values(v)
+                if !v
+                    .iter()
+                    .any(|item| matches!(item, FieldValue::Texts(_) | FieldValue::Values(_))) =>
+            {
+                v.into_iter()
+                    .map(Self::try_from)
+                    .collect::<Result<_, _>>()
+                    .map(Self::List)
+            }
+            _ => Err("expected a scalar or a flat list of finite scalar values"),
         }
     }
 }
@@ -48,6 +60,19 @@ impl DeclarationValue {
             Self::Unsigned(v) => FieldValue::Unsigned(*v),
             Self::Number(v) => FieldValue::Number(f64::from_bits(*v)),
             Self::Flag(v) => FieldValue::Flag(*v),
+            Self::List(items) => {
+                let texts: Option<Vec<_>> = items
+                    .iter()
+                    .map(|item| match item {
+                        Self::Text(text) => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                match texts {
+                    Some(texts) => FieldValue::Texts(texts),
+                    None => FieldValue::Values(items.iter().map(Self::value).collect()),
+                }
+            }
         }
     }
 }
@@ -61,6 +86,17 @@ pub struct ChildDefaultField {
     /// Value in the selected project's destination, for stale draft detection.
     pub local: Option<String>,
     pub section: &'static str,
+}
+
+impl ValueType {
+    pub fn display_child_default(self, value: &FieldValue) -> Option<String> {
+        if matches!(self, Self::Reference | Self::Tag)
+            && matches!(value, FieldValue::Text(s) if s.is_empty())
+        {
+            return Some(String::new());
+        }
+        self.display(value)
+    }
 }
 
 impl TagDefinitions {
@@ -110,13 +146,21 @@ impl TagDefinitions {
                 for (key, value) in fields {
                     let kind = self.child_default_kind(key).ok_or_else(||
                         format!("{owner}: child-defaults for {child:?} names unknown or read-only property {key:?}"))?;
-                    if kind
-                        .display(&value.value())
-                        .and_then(|text| self.declared_property_definition(key)?.parse(&text))
-                        .is_none()
+                    let definition = self
+                        .declared_property_definition(key)
+                        .ok_or("missing child property")?;
+                    let no_selection = !definition.required
+                        && matches!(kind, ValueType::Tag | ValueType::Reference)
+                        && matches!(value, DeclarationValue::Text(s) if s.is_empty());
+                    if !no_selection
+                        && kind
+                            .display(&value.value())
+                            .and_then(|text| definition.parse(&text))
+                            .is_none()
                     {
                         return Err(format!(
-                            "{owner}: {child:?} default {key:?} must have type {kind:?}"
+                            "{owner}: {child:?} default {key:?} must be a permitted {}",
+                            kind.type_name()
                         ));
                     }
                 }
@@ -131,9 +175,12 @@ impl TagDefinitions {
         key: &'a str,
     ) -> impl Iterator<Item = (&'a str, FieldValue)> {
         let fields = self
-            .custom
-            .iter()
+            .all_tag_fields()
             .filter_map(move |(id, tag)| Some((id.as_str(), tag.fields.get(key)?.value())));
+        let selection = self
+            .declared_property_definition(key)
+            .and_then(|def| def.kind())
+            .is_some_and(|kind| matches!(kind, ValueType::Tag | ValueType::Reference));
         let defaults = self
             .custom
             .iter()
@@ -144,9 +191,13 @@ impl TagDefinitions {
                     .map(|(id, tag)| (id, &tag.child_defaults)),
             )
             .flat_map(move |(owner, children)| {
-                children
-                    .values()
-                    .filter_map(move |values| Some((owner.as_str(), values.get(key)?.value())))
+                children.values().filter_map(move |values| {
+                    let value = values.get(key)?;
+                    if selection && matches!(value, DeclarationValue::Text(s) if s.is_empty()) {
+                        return None;
+                    }
+                    Some((owner.as_str(), value.value()))
+                })
             });
         fields.chain(defaults)
     }
@@ -259,11 +310,14 @@ impl TagDefinitions {
                         )
                     };
                     ChildDefaultField {
-                        value: values.get(&key).and_then(|v| kind.display(v)).or_else(|| {
-                            (key == "root.show-when-empty")
-                                .then(|| self.show_when_empty(child_type).to_string())
-                        }),
-                        local: local.and_then(|v| kind.display(&v.value())),
+                        value: values
+                            .get(&key)
+                            .and_then(|v| kind.display_child_default(v))
+                            .or_else(|| {
+                                (key == "root.show-when-empty")
+                                    .then(|| self.show_when_empty(child_type).to_string())
+                            }),
+                        local: local.and_then(|v| kind.display_child_default(&v.value())),
                         key,
                         kind,
                         section,
@@ -280,6 +334,52 @@ impl TagDefinitions {
         child: &str,
         key: &str,
         draft: &str,
+    ) -> Result<Option<FieldValue>, String> {
+        let value = if draft.is_empty() {
+            None
+        } else {
+            let value = self
+                .property_definition(key)
+                .and_then(|definition| definition.parse(draft))
+                .ok_or_else(|| format!("{key}: invalid child default"))?;
+            Some(DeclarationValue::try_from(value)?)
+        };
+        let stored = value.as_ref().map(DeclarationValue::value);
+        self.write_child_default(owner, child, key, value)?;
+        Ok(stored)
+    }
+
+    /// Take local ownership even when a String is empty or a Tag or Reference has no selection.
+    pub fn reset_child_default(
+        &mut self,
+        owner: &str,
+        child: &str,
+        key: &str,
+    ) -> Result<FieldValue, String> {
+        let definition = self
+            .property_definition(key)
+            .ok_or_else(|| format!("unknown property {key}"))?;
+        let value = match definition.reset_value(key)? {
+            Some(draft) => definition
+                .parse(draft)
+                .ok_or_else(|| format!("{key}: invalid child default"))?,
+            None => FieldValue::Text(String::new()),
+        };
+        self.write_child_default(
+            owner,
+            child,
+            key,
+            Some(DeclarationValue::try_from(value.clone())?),
+        )?;
+        Ok(value)
+    }
+
+    fn write_child_default(
+        &mut self,
+        owner: &str,
+        child: &str,
+        key: &str,
+        value: Option<DeclarationValue>,
     ) -> Result<(), String> {
         let field = self
             .child_default_fields(owner, child)
@@ -287,18 +387,9 @@ impl TagDefinitions {
             .ok_or_else(|| {
                 format!("{owner}: no writable child default for {child:?} and {key:?}")
             })?;
-        if draft.is_empty() && field.local.is_none() {
+        if value.is_none() && field.local.is_none() {
             return Ok(());
         }
-        let value = if draft.is_empty() {
-            None
-        } else {
-            let value = self
-                .property_definition(key)
-                .and_then(|definition| definition.parse(draft))
-                .ok_or_else(|| format!("{key}: expected {:?}", field.kind))?;
-            Some(DeclarationValue::try_from(value)?)
-        };
         let defaults = if field.section == "tag-extensions" {
             &mut self
                 .extensions

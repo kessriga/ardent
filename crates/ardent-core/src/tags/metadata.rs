@@ -5,9 +5,11 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
+use super::ValueType;
 use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions, builtins};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
+use crate::view::FieldValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationSource {
@@ -53,12 +55,18 @@ pub struct TagMetadata {
 impl TagDefinitions {
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
+        if self
+            .owned_empty_tag_fields(owner)
+            .is_some_and(|fields| fields.contains(key))
+        {
+            return None;
+        }
         self.local_tag_field(owner, key)
             .or_else(|| self.prototype_value(owner, &[], key))
     }
 
     pub fn local_tag_field(&self, owner: &str, key: &str) -> Option<String> {
-        let value = self.custom.get(owner)?.fields.get(key)?;
+        let value = self.tag_fields(owner)?.fields.get(key)?;
         self.declared_property_definition(key)?
             .kind()?
             .display(&value.value())
@@ -79,33 +87,53 @@ impl TagDefinitions {
                 }),
             "root.show-when-empty" => Some(self.visibility_from(type_tag, tags).value.to_string()),
             _ if key == "tag.color" || self.project_property_source(key).is_some() => {
-                let mut inherited = None;
-                self.visit_prototypes(
-                    Some(type_tag)
-                        .filter(|id| self.contains_tag(id))
-                        .into_iter()
-                        .chain(tags.iter().map(String::as_str)),
-                    |owner| {
-                        if let Some(tag) = self.custom.get(owner) {
-                            if key == "tag.color" {
-                                inherited = Some(tag.color.to_string());
-                            } else if let Some(value) = tag.fields.get(key) {
-                                inherited = definition
-                                    .kind()
-                                    .and_then(|kind| kind.display(&value.value()));
-                            }
-                        }
-                    },
-                )
-                .ok()?;
-                inherited
+                let value = self.prototype_field_value(type_tag, tags, key)?;
+                if key == "tag.color" {
+                    ValueType::String.display(&value)
+                } else {
+                    definition.kind()?.display(&value)
+                }
             }
             _ => builtins::default_value(key).map(str::to_owned),
         }
     }
 
+    /// The typed value supplied by the last provider in prototype order.
+    pub fn prototype_field_value(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        key: &str,
+    ) -> Option<FieldValue> {
+        if !self.declared_property_definition(key)?.inherit_value {
+            return None;
+        }
+        let mut inherited = None;
+        self.visit_prototypes(
+            Some(type_tag)
+                .filter(|id| self.contains_tag(id))
+                .into_iter()
+                .chain(tags.iter().map(String::as_str)),
+            |owner| {
+                if key == "tag.color" {
+                    if let Some(tag) = self.custom.get(owner) {
+                        inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
+                    }
+                } else if let Some(tag) = self.tag_fields(owner) {
+                    if tag.owned_empty.contains(key) {
+                        inherited = None;
+                    } else if let Some(value) = tag.fields.get(key) {
+                        inherited = Some(value.value());
+                    }
+                }
+            },
+        )
+        .ok()?;
+        inherited
+    }
+
     pub fn tag_color(&self, id: &str) -> Option<Rgb> {
-        self.custom.get(id).map(|tag| tag.color)
+        self.custom.get(id).and_then(|tag| tag.color)
     }
 
     pub fn has_required_tag_applications(&self) -> bool {
@@ -401,7 +429,7 @@ impl TagDefinitions {
             type_tag,
             tags,
             description: self.tag_description(id).map(String::from),
-            color: self.custom.get(id).map(|tag| tag.color),
+            color: self.custom.get(id).and_then(|tag| tag.color),
             is_final,
             show_when_empty: self.show_when_empty(id),
             edit_action: self.edit_action(id),

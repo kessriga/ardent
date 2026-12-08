@@ -9,6 +9,8 @@ use ardent_core::tags::{self, ChildDefaultField, PropertyDefinition, TagDefiniti
 
 mod actions;
 mod colors;
+mod lists;
+pub(crate) use lists::{ListControls, append_list_draft_row};
 mod sections;
 use super::{ActionOwner, InspectionRows};
 use crate::editor::{PropertyCursor, PropertyList};
@@ -30,6 +32,7 @@ pub(crate) struct Row<'a> {
     pub path: Vec<String>,
     pub declaration: Option<String>,
     pub node_property: Option<(usize, usize)>,
+    ordinary_list: Option<tags::ValueType>,
     contents: Contents,
     tag_leaf: bool,
 }
@@ -40,11 +43,16 @@ pub(crate) enum Contents {
     Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
+    LiteralText,
+    SuppliedEmpty,
     NodePath,
     ActionEnabled { key: String, node_path: String },
     Fields(Vec<Field>),
     InheritedActions(String),
     Definition(String, DeclarationField),
+    ValueType(tags::ValueType, Option<String>),
+    PropertyName(String),
+    FixedChoices(String, tags::ValueType, Vec<String>),
     TagField(String, tags::ValueType),
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
@@ -117,8 +125,10 @@ impl<'a> Row<'a> {
                 .cloned()
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
+        let ordinary_list = lists::ordinary_kind(doc, declaration.as_deref(), &contents);
         Self {
             section: None,
+            ordinary_list,
             property: Cow::Borrowed(field),
             root,
             path,
@@ -141,8 +151,9 @@ pub(crate) fn append_declaration_rows(
         path: vec![path],
         section,
         property: Cow::Owned(property(name, value)),
+        ordinary_list: None,
         declaration: None,
-        contents: Contents::Scalar,
+        contents: Contents::LiteralText,
         node_property: None,
         tag_leaf: false,
     };
@@ -155,6 +166,33 @@ pub(crate) fn append_declaration_rows(
 }
 
 impl Row<'_> {
+    pub(crate) fn supplied_empty_string(&self, doc: &Document) -> bool {
+        if !self.property.value.is_empty() {
+            return false;
+        }
+        if let Some(position) = self.node_property {
+            return doc.empty_strings.contains(&position);
+        }
+        match &self.contents {
+            Contents::SuppliedEmpty => {
+                self.declaration
+                    .as_deref()
+                    .and_then(|key| doc.definition(key))
+                    .and_then(|d| d.kind())
+                    == Some(tags::ValueType::String)
+            }
+            Contents::TagField(owner, tags::ValueType::String) => self
+                .declaration
+                .as_deref()
+                .and_then(|key| doc.tag_definitions.tag_property_value(owner, key))
+                .is_some(),
+            Contents::ChildDefault(_, _, field) => {
+                field.kind == tags::ValueType::String && field.value.is_some()
+            }
+            _ => false,
+        }
+    }
+
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
@@ -265,6 +303,22 @@ impl Row<'_> {
         })
     }
 
+    pub(crate) fn owned_property_key(&self, doc: &Document) -> Option<&str> {
+        let key = self.declaration.as_deref()?;
+        if let Some((node, _)) = self.node_property {
+            return doc
+                .local_declaration(key)
+                .filter(|(owner, _)| *owner == node)
+                .map(|_| key);
+        }
+        let Contents::TagField(owner, _) = &self.contents else {
+            return None;
+        };
+        (key.rsplit_once('.')?.0 == owner
+            && doc.tag_definitions.project_property_source(key).is_some())
+        .then_some(key)
+    }
+
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
         match &self.contents {
             Contents::Definition(owner, field) => Some((owner, *field)),
@@ -277,6 +331,18 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
+        if let Contents::FixedChoices(key, ..) | Contents::PropertyName(key) = &self.contents {
+            return doc.member_edit_target(key, selected, &self.property.value, |member| {
+                if matches!(self.contents, Contents::PropertyName(_)) {
+                    EditKind::RenameProperty { member }
+                } else {
+                    EditKind::FixedChoices {
+                        member,
+                        changes: None,
+                    }
+                }
+            });
+        }
         let (kind, section, key, row_name, original) =
             match (self.declaration_owner(), &self.contents) {
                 (Some((key, field)), _) if key.starts_with("@self:") => {
@@ -297,12 +363,13 @@ impl Row<'_> {
                 }
                 (_, Contents::TagField(owner, _)) => {
                     let key = self.declaration.as_ref()?;
+                    doc.tag_definitions.tag_field_kind(owner, key)?;
                     (
                         EditKind::TagField {
                             owner: owner.clone(),
                             local: doc.tag_definitions.local_tag_field(owner, key),
                         },
-                        "tag-definitions",
+                        doc.tag_definitions.tag_field_section(owner)?,
                         key.as_str(),
                         key.as_str(),
                         self.property.value.clone(),
@@ -343,21 +410,61 @@ impl Row<'_> {
         if self.tag_value().is_some() {
             return !self.tag_leaf;
         }
+        if self.ordinary_list.is_some() {
+            return !matches!(self.property.value.as_str(), "" | "[]");
+        }
+        if let Contents::FixedChoices(_, _, entries) | Contents::List(_, entries) = &self.contents {
+            return !entries.is_empty();
+        }
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::LiteralText
+                | Contents::SuppliedEmpty
                 | Contents::ActionEnabled { .. }
                 | Contents::ChildDefault(..)
                 | Contents::Definition(..)
+                | Contents::PropertyName(_)
                 | Contents::TagField(..)
         )
     }
 
-    pub(crate) fn is_list_summary(&self) -> bool {
+    pub(crate) fn literal_string_value(&self, doc: &Document) -> bool {
         matches!(
             self.contents,
-            Contents::List(..) | Contents::Children(_) | Contents::Fields(_)
-        )
+            Contents::LiteralText | Contents::FixedChoices(_, tags::ValueType::String, _)
+        ) || self.ordinary_list == Some(tags::ValueType::StringList)
+            || doc.literal_string_value(self.declaration.as_deref())
+    }
+
+    pub(crate) fn list_preview(&self) -> Option<String> {
+        if self.property.name.is_empty() || self.declaration.as_deref() == Some("root.tags") {
+            return None;
+        }
+        let items = match &self.contents {
+            Contents::FixedChoices(_, tags::ValueType::String, values) => values
+                .iter()
+                .map(|value| format!("{value:?}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Contents::FixedChoices(_, _, values) | Contents::List(_, values) => {
+                crate::render::list_items(values.iter())
+            }
+            Contents::Children(_) | Contents::Fields(_) => self.property.value.clone(),
+            _ => return None,
+        };
+        Some(format!("[{items}]"))
+    }
+
+    pub(crate) fn is_list_summary(&self) -> bool {
+        self.ordinary_list.is_some()
+            || matches!(
+                self.contents,
+                Contents::List(..)
+                    | Contents::FixedChoices(..)
+                    | Contents::Children(_)
+                    | Contents::Fields(_)
+            )
     }
 
     pub(crate) fn path_expanded(&self, folds: &Folds) -> Option<bool> {
@@ -394,6 +501,14 @@ impl Folds {
             .iter()
             .position(|key| key.starts_with("@actions/"))?;
         Some(&self.selected[..i])
+    }
+
+    pub(crate) fn selected_child_node(&self) -> Option<&str> {
+        self.selected
+            .windows(2)
+            .rev()
+            .find(|pair| pair[0].starts_with("@children/"))
+            .map(|pair| pair[1].as_str())
     }
 
     pub(crate) fn selected_action_child(&self) -> Option<&str> {
@@ -497,6 +612,40 @@ impl Folds {
     }
 }
 
+impl Document {
+    fn member_edit_target(
+        &self,
+        key: &str,
+        selected: usize,
+        original: &str,
+        kind: impl FnOnce(tags::MemberDefinition) -> EditKind,
+    ) -> Option<EditTarget> {
+        let (node, plugin, entry, field, member) =
+            if let Some((node, member)) = self.local_declaration(key) {
+                (
+                    node,
+                    tags::TAG_VIEW,
+                    self.tag_entries.get(&node)?.as_str(),
+                    key.rsplit_once('.')?.1,
+                    member,
+                )
+            } else {
+                let (section, member) = self.tag_definitions.project_property_source(key)?;
+                (selected, "", section, key, member)
+            };
+        Some(EditTarget {
+            kind: kind(member.clone()),
+            file: self.outline.nodes.first()?.label.clone(),
+            node: self.outline.nodes.get(node)?.path.clone(),
+            plugin: plugin.into(),
+            entry: entry.into(),
+            field: field.into(),
+            row_name: key.into(),
+            original: original.into(),
+        })
+    }
+}
+
 impl Page {
     pub(crate) fn fold_rows<'a>(
         &'a self,
@@ -550,6 +699,41 @@ impl Page {
             }
         }
         projection.rows
+    }
+
+    pub(crate) fn inline_owned_property(&self, cursor: &PropertyCursor) -> Option<&str> {
+        if cursor.list != PropertyList::Inline || !cursor.inspections.is_empty() {
+            return None;
+        }
+        let position = self.selected_node_property(cursor)?;
+        let key = self.document.declarations.get(&position)?;
+        self.document
+            .local_declaration(key)
+            .filter(|(node, _)| *node == position.0)
+            .map(|_| key.as_str())
+    }
+
+    pub(crate) fn delete_property_target(&self, cursor: &PropertyCursor) -> Option<EditTarget> {
+        let target = |key: &str| {
+            self.document.member_edit_target(
+                key,
+                self.tree.selected,
+                key.rsplit_once('.')?.1,
+                |member| EditKind::DeleteProperty { member },
+            )
+        };
+        let inspection = cursor.inspections.last();
+        if inspection.is_none() && cursor.list != PropertyList::Modal {
+            return target(self.inline_owned_property(cursor)?);
+        }
+        let (root, folds) = inspection.map_or((cursor.row, &cursor.folds), |entry| {
+            (entry.row, &entry.folds)
+        });
+        let rows = self.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
+        target(
+            rows.get(folds.position(&rows, root))?
+                .owned_property_key(&self.document)?,
+        )
     }
 
     pub(crate) fn selected_node_property(&self, cursor: &PropertyCursor) -> Option<(usize, usize)> {
@@ -727,11 +911,14 @@ impl<'a> Projection<'a, '_> {
 
     fn field(&mut self, root: usize, parent: &[String], field: Field, ancestors: &mut Vec<String>) {
         let (id, field, declaration, contents) = field;
+        let ordinary_list =
+            lists::ordinary_kind(&self.page.document, declaration.as_deref(), &contents);
         let mut path = parent.to_vec();
         path.push(id);
         self.append(
             Row {
                 root,
+                ordinary_list,
                 path,
                 section: None,
                 property: Cow::Owned(field),
@@ -775,7 +962,31 @@ impl<'a> Projection<'a, '_> {
             row.contents = contents;
         }
         let fields = match &mut row.contents {
+            _ if open && let Some(kind) = row.ordinary_list => {
+                lists::ordinary_fields(kind, &row.property.value)
+            }
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
+            Contents::ValueType(kind, owner) if open => kind
+                .setting_fields()
+                .iter()
+                .map(|&setting| {
+                    let contents = owner.as_ref().map_or(Contents::Scalar, |key| {
+                        Contents::Definition(
+                            key.clone(),
+                            DeclarationField::type_setting(*kind, setting),
+                        )
+                    });
+                    (
+                        setting.name.into(),
+                        property(
+                            setting.name,
+                            kind.setting_value(setting).unwrap_or_default(),
+                        ),
+                        None,
+                        contents,
+                    )
+                })
+                .collect(),
             Contents::Fields(fields) if open => std::mem::take(fields),
             Contents::Children(nodes) if open => nodes
                 .iter()
@@ -789,16 +1000,15 @@ impl<'a> Projection<'a, '_> {
                     )
                 })
                 .collect(),
+            Contents::FixedChoices(_, kind, entries) if open => {
+                lists::item_fields(*kind, entries.iter().map(String::as_str))
+            }
             Contents::List(kind, entries) if !entries.is_empty() => {
                 if open {
                     entries.iter().map(|id| kind.field(id)).collect()
                 } else {
                     vec![]
                 }
-            }
-            Contents::List(..) => {
-                row.contents = Contents::Scalar;
-                vec![]
             }
             Contents::DeclaredChild(owner, child) if open => {
                 child_fields(owner, child, &doc.tag_definitions)
@@ -839,12 +1049,21 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
+fn type_contents(kind: tags::ValueType, owner: Option<&str>) -> Contents {
+    if kind.setting_fields().is_empty() {
+        Contents::Scalar
+    } else {
+        Contents::ValueType(kind, owner.map(str::to_owned))
+    }
+}
+
 pub(super) fn property_fields(
     definition: PropertyDefinition,
     owner: &str,
     definitions: &TagDefinitions,
 ) -> Vec<Field> {
-    let kind = definition.kind();
+    let declared = definition.kind();
+    let kind = declared.map(tags::ValueType::choice_kind);
     let allowed = definition.allowed_values.as_ref().map(|values| {
         values
             .iter()
@@ -858,7 +1077,10 @@ pub(super) fn property_fields(
         .or_else(|| editable.then(String::new));
     let bindings = [
         ("root.description", description),
-        ("property.value-type", Some(definition.value_type)),
+        (
+            "property.value-type",
+            Some(definition.value_type.to_string()),
+        ),
         ("property.inline", Some(definition.inline.to_string())),
         (
             "property.inherit-value",
@@ -873,16 +1095,10 @@ pub(super) fn property_fields(
         ),
         (
             "property.allowed-values",
-            allowed
-                .as_ref()
-                .map(|values| {
-                    if values.is_empty() {
-                        "[]".into()
-                    } else {
-                        values.join(", ")
-                    }
-                })
-                .or_else(|| editable.then(String::new)),
+            Some(match allowed.as_deref() {
+                None | Some([]) => "[]".into(),
+                Some(values) => values.join(", "),
+            }),
         ),
         (
             "root.show-when-empty",
@@ -902,10 +1118,18 @@ pub(super) fn property_fields(
     .filter_map(|(key, value)| {
         let field = property(key, value?);
         let contents = if key == "property.allowed-values"
-            && kind == Some(tags::ValueType::Tag)
-            && allowed.as_ref().is_some_and(|ids| !ids.is_empty())
+            && (editable
+                || (kind.is_some() && allowed.as_ref().is_some_and(|items| !items.is_empty())))
         {
-            Contents::List(Items::Tags, allowed.clone().unwrap_or_default())
+            Contents::FixedChoices(
+                owner.into(),
+                kind.unwrap_or(tags::ValueType::String),
+                allowed.clone().unwrap_or_default(),
+            )
+        } else if key == "property.value-type"
+            && let Some(declared) = declared
+        {
+            type_contents(declared, editable.then_some(owner))
         } else {
             metadata_contents(&field, Some(key), owner)
         };
@@ -917,6 +1141,7 @@ pub(super) fn property_fields(
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
+        Some("root.name") => Contents::PropertyName(owner.into()),
         Some("root.type") => Contents::Tag(field.value.clone()),
         Some("root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
@@ -1048,6 +1273,12 @@ fn entity_fields(
             }
             _ => {
                 let (value, contents) = value_for(key);
+                let contents =
+                    if matches!(contents, Contents::Scalar) && value.as_deref() == Some("") {
+                        Contents::SuppliedEmpty
+                    } else {
+                        contents
+                    };
                 (value.unwrap_or_default(), contents)
             }
         };
@@ -1068,11 +1299,7 @@ fn declared_actions(
     definitions: &TagDefinitions,
 ) -> (String, Contents) {
     let actions = actions::declarations(owner, grants, definitions);
-    let summary = actions
-        .iter()
-        .map(|(_, p, _, _)| p.value.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let summary = crate::render::list_items(actions.iter().map(|(_, p, _, _)| &p.value));
     let contents = if actions.is_empty() {
         Contents::Scalar
     } else {
@@ -1135,10 +1362,15 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             meta.tags,
         ),
     );
-    if let Some(color) = meta.color {
+    if definitions
+        .declaration_edit(owner, DeclarationField::TagColor)
+        .is_some()
+    {
         add(
             "color",
-            color.to_string(),
+            meta.color
+                .map(|color| color.to_string())
+                .unwrap_or_default(),
             Some("tag.color"),
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );

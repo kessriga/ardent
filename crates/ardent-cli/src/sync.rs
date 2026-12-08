@@ -388,7 +388,10 @@ fn run_with_lock(
                 PropertyOwner::Node { type_tag, .. } => type_tag.as_str(),
             })
         }
-        Run::Edit { target, .. } if let EditKind::UnsetTag { type_tag, .. } = &target.kind => {
+        Run::Edit { target, .. }
+            if let EditKind::UnsetTag { type_tag, .. }
+            | EditKind::AssignedTags { type_tag, .. } = target.kind.writer() =>
+        {
             Some(type_tag.as_str()).filter(|id| id.contains('.'))
         }
         Run::Edit { target, .. } if matches!(target.kind, EditKind::UnsetStored { .. }) => {
@@ -430,7 +433,10 @@ fn run_with_lock(
             Run::Edit { target, .. }
                 if matches!(
                     target.kind,
-                    EditKind::AddProperty { .. }
+                    EditKind::FixedChoices { .. }
+                        | EditKind::RenameProperty { .. }
+                        | EditKind::DeleteProperty { .. }
+                        | EditKind::AddProperty { .. }
                         | EditKind::Declaration {
                             field: DeclarationField::PropertyTargetTag,
                             ..
@@ -471,8 +477,25 @@ fn run_with_lock(
     {
         let tracked = walk.files.iter().find(|file| file.path == target.file);
         let format = tracked.and_then(|file| plugins.get_mut(file.format));
-        match target.kind {
-            EditKind::Source { .. }
+        match target.kind.writer() {
+            EditKind::Declaration {
+                field: DeclarationField::PropertyInheritValue,
+                ..
+            } if target.original != value => {
+                views::inheritance::commit(&ardent_dir, &report, target, value, active)
+            }
+            EditKind::ChangeInheritance { .. } => {
+                Err(io::Error::other("Invalid nested inheritance edit"))
+            }
+            EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
+                views::rename::commit(&ardent_dir, &report, target, value, active)
+            }
+            EditKind::FixedChoices { .. } => {
+                views::choice_edit::commit(&ardent_dir, &report, target, active)
+            }
+            EditKind::ResetValue { .. }
+            | EditKind::UnsetValue { .. }
+            | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }
             | EditKind::NodeSource { .. }
@@ -481,6 +504,7 @@ fn run_with_lock(
             )),
             EditKind::Stored
             | EditKind::UnsetStored { .. }
+            | EditKind::AssignedTags { .. }
             | EditKind::Tag { .. }
             | EditKind::UnsetTag { .. }
             | EditKind::LocalDeclaration { .. }

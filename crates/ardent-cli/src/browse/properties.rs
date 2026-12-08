@@ -48,31 +48,35 @@ pub(super) fn hidden_empty_nodes(
     hidden
 }
 
+pub(super) struct PropertyProjection {
+    pub definitions: BTreeMap<String, PropertyDefinition>,
+    pub empty_strings: BTreeSet<(usize, usize)>,
+}
+
 pub(super) fn finish(
     structure: &Structure,
     details: &Details,
     tag_rows: &TagRows,
     defaults: &Defaults<'_>,
     view: &mut ViewProperties,
-) -> BTreeMap<String, PropertyDefinition> {
+) -> PropertyProjection {
     let properties = Arc::make_mut(&mut view.rows);
     let declarations = &mut view.declarations;
     let edits = &mut view.edits;
     let declared = |id: &String| view.view_declarations.get(id).unwrap_or(id).clone();
     let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
+    let mut empty_strings = BTreeSet::new();
     let mut type_members = BTreeMap::new();
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
         let local = tag_rows.local.get(&node);
         let definition_for = |key: &str| {
             if let Some(name) = key.strip_prefix("@self.") {
-                return Some(
-                    schema.resolve_member_choices(local?.get(name)?.property_definition()),
-                );
+                return Some(local?.get(name)?.property_definition());
             }
             schema
-                .property_definition(key)
+                .declared_property_definition(key)
                 .or_else(|| details.definitions.get(key).cloned())
         };
         let mut order = BTreeMap::new();
@@ -145,12 +149,21 @@ pub(super) fn finish(
             declarations.insert((node, rows.len()), "root.show-when-empty".into());
             rows.push(Property {
                 name: "show-when-empty".into(),
-                value: defaults.show_when_empty(node, &item.type_tag).to_string(),
+                value: if tag_rows
+                    .owned_empty
+                    .get(&node)
+                    .is_some_and(|keys| keys.contains("root.show-when-empty"))
+                {
+                    String::new()
+                } else {
+                    defaults.show_when_empty(node, &item.type_tag).to_string()
+                },
                 inline: false,
             });
         }
 
         // Placeholders exist only in the display document. Views and formulas consume the supplied values.
+        let mut missing = BTreeSet::new();
         let mut present = BTreeSet::new();
         let mut repeated = BTreeSet::new();
         for (_, id) in declarations.range((node, 0)..=(node, usize::MAX)) {
@@ -173,27 +186,34 @@ pub(super) fn finish(
                 edits.insert((node, rows.len()), target);
             }
             declarations.insert((node, rows.len()), key.clone());
+            let value = if tag_rows
+                .owned_empty
+                .get(&node)
+                .is_some_and(|keys| keys.contains(key))
+                || view.unset.owns_empty(node, key)
+            {
+                None
+            } else if key == "root.name" {
+                Some(item.name().to_owned())
+            } else {
+                defaults.value(node, key).map(str::to_owned).or_else(|| {
+                    schema.prototype_value(
+                        type_tag,
+                        tag_rows
+                            .labels
+                            .get(&node)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                        key,
+                    )
+                })
+            };
+            if value.is_none() {
+                missing.insert(rows.len());
+            }
             rows.push(Property {
                 name: key.clone(),
-                value: if key == "root.name" {
-                    item.name().to_owned()
-                } else {
-                    defaults
-                        .value(node, key)
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            schema.prototype_value(
-                                type_tag,
-                                tag_rows
-                                    .labels
-                                    .get(&node)
-                                    .map(Vec::as_slice)
-                                    .unwrap_or_default(),
-                                key,
-                            )
-                        })
-                        .unwrap_or_default()
-                },
+                value: value.unwrap_or_default(),
                 inline: definition.inline,
             });
         }
@@ -220,6 +240,7 @@ pub(super) fn finish(
                 row,
                 key,
                 edits.remove(&position),
+                !missing.contains(&index),
             ));
         }
         for key in order.keys() {
@@ -233,21 +254,53 @@ pub(super) fn finish(
                 .map(|(key, local)| (key.as_str(), local.as_str())),
         );
         entries.sort_by_key(|(rank, ..)| *rank);
-        for (_, mut row, key, edit) in entries {
+        for (_, mut row, key, edit, supplied) in entries {
             let position = (node, rows.len());
             if let Some(key) = key {
                 let declaration = declared(&key);
+                if declaration == "root.tags"
+                    && let Some(entry) = tag_rows.writable_entries.get(&node)
+                {
+                    let tags = tag_rows.authored.get(&node).cloned().unwrap_or_default();
+                    edits.insert(
+                        position,
+                        EditTarget {
+                            kind: EditKind::AssignedTags {
+                                type_tag: item.type_tag.clone(),
+                                fingerprint: item.fingerprint.clone(),
+                                original: tags.clone(),
+                                tags,
+                            },
+                            file: structure.outline.nodes[0].label.clone(),
+                            node: item.path.clone(),
+                            plugin: tags::TAG_VIEW.into(),
+                            entry: entry.clone(),
+                            field: "root.tags".into(),
+                            row_name: "root.tags".into(),
+                            original: row.value.clone(),
+                        },
+                    );
+                }
                 let local_key = declaration.strip_prefix("@self.").and_then(|name| {
                     tag_rows
                         .writable_entries
                         .get(&node)
                         .map(|id| format!("@self:{id}.{name}"))
                 });
-                if let Entry::Vacant(slot) =
-                    definitions.entry(local_key.clone().unwrap_or_else(|| declaration.clone()))
+                let definition_key = local_key.clone().unwrap_or_else(|| declaration.clone());
+                if let Entry::Vacant(slot) = definitions.entry(definition_key.clone())
                     && let Some(definition) = definition_for(&declaration)
                 {
                     slot.insert(definition);
+                }
+                if supplied
+                    && row.value.is_empty()
+                    && definitions
+                        .get(&definition_key)
+                        .and_then(PropertyDefinition::kind)
+                        == Some(tags::ValueType::String)
+                {
+                    empty_strings.insert(position);
                 }
                 let label_key = if repeated.contains(&declaration) {
                     &key
@@ -268,7 +321,10 @@ pub(super) fn finish(
             rows.push(row);
         }
     }
-    definitions
+    PropertyProjection {
+        definitions,
+        empty_strings,
+    }
 }
 
 /// Attach typed write targets after placeholder rows have acquired their effective display values.
@@ -402,7 +458,7 @@ tag-definitions:
             declarations,
             view_declarations: Default::default(),
         };
-        finish(
+        let projection = finish(
             &structure,
             &Details::default(),
             &TagRows {
@@ -427,6 +483,12 @@ tag-definitions:
             ),
             &mut view,
         );
+        let explicit_empty: Vec<_> = projection
+            .empty_strings
+            .iter()
+            .map(|pos| view.declarations[pos].as_str())
+            .collect();
+        assert_eq!(explicit_empty, ["review.note"]);
         let properties = view.rows;
         let shown: Vec<_> = properties[&0]
             .iter()

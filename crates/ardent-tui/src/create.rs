@@ -151,15 +151,11 @@ impl Draft {
         fields.selected = true;
     }
 
-    pub(super) fn value_choices(&self) -> Option<(&[String], usize)> {
+    pub(super) fn value_choices(&self) -> Option<&ValueChoices> {
         let Step::Fields(_, fields) = &self.step else {
             return None;
         };
-        fields
-            .choices
-            .get(fields.focus)?
-            .as_ref()
-            .map(ValueChoices::options)
+        fields.choices.get(fields.focus)?.as_ref()
     }
 
     pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
@@ -199,11 +195,15 @@ impl Draft {
             "optional"
         };
         let mut help = format!(
-            "@create-node {}  {} ({:?}, {requirement})",
-            signature.child_type, argument.declaration, argument.value_type
+            "@create-node {}  {} ({}, {requirement})",
+            signature.child_type,
+            argument.declaration,
+            argument.value_type.type_name()
         );
         if self.value_choices().is_some() {
             help.push_str(" — j/k or ↑/↓ choose · Enter preview · Tab next field");
+        } else if argument.value_type.item_type().is_some() {
+            help.push_str(" — enter a JSON array");
         } else if argument.value_type == ValueType::String {
             help.push_str(" — Alt+Enter newline");
         }
@@ -214,10 +214,10 @@ impl Draft {
         if let Some(values) = &argument.allowed_values {
             let choices = values
                 .iter()
-                .filter_map(|value| argument.value_type.display(value))
+                .filter_map(|value| argument.value_type.choice_kind().display(value))
                 .collect::<Vec<_>>();
             help.push_str(" — allowed: ");
-            help.push_str(&choices.join(", "));
+            help.push_str(&crate::render::list_label(choices.iter()));
         }
         if let Some(constraint) = &argument.constraint {
             help.push_str(" — ");
@@ -281,7 +281,14 @@ impl Draft {
                                 (!value.is_empty()).then_some(value.as_str())
                             };
                             let mut line = value
-                                .map(|value| render::dropdown::choice_line(value, focused, orphans))
+                                .map(|value| {
+                                    render::dropdown::choice_line(
+                                        choices.kind,
+                                        value,
+                                        focused,
+                                        orphans,
+                                    )
+                                })
                                 .unwrap_or_default();
                             line.spans.insert(0, Span::raw(label));
                             return vec![line];

@@ -10,7 +10,7 @@ use crate::outline::Outline;
 use crate::yaml::{self, ReadError};
 
 /// The schema version of structure files that this Ardent reads and writes.
-pub const SCHEMA: u32 = 3;
+pub const SCHEMA: u32 = 1;
 
 /// What a sync compares to decide whether a structure is current (decision-2): the size, time, and hash of the source
 /// file, and the format plugin that built the outline.
@@ -130,7 +130,7 @@ impl Engine {
     }
 }
 ";
-    const ENGINE_STRUCTURE: &str = "schema: 3
+    const ENGINE_STRUCTURE: &str = "schema: 1
 stamp:
   size: 188
   mtime: 2026-11-20T08:15:42.123456789Z
@@ -228,12 +228,12 @@ nodes:
 
     #[test]
     fn rejects_an_unknown_schema() {
-        let text = ENGINE_STRUCTURE.replace("schema: 3", "schema: 7");
+        let text = ENGINE_STRUCTURE.replace("schema: 1", "schema: 7");
         assert!(matches!(
             Structure::from_yaml(&text),
             Err(ReadError::UnknownSchema(Some(7)))
         ));
-        let text = ENGINE_STRUCTURE.replace("schema: 3\n", "");
+        let text = ENGINE_STRUCTURE.replace("schema: 1\n", "");
         assert!(matches!(
             Structure::from_yaml(&text),
             Err(ReadError::UnknownSchema(None))

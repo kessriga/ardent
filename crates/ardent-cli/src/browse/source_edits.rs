@@ -204,6 +204,8 @@ mod tests {
         };
         let mut doc = Document {
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             tag_entries: Default::default(),
             local_members: Default::default(),
@@ -217,6 +219,7 @@ mod tests {
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

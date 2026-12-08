@@ -67,6 +67,9 @@ pub(crate) enum Action {
     ToggleProperties,
     CreateChild,
     AddProperty,
+    AppendListItem,
+    DeleteProperty,
+    UnsetValue,
     Delete,
     AskAgent,
     ShowProperties,
@@ -274,7 +277,7 @@ impl Command {
                     && matches!(self.action, ShowProperties | PageUp | PageDown));
         }
         match self.action {
-            ToggleGroup | ToggleGroups | AddProperty => false,
+            ToggleGroup | ToggleGroups => false,
             ToggleHints => context != Context::Editor,
             FocusExplorer => context != Context::Explorer,
             FocusLastRight => context == Context::Explorer,
@@ -369,7 +372,10 @@ const COMMANDS: &[Command] = bindings! {
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
     }
     "properties" {
+        "unset_value" => UnsetValue [key(Char('x'))],
+        "append_list_item" => AppendListItem [key(Char('a'))],
         "add_property" => AddProperty [key(Char('o'))],
+        "delete_property" => DeleteProperty [key(Char('d'))],
         "show_tag" => ShowTag [key(Char('t'))],
         "fold" => Fold [key(Char('h')), key(ArrowLeft)],
         "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
@@ -596,15 +602,26 @@ mod tests {
     #[test]
     fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
         let map = Keymap::default();
-        for (letter, action) in [('a', ShowActions), ('o', CreateChild), ('d', Delete)] {
+        for (letter, action, property_action) in [
+            ('a', ShowActions, Some(AppendListItem)),
+            ('o', CreateChild, Some(AddProperty)),
+            ('d', Delete, Some(DeleteProperty)),
+        ] {
             let key = KeyEvent::from(Char(letter));
             assert_eq!(map.resolve(Context::Outline, key), Some(action));
-            assert_eq!(map.resolve(Context::Properties, key), None);
+            assert_eq!(map.resolve(Context::Properties, key), property_action);
+            assert_eq!(map.resolve(Context::Inspector, key), property_action);
         }
         let mut prefs = BrowserPreferences::default();
         remap(&mut prefs, "outline", "show_actions", "x");
         remap(&mut prefs, "outline", "delete", "D");
+        remap(&mut prefs, "properties", "append_list_item", "A");
         let map = Keymap::new(&prefs)?;
+        for context in [Context::Inspector, Context::Properties] {
+            assert_eq!(map.resolve(context, Char('a').into()), None);
+            assert_eq!(map.resolve(context, Char('A').into()), Some(AppendListItem));
+            assert_eq!(map.resolve(context, Char('o').into()), Some(AddProperty));
+        }
         assert_eq!(
             map.resolve(Context::Outline, KeyEvent::from(Char('x'))),
             Some(ShowActions)

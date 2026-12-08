@@ -136,14 +136,14 @@ fn oversized_rewrite_preserves_previous_file_and_accepts_exact_limit() -> TestRe
 
     assert!(
         stored
-            .save_with_limit(root, path, view.clone(), path, text.len() - 1)
+            .save_checked(root, path, view.clone(), text.len() - 1, || Ok(()))
             .is_err()
     );
     assert_eq!(fs::read_to_string(root.join(path))?, ENTRY);
     assert_eq!(stored.digest, previous);
     assert_eq!(stored.view, parse(ENTRY.as_bytes())?);
 
-    stored.save_with_limit(root, path, view.clone(), path, text.len())?;
+    stored.save_checked(root, path, view.clone(), text.len(), || Ok(()))?;
     assert_eq!(fs::read_to_string(root.join(path))?, text);
     assert_eq!(stored.view, view);
     Ok(())

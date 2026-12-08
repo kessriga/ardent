@@ -7,7 +7,7 @@ mod formula;
 mod pane_hints;
 mod properties;
 mod property_style;
-pub(crate) use property_style::reference_preview_line;
+pub(crate) use property_style::{list_items, list_label, reference_preview_line};
 mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
@@ -21,7 +21,7 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyCursor, PropertyList};
@@ -35,16 +35,31 @@ pub(super) struct Paging {
     pub width: usize,
     pub first_row: Option<usize>,
     pub more: bool,
+    pub dialog_error: Option<ErrorPage>,
+}
+
+pub(super) struct ErrorPage {
+    pub previous: usize,
+    pub next: Option<usize>,
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
-        let area = frame.area();
-        draw_panes(frame, area, browser);
-        return dialog.draw(frame, area, browser);
-    }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
+    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
+        let mut dialog_page = dialog.draw(frame, area, browser, dialog.scroll);
+        dialog_page.dialog_error =
+            status_paging
+                .filter(|_| dialog.problem().is_some())
+                .map(|page| {
+                    let start = page.first_row.unwrap_or(dialog.error_scroll);
+                    ErrorPage {
+                        previous: start.saturating_sub(page.page_height),
+                        next: page.more.then(|| start.saturating_add(page.page_height)),
+                    }
+                });
+        return dialog_page;
+    }
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
@@ -55,8 +70,13 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && let Some(draft) = &cursor.draft
         && draft.value_choices().is_none()
     {
+        if let Some(question) = draft.delete_confirmation() {
+            let question_page = delete_confirmation(frame, area, question, draft, cursor);
+            return status_paging.unwrap_or(question_page);
+        }
         if let Some(name) = draft.multiline_name() {
-            paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
+            formula::draw(frame, area, draft, name, browser.show_key_hints);
+            paging = Paging::default();
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
@@ -71,6 +91,76 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         }
     }
     status_paging.unwrap_or(paging)
+}
+
+fn delete_confirmation(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    question: &str,
+    draft: &Draft,
+    cursor: &PropertyCursor,
+) -> Paging {
+    let width = screen.width.min(56);
+    let border_width = if screen.height >= 5 && width >= 3 {
+        2
+    } else {
+        0
+    };
+    let content_width = width - border_width;
+    let left_padding = u16::from(content_width > 1);
+    let inner_width = usize::from((content_width - left_padding).max(1));
+    let hint = if draft.saving() {
+        "Deleting…"
+    } else if screen.width < 26 && screen.height < 6 {
+        "Enter/Esc"
+    } else {
+        "Enter confirm · Esc cancel"
+    };
+    let messages = || wrapped(question, inner_width).map(Line::from);
+    let hints: Vec<_> = wrapped(hint, inner_width).map(Line::from).collect();
+    let height =
+        (messages().take(7).count() + hints.len() + 3).min(usize::from(screen.height)) as u16;
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
+    let body = if height >= 5 {
+        pane_with_border(
+            frame,
+            area,
+            Line::from(" Confirm deletion "),
+            Style::default().fg(Color::Yellow),
+        )
+    } else {
+        area
+    };
+    let body = Rect {
+        x: body.x + left_padding,
+        width: body.width - left_padding,
+        ..body
+    };
+    let footer_height = (hints.len() as u16).min(body.height.saturating_sub(1));
+    let [message, footer] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(body);
+    frame.render_widget(Paragraph::new(hints), footer);
+    let scroll = if cursor.error.is_some() {
+        0
+    } else {
+        cursor.error_scroll
+    };
+    let mut rows = messages().skip(scroll).peekable();
+    if scroll > 0 && rows.peek().is_none() {
+        let start = messages()
+            .count()
+            .saturating_sub(usize::from(message.height));
+        let mut paging = page(frame, message, messages().skip(start));
+        paging.first_row = Some(start);
+        return paging;
+    }
+    page(frame, message, rows)
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
@@ -264,30 +354,6 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     source_content(frame, body, open, browser)
 }
 
-fn modal_errors(
-    frame: &mut Frame<'_>,
-    body: Rect,
-    error: Option<&str>,
-    scroll: usize,
-) -> (Rect, Paging) {
-    let Some(error) = error else {
-        return (body, Paging::default());
-    };
-    let height = wrapped(error, body.width.into())
-        .take(usize::from((body.height / 2).max(1)))
-        .count();
-    let [editor, errors] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(height as u16)]).areas(body);
-    let paging = page(
-        frame,
-        errors,
-        wrapped(error, errors.width.into())
-            .skip(scroll)
-            .map(|line| Line::styled(line, Color::Red)),
-    );
-    (editor, paging)
-}
-
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {
     source::draw(
         frame,
@@ -436,7 +502,7 @@ fn outline_indent(depth: usize, width: usize) -> usize {
 fn inline_property_prefix(indent: usize, width: usize) -> String {
     format!(
         "{}{PROPERTY_MARKER} ",
-        " ".repeat((indent + 2).min(width.saturating_sub(3)))
+        " ".repeat((indent + 2).min(width.saturating_sub(6)))
     )
 }
 
@@ -458,7 +524,8 @@ fn outline_line(
             .cursor
             .as_ref()
             .filter(|_| focused)
-            .and_then(|cursor| cursor.draft.as_ref());
+            .and_then(|cursor| cursor.draft.as_ref())
+            .filter(|draft| draft.delete_confirmation().is_none());
         let read_only = !open.document.edits.contains_key(&(index, row));
         let declaration = open
             .document
@@ -466,7 +533,18 @@ fn outline_line(
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
         let mut display = property_style::display_property(property, declaration);
-        let colors = if focused {
+        if draft.is_none() {
+            property_style::display_empty_value(
+                &mut display,
+                &open.document,
+                declaration,
+                open.document.empty_strings.contains(&(index, row)),
+            );
+        }
+        let colors = if focused
+            || !display.value.contains("@[")
+            || open.document.literal_string_value(declaration)
+        {
             Vec::new()
         } else {
             property_style::compact_references(&mut display, &open.document.orphaned_references)
@@ -478,13 +556,6 @@ fn outline_line(
                 .property_owner_color(key, &property.name)
         });
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
-        if declaration.is_some_and(|id| id == "root.description") && draft.is_none() {
-            return style.description_preview(
-                &format!("{prefix}{}", printable(&property.name)),
-                &property.value,
-                width.saturating_sub(2),
-            );
-        }
         return property_line(&prefix, property, &style, draft, width);
     }
     let node = &open.document.outline.nodes[index];
@@ -541,11 +612,9 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
-        if let Some((values, chosen)) = draft.value_choices() {
-            let value = values
-                .get(chosen)
-                .map_or_else(String::new, |v| dropdown::label(v));
-            return style.line(label + &value, 0);
+        if let Some(choices) = draft.value_choices() {
+            let value = choices.value().map_or_else(String::new, dropdown::label);
+            return style.preview(&(label + &value), width.saturating_sub(2));
         }
         return editable_line(
             label,
@@ -561,7 +630,7 @@ fn property_line(
     } else {
         format!("{row_prefix}{}", printable(name))
     };
-    style.line(text, 0)
+    style.preview(&text, width.saturating_sub(2))
 }
 
 fn property_text(row_prefix: &str, name: &str, value: &str) -> String {
@@ -609,6 +678,7 @@ pub(super) fn editable_line(
     width: usize,
     style: impl FnOnce(String, usize) -> Line<'static>,
 ) -> Line<'static> {
+    let caret_index = text.floor_char_boundary(caret_index);
     let before = label + &printable(&text[..caret_index]);
     let after = printable(&text[caret_index..]);
     let mut tail = after.graphemes(true);
@@ -676,6 +746,7 @@ pub(super) fn page(
         first_row: None,
         page_height,
         more: rows.next().is_some(),
+        ..Paging::default()
     }
 }
 
@@ -825,8 +896,11 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
@@ -840,13 +914,17 @@ mod tests {
             inline: true,
         };
         let theme = Theme::default();
-        for (width, extra_indent) in [(40, 2), (7, 1)] {
+        for width in [40, 7] {
             let branch = outline_line(&page, 10, None, width, &theme, None).to_string();
             let row =
                 outline_line(&page, 10, Some((0, &property)), width, &theme, None).to_string();
             let marker = branch.find('+').expect("collapsed branch");
             let bullet = row.find('⚬').expect("property marker");
-            assert_eq!(bullet, marker + extra_indent);
+            if width == 7 {
+                assert_eq!(row, " ⚬...");
+            } else {
+                assert_eq!(bullet, marker + 2);
+            }
             assert!(2 + bullet < usize::from(width));
         }
         Ok(())
@@ -1211,8 +1289,11 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                property_uses: Default::default(),
+                source_unsets: Default::default(),
                 orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1260,8 +1341,11 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                property_uses: Default::default(),
+                source_unsets: Default::default(),
                 orphaned_references: Default::default(),
                 diagnostics: Vec::new(),
                 edits: Default::default(),
@@ -1308,8 +1392,11 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),

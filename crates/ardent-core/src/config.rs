@@ -30,6 +30,7 @@ const RESERVED_PLUGIN_NAME: &str = "structure";
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "Selector: Deserialize<'de>"))]
 pub struct Config<Selector = String> {
+    #[serde(deserialize_with = "yaml::project_schema")]
     schema: u32,
     /// The enabled format plugins by name.
     #[serde(default)]
@@ -240,7 +241,11 @@ impl<Selector: DeserializeOwned> Config<Selector> {
         scope: ConfigScope,
         namespace: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
-        let mut config: Self = yaml::read(text, SCHEMA).map_err(ConfigError::Read)?;
+        let mut config: Self = match scope {
+            ConfigScope::User => yaml::read(text, SCHEMA),
+            ConfigScope::Project => yaml::read_project_record(text),
+        }
+        .map_err(ConfigError::Read)?;
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }
@@ -402,8 +407,8 @@ exclude: []
             assert!(config.formats.contains_key("markdown"));
         }
         assert!(matches!(
-            Config::browse_settings("schema: 2\ntheme: [daylight]"),
-            Err(ConfigError::Read(ReadError::UnknownSchema(Some(2))))
+            Config::browse_settings("schema: 3\ntheme: [daylight]"),
+            Err(ConfigError::Read(ReadError::UnknownSchema(Some(3))))
         ));
         Ok(())
     }
@@ -464,10 +469,10 @@ exclude: []
             Config::from_yaml(&missing),
             Err(ConfigError::Read(ReadError::UnknownSchema(None)))
         ));
-        let newer = INITIAL.replace("schema: 1", "schema: 2");
+        let newer = INITIAL.replace("schema: 1", "schema: 3");
         assert!(matches!(
             Config::from_yaml(&newer),
-            Err(ConfigError::Read(ReadError::UnknownSchema(Some(2))))
+            Err(ConfigError::Read(ReadError::UnknownSchema(Some(3))))
         ));
     }
 

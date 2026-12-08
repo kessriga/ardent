@@ -95,7 +95,7 @@ pub(super) fn move_with_limit(
     let text = serialize(&view, limit)?;
     target.check_revision(root, destination)?;
     let receipt = movement.record(root)?;
-    target.publish(root, destination, view, source, &text)?;
+    target.publish(root, destination, view, source, &text, || Ok(()))?;
     target.check_revision(root, destination)?;
     remove_entry(root, files, source, entry)?;
     remove_receipt(root, &receipt)

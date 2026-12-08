@@ -119,7 +119,7 @@ fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Res
             (&target, Some(&replacement)),
         )?
         .expect("affected tag view");
-        assert_eq!(record.schema, 5);
+        assert_eq!(record.schema, 1);
         let fields = record.fixed_string_fields.expect("snapshot for tag views");
         assert_eq!(
             fields.into_iter().collect::<Vec<_>>(),
@@ -222,7 +222,7 @@ fn recover_deletion_without_renumbering_from_persisted_fingerprints() -> io::Res
     let root = dir.path();
     let metadata = root.join(ARDENT_DIR);
     let record = fs::read_to_string(metadata.join(RECORD))?;
-    let receipt: super::Receipt = ardent_core::yaml::read(&record, 4).map_err(io::Error::other)?;
+    let receipt: super::Receipt = ardent_core::yaml::read(&record, 1).map_err(io::Error::other)?;
     let captured = receipt.deleted.expect("persisted deletion");
     assert_eq!(captured.id, deleted.id);
     assert_eq!(captured.fingerprints.len(), 3);
@@ -270,7 +270,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
     let metadata = root.join(ARDENT_DIR);
     let original = fs::read(metadata.join(VIEW))?;
     let receipt: super::Receipt =
-        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 3)
+        ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 1)
             .map_err(io::Error::other)?;
     let error = receipt
         .finish_with(root, |path| {

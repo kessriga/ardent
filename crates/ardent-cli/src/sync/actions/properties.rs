@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::{ActionVerb, TagDefinitions};
+use ardent_core::tags::{ActionVerb, PropertyDefinition, TagDefinitions};
 use ardent_format::SourceRows;
 
 use ardent_core::actions::{
@@ -322,6 +322,20 @@ impl Project {
             .map(|(changed, revision, _)| (changed, revision))
     }
 
+    pub(crate) fn unset_source_field(
+        &self,
+        target: &EditTarget,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Created> {
+        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        selection
+            .commit(self, |selected| selected.prepare_unset(target, active))
+            .map(|(created, _, _)| created)
+    }
+
     pub(crate) fn set_source_field(
         &self,
         target: &EditTarget,
@@ -332,6 +346,17 @@ impl Project {
         let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
             .map_err(|error| io::Error::other(error.to_string()))?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        target
+            .kind
+            .validate_reset(
+                &target.row_name,
+                selection
+                    .definitions
+                    .property_definition(&target.row_name)
+                    .as_ref(),
+                value,
+            )
+            .map_err(io::Error::other)?;
         self.apply_set(
             selection,
             &target.node,
@@ -408,6 +433,85 @@ impl Project {
 }
 
 impl Selection {
+    fn prepare_unset(
+        &mut self,
+        target: &EditTarget,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedEdit> {
+        let stale =
+            || io::Error::other("This source property cannot be unset on the current revision.");
+        let index = self.index.ok_or_else(stale)?;
+        let key = target.kind.unset_declaration().ok_or_else(stale)?;
+        if key != target.row_name
+            || target.file != self.file
+            || target.plugin != self.plugin.name
+            || self
+                .definitions
+                .property_definition(key)
+                .is_none_or(|d| d.required)
+        {
+            return Err(stale());
+        }
+        let default = self
+            .definitions
+            .property_definition(key)
+            .ok_or_else(stale)?
+            .reset_value(key)
+            .map_err(io::Error::other)?;
+        if default.is_some_and(|value| !value.is_empty()) {
+            return Err(stale());
+        }
+        let mut grants = self
+            .property_grants()?
+            .into_iter()
+            .filter(|g| g.target == index && g.edit.key() == key);
+        let mut grant = grants.next().ok_or_else(stale)?;
+        if grants.next().is_some() {
+            return Err(stale());
+        }
+        let unset = self
+            .plugin
+            .property_unsets(&self.bytes, &self.outline)
+            .map_err(io::Error::other)?
+            .remove(&(index, key.to_owned()))
+            .ok_or_else(stale)?;
+        let range = unset.removal;
+        let value_range = &grant.edit.range;
+        if value_range != &unset.value
+            || self.bytes.get(value_range.clone()) != Some(target.original.as_bytes())
+        {
+            return Err(stale());
+        }
+        let mut bytes = self.bytes.clone();
+        bytes.drain(range.clone());
+        let next = self
+            .plugin
+            .outline(&self.file, &bytes)
+            .map_err(io::Error::other)?;
+        let expected_displaced = displaced_paths(&self.outline, &target.node, value_range);
+        grant.edit.range = range.clone();
+        let (node, displaced) =
+            grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
+        if displaced != expected_displaced {
+            return Err(stale());
+        }
+        let rows = self
+            .plugin
+            .source_properties(&bytes, &next)
+            .map_err(io::Error::other)?;
+        if property_value(&rows, node, key).is_some() || !active() {
+            return Err(stale());
+        }
+        Ok(PreparedEdit {
+            stored: None,
+            deleted: None,
+            remapped: Default::default(),
+            bytes,
+            path: target.node.clone(),
+            displaced,
+        })
+    }
+
     pub(crate) fn prepare_property(
         &mut self,
         path: &str,
@@ -437,14 +541,7 @@ impl Selection {
         }
         let key = grant.edit.key();
         if let Some(definition) = self.definitions.property_definition(&key) {
-            if definition.required && value.is_empty() {
-                return Err(io::Error::other(format!("{key} is required")));
-            }
-            if definition.allowed_values.is_some() && definition.parse(value).is_none() {
-                return Err(io::Error::other(format!(
-                    "{value:?} is not an allowed value of {key}"
-                )));
-            }
+            validate_source_property(&definition, &key, value)?;
         }
         let (range, replacement) = self
             .plugin
@@ -565,6 +662,25 @@ fn matches_property_edit(
     original.is_empty() && (payload == value || payload.strip_suffix(b" ") == Some(value))
 }
 
+fn validate_source_property(
+    definition: &PropertyDefinition,
+    key: &str,
+    value: &str,
+) -> io::Result<()> {
+    if definition.required && value.is_empty() {
+        return Err(io::Error::other(format!("{key} is required")));
+    }
+    let constrained = definition
+        .kind()
+        .is_some_and(|kind| kind != kind.unconfigured());
+    if (constrained || definition.allowed_values.is_some()) && definition.parse(value).is_none() {
+        return Err(io::Error::other(format!(
+            "{value:?} is not an allowed value of {key}"
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&'a str> {
     rows.properties
         .get(&index)?
@@ -659,6 +775,23 @@ fn check_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_property_bounds_intersect_with_the_plugin_editor() -> Result<(), String> {
+        use ardent_core::tags::ValueType;
+        for (kind, accepted, rejected) in [
+            (ValueType::Integer, "5", "6"),
+            (ValueType::IntegerList, "[1,5]", "[1,6]"),
+        ] {
+            let maximum = kind.setting_fields()[1];
+            let definition = PropertyDefinition::new(kind.with_setting(maximum, "5")?, false);
+            assert!(validate_source_property(&definition, "demo.score", accepted).is_ok());
+            assert!(validate_source_property(&definition, "demo.score", rejected).is_err());
+        }
+        let unconfigured = PropertyDefinition::new(ValueType::Integer, false);
+        assert!(validate_source_property(&unconfigured, "demo.score", "plugin syntax").is_ok());
+        Ok(())
+    }
 
     #[test]
     fn missing_property_accepts_its_delimiter_but_no_other_tokens() {

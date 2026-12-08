@@ -37,7 +37,7 @@ impl ReferenceSources {
     ) -> io::Result<Option<&CreationChoices>> {
         if !fields
             .iter()
-            .any(|field| field.required && field.value_type == ValueType::Reference)
+            .any(|field| field.required && field.value_type.choice_kind() == ValueType::Reference)
         {
             return Ok(None);
         }

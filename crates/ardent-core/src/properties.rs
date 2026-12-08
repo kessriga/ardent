@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::{ArgumentEditor, NodeAction};
-use crate::tags::{MemberDefinition, ValueType};
+use crate::tags::{MemberDefinition, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -21,6 +21,10 @@ pub type NodeProperties = BTreeMap<usize, Vec<Property>>;
 /// An editable field on an inspected property declaration or tag definition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeclarationField {
+    ValueTypeSetting {
+        owner: ValueType,
+        setting: TypeSetting,
+    },
     PropertyInline,
     PropertyInheritValue,
     PropertyRequired,
@@ -33,8 +37,16 @@ pub enum DeclarationField {
 }
 
 impl DeclarationField {
+    pub fn type_setting(kind: ValueType, setting: TypeSetting) -> Self {
+        Self::ValueTypeSetting {
+            owner: kind.unconfigured(),
+            setting,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
+            Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
             Self::PropertyRequired => "required",
@@ -54,7 +66,8 @@ impl DeclarationField {
     pub fn is_property(self) -> bool {
         matches!(
             self,
-            Self::PropertyInline
+            Self::ValueTypeSetting { .. }
+                | Self::PropertyInline
                 | Self::PropertyInheritValue
                 | Self::PropertyRequired
                 | Self::PropertyTargetTag
@@ -74,9 +87,60 @@ pub enum PropertyOwner {
     Tag(String),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InheritanceEffects {
+    pub revisions: BTreeMap<String, String>,
+    pub entities: Vec<String>,
+}
+
+/// Saved uses and their revisions at the time the list editor opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChoiceUses {
+    pub revisions: BTreeMap<String, String>,
+    pub values: Vec<FieldValue>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChoiceChanges {
+    pub uses: ChoiceUses,
+    pub baseline: Vec<FieldValue>,
+    pub items: Vec<(Option<usize>, FieldValue)>,
+    pub replacements: BTreeMap<usize, usize>,
+}
+
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    DeleteProperty {
+        member: MemberDefinition,
+    },
+    RenameProperty {
+        member: MemberDefinition,
+    },
+    ChangeInheritance {
+        writer: Box<EditKind>,
+        effects: Box<InheritanceEffects>,
+    },
+    FixedChoices {
+        member: MemberDefinition,
+        changes: Option<Box<ChoiceChanges>>,
+    },
+    /// Recheck the optional declaration and its default under the writer's lock.
+    ResetValue {
+        declaration: String,
+        writer: Box<EditKind>,
+    },
+    /// Clear the selected property through the writer that owns its edit target.
+    UnsetValue {
+        declaration: String,
+        writer: Box<EditKind>,
+    },
+    AssignedTags {
+        type_tag: String,
+        fingerprint: String,
+        original: Vec<String>,
+        tags: Vec<String>,
+    },
     TagField {
         owner: String,
         local: Option<String>,
@@ -133,6 +197,42 @@ pub enum EditKind {
     },
     String,
     Formula,
+}
+
+impl EditKind {
+    pub fn writer(&self) -> &Self {
+        match self {
+            Self::ResetValue { writer, .. }
+            | Self::UnsetValue { writer, .. }
+            | Self::ChangeInheritance { writer, .. } => writer,
+            kind => kind,
+        }
+    }
+
+    pub fn validate_reset(
+        &self,
+        key: &str,
+        definition: Option<&crate::tags::PropertyDefinition>,
+        draft: &str,
+    ) -> Result<(), String> {
+        if let Self::ResetValue { declaration, .. } = self {
+            let default = definition
+                .filter(|_| declaration == key)
+                .ok_or_else(|| format!("{key}: the property declaration changed"))?
+                .reset_value(key)?;
+            if default != Some(draft) {
+                return Err(format!("{key}: the property default changed"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unset_declaration(&self) -> Option<&str> {
+        match self {
+            Self::UnsetValue { declaration, .. } => Some(declaration),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]

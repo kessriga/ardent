@@ -319,15 +319,29 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
+      reason: {value-type: string, required: true, allowed-values: ['']}
+  estimate:
+    color: '#456789'
+    properties:
       score: {value-type: integer, required: true, allowed-values: []}
 tag-extensions:
   rust.fn: {tags: [{tag: review, required: true}]}
+  rust.mod: {tags: [{tag: estimate, required: true}]}
 "##,
     )?;
     let (available, choices) = project.agent_action_choices("a.rs", &|| true)?;
     let revision = available.revision.clone();
     assert!(available.create.iter().any(|s| s.child_type == "rust.mod"));
     assert!(available.create.iter().all(|s| s.child_type != "rust.fn"));
+    {
+        let mut selected = project.select("a.rs", None, None)?;
+        let values = ["fresh".into(), "37".into()];
+        let request = selected.positional_create("a.rs", "rust.mod", &values)?;
+        assert!(matches!(
+            selected.public_preview("a.rs", &request, &|| true)?,
+            ActionPreview::Complete { .. }
+        ));
+    }
     let groups = crate::agent::action_signatures("a.rs", available, choices);
     let rejected = groups
         .iter()
@@ -343,7 +357,7 @@ tag-extensions:
     assert!(
         rejected["reason"]
             .as_str()
-            .is_some_and(|s| s.contains("review.score"))
+            .is_some_and(|s| s.contains("review.reason"))
     );
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
         {"verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","fresh"]}
@@ -355,7 +369,7 @@ tag-extensions:
             &|| true,
         )
         .expect_err("unavailable");
-    assert!(error.to_string().contains("review.score"), "{error}");
+    assert!(error.to_string().contains("review.reason"), "{error}");
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }

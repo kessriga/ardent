@@ -18,24 +18,40 @@ impl TagDefinitions {
     }
 
     pub fn validate_new_member(&self, name: &str, member: &MemberDefinition) -> Result<(), String> {
+        self.validate_member(name, member)?;
+        let definition = member.property_definition();
+        if let Some(choices) = definition.allowed_values {
+            let kind = member.settings().0.choice_kind();
+            if kind.distinct_choices(&choices)?.len() != choices.len() {
+                return Err(format!("{name}: duplicate allowed value"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check existing declarations without preventing repair of previously saved duplicate choices.
+    pub fn validate_member(&self, name: &str, member: &MemberDefinition) -> Result<(), String> {
         if !valid_property_name(name) {
             return Err(format!("invalid property name {name:?}"));
         }
         let definition = member.property_definition();
         if let Some(tag) = &definition.target_tag {
-            if member.settings().0 != ValueType::Reference {
+            if member.settings().0.choice_kind() != ValueType::Reference {
                 return Err(format!("{name}: target-tag requires a reference property"));
             }
             if !self.contains_tag(tag) {
                 return Err(format!("{name}: unknown target tag {tag:?}"));
             }
         }
-        let kind = member.settings().0;
+        let kind = member.settings().0.choice_kind();
         if let Some(values) = &definition.allowed_values {
             for value in values {
-                let text = kind
-                    .display(value)
-                    .ok_or_else(|| format!("{name}: allowed value has the wrong type"))?;
+                let text = kind.display(value).ok_or_else(|| {
+                    format!(
+                        "{name}: allowed value {value:?} is outside its {} declaration",
+                        kind.type_name()
+                    )
+                })?;
                 if kind == ValueType::Tag && !self.contains_tag(&text) {
                     return Err(format!("{name}: unknown tag {text:?}"));
                 }

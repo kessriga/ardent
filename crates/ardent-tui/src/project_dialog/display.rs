@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Padding, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
 use super::{Dialog, DialogKind, Invocation, Stage};
 use crate::Browser;
@@ -11,7 +11,13 @@ use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Dialog {
-    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    pub(crate) fn draw(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        browser: &Browser,
+        scroll: usize,
+    ) -> Paging {
         let actions = self.kind == DialogKind::Actions;
         let width = area.width - 2 * (area.width / 12);
         let width = if actions { width - width / 4 } else { width };
@@ -26,7 +32,13 @@ impl Dialog {
             DialogKind::Agent => "Ask agent".into(),
             DialogKind::Actions => action_title(&self.request.node_path, width.saturating_sub(4)),
         };
-        let block = Block::bordered()
+        let borders = if area.height == 3 && matches!(self.stage, Stage::Review(_)) {
+            Borders::TOP | Borders::LEFT | Borders::RIGHT
+        } else {
+            Borders::ALL
+        };
+        let block = Block::default()
+            .borders(borders)
             .border_style(Style::new().fg(if actions { Color::Magenta } else { Color::Cyan }))
             .title(format!(" {title} "))
             .padding(Padding::horizontal(1));
@@ -39,7 +51,7 @@ impl Dialog {
         let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
             Stage::ConfirmDelete => {
-                return delete_confirmation(frame, inner, &self.request.node_path, self.scroll);
+                return delete_confirmation(frame, inner, &self.request.node_path, scroll);
             }
             Stage::Prompt => "Enter plan · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Esc close",
@@ -53,8 +65,10 @@ impl Dialog {
                 compact_approval
             }
             Stage::Review(_) => full_approval,
-            Stage::Refresh(_) => "Enter retry sync · q/Esc close",
-            Stage::Done | Stage::Updated(_) | Stage::LoadingActions => "q/Esc close",
+            Stage::Refresh(..) => "Enter retry sync · q/Esc close",
+            Stage::Done | Stage::Failed(_) | Stage::Updated(_) | Stage::LoadingActions => {
+                "q/Esc close"
+            }
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => {
                 "Executing… · q return to outline"
             }
@@ -79,7 +93,7 @@ impl Dialog {
             .map(Line::from)
             .collect();
         let max_footer =
-            if actions && !browser.show_key_hints && !matches!(self.stage, Stage::Refresh(_)) {
+            if actions && !browser.show_key_hints && !matches!(self.stage, Stage::Refresh(..)) {
                 0
             } else if actions {
                 inner.height.saturating_sub(1)
@@ -108,15 +122,16 @@ impl Dialog {
                     &review,
                     usize::from(content.width),
                     usize::from(content.height),
-                    self.scroll,
+                    scroll,
                 );
                 frame.render_widget(Paragraph::new(rows), content);
                 return paging;
             }
             Stage::Waiting
             | Stage::LoadingActions
-            | Stage::Refresh(_)
+            | Stage::Refresh(..)
             | Stage::Updated(_)
+            | Stage::Failed(_)
             | Stage::Done => {
                 if agent {
                     lines.extend(self.log.iter().map(|message| format!("• {message}")));
@@ -124,7 +139,7 @@ impl Dialog {
                     lines.extend(self.log.iter().cloned());
                 }
             }
-            Stage::Available(list) => return list.draw(frame, content, self.scroll),
+            Stage::Available(list) => return list.draw(frame, content, scroll),
             Stage::Prompt | Stage::ConfirmDelete => {}
             Stage::Clarify { question, .. } => lines.push(question.clone()),
         }
@@ -150,12 +165,14 @@ impl Dialog {
         for line in &mut lines {
             *line = review_text(line);
         }
-        let rows = lines
-            .iter()
-            .flat_map(|s| render::wrapped(s, width))
-            .skip(self.scroll)
-            .map(Line::from);
-        render::page(frame, history, rows)
+        let (rows, paging) = wrapped_page(
+            &lines.join("\n"),
+            width,
+            usize::from(history.height),
+            scroll,
+        );
+        frame.render_widget(Paragraph::new(rows), history);
+        paging
     }
 }
 
@@ -188,6 +205,9 @@ pub(super) fn wrapped_page(
     height: usize,
     scroll: usize,
 ) -> (Vec<Line<'static>>, Paging) {
+    if width == 0 || height == 0 {
+        return (Vec::new(), Paging::default());
+    }
     let mut first_row = scroll;
     let mut lines = render::wrapped(text, width).skip(first_row).peekable();
     // A resize can put the old page beyond the end of the text.
@@ -201,6 +221,7 @@ pub(super) fn wrapped_page(
         width,
         first_row: Some(first_row),
         more: lines.next().is_some(),
+        ..Paging::default()
     };
     (visible, paging)
 }
@@ -232,7 +253,7 @@ fn action_title(target: &str, width: u16) -> String {
 }
 
 // Keep untrusted paths, progress messages and plan arguments on their own logical line.
-pub(super) fn review_text(text: &str) -> String {
+pub(crate) fn review_text(text: &str) -> String {
     let mut visible = String::new();
     for c in text.chars() {
         if c.is_control()

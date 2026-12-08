@@ -1,3 +1,4 @@
+use ardent_core::config::PropertyEditor;
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -15,6 +16,16 @@ pub(super) enum Mode {
     Standard,
     Normal(Option<Operator>),
     Insert,
+}
+
+impl Mode {
+    pub(super) fn for_field(preset: PropertyEditor, text: &str) -> (Self, usize) {
+        match preset {
+            PropertyEditor::Standard => (Self::Standard, text.len()),
+            PropertyEditor::Vim if text.is_empty() => (Self::Insert, 0),
+            PropertyEditor::Vim => (Self::Normal(None), 0),
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]

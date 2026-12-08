@@ -78,7 +78,9 @@ fn insert_positions_and_escape_use_grapheme_boundaries() {
         assert_eq!(d.mode_label(), Some("NORMAL"));
     }
     let mut d = draft("");
-    keys(&mut d, "Aé");
+    assert_eq!(d.mode_label(), Some("INSERT"));
+    keys(&mut d, "é");
+    assert_eq!(d.text, "é");
     assert!(!d.discard_on_escape());
     assert_eq!(d.caret, 0);
     keys(&mut d, "de");
@@ -200,6 +202,58 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
 }
 
 #[test]
+fn vim_append_accepts_digits_immediately_and_escapes_to_normal() {
+    use ardent_core::properties::EditKind;
+    use ardent_core::tags::{PropertyDefinition, ValueType};
+    use ardent_core::view::FieldValue;
+
+    let load = |_: &str| {
+        let mut doc = editing_document("[5]")?;
+        doc.declarations.insert((1, 2), "demo.numbers".into());
+        doc.property_definitions.insert(
+            "demo.numbers".into(),
+            PropertyDefinition::new("List<Integer>", true),
+        );
+        let target = doc.edits.get_mut(&(1, 2)).expect("fixture edit");
+        target.field = "demo.numbers".into();
+        target.kind = EditKind::Tag {
+            declaration: ValueType::IntegerList,
+            original: FieldValue::Values(vec![FieldValue::Integer(5)]),
+        };
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = PropertyEditor::Vim;
+    browser.enter(&load);
+    let press = |browser: &mut Browser, key: KeyCode| {
+        browser.handle_key(key.into(), &Paging::default(), &load, |_, _, _| {
+            Err(io::Error::other("unexpected save"))
+        });
+    };
+    for key in [
+        Down,
+        KeyCode::Tab,
+        Char('j'),
+        Char('a'),
+        Char('4'),
+        Char('2'),
+        Esc,
+        Char('d'),
+        Esc,
+    ] {
+        press(&mut browser, key);
+    }
+    let item = browser
+        .property_cursor()
+        .and_then(|cursor| cursor.draft.as_ref())
+        .expect("item draft");
+    assert_eq!(item.mode_label(), Some("NORMAL"));
+    assert_eq!(item.text, "42");
+    press(&mut browser, Esc);
+    assert!(browser.property_cursor().expect("cursor").draft.is_none());
+}
+
+#[test]
 fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_empty() {
     use ardent_core::tags::PropertyDefinition;
     use ardent_core::view::FieldValue;
@@ -247,7 +301,8 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             .as_ref()
             .expect("draft")
             .value_choices()
-            .expect("dropdown");
+            .expect("dropdown")
+            .options();
         assert_eq!(choices.0, offered);
         assert_eq!(choices.1, usize::from(!offered.is_empty()));
         for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
@@ -294,7 +349,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
             .draft
             .as_ref()
             .and_then(Draft::value_choices)
-            .map(|(_, i)| i),
+            .map(|choices| choices.options().1),
         Some(1)
     );
     allowed.borrow_mut().clear();
@@ -313,7 +368,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
         .and_then(|c| c.draft.as_ref())
         .and_then(Draft::value_choices)
         .expect("refreshed picker");
-    assert!(choices.0.is_empty());
+    assert!(choices.options().0.is_empty());
 }
 
 #[test]

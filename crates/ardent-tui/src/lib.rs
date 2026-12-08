@@ -39,7 +39,7 @@ pub use project_dialog::{
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
-pub use value_choices::ReferenceChoices;
+pub use value_choices::{PropertyUses, ReferenceChoices};
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Default)]
@@ -98,6 +98,8 @@ pub struct Document {
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Supplied String values whose text is empty, indexed by node and property row.
+    pub empty_strings: BTreeSet<(usize, usize)>,
     /// Empty nodes the reader hides, unless needed to reach a visible descendant.
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
@@ -118,6 +120,8 @@ pub struct Document {
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Supplies live targets when a reference picker opens or its document refreshes.
     pub reference_choices: ReferenceChoices,
+    pub property_uses: PropertyUses,
+    pub source_unsets: BTreeSet<(usize, String)>,
     /// Target paths marked orphaned by sync in view entries or project configuration.
     pub orphaned_references: Arc<BTreeSet<String>>,
     /// Formula and template diagnostics for this document revision.
@@ -181,7 +185,10 @@ impl Page {
     }
 
     fn shows_inline(&self, node: usize, row: usize, property: &Property) -> bool {
-        if !property.inline || !property.value.is_empty() {
+        if !property.inline
+            || !property.value.is_empty()
+            || self.document.empty_strings.contains(&(node, row))
+        {
             return property.inline;
         }
         let Some(key) = self.document.declarations.get(&(node, row)) else {
@@ -228,6 +235,8 @@ impl Page {
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
         if node.path == old.path {
+            self.inspected_actions
+                .restore_display(&mut previous.inspected_actions, &self.document);
             self.create = previous.create.take();
             self.restore_cursor(&mut previous);
         } else if previous
@@ -437,6 +446,25 @@ impl Browser {
             .chain(&self.list.messages)
             .chain(self.screen().map(Screen::diagnostics).unwrap_or_default())
             .map(String::as_str)
+            .chain(
+                self.screen()
+                    .into_iter()
+                    .filter_map(|screen| match screen {
+                        Screen::Outline(page) => {
+                            let selected = &page.document.outline.nodes[page.tree.selected].path;
+                            let inspected = page
+                                .cursor
+                                .as_ref()
+                                .and_then(|cursor| cursor.inspected_node());
+                            Some(
+                                page.inspected_actions
+                                    .diagnostics(inspected.unwrap_or(selected)),
+                            )
+                        }
+                        Screen::Unavailable { .. } => None,
+                    })
+                    .flatten(),
+            )
     }
 
     fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
@@ -580,8 +608,8 @@ impl Browser {
 /// Opens the directory explorer on an interactive terminal using the result of the initial sync.
 ///
 /// `load` receives a project-relative path when the reader opens a file or a refresh reloads it.
-/// Supply a [`Document`] from the same source revision as its structure. A load error appears
-/// in place of that file's outline, and the reader can still navigate the explorer.
+/// Supply a [`Document`] from the same source revision as its structure. The message bar reports load errors
+/// while the reader continues to navigate the explorer.
 ///
 /// The event loop passes the open source path to `refresh`, including while a scan error is
 /// displayed or the explorer has focus. A closed document passes `None`. Return `Ok(None)` promptly while idle and
@@ -606,7 +634,7 @@ pub fn run(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Save errors appear in the editor.
+/// Returns terminal and refresh errors as in [`run`]. Save errors appear in the message bar.
 pub fn run_with_edits(
     list: FileList,
     theme: BrowserTheme,
@@ -650,7 +678,7 @@ pub fn run_configured(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Rejected insertions appear in the inline draft.
+/// Returns terminal and refresh errors as in [`run`]. The message bar reports rejected insertions.
 pub fn run_with_actions(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
@@ -670,7 +698,7 @@ pub fn run_with_actions(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the agent dialog.
+/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the message bar.
 pub fn run_with_agent(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
@@ -773,8 +801,11 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            property_uses: Default::default(),
+            source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
