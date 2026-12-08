@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::properties::DeclarationField;
 
 use super::{
-    DeclarationValue, MemberDefinition, PROPERTY, PropertyDefinition, TagDefinitions, ValueType,
+    CatalogKind, DeclarationValue, MemberDefinition, PropertyDefinition, TagDefinitions, ValueType,
     builtins,
 };
 
@@ -111,7 +111,7 @@ impl TagDefinitions {
         Ok(member)
     }
 
-    /// Project tag IDs whose type is `#system.property`, directly or through another project tag.
+    /// Project tag IDs classified as properties in the tag outline.
     pub fn project_property_names(&self) -> impl Iterator<Item = &str> {
         self.custom
             .keys()
@@ -120,8 +120,7 @@ impl TagDefinitions {
     }
 
     fn is_project_property(&self, id: &str) -> bool {
-        std::iter::successors(self.custom.get(id), |tag| self.custom.get(&tag.type_tag))
-            .any(|tag| tag.type_tag == PROPERTY)
+        self.custom.contains_key(id) && self.catalog_kind(id) == CatalogKind::Property
     }
 
     /// Take an independent declaration snapshot for a tag or node's Add Property operation.
@@ -386,7 +385,7 @@ tag-definitions:
   team.routes:
     type: template
     description: Routes for the support team
-  other: {tags: [system.property]}
+  other: {tags: [template]}
   incomplete: {type: system.property}
   tint: {type: system.property, fields: {system.property.value-type: Color}}
 ",
@@ -394,9 +393,16 @@ tag-definitions:
         let defs = config.tag_definitions;
         assert_eq!(
             defs.project_property_names().collect::<Vec<_>>(),
-            ["incomplete", "team.routes", "template", "tint"]
+            ["incomplete", "other", "team.routes", "template", "tint"]
         );
-        for name in ["other", "system.property", "incomplete", "missing"] {
+        assert_eq!(
+            defs.property_catalog()["#other"]
+                .member
+                .as_ref()
+                .map_err(String::as_str)?,
+            &defs.project_property_member("template")?
+        );
+        for name in ["system.property", "incomplete", "missing"] {
             assert!(defs.project_property_member(name).is_err(), "{name}");
         }
         assert_eq!(
