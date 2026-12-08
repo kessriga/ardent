@@ -36,16 +36,25 @@ a selector computes zero eligible targets, it SHALL offer no selection.
 
 ### Requirement: Control value inheritance on a property declaration
 
-`#property` SHALL declare Boolean `inherit-value`, defaulting to true. A false value SHALL exclude prototype values from
-lookup through both type and tags. The declaration, its type and constraints SHALL remain available. An entity's own
-value, an explicit default addressed to it, and the property's own default SHALL remain eligible. The viewer and action
-eligibility SHALL use the same resolved value. With inheritance enabled, an entity reads its provider's current value
-until its first local edit. Editing a list starts from the effective list. Unsetting a property saves its validated
-default on the entity. With inheritance disabled at construction an entity starts independent of prototype values.
-Switching inheritance off SHALL detach existing linked entities. An optional property SHALL become locally empty. A
-required property SHALL retain its current typed value as a local copy. When a required value cannot be resolved, the
-host SHALL identify the entity and preserve the original declaration and values. Enabling it again SHALL apply to newly
-constructed entities and SHALL preserve existing owned values, including empty ones.
+`#property` SHALL declare Boolean `inherit-value`, defaulting to true. The viewer and action eligibility SHALL resolve
+the same value. An entity follows its provider until its first local edit. When inheritance is off, lookup SHALL skip
+prototype values from both type and tags. The declaration, type, constraints, local value, explicit default for the
+entity and property default SHALL remain available.
+
+#### Scenario: Edit or unset an inherited value
+
+- **WHEN** a reader edits an inherited list
+- **THEN** the editor starts with the effective list and saves the edited list on the entity
+- **WHEN** the reader unsets an inherited optional property
+- **THEN** the entity owns its validated default
+
+#### Scenario: Disable inheritance for linked entities
+
+- **WHEN** the reader confirms disabling inheritance
+- **THEN** each linked entity owns an empty value for an optional property or a copy of the current typed value for a
+  required property
+- **WHEN** a linked entity has no resolvable required value
+- **THEN** Ardent identifies that entity and preserves the declaration and all saved values
 
 #### Scenario: Review an inheritance change across formats
 

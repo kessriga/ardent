@@ -40,8 +40,8 @@
 
 - [x] 4.1 Run `just check-fast` during implementation and after the last review fix that changes code or test inputs.
       Exercise the rename, replacement, tag reapplication and inheritance warning in a reopened project.
-- [ ] 4.2 Format changed Markdown with `just fmt-md`, validate with `openspec validate --all --strict` and read TASK-48
-      back through Backlog. At finalization record the maintainer's passing `just check` after the final fix.
+- [x] 4.2 Format changed Markdown with `just fmt-md`, validate with `openspec validate --all --strict` and read TASK-48
+      back through Backlog. Record the delegated `just check` result after the final fix.
 
 - [x] 4.3 Write schema 1 for all Ardent formats and verify recovery for each journal shape.
 - [x] 4.4 Apply the local default through the owning writer on `x` and verify typed defaults and rejected defaults.

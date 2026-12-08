@@ -1,16 +1,16 @@
 ---
 id: TASK-48
 title: Edit list-valued properties in the property viewer
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-08 07:33'
+updated_date: '2026-12-08 08:48'
 labels: []
 dependencies: []
 references:
   - TASK-44
-  - openspec/changes/task-48-edit-list-properties
+  - openspec/changes/archive/2026-12-08-task-48-edit-list-properties
 type: feature
 ordinal: 48000
 ---
@@ -43,12 +43,12 @@ declaration’s allowed-values list is one such list on both project tags and ou
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -198,3 +198,16 @@ delimiters and the host checks the editable value range. The TUI removed a Rust 
 preserving async and the function body. All 471 fast tests, the native guest and packaging tests, and all 16 strict
 OpenSpec checks passed. The maintainer owns the final just check.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Readers can edit typed lists from the property viewer, replace saved uses of a choice, and reset optional properties
+inline or in the viewer. An unchanged edit keeps an inherited value linked to its provider. Integer and List<Integer>
+declarations support inclusive minimum and maximum bounds through the composite type settings API.
+
+The maintainer delegated the final `just check`. Formatting, Clippy, all 971 workspace tests, the workspace build, and
+all 11 recipe tests passed with the committed example fixture. The separate guest workspace passed 159 tests, and both
+packaging tests passed. Strict OpenSpec validation passed after syncing 25 requirements into three specs and archiving
+the change in PR #63.
+<!-- SECTION:FINAL_SUMMARY:END -->
