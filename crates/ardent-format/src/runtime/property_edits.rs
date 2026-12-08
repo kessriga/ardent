@@ -1,3 +1,4 @@
+use crate::PropertyUnset;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -45,25 +46,35 @@ impl Runtime {
         names: TagNamespace<'_>,
         source: &[u8],
         outline: &Outline,
-    ) -> Result<BTreeMap<(usize, String), Range<usize>>, RuntimeError> {
+    ) -> Result<BTreeMap<(usize, String), PropertyUnset>, RuntimeError> {
         if source.len() > MAX_SOURCE_BYTES {
             return Err(RuntimeError::Invalid("source exceeds action input limit"));
         }
-        let removals = self
+        let (syntax, removals) = self
             .call(|i| {
                 if i.component
                     .get_export_index(&mut i.store, None, "ardent:format/property-unsets@0.1.0")
                     .is_none()
                 {
-                    return Ok(Ok(Vec::new()));
+                    return Ok(Ok((Vec::new(), Vec::new())));
                 }
                 let api = unsets::SourcePropertyUnsets::new(&mut i.store, &i.component)?;
                 i.prepare()?;
                 i.store.set_fuel(CALL_FUEL)?;
-                api.ardent_format_property_unsets()
-                    .call_discover(&mut i.store, source)
+                let api = api.ardent_format_property_unsets();
+                let syntax = api.call_syntax(&mut i.store)?;
+                Ok(api
+                    .call_discover(&mut i.store, source)?
+                    .map(|removals| (syntax, removals)))
             })?
             .map_err(|why| RuntimeError::Action(diagnostic::summary(why)))?;
+        let mut delimiters = BTreeMap::<_, Vec<_>>::new();
+        for form in syntax {
+            delimiters
+                .entry(names.property(&form.property)?)
+                .or_default()
+                .push((form.prefix, form.suffix));
+        }
         let mut result = BTreeMap::new();
         for edit in removals {
             let node = usize::try_from(edit.node)
@@ -75,11 +86,24 @@ impl Runtime {
                 .get(node)
                 .ok_or(RuntimeError::Invalid("unknown unset node"))?;
             let range = checked_range(source, edit.start, edit.end)?;
-            if range.is_empty()
+            let value = checked_range(source, edit.value_start, edit.value_end)?;
+            let key = names.property(&edit.property)?;
+            if value.is_empty()
+                || !delimiters.get(&key).is_some_and(|forms| {
+                    forms.iter().any(|(prefix, suffix)| {
+                        matches_delimiters(source, &range, &value, prefix, suffix)
+                    })
+                })
                 || range.start < owner.range.start
                 || range.end > owner.range.end
                 || result
-                    .insert((node, names.property(&edit.property)?), range)
+                    .insert(
+                        (node, key),
+                        PropertyUnset {
+                            removal: range,
+                            value,
+                        },
+                    )
                     .is_some()
             {
                 return Err(RuntimeError::Invalid(
@@ -278,6 +302,21 @@ impl Runtime {
     }
 }
 
+fn matches_delimiters(
+    source: &[u8],
+    range: &Range<usize>,
+    value: &Range<usize>,
+    prefix: &str,
+    suffix: &str,
+) -> bool {
+    source
+        .get(range.start..value.start)
+        .is_some_and(|bytes| bytes.trim_ascii() == prefix.as_bytes())
+        && source
+            .get(value.end..range.end)
+            .is_some_and(|bytes| bytes.trim_ascii() == suffix.as_bytes())
+}
+
 fn checked_range(source: &[u8], start: u32, end: u32) -> Result<Range<usize>, RuntimeError> {
     let range = start as usize..end as usize;
     if range.start > range.end || range.end > source.len() {
@@ -286,4 +325,29 @@ fn checked_range(source: &[u8], start: u32, end: u32) -> Result<Range<usize>, Ru
         ));
     }
     Ok(range)
+}
+
+#[cfg(test)]
+mod unset_tests {
+    use super::*;
+
+    #[test]
+    fn only_removes_the_declared_delimiters_around_the_value() {
+        assert!(matches_delimiters(b"[ note ]", &(0..8), &(2..6), "[", "]"));
+        assert!(matches_delimiters(b" as note", &(0..8), &(4..8), "as", ""));
+        assert!(!matches_delimiters(
+            b"pub async ",
+            &(0..10),
+            &(0..3),
+            "",
+            ""
+        ));
+        assert!(!matches_delimiters(
+            b"pub /*keep*/ ",
+            &(0..13),
+            &(0..3),
+            "",
+            ""
+        ));
+    }
 }

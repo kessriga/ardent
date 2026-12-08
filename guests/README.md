@@ -249,8 +249,10 @@ revision, verifies the resulting outline and publishes the change. Use `source-p
 such as a parameter’s `declared-type`.
 
 Export `source-property-unsets` when a source property can be removed. Its `discover` function returns the scan node
-index, qualified property key and half-open byte range to delete, including the surrounding syntax that belongs to the
-property. Rust includes the arrow when clearing a function return type. Omit an offer where the syntax requires the
+index, qualified property key, half-open byte range to delete and the editable value's byte range within it. Use
+`syntax` to declare the literal prefix and suffix permitted around each property's value. Ardent checks those literals
+during discovery, ignoring surrounding ASCII whitespace, and verifies the value range against the edit grant before
+writing. Rust declares the arrow as the prefix for a function return type. Omit an offer where the syntax requires the
 value, such as a Rust struct field's type.
 
 Export `primary-property-edits` to make the outline edit key open a source property. Each declaration pairs a local tag

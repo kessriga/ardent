@@ -469,27 +469,16 @@ impl Selection {
         if grants.next().is_some() {
             return Err(stale());
         }
-        let range = self
+        let unset = self
             .plugin
             .property_unsets(&self.bytes, &self.outline)
             .map_err(io::Error::other)?
             .remove(&(index, key.to_owned()))
             .ok_or_else(stale)?;
-        let value_range = grant.edit.range.clone();
-        let value = self.bytes.get(value_range.clone()).ok_or_else(stale)?;
-        if value.is_empty()
-            || value != target.original.as_bytes()
-            || value_range.start < range.start
-            || value_range.end > range.end
-        {
-            return Err(stale());
-        }
-        // Unset may remove the property's surrounding separator. Other source tokens belong to the author.
-        let separator = |byte: &u8| byte.is_ascii_whitespace() || b":=->".contains(byte);
-        if !self.bytes[range.start..value_range.start]
-            .iter()
-            .all(separator)
-            || !self.bytes[value_range.end..range.end].iter().all(separator)
+        let range = unset.removal;
+        let value_range = &grant.edit.range;
+        if value_range != &unset.value
+            || self.bytes.get(value_range.clone()) != Some(target.original.as_bytes())
         {
             return Err(stale());
         }
@@ -499,9 +488,13 @@ impl Selection {
             .plugin
             .outline(&self.file, &bytes)
             .map_err(io::Error::other)?;
+        let expected_displaced = displaced_paths(&self.outline, &target.node, value_range);
         grant.edit.range = range.clone();
         let (node, displaced) =
             grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
+        if displaced != expected_displaced {
+            return Err(stale());
+        }
         let rows = self
             .plugin
             .source_properties(&bytes, &next)

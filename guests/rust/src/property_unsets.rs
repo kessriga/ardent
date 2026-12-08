@@ -1,11 +1,27 @@
 use std::ops::Range;
 
-use ardent_format_guest::property_unsets::{Guest, Removal};
+use ardent_format_guest::property_unsets::{Delimiters, Guest, Removal};
 use tree_sitter::Node;
 
 use super::{Component, ENGINE, properties};
 
 impl Guest for Component {
+    fn syntax() -> Vec<Delimiters> {
+        [
+            ("rust.vis-item.visibility", ""),
+            ("rust.fn.return-type", "->"),
+            ("rust.generic.bound", ":"),
+            ("rust.generic.declared-type", "="),
+        ]
+        .into_iter()
+        .map(|(property, prefix)| Delimiters {
+            property: property.into(),
+            prefix: prefix.into(),
+            suffix: String::new(),
+        })
+        .collect()
+    }
+
     fn discover(source: Vec<u8>) -> Result<Vec<Removal>, String> {
         let groups = ENGINE.with(|engine| {
             engine
@@ -19,11 +35,15 @@ impl Guest for Component {
         })?;
         let mut removals = Vec::new();
         for (node, ranges) in groups {
-            for (property, span) in ranges {
+            for (property, span, value) in ranges {
                 removals.push(Removal {
                     node,
                     property: property.into(),
                     start: u32::try_from(span.start).map_err(|_| "source exceeds offset limit")?,
+                    value_start: u32::try_from(value.start)
+                        .map_err(|_| "source exceeds offset limit")?,
+                    value_end: u32::try_from(value.end)
+                        .map_err(|_| "source exceeds offset limit")?,
                     end: u32::try_from(span.end).map_err(|_| "source exceeds offset limit")?,
                 });
             }
@@ -32,32 +52,37 @@ impl Guest for Component {
     }
 }
 
-fn ranges(kind: &str, node: Node<'_>, source: &[u8]) -> Vec<(&'static str, Range<usize>)> {
+fn ranges(
+    kind: &str,
+    node: Node<'_>,
+    source: &[u8],
+) -> Vec<(&'static str, Range<usize>, Range<usize>)> {
     let mut ranges = Vec::new();
     if let Some(mut span) = properties::visibility_range(kind, node).filter(|r| !r.is_empty()) {
+        let value = span.clone();
         while matches!(source.get(span.end), Some(b' ' | b'\t')) {
             span.end += 1;
         }
-        ranges.push(("rust.vis-item.visibility", span));
+        ranges.push(("rust.vis-item.visibility", span, value));
     }
     if kind == "fn"
         && let Some(ty) = node.child_by_field_name("return_type")
         && let Some(span) = with_delimiter(ty.prev_sibling(), "->", ty.byte_range(), source)
     {
-        ranges.push(("rust.fn.return-type", span));
+        ranges.push(("rust.fn.return-type", span, ty.byte_range()));
     }
     if kind == "generic" {
         if let Some(bounds) = node.child_by_field_name("bounds")
             && let Some(terms) = properties::bound_range(node)
-            && let Some(span) = with_delimiter(bounds.child(0), ":", terms, source)
+            && let Some(span) = with_delimiter(bounds.child(0), ":", terms.clone(), source)
         {
-            ranges.push(("rust.generic.bound", span));
+            ranges.push(("rust.generic.bound", span, terms));
         }
         if let Some(ty) = node.child_by_field_name("default_type")
             && !has_earlier_default(node)
             && let Some(span) = with_delimiter(ty.prev_sibling(), "=", ty.byte_range(), source)
         {
-            ranges.push(("rust.generic.declared-type", span));
+            ranges.push(("rust.generic.declared-type", span, ty.byte_range()));
         }
     }
     ranges

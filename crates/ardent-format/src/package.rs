@@ -1,3 +1,4 @@
+use crate::PropertyUnset;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -624,7 +625,7 @@ impl FormatPlugin {
         &mut self,
         source: &[u8],
         outline: &Outline,
-    ) -> Result<BTreeMap<(usize, String), Range<usize>>, RuntimeError> {
+    ) -> Result<BTreeMap<(usize, String), PropertyUnset>, RuntimeError> {
         self.with_runtime(|runtime| runtime.property_unsets(self.tag_namespace(), source, outline))
     }
 

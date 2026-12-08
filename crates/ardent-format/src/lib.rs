@@ -23,6 +23,12 @@ pub struct SiblingPayloads {
     pub separator: Option<Vec<Range<usize>>>,
 }
 
+/// A format's verified removal range and the editable value it contains.
+pub struct PropertyUnset {
+    pub removal: Range<usize>,
+    pub value: Range<usize>,
+}
+
 /// Source values and their declaring members for the current outline revision.
 #[derive(Debug, Default)]
 pub struct SourceRows {

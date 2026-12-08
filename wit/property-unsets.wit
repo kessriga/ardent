@@ -7,7 +7,18 @@ interface property-unsets {
         property: string,
         start: u32,
         end: u32,
+        value-start: u32,
+        value-end: u32,
     }
+
+    /// Literal syntax permitted outside the editable value, apart from ASCII whitespace.
+    record delimiters {
+        property: string,
+        prefix: string,
+        suffix: string,
+    }
+
+    syntax: func() -> list<delimiters>;
 
     discover: func(source: list<u8>) -> result<list<removal>, string>;
 }

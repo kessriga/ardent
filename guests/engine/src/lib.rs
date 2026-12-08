@@ -72,7 +72,7 @@ pub mod boolean_markers {
 
 pub mod property_unsets {
     wit_bindgen::generate!({ path: "../../wit", world: "source-property-unsets", pub_export_macro: true });
-    pub use exports::ardent::format::property_unsets::{Guest, Removal};
+    pub use exports::ardent::format::property_unsets::{Delimiters, Guest, Removal};
 }
 
 pub mod editable_properties {
