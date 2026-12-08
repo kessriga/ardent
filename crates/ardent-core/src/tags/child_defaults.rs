@@ -334,7 +334,7 @@ impl TagDefinitions {
         child: &str,
         key: &str,
         draft: &str,
-    ) -> Result<(), String> {
+    ) -> Result<Option<FieldValue>, String> {
         let value = if draft.is_empty() {
             None
         } else {
@@ -344,7 +344,9 @@ impl TagDefinitions {
                 .ok_or_else(|| format!("{key}: invalid child default"))?;
             Some(DeclarationValue::try_from(value)?)
         };
-        self.write_child_default(owner, child, key, value)
+        let stored = value.as_ref().map(DeclarationValue::value);
+        self.write_child_default(owner, child, key, value)?;
+        Ok(stored)
     }
 
     /// Take local ownership even when a String is empty or a Tag or Reference has no selection.

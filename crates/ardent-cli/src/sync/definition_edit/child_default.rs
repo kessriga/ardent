@@ -51,12 +51,7 @@ pub(super) fn edit(
         }
         definitions
             .set_child_default(owner, child, key, draft)
-            .map_err(io::Error::other)?;
-        if draft.is_empty() {
-            None
-        } else {
-            Some(declaration.parse(draft).ok_or_else(stale)?)
-        }
+            .map_err(io::Error::other)?
     };
     let (mapping, resolved) = mapping_at(
         doc,
@@ -196,6 +191,25 @@ tag-definitions:
         let error = definition_edit::edit(&config, &restricted, "0", &defs)
             .expect_err("zero is outside allowed choices");
         assert!(error.to_string().contains("does not permit its default"));
+        Ok(())
+    }
+
+    #[test]
+    fn resetting_a_number_uses_the_representation_of_the_permitted_zero() -> io::Result<()> {
+        let config = CONFIG.replace(
+            "priority: number",
+            "priority: {value-type: number, allowed-values: [0.0, 3]}",
+        );
+        let defs = Config::browse_settings(&config)
+            .map_err(io::Error::other)?
+            .tag_definitions;
+        let mut field = target(&config, "reminder", "review.priority")?;
+        field.kind = EditKind::ResetValue {
+            declaration: field.field.clone(),
+            writer: Box::new(field.kind),
+        };
+        let saved = definition_edit::edit(&config, &field, "0", &defs)?;
+        assert_eq!(target(&saved, "reminder", "review.priority")?.original, "0");
         Ok(())
     }
 

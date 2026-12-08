@@ -3,7 +3,7 @@ use std::io;
 
 use ardent_core::yaml;
 use serde_json::Value;
-use yaml_edit::{Document, YamlFile};
+use yaml_edit::{Document, Sequence, YamlFile, YamlValue};
 
 use super::{mapping_at, member_order};
 use crate::config_edit;
@@ -82,8 +82,8 @@ fn edit_list(
     let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) else {
         return Ok(());
     };
-    let mut changed = false;
-    for item in items.iter_mut() {
+    let mut changes = Vec::new();
+    for (index, item) in items.iter_mut().enumerate() {
         let target = if key == "actions" {
             let Some(pair) = item.as_array_mut() else {
                 continue;
@@ -109,16 +109,14 @@ fn edit_list(
             } else {
                 *item = Value::Null;
             }
-            changed = true;
+            changes.push(index);
         }
     }
-    if !changed {
+    if changes.is_empty() {
         return Ok(());
     }
     items.retain(|item| !item.is_null());
-    if items.is_empty() && key == "owned-empty" {
-        return edit_key(doc, section, &[owner], data, key, None);
-    }
+    let remove_key = items.is_empty() && key == "owned-empty";
     let (mapping, original) = mapping_at(doc, section, [owner])?;
     let previous = original
         .as_mapping()
@@ -126,13 +124,60 @@ fn edit_list(
         .ok_or_else(invalid)?;
     config_edit::detach_aliases(doc, &mapping, key, || Ok(previous.clone()))
         .map_err(io::Error::other)?;
-    let sequence = serde_json::to_string(items)?
-        .parse::<YamlFile>()
-        .map_err(io::Error::other)?
-        .document()
-        .and_then(|d| d.as_sequence())
-        .ok_or_else(invalid)?;
-    mapping.set(key, sequence);
+    if mapping.get_sequence(key).is_none() {
+        mapping.set(key, previous);
+    }
+    let sequence = mapping.get_sequence(key).ok_or_else(invalid)?;
+    let originals = previous.as_sequence().ok_or_else(invalid)?;
+    for index in changes.into_iter().rev() {
+        let original = originals.get(index).ok_or_else(invalid)?;
+        edit_sequence_item(doc, &sequence, index, original, new)?;
+    }
+    if remove_key {
+        edit_key(doc, section, &[owner], data, key, None)?;
+    }
+    Ok(())
+}
+
+fn edit_sequence_item(
+    doc: &Document,
+    sequence: &Sequence,
+    index: usize,
+    original: &YamlValue,
+    new: Option<&str>,
+) -> io::Result<()> {
+    config_edit::detach_value_aliases(doc, sequence.get(index), || Ok(original.clone()))
+        .map_err(io::Error::other)?;
+    if let Some(fields) = original.as_sequence() {
+        if sequence
+            .get(index)
+            .and_then(|item| item.as_sequence().cloned())
+            .is_none()
+        {
+            sequence.set(index, original);
+        }
+        let pair = sequence
+            .get(index)
+            .and_then(|item| item.as_sequence().cloned())
+            .ok_or_else(invalid)?;
+        for (i, field) in fields
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| new.is_none() || *i == 1)
+        {
+            config_edit::detach_value_aliases(doc, pair.get(i), || Ok(field.clone()))
+                .map_err(io::Error::other)?;
+        }
+        if let Some(new) = new {
+            pair.set(1, new);
+            return Ok(());
+        }
+    }
+    if let Some(new) = new {
+        sequence.set(index, new);
+    } else {
+        sequence.remove(index);
+    }
     Ok(())
 }
 
@@ -288,6 +333,24 @@ tag-definitions:
             data["tag-extensions"]["demo.item"]["property-overrides"],
             json!({"title":{"show-when-empty":true}})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_property_keeps_comments_on_independent_sequence_entries() -> io::Result<()> {
+        let config = "schema: 1\ntag-definitions:\n  review:\n    properties: {note: string, count: integer}\n    actions:\n      - [set, review.note]\n      - [set, review.count] # count action\n    owned-empty:\n      - review.note\n      - review.count # count default\n";
+        for replacement in [Some("review.title"), None] {
+            let saved = edit(config, "tag-definitions", "review.note", replacement)?;
+            assert!(
+                saved.contains("      - [set, review.count] # count action"),
+                "{saved}"
+            );
+            assert!(
+                saved.contains("      - review.count # count default"),
+                "{saved}"
+            );
+            assert!(!saved.contains("review.note"));
+        }
         Ok(())
     }
 
