@@ -20,6 +20,13 @@ pub(super) fn save(
     draft: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
+    // A blank display can also mean no stored String. Saving an empty String takes ownership.
+    if matches!(target.kind, EditKind::UnsetTag { .. })
+        && !draft.is_empty()
+        && draft == target.original
+    {
+        return Ok(());
+    }
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let item = outline
         .nodes
