@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 15:08'
+updated_date: '2026-12-08 18:41'
 labels: []
 dependencies:
   - TASK-44
@@ -57,6 +57,15 @@ catalog, open its input empty, and verify both source and tag viewers in the ter
 
 Extend stored member types so builtin and provider declarations can be copied without losing their type or metadata.
 Confirm the new wire types round-trip on both tag and node owners and remain usable after reopening.
+
+Use the project tag type chain to choose property and action markers in the tag outline. Exercise rendering and
+selection on direct and derived project tags.
+
+Sort each existing source group by action, property, then ordinary tag, with full IDs in alphabetical order inside each
+kind. Verify both format and view plugin groups.
+
+List each catalog entry’s direct property declarations as foldable outline children, ending at the property row. Check
+built-in, plugin, project and extension declarations, inherited exclusions, and opening a leaf’s properties.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -90,4 +99,12 @@ its copied list. The inspector title shows one tag marker.
 
 After the property catalog and storage fixes, just check-fast passed 511 tests and strict OpenSpec validation passed all
 16 items. The maintainer will run the final just check.
+
+The tag outline sorts each source group by kind and full ID, using @ for actions and ⁘ for properties. Each entry
+unfolds to its direct property declarations, including local extensions. In a real terminal, a derived action showed
+only its own property, renaming kept its inspector open, and deletion returned selection to the owner. A Markdown
+heading showed its own level declaration.
+
+After the outline changes, just check-fast passed 514 tests. Strict OpenSpec validation passed all 16 items. The final
+just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->

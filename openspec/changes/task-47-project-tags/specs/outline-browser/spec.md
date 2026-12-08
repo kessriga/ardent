@@ -60,6 +60,26 @@ The reader SHALL be able to return to the source outline.
   expanding Project shows the unused tag
 - **AND** folding one group hides its rows while the other expanded groups remain visible
 
+#### Scenario: Distinguish project properties and actions by type
+
+- **WHEN** a reader unfolds Project
+- **THEN** a project tag whose type derives directly or indirectly from `#property` appears with `⁘`, one whose type
+  derives from `#action` appears with `@`, and other project tags appear with `#`
+- **AND** inspection, rename and delete resolve the selected tag by its full ID
+
+#### Scenario: Sort entries inside a source group
+
+- **WHEN** a reader unfolds a source group containing actions, properties and ordinary tags
+- **THEN** the rows appear directly under the source, ordered by kind (actions, properties, tags) and then by full ID
+  within each kind
+
+#### Scenario: Unfold direct property declarations
+
+- **WHEN** a reader unfolds a tag, property or action in the catalog
+- **THEN** its children are exactly the properties declared on that entry, including additions from a project extension
+- **AND** each child is a leaf whose property viewer opens the corresponding qualified declaration
+- **AND** an entry with no direct declarations has no children, even if its prototypes supply properties
+
 #### Scenario: Manage a definition using outline commands
 
 - **WHEN** the reader presses `o` anywhere in the tag outline

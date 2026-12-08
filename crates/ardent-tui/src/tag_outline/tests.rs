@@ -230,6 +230,205 @@ fn create_suggestion_respects_package_names_and_required_lists_accept_json() {
 }
 
 #[test]
+fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Result<()> {
+    use ardent_core::tags::FormatTag;
+    let mut catalog = catalog();
+    let mut formats = BTreeMap::new();
+    for (prefix, provider) in [
+        (
+            "demo",
+            FormatTag {
+                format_plugin: Some("demo".into()),
+                ..FormatTag::default()
+            },
+        ),
+        (
+            "view",
+            FormatTag {
+                view_plugin: Some("view".into()),
+                ..FormatTag::default()
+            },
+        ),
+    ] {
+        for (name, parent) in [
+            ("aardvark", "tag"),
+            ("field", "property"),
+            ("z-action", "action"),
+            ("b-action", "action"),
+        ] {
+            formats.insert(
+                format!("{prefix}.{name}"),
+                FormatTag {
+                    tags: vec![parent.into()],
+                    ..provider.clone()
+                },
+            );
+        }
+    }
+    catalog
+        .definitions
+        .resolve_formats(formats, Default::default())
+        .map_err(io::Error::other)?;
+    let doc = Document::tag_catalog(catalog, Default::default(), Default::default());
+    for (group, prefix) in [("Format plugin demo", "demo"), ("View plugin view", "view")] {
+        let path = format!("Tags#{group}/");
+        let labels: Vec<_> = doc
+            .outline
+            .nodes
+            .iter()
+            .filter(|row| row.path.starts_with(&path))
+            .map(|row| &row.label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                &format!("@{prefix}.b-action"),
+                &format!("@{prefix}.z-action"),
+                &format!("⁘{prefix}.field"),
+                &format!("#{prefix}.aardvark"),
+            ]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn project_tag_markers_follow_the_type_chain_and_keep_the_selected_identity() {
+    let load = |_: &str| {
+        let mut catalog = catalog();
+        catalog.definitions = Config::from_yaml(
+            "schema: 1
+tag-definitions:
+  field: {type: property}
+  qa.field: {type: field}
+  command: {type: action}
+  qa.command: {type: command}
+  review: {}",
+        )
+        .map_err(io::Error::other)?
+        .tag_definitions;
+        Ok(Document::tag_catalog(
+            catalog,
+            Default::default(),
+            Default::default(),
+        ))
+    };
+    let (mut browser, _) = browser();
+    let press = |b: &mut Browser, key| b.key(key, 25, false, &load);
+    for key in [Char('T'), Down, Down, Char('l')] {
+        press(&mut browser, key);
+    }
+    let outline = view(&browser);
+    let labels = ["@command", "@qa.command", "⁘field", "⁘qa.field", "#review"];
+    let positions = labels.map(|label| outline.find(label).expect(label));
+    assert!(positions.is_sorted(), "{outline}");
+    for id in ["qa.field", "qa.command"] {
+        let Screen::Outline(page) = &mut browser.opened.as_mut().expect("catalog").screen else {
+            unreachable!("expected tag outline")
+        };
+        page.tree
+            .reveal(&page.document.outline, &format!("Tags#Project/{id}"));
+        assert_eq!(page.catalog_tag(), Some(id));
+        press(&mut browser, Char('p'));
+        assert!(view(&browser).contains(&format!("{id} properties")));
+        press(&mut browser, Esc);
+        press(&mut browser, Char('e'));
+        assert!(view(&browser).contains(&format!("New tag name: {id}")));
+        press(&mut browser, Esc);
+    }
+}
+
+#[test]
+fn catalog_entries_fold_only_their_own_properties_and_open_leaf_details() -> io::Result<()> {
+    use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+    let load = |_: &str| {
+        let definitions = Config::from_yaml(
+            "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  issue: {properties: {estimate: integer}}
+  task: {type: issue, properties: {due: string}}
+  field: {type: property, properties: {units: string}}
+  publish: {type: action, properties: {target: string}}
+tag-extensions:
+  demo.item: {properties: {extra: boolean}}",
+        )
+        .map_err(io::Error::other)?
+        .tag_definitions;
+        let mut catalog = TagCatalog {
+            definitions,
+            revision: "fixture".into(),
+        };
+        let item = FormatTag {
+            is_final: false,
+            format_plugin: Some("demo".into()),
+            properties: [("local".into(), MemberDefinition::Type(ValueType::String))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        catalog
+            .definitions
+            .resolve_formats(
+                [("demo.item".into(), item)].into_iter().collect(),
+                Default::default(),
+            )
+            .map_err(io::Error::other)?;
+        Ok(Document::tag_catalog(
+            catalog,
+            Default::default(),
+            Default::default(),
+        ))
+    };
+    let (mut browser, _) = browser();
+    let press = |b: &mut Browser, key| b.key(key, 25, false, &load);
+    load(TAG_CATALOG)?;
+    press(&mut browser, Char('T'));
+    for (group, id, children) in [
+        ("Project", "task", &["due"][..]),
+        ("Project", "field", &["units"][..]),
+        ("Project", "publish", &["target"][..]),
+        ("Format plugin demo", "demo.item", &["local", "extra"][..]),
+        (
+            "Built-in",
+            "action",
+            &["enabled", "granted-by", "arguments"][..],
+        ),
+    ] {
+        let tag_path = format!("Tags#{group}/{id}");
+        let Screen::Outline(page) = &mut browser.opened.as_mut().expect("catalog").screen else {
+            unreachable!("expected tag outline")
+        };
+        assert!(
+            page.tree.reveal(&page.document.outline, &tag_path),
+            "{tag_path}"
+        );
+        let paths: Vec<_> = page
+            .tree
+            .direct_children(page.tree.selected)
+            .map(|child| {
+                assert_eq!(page.tree.direct_children(child).count(), 0);
+                page.document.outline.nodes[child].path.as_str()
+            })
+            .collect();
+        let expected: Vec<_> = children
+            .iter()
+            .map(|name| format!("{tag_path}/{id}.{name}"))
+            .collect();
+        assert_eq!(paths, expected);
+        press(&mut browser, Char('l'));
+        press(&mut browser, Down);
+        assert!(view(&browser).contains(&format!("⁘{}", children[0])));
+        press(&mut browser, Char('p'));
+        assert!(view(&browser).contains(&format!("⁘{id}.{} properties", children[0])));
+        press(&mut browser, Esc);
+        press(&mut browser, Char('h'));
+        press(&mut browser, Char('h'));
+    }
+    Ok(())
+}
+
+#[test]
 fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
     let (mut browser, saved) = browser();
     key(&mut browser, Char('T'));

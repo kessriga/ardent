@@ -281,6 +281,14 @@ fn default_tag_type() -> String {
     TAG.to_owned()
 }
 
+/// Presentation order of entries within each source of the tag catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum CatalogKind {
+    Action,
+    Property,
+    Tag,
+}
+
 /// Origin shown when grouping the resolved tag catalog.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum TagSource<'a> {
@@ -788,6 +796,21 @@ impl TagDefinitions {
 
     pub fn assignable_tags(&self) -> impl Iterator<Item = &str> {
         self.tag_names()
+    }
+
+    /// Classify a catalog entry by its first contributing property or action prototype.
+    pub fn catalog_kind(&self, id: &str) -> CatalogKind {
+        let mut kind = CatalogKind::Tag;
+        let _ = self.visit_prototypes(std::iter::once(id), |parent| {
+            if parent != id && kind == CatalogKind::Tag {
+                kind = match parent {
+                    ACTION => CatalogKind::Action,
+                    PROPERTY => CatalogKind::Property,
+                    _ => CatalogKind::Tag,
+                };
+            }
+        });
+        kind
     }
 
     pub fn tag_source(&self, id: &str) -> Option<TagSource<'_>> {

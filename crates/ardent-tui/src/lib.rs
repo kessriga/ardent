@@ -250,6 +250,9 @@ impl Page {
             &previous.document.outline,
         );
         self.restore_reading(&mut previous);
+        if self.restore_missing_catalog_property(&mut previous) {
+            return;
+        }
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
         if node.path == old.path {

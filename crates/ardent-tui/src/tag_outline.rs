@@ -5,9 +5,10 @@ use std::io;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::project_tags::TagCatalog;
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::tags::TagSource;
+use ardent_core::tags::{CatalogKind, TagSource};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::editor::SavedDeclaration;
 use crate::keymap::{Action, Context};
 use crate::value_choices::navigation_key;
 use crate::{Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, Screen};
@@ -18,6 +19,11 @@ pub(crate) use draft::TagInput;
 /// Reserved document identifier for the project tag outline. A file path cannot contain NUL.
 pub const TAG_CATALOG: &str = "\0tags";
 const PROJECT_GROUP: &str = "Tags#Project";
+
+pub(super) enum CatalogEntry<'a> {
+    Tag(&'a str),
+    Property(&'a str),
+}
 
 pub(super) struct PendingCatalog {
     target: Option<EditTarget>,
@@ -36,12 +42,15 @@ impl Document {
         ]);
         for id in catalog.definitions.tag_names() {
             if let Some(source) = catalog.definitions.tag_source(id) {
-                groups.entry(source).or_default().push(id);
+                groups
+                    .entry(source)
+                    .or_default()
+                    .push((catalog.definitions.catalog_kind(id), id));
             }
         }
         let mut outline = Outline::build("ardent", "Tags", &[], &[]);
         outline.nodes[0].fingerprint = TAG_CATALOG.into();
-        for (source, ids) in groups {
+        for (source, mut entries) in groups {
             let group = match source {
                 TagSource::Builtin => "Built-in".into(),
                 TagSource::Project => "Project".into(),
@@ -50,10 +59,25 @@ impl Document {
             };
             let path = format!("Tags#{group}");
             outline.nodes.push(row(path.clone(), group, "group"));
-            for id in ids {
+            entries.sort_unstable();
+            for (kind, id) in entries {
+                let marker = match kind {
+                    CatalogKind::Property => '⁘',
+                    CatalogKind::Action => '@',
+                    CatalogKind::Tag => '#',
+                };
+                let tag_path = format!("{path}/{id}");
                 outline
                     .nodes
-                    .push(row(format!("{path}/{id}"), format!("#{id}"), "tag"));
+                    .push(row(tag_path.clone(), format!("{marker}{id}"), "tag"));
+                for key in catalog.definitions.declared_property_keys(id) {
+                    let name = key.rsplit('.').next().unwrap_or(&key);
+                    outline.nodes.push(row(
+                        format!("{tag_path}/{key}"),
+                        format!("⁘{name}"),
+                        "property",
+                    ));
+                }
             }
         }
         Self {
@@ -105,14 +129,50 @@ fn row(path: String, label: String, kind: &str) -> Node {
 }
 
 impl Page {
-    pub(super) fn catalog_tag(&self) -> Option<&str> {
+    pub(super) fn catalog_entry(&self) -> Option<CatalogEntry<'_>> {
         self.document.is_tag_catalog().then_some(())?;
-        self.document
-            .outline
-            .nodes
-            .get(self.tree.selected)?
-            .label
-            .strip_prefix('#')
+        let row = self.document.outline.nodes.get(self.tree.selected)?;
+        let (_, id) = row.path.rsplit_once('/')?;
+        match row.kind.as_str() {
+            "tag" => Some(CatalogEntry::Tag(id)),
+            "property" => Some(CatalogEntry::Property(id)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn catalog_tag(&self) -> Option<&str> {
+        match self.catalog_entry()? {
+            CatalogEntry::Tag(id) => Some(id),
+            CatalogEntry::Property(_) => None,
+        }
+    }
+
+    /// Follow a renamed leaf, or return to its owner when its declaration disappears.
+    pub(super) fn restore_missing_catalog_property(&mut self, previous: &mut Page) -> bool {
+        let Some(CatalogEntry::Property(key)) = previous.catalog_entry() else {
+            return false;
+        };
+        let old_path = &previous.document.outline.nodes[previous.tree.selected].path;
+        if self.document.outline.nodes[self.tree.selected].path == *old_path {
+            return false;
+        }
+        let Some((parent, _)) = old_path.rsplit_once('/') else {
+            return false;
+        };
+        if let Some(SavedDeclaration::Renamed(old, new)) = previous
+            .cursor
+            .as_ref()
+            .and_then(|c| c.saved_declaration.as_ref())
+            && old == key
+            && self
+                .tree
+                .reveal(&self.document.outline, &format!("{parent}/{new}"))
+        {
+            self.restore_cursor(previous);
+        } else {
+            self.tree.reveal(&self.document.outline, parent);
+        }
+        true
     }
 
     fn assign_from(&mut self, doc: Document, target: EditTarget) {

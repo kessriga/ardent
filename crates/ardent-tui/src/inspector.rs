@@ -13,6 +13,7 @@ pub(crate) use folds::{Folds, ListControls, append_declaration_rows, append_list
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
+use crate::tag_outline::CatalogEntry;
 use crate::{Document, Page};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,13 +261,28 @@ impl Page {
         folds: &Folds,
     ) -> Option<Inspection> {
         if source.is_none() && self.document.is_tag_catalog() {
-            let id = self.catalog_tag()?;
+            let definitions = &self.document.tag_definitions;
+            let (id, subject, fields) = match self.catalog_entry()? {
+                CatalogEntry::Tag(id) => (id, InspectionSubject::Tag(id.into()), Vec::new()),
+                CatalogEntry::Property(key) => (
+                    key,
+                    InspectionSubject::Property {
+                        key: key.into(),
+                        owned: definitions.project_property_source(key).is_some(),
+                    },
+                    folds::property_fields(
+                        definitions.declared_property_definition(key)?,
+                        key,
+                        definitions,
+                    ),
+                ),
+            };
             return Some(Inspection {
                 title: id.to_owned(),
-                subject: InspectionSubject::Tag(id.into()),
+                subject,
                 origin: InspectionOrigin::Fold(vec![id.into()]),
                 folds: Folds::default(),
-                fields: Vec::new(),
+                fields,
                 row: 0,
                 value: PropertyValue::default(),
             });
@@ -345,7 +361,7 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
-            if self.document.is_tag_catalog() && self.catalog_tag().is_none() {
+            if self.document.is_tag_catalog() && self.catalog_entry().is_none() {
                 return;
             }
             self.inspected_actions.retry_failures();

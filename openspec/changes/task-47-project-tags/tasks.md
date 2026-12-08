@@ -72,6 +72,9 @@
       host value types and lists on nodes and tags. Verify type and value round trips.
 - [x] 8.3 Delete copied declarations from their owner's list or property details. Verify confirmation, cancellation and
       preservation of the original definition.
+- [x] 8.4 Show property and action markers by inheritance, sort each source group by kind and full ID, and verify
+      outline selection.
+- [x] 8.5 List each entry's direct property declarations as leaves and verify folding and inspection.
 
 ## Workflow follow-up
 

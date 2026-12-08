@@ -524,9 +524,12 @@ items are eligible. Esc cancels the draft. A String list displays marker-shaped 
 unfocused.
 
 Press `T` in the explorer or outline to browse all tags, including unused ones. Unfold Built-in, Project, or a plugin
-group to see its tags. Press `p` on a tag to open its properties. Press `o` anywhere in the tag outline to unfold
-Project and start a new tag at the bottom of that group. Press `e` on a project tag to rename it. Press `T` or Esc in
-the tag outline to return to the source selection.
+group to see its entries. Each group lists actions (`@name`), then properties (`⁘name`), then ordinary tags (`#name`),
+alphabetically within each kind. Unfold an entry to see the properties it declares directly. Press `p` on a property row
+to inspect its definition. A project tag inherits its marker through its type or contributing prototypes. Press `p` on a
+tag to open its properties. Press `o` anywhere in the tag outline to unfold Project and start a new tag at the bottom of
+that group. Press `e` on a project tag to rename it. Press `T` or Esc in the tag outline to return to the source
+selection.
 
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and

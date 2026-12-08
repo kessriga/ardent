@@ -401,19 +401,20 @@ impl TagDefinitions {
         self.visit_graph(
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
             edges,
-            |owner| {
-                keys.extend(
-                    builtins::properties(owner)
-                        .iter()
-                        .map(|(key, _, _)| (*key).to_owned()),
-                );
-                keys.extend(
-                    self.declared_members(owner)
-                        .map(|(name, _)| format!("{owner}.{name}")),
-                );
-            },
+            |owner| keys.extend(self.declared_property_keys(owner)),
         )?;
         Ok(keys.into_iter().collect())
+    }
+
+    /// Qualified keys declared directly on this owner, including its project extension.
+    pub fn declared_property_keys(&self, owner: &str) -> impl Iterator<Item = String> {
+        builtins::properties(owner)
+            .iter()
+            .map(|(key, _, _)| (*key).to_owned())
+            .chain(
+                self.declared_members(owner)
+                    .map(move |(name, _)| format!("{owner}.{name}")),
+            )
     }
 
     pub(super) fn declared_members(
