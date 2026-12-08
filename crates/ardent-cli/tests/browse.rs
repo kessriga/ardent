@@ -593,11 +593,12 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.select_lower_property_row("> ▾ actions:", "▸ @set-property")?;
     session.wait_for("@set-property: Sets a source property on a node.")?;
     session.resize(&slave, 42, 43)?;
-    session.wait_screen(&["@set-property: Sets a…"], &["a node."])?;
+    session.wait_screen(&["@set-property: Sets a so..."], &["a node."])?;
     session.keys(b"l")?;
-    session.wait_screen(&["description: Sets a", "property on a node."], &[])?;
-    session.keys(b"h")?;
+    session.wait_screen(&["description: Sets a"], &["property on a node."])?;
     session.resize(&slave, 42, 110)?;
+    session.wait_for("description: Sets a source property on a node.")?;
+    session.keys(b"h")?;
     session.keys(b"p")?;
     session.wait_screen(
         &[
