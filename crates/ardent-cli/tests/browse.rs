@@ -413,7 +413,7 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
             "markdown.checkbox",
             &b"review\r"[..],
             "checked",
-            &b"j\r"[..],
+            &b"\x1b[B\r"[..],
             "- [x] review",
         ),
     ] {
@@ -554,7 +554,11 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.wait_screen(&["engine.rs"], &["jk move", "q/Esc close"])?;
     session.keys(b"?")?;
     session.wait_screen(
-        &["│ jk move · hl fold · Tab properties · p property list · m resize"],
+        &[
+            "T browse tags · t assign tag",
+            "jk move · hl fold · Tab properties",
+            "p property list · m resize",
+        ],
         &["hjkl move"],
     )?;
     session.keys(b"\x0a")?; // Ctrl+j focuses Source.
@@ -699,7 +703,11 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
         session.wait_selected_property(&format!("⚬ enabled: {before}"))?;
         let sidecar = root.join(".ardent/views/lib.rs/@tags.yaml");
         let before_edit = fs::read(&sidecar).ok();
-        let movement = if after == "true" { b"j" } else { b"k" };
+        let movement = if after == "true" {
+            b"\x1b[B"
+        } else {
+            b"\x1b[A"
+        };
         session.keys(b"e")?;
         session.wait_screen(
             &["Editing", &format!("⚬ enabled: {before}"), "true", "false"],
@@ -2406,7 +2414,9 @@ fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
     let mut session = open()?;
     session.keys(b"e")?;
     session.wait_screen(&["Editing", "▸ route: #urgent", "#markdown.heading"], &[])?;
-    session.keys(b"j\x1b")?;
+    session.keys(b"\x1b[B")?;
+    session.wait_for("▸ route: #markdown.heading")?;
+    session.keys(b"\x1b")?;
     session.wait_screen(&["▸ route: urgent"], &["Editing"])?;
     session.keys(b"e\x1b[B\r")?;
     session.wait_screen(&["▸ route: markdown.heading"], &["Editing", "Saving…"])?;

@@ -97,7 +97,7 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
     );
     let properties = &document.properties[&index];
     for (name, value) in [
-        ("system.root.name", label),
+        ("root.name", label),
         ("@computed.name", document.names[&index].as_str()),
     ] {
         assert!(
