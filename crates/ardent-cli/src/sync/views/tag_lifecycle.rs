@@ -331,6 +331,10 @@ fn change_entry(
     Ok(())
 }
 
+pub(crate) fn revision(dir: &Path, report: &mut Report, name: &str) -> io::Result<String> {
+    Ok(Snapshot::read(dir, report, name)?.revision)
+}
+
 pub(crate) fn preview(dir: &Path, report: &mut Report, name: &str) -> io::Result<(usize, String)> {
     let snapshot = Snapshot::read(dir, report, name)?;
     let revision = snapshot.revision.clone();

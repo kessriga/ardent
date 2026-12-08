@@ -65,12 +65,19 @@ impl TagHost for Host {
             .push(format!("assign {name}"));
         Ok(())
     }
+    fn tag_revision(&self, _: &str) -> io::Result<String> {
+        Ok("rename revision".into())
+    }
     fn tag_uses(&self, _: &str) -> io::Result<(usize, String)> {
         let uses = self.uses.load(Ordering::Relaxed);
         Ok((uses, uses.to_string()))
     }
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()> {
-        if revision != self.tag_uses(name)?.1 {
+        let current = match replacement {
+            Some(_) => self.tag_revision(name)?,
+            None => self.tag_uses(name)?.1,
+        };
+        if revision != current {
             return Err(io::Error::other("Tag uses changed."));
         }
         self.saved

@@ -129,6 +129,7 @@ pub trait TagHost {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()>;
     fn assign_tag(&self, name: &str, target: &EditTarget) -> io::Result<()>;
+    fn tag_revision(&self, name: &str) -> io::Result<String>;
     fn tag_uses(&self, name: &str) -> io::Result<(usize, String)>;
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()>;
 }

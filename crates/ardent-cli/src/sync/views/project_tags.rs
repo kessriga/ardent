@@ -285,6 +285,12 @@ impl TagHost for Project {
     fn assign_tag(&self, name: &str, target: &EditTarget) -> io::Result<()> {
         self.save_tag(name, None, Some(target), &|| true)
     }
+    fn tag_revision(&self, name: &str) -> io::Result<String> {
+        let dir = self.root.join(ARDENT_DIR);
+        let _lock = actions::try_project_lock(&dir)?;
+        sync::recover_interrupted_edits(&self.root)?;
+        tag_lifecycle::revision(&dir, &mut discovery::full_catalog(self, &|| true)?, name)
+    }
     fn tag_uses(&self, name: &str) -> io::Result<(usize, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = actions::try_project_lock(&dir)?;

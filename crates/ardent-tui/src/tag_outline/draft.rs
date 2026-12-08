@@ -77,18 +77,20 @@ impl TagInput {
                 "Only a project tag can be renamed or deleted.",
             ));
         }
-        let (uses, revision) = host.tag_uses(name)?;
         self.field = match action {
-            Action::Delete => Field::Delete {
-                name: name.into(),
-                revision,
-                uses,
-            },
+            Action::Delete => {
+                let (uses, revision) = host.tag_uses(name)?;
+                Field::Delete {
+                    name: name.into(),
+                    revision,
+                    uses,
+                }
+            }
             Action::Edit => Field::Rename {
                 name: name.into(),
                 text: name.into(),
                 caret: name.len(),
-                revision,
+                revision: host.tag_revision(name)?,
             },
             _ => return Err(io::Error::other("Choose a tag edit.")),
         };

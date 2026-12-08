@@ -224,7 +224,7 @@ fn renaming_a_merged_tag_preserves_the_other_definitions() -> Result<(), Box<dyn
 }
 
 #[test]
-fn deletion_follows_a_moved_anchor_and_rejects_an_ambiguous_move() -> Result<(), Box<dyn Error>> {
+fn an_ambiguous_anchor_allows_rename_but_blocks_deletion() -> Result<(), Box<dyn Error>> {
     use crate::sync::{Project, Run};
     use ardent_core::project_tags::TagHost;
 
@@ -272,9 +272,18 @@ fn deletion_follows_a_moved_anchor_and_rejects_an_ambiguous_move() -> Result<(),
     assert_eq!(fs::read_to_string(dir.join(FILE_NAME))?, config);
     assert_eq!(fs::read_to_string(dir.join(TAGS))?, saved);
 
+    let revision = project.tag_revision("issue")?;
+    project.change_tag("issue", Some("ticket"), &revision)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAGS))?)?;
+    assert_eq!(view.entries[0].fields["base.rank"], FieldValue::Integer(3));
+    assert_eq!(
+        view.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["ticket".into()])
+    );
+
     fs::remove_file(root.join("c.md"))?;
-    let (_, revision) = project.tag_uses("issue")?;
-    project.change_tag("issue", None, &revision)?;
+    let (_, revision) = project.tag_uses("ticket")?;
+    project.change_tag("ticket", None, &revision)?;
     let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAGS))?)?;
     assert_eq!(view.entries[0].fields["base.rank"], FieldValue::Integer(3));
     assert_eq!(view.entries[0].fields["tags"], FieldValue::Texts(vec![]));
