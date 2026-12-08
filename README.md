@@ -391,12 +391,15 @@ are final. A project can still set their declared properties, including `tags`, 
 store `review.decision` in its tag entry. The child and value belong to the outline and leave the Rust file untouched.
 For projects using the earlier extension flags, either flag set to false makes the definition final.
 
-To declare a property on one node, select it in the outline and press `p`, then `o`. For example, on the function
-`parse`, enter `review-note` for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`.
-The empty property appears at the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`,
-or press `e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by
-several nodes, first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the
-declaration.
+To declare a property on one node, select it in the outline and press `p`, then `o`. Type to filter project properties
+created in the tag outline with type `#property`. Select one to copy its current definition onto the entity. A qualified
+project property such as `#team.severity` creates a local property named `severity`. The copy accepts the same scalar
+and list types as a new declaration. Later changes to either definition affect only its owner. To declare a new
+property, type its name and accept the first Create choice. For example, on the function `parse`, enter `review-note`
+for `root.name`, choose `String` for `property.value-type`, then confirm `Unrestricted`. The empty property appears at
+the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`, or press `e` to give it a
+value. Other functions keep their own declarations. To add a property to a tag shared by several nodes, first inspect
+the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
 
 A declaration controls whether its value passes through the prototype chain. Project members default to
 `inherit-value: true`. The declarations for `tag.final` and `root.description` set it to false. A fresh `parse` starts
@@ -517,22 +520,23 @@ items are eligible. Esc cancels the draft. A String list displays marker-shaped 
 unfocused.
 
 Press `T` in the explorer or outline to browse all tags, including unused ones. Unfold Built-in, Project, or a plugin
-group to see its tags. Press `p` on a tag to open its properties. Press `o` to define a project tag, or `e` on a project
-tag to rename it. Press `T` or Esc in the tag outline to return to the source selection.
+group to see its tags. Press `p` on a tag to open its properties. Press `o` anywhere in the tag outline to unfold
+Project and start a new tag at the bottom of that group. Press `e` on a project tag to rename it. Press `T` or Esc in
+the tag outline to return to the source selection.
 
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
-`#reviewer` and `Create #review`. Select an existing tag and press Enter to assign it. Select Create to define and
-assign the new tag together. Press Enter to accept the default type `#tag`, or select another tag and fill in its
-required properties. Esc cancels the draft.
+`Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and
+press Enter to assign it. Select Create to define and assign the new tag together. Press Enter to accept the default
+type `#tag`, or select another tag and fill in its required properties. Esc cancels the draft.
 
 Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
 shows their saved values again. Required tags continue to come from the node's declarations.
 
 Renaming a project tag in the tag outline updates its assignments, type links and saved property values. Deleting the
-definition with `d` shows how many other places use it and asks for confirmation. Confirming removes those links and the
-tag's saved values, including values hidden on nodes that once carried it. A tag whose type referred directly to the
-deleted tag gets type `#tag`. Creating a tag with the deleted name starts with fresh values.
+definition with `d` opens a confirmation dialog showing how many other places use it. Esc cancels. Confirming removes
+those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose type referred
+directly to the deleted tag gets type `#tag`. Creating a tag with the deleted name starts with fresh values.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
 optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers

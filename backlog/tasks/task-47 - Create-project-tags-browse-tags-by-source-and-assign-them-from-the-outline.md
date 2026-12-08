@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 12:12'
+updated_date: '2026-12-08 13:17'
 labels: []
 dependencies:
   - TASK-44
@@ -48,6 +48,9 @@ already exist and where they come from. TASK-44 lets readers declare properties 
 <!-- SECTION:PLAN:BEGIN -->
 Follow the task-47-project-tags implementation checklist. Resolve tag identity and hierarchy first, then implement
 dropdown completion, outline creation and assignment, rename and deletion, and approved hosted-agent creation.
+
+Update tag and property pickers from terminal feedback, place new tag drafts under Project, show the insert cursor, and
+route destructive confirmations through a modal. Exercise the normal editor paths and rerun the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -65,4 +68,12 @@ input stays with its original node, and a cross-format tag appears on the first 
 After review, just check-fast passed 152 core tests, 257 terminal UI tests, 18 CLI tests and 72 fast integration tests.
 Strict OpenSpec validation passed all 16 items. The maintainer will run the final just check before the OpenSpec
 archive.
+
+Terminal feedback verified: Create is selected first, opening a tag draft reveals the bottom of Project in a nine-row
+terminal, and Vim rename shows a steady bar at the caret. Copying a project property onto both a node and a tag retained
+its integer type and settings across reopening after the original changed to String. Escape in a destructive modal
+preserved the definition. The user chose independent property copies.
+
+After the terminal feedback changes, just check-fast passed all 504 tests. Strict OpenSpec validation passed all 16
+items. The final just check and archive still await finalization.
 <!-- SECTION:NOTES:END -->

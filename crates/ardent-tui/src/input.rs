@@ -50,6 +50,41 @@ impl Browser {
         if self.dialog_key(key, frame) {
             return false;
         }
+        if self
+            .property_cursor()
+            .is_some_and(|cursor| cursor.confirming_change())
+        {
+            match (plain, key.code) {
+                (true, KeyCode::Enter) if !frame.more => {
+                    self.edit_key(KeyCode::Enter, submit);
+                }
+                (true, KeyCode::Esc) => {
+                    self.edit_key(KeyCode::Esc, submit);
+                }
+                _ => {
+                    if let Some(action @ (Action::PageUp | Action::PageDown)) =
+                        self.keymap.resolve(context, key)
+                    {
+                        self.navigate(action, frame);
+                    }
+                }
+            }
+            return false;
+        }
+        if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
+            && let Some(input) = page.tag_input.as_mut().filter(|input| input.deleting())
+        {
+            if let Some(action @ (Action::PageUp | Action::PageDown)) =
+                self.keymap.resolve(context, key)
+            {
+                scroll(&mut input.confirmation_scroll, action, frame);
+            } else if plain
+                && (key.code == KeyCode::Esc || (key.code == KeyCode::Enter && !frame.more))
+            {
+                self.handle_tag_key(key, context, load);
+            }
+            return false;
+        }
         if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
         }
@@ -97,7 +132,7 @@ impl Browser {
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting
-            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_deletion());
+            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_change());
         let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.multiline_name().is_some());
@@ -190,7 +225,7 @@ impl Browser {
             Some(action @ (Action::PageUp | Action::PageDown)) if context == Context::Editor => {
                 if self
                     .property_cursor()
-                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_deletion())
+                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_change())
                 {
                     self.navigate(action, frame);
                 }
@@ -347,7 +382,7 @@ impl Browser {
             _ => {}
         }
         if let Some(cursor) = &mut page.cursor
-            && (cursor.error.is_some() || cursor.confirming_deletion())
+            && (cursor.error.is_some() || cursor.confirming_change())
         {
             if paging {
                 scroll(&mut cursor.error_scroll, action, frame);

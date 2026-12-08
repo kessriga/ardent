@@ -25,6 +25,7 @@ mod lists;
 mod local;
 mod member_edit;
 mod metadata;
+mod project_properties;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};

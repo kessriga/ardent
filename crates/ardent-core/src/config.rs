@@ -14,7 +14,7 @@ use crate::yaml::{self, ReadError};
 
 mod browser;
 mod computed;
-pub(crate) use computed::valid_property_name;
+pub use computed::valid_property_name;
 mod name_template;
 pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
 pub use computed::{ComputedRule, ComputedRules};

@@ -25,6 +25,16 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("list<reference>", ValueType::ReferenceList),
 ];
 
+impl ValueType {
+    /// Resolve a type selector to a value type accepted by stored member declarations.
+    pub(in crate::tags) fn from_member_type_name(name: &str) -> Option<Self> {
+        PLAIN_TYPES
+            .iter()
+            .map(|(_, kind)| *kind)
+            .find(|kind| kind.type_name() == name)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct IntegerType {

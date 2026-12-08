@@ -295,6 +295,9 @@ impl MemberDefinition {
     pub fn initial_list_value(&self) -> Option<crate::view::FieldValue> {
         self.settings().0.item_type()?;
         let items = self.fixed_choices().unwrap_or_default().to_vec();
+        if items.is_empty() && matches!(self, Self::Detailed { required: true, .. }) {
+            return None;
+        }
         Some(super::DeclarationValue::List(items).value())
     }
 

@@ -113,10 +113,11 @@ fn event_loop(
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);
     let mut paint = |browser: &Browser| -> io::Result<Paging> {
-        let insert = browser
-            .property_cursor()
-            .and_then(|cursor| cursor.draft.as_ref())
-            .is_some_and(|draft| draft.vim_insert());
+        let insert = browser.renaming_tag()
+            || browser
+                .property_cursor()
+                .and_then(|cursor| cursor.draft.as_ref())
+                .is_some_and(|draft| draft.vim_insert());
         if insert != *bar {
             let style = if insert {
                 SetCursorStyle::SteadyBar

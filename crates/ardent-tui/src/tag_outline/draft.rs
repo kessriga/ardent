@@ -8,16 +8,14 @@ use ardent_core::properties::EditTarget;
 use ardent_core::tags::{TagSource, ValueType};
 use crossterm::event::KeyCode;
 use ratatui::{Frame, layout::Rect, text::Line};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
 use crate::value_choices::ValueChoices;
 use crate::{Document, render};
 
 enum Field {
-    Assign {
-        choices: ValueChoices,
-        create_selected: bool,
-    },
+    Assign(ValueChoices),
     Name(String),
     Type(ValueChoices),
     Property {
@@ -29,6 +27,7 @@ enum Field {
         name: String,
         revision: String,
         text: String,
+        caret: usize,
     },
     Delete {
         name: String,
@@ -42,16 +41,14 @@ pub(crate) struct TagInput {
     draft: TagDraft,
     target: Option<EditTarget>,
     field: Field,
+    pub(crate) confirmation_scroll: usize,
     pub(super) error: Option<String>,
 }
 
 impl TagInput {
     pub(super) fn new(catalog: TagCatalog, target: Option<EditTarget>) -> Self {
         let field = if target.is_some() {
-            Field::Assign {
-                choices: tag_choices(&catalog, ""),
-                create_selected: false,
-            }
+            Field::Assign(tag_choices(&catalog, ""))
         } else {
             Field::Name(String::new())
         };
@@ -61,6 +58,7 @@ impl TagInput {
             draft: TagDraft::new(String::new()),
             field,
             error: None,
+            confirmation_scroll: 0,
         }
     }
 
@@ -89,6 +87,7 @@ impl TagInput {
             Action::Edit => Field::Rename {
                 name: name.into(),
                 text: name.into(),
+                caret: name.len(),
                 revision,
             },
             _ => return Err(io::Error::other("Choose a tag edit.")),
@@ -96,17 +95,42 @@ impl TagInput {
         Ok(())
     }
 
-    fn can_create(&self, choices: &ValueChoices) -> bool {
-        let name = choices
-            .prefix()
-            .strip_prefix('#')
-            .unwrap_or(choices.prefix());
-        self.catalog.definitions.can_create_tag(name)
+    pub(crate) fn creates_in_project_group(&self) -> bool {
+        self.target.is_none()
+            && matches!(
+                self.field,
+                Field::Name(_) | Field::Type(_) | Field::Property { .. }
+            )
+    }
+
+    pub(crate) fn renaming(&self) -> bool {
+        matches!(self.field, Field::Rename { .. })
+    }
+
+    pub(crate) fn line(&self, indent: usize, width: usize) -> Line<'static> {
+        if let Field::Rename { text, caret, .. } = &self.field {
+            let mut line = render::editable_line(
+                format!("{}  New tag name: ", " ".repeat(indent)),
+                text,
+                *caret,
+                width,
+                |before, _| Line::raw(before),
+            );
+            if let Some(error) = &self.error {
+                line.spans.push(format!("   {error}").into());
+            }
+            return line;
+        }
+        Line::raw(format!("{}{}", " ".repeat(indent), self.label()))
+    }
+
+    pub(crate) fn deleting(&self) -> bool {
+        matches!(self.field, Field::Delete { .. })
     }
 
     pub(crate) fn label(&self) -> String {
         let label = match &self.field {
-            Field::Assign { choices, .. } => format!("Tag: {}", choices.prefix()),
+            Field::Assign(choices) => format!("Tag: {}", choices.prefix()),
             Field::Name(text) => format!("New tag: {text}"),
             Field::Type(choices) => {
                 format!("#{} · type: {}", self.draft.name, choices.field_label())
@@ -135,7 +159,7 @@ impl TagInput {
             Field::Rename { text, .. } => format!("New tag name: {text}"),
             Field::Delete { name, uses, .. } => {
                 let unit = if *uses == 1 { "place" } else { "places" };
-                format!("Delete #{name}? Used in {uses} {unit}. Enter confirms, Esc cancels.")
+                format!("Delete #{name}? Used in {uses} {unit}.")
             }
         };
         match &self.error {
@@ -149,63 +173,30 @@ impl TagInput {
         frame: &mut Frame<'_>,
         area: Rect,
         row: usize,
+        column: usize,
         limit: u16,
         orphans: &BTreeSet<String>,
     ) {
         match &self.field {
-            Field::Assign {
-                choices,
-                create_selected,
-            } => {
-                let name = choices
-                    .prefix()
-                    .strip_prefix('#')
-                    .unwrap_or(choices.prefix());
-                let create = self.can_create(choices);
-                let count = choices.suggestions().len();
-                let labels = choices
-                    .suggestions()
-                    .map(|id| Line::raw(format!("#{id}")))
-                    .chain(create.then(|| Line::raw(format!("Create #{name}"))))
-                    .chain((count == 0 && !create).then(|| Line::raw("No matches")));
-                let selected = if *create_selected || count == 0 {
-                    count
-                } else {
-                    choices.selected()
-                };
-                render::dropdown::draw(frame, area, row, 2, labels, Some(selected), limit);
-            }
-            Field::Type(choices)
+            Field::Assign(choices)
+            | Field::Type(choices)
             | Field::Property {
                 choices: Some(choices),
                 ..
-            } => render::dropdown::values(frame, area, row, 2, choices, orphans, limit),
+            } => render::dropdown::values(frame, area, row, column, choices, orphans, limit),
             _ => {}
         }
     }
 
     pub(super) fn edit(&mut self, key: KeyCode) {
-        let can_create =
-            matches!(&self.field, Field::Assign {choices,..} if self.can_create(choices));
         match &mut self.field {
-            Field::Assign {
-                choices,
-                create_selected,
-            } => {
-                let last = choices.suggestions().len().saturating_sub(1);
-                match key {
-                    KeyCode::Down | KeyCode::End
-                        if can_create && (choices.selected() == last || key == KeyCode::End) =>
-                    {
-                        choices.navigate(KeyCode::End);
-                        *create_selected = true
-                    }
-                    KeyCode::Up if *create_selected => *create_selected = false,
-                    _ => {
-                        *create_selected = false;
-                        choices.navigate(key);
-                    }
-                }
+            Field::Assign(choices) => {
+                choices.navigate(key);
+                let name = choices
+                    .prefix()
+                    .strip_prefix('#')
+                    .unwrap_or(choices.prefix());
+                choices.offer_creation(self.catalog.definitions.can_create_tag(name));
             }
             Field::Type(choices)
             | Field::Property {
@@ -214,8 +205,8 @@ impl TagInput {
             } => {
                 choices.navigate(key);
             }
+            Field::Rename { text, caret, .. } => edit_name(text, caret, key),
             Field::Name(text)
-            | Field::Rename { text, .. }
             | Field::Property {
                 text,
                 choices: None,
@@ -240,18 +231,9 @@ impl TagInput {
 
     pub(super) fn confirm(&mut self, doc: &Document, host: &dyn TagHost) -> io::Result<bool> {
         match &self.field {
-            Field::Assign {
-                choices,
-                create_selected,
-            } => {
-                if self.can_create(choices) && (*create_selected || choices.value().is_none()) {
-                    return self.choose_type(
-                        choices
-                            .prefix()
-                            .strip_prefix('#')
-                            .unwrap_or(choices.prefix())
-                            .to_owned(),
-                    );
+            Field::Assign(choices) => {
+                if let Some(name) = choices.selected_creation() {
+                    return self.choose_type(name.to_owned());
                 }
                 let name = choices
                     .value()
@@ -270,6 +252,7 @@ impl TagInput {
                 name,
                 revision,
                 text,
+                ..
             } => {
                 let new_name = text.strip_prefix('#').unwrap_or(text);
                 if new_name != name && !self.catalog.definitions.can_create_tag(new_name) {
@@ -285,6 +268,7 @@ impl TagInput {
                 if let Err(error) = host.change_tag(name, None, revision) {
                     let (uses, current) = host.tag_uses(name)?;
                     if current != *revision {
+                        self.confirmation_scroll = 0;
                         self.field = Field::Delete {
                             name: name.clone(),
                             uses,
@@ -361,4 +345,30 @@ fn tag_choices(catalog: &TagCatalog, current: &str) -> ValueChoices {
         catalog.definitions.tag_names().map(str::to_owned).collect(),
         current,
     )
+}
+
+fn edit_name(text: &mut String, caret: &mut usize, key: KeyCode) {
+    let previous = text[..*caret]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(i, _)| i);
+    let next = *caret + text[*caret..].graphemes(true).next().map_or(0, str::len);
+    match key {
+        KeyCode::Left => *caret = previous,
+        KeyCode::Right => *caret = next,
+        KeyCode::Home => *caret = 0,
+        KeyCode::End => *caret = text.len(),
+        KeyCode::Backspace => {
+            text.replace_range(previous..*caret, "");
+            *caret = previous;
+        }
+        KeyCode::Delete => {
+            text.replace_range(*caret..next, "");
+        }
+        KeyCode::Char(c) if !c.is_control() => {
+            text.insert(*caret, c);
+            *caret += c.len_utf8();
+        }
+        _ => {}
+    }
 }

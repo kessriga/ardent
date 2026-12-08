@@ -188,7 +188,7 @@ pub(super) fn draw(
                 }
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
-                        && draft.delete_confirmation().is_none()
+                        && draft.confirmation_question().is_none()
                         && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
                             || row.action_enabled_node().is_some())
                 });

@@ -719,6 +719,65 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io::Result<()> {
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  review: {}\n  severity: {type: property, fields: {property.value-type: Integer, property.inline: true}}",
+        ).map_err(io::Error::other)?.tag_definitions;
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Char('s')] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(
+        frame.find("Create #s").expect("new property")
+            < frame.find("#severity").expect("project property")
+    );
+    press(&mut browser, Enter);
+    assert!(
+        snapshot(&browser, 110, 50)
+            .0
+            .join("\n")
+            .contains("property.value-type")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Char('o'));
+    for key in "se".chars().map(Char).chain([Down]) {
+        press(&mut browser, key);
+    }
+    let saved = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, _, _| {
+            assert_eq!(target.field, "severity");
+            let EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                member,
+            } = &target.kind
+            else {
+                unreachable!("selected project property copied to the node")
+            };
+            let def = member.property_definition();
+            assert_eq!(def.kind(), Some(ValueType::Integer));
+            assert!(def.inline);
+            saved.set(true);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(saved.get());
+    Ok(())
+}
+
+#[test]
 fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_insert() {
     use ardent_core::config::PropertyEditor;
 
@@ -730,13 +789,9 @@ fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_inse
     for key in [Down, Char('p'), Char('o'), Char('n'), Esc] {
         press(&mut browser, key);
     }
-    let frame = snapshot(&browser, 110, 50).0.join("\n");
-    assert!(
-        frame.contains("root.name: n") && frame.contains("NORMAL"),
-        "{frame}"
-    );
+    assert!(!browser.typing());
     for key in [
-        Char('r'),
+        Char('o'),
         Char('m'),
         Enter,
         Enter,
@@ -1430,6 +1485,15 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     let saved = RefCell::new(vec!["first".to_owned(), "x,y".to_owned()]);
     let load = |_: &str| {
         let mut doc = document(false)?;
+        doc.property_uses = crate::PropertyUses::new(
+            |_| {
+                Ok(ardent_core::properties::ChoiceUses {
+                    values: vec![FieldValue::Text("first".into()); 2],
+                    ..Default::default()
+                })
+            },
+            |_| Ok(Default::default()),
+        );
         let choices = saved
             .borrow()
             .iter()
@@ -1502,7 +1566,27 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     press(&mut browser, Char('!'));
     submit(&mut browser, Enter, &["first", "x,y!", "z"]);
     browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
-    submit(&mut browser, Char('d'), &["x,y!", "z"]);
+    for cancel in [true, false] {
+        press(&mut browser, Char('d'));
+        assert!(
+            snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("Choose a replacement")
+        );
+        press(&mut browser, Enter);
+        let screen = snapshot(&browser, 110, 30).0.join("\n");
+        assert!(screen.contains("Confirm replacement"), "{screen}");
+        assert!(
+            screen.contains(r#"Replace "first" with "x,y!" in 2 saved uses?"#),
+            "{screen}"
+        );
+        if cancel {
+            press(&mut browser, Esc);
+            assert_eq!(*saved.borrow(), ["first", "x,y!", "z"]);
+        }
+    }
+    submit(&mut browser, Enter, &["x,y!", "z"]);
 }
 
 #[test]

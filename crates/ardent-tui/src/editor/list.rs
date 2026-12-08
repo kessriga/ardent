@@ -251,11 +251,9 @@ impl Draft {
 
 impl PropertyCursor {
     pub(super) fn list_key(&mut self, document: &Document, key: KeyCode) -> bool {
-        let Some(draft) = self
-            .draft
-            .as_mut()
-            .filter(|draft| draft.list.is_some() && !draft.saving())
-        else {
+        let Some(draft) = self.draft.as_mut().filter(|draft| {
+            draft.list.is_some() && !draft.saving() && draft.confirmation.is_none()
+        }) else {
             return false;
         };
         match key {

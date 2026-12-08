@@ -52,8 +52,10 @@ field-specific eligibility, display of other value types and declaration order.
 
 Use `browser.dropdown_visible_rows` in the personal settings parsed by `ardent-core`, with a positive integer default of
 seven. A smaller pane shows fewer rows. Give a focused dropdown first use of Ctrl+j/Ctrl+k and arrow keys, so pane
-navigation cannot consume them. Plain printable letters edit the prefix. Only the inline assignment field offers an
-explicit creation choice for an unused valid name.
+navigation cannot consume them. Plain printable letters edit the prefix. The tag assignment and add-property name fields
+put an explicit Create choice first for a valid unused name. Selecting a project property of type `#property` copies its
+definition onto the current owner. The copy uses the same config or per-source view representation as a newly declared
+member.
 
 ### Publish a project edit once
 

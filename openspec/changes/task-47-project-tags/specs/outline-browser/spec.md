@@ -62,12 +62,19 @@ The reader SHALL be able to return to the source outline.
 
 #### Scenario: Manage a definition using outline commands
 
-- **WHEN** the reader presses `o` in the Project group, completes the required fields and confirms
+- **WHEN** the reader presses `o` anywhere in the tag outline
+- **THEN** Project unfolds and the new tag draft appears after its last tag, in view
+- **WHEN** the reader completes the required fields and confirms
 - **THEN** the new tag appears under Project even if no node carries it
 - **WHEN** the reader opens its properties with `p` and adds a property using the existing declaration editor
 - **THEN** nodes carrying the tag show that property
 - **AND** the reader can edit the project tag's name and invoke deletion with `d`. Built-in and plugin declarations keep
   their supplied identities.
+
+#### Scenario: Rename a project tag with the Vim editor
+
+- **WHEN** the reader presses `e` on a project tag with the Vim editor enabled
+- **THEN** the edit shows a vertical cursor at the insertion position
 
 ### Requirement: Assign or create a tag inline
 
@@ -86,7 +93,7 @@ assignments and refresh the outline immediately. A valid unused name SHALL offer
 
 - **GIVEN** `#reviewer` exists and `#review` does not
 - **WHEN** the reader types `review`
-- **THEN** the field offers both `#reviewer` and `Create #review`
+- **THEN** the first, selected choice is `Create #review`, followed by `#reviewer`
 - **WHEN** the reader chooses creation
 - **THEN** the required type field initially selects `#tag`. Enter accepts it, or the reader can select any existing tag
 - **AND** the draft prompts for outstanding required properties as it does for a new child
@@ -116,3 +123,30 @@ Scrolling SHALL reach every match.
 - **THEN** typing `j` or `k` filters its choices, Ctrl+j/Ctrl+k and the arrow keys move the highlight, and Enter submits
   only an eligible choice
 - **AND** cancelling a search with no match preserves the prior value
+
+### Requirement: Copy a project property onto an entity
+
+Adding a property SHALL open a searchable name dropdown on both nodes and tags. It SHALL offer project properties whose
+type derives from `#property` and a first, selected Create choice for a valid new name. Selecting a project property
+SHALL copy its definition once using the existing local declaration writer. Later edits SHALL affect only the edited
+definition.
+
+#### Scenario: Create or copy from a prefix
+
+- **GIVEN** a project property `#severity` with integer values and inline display
+- **WHEN** the reader types `sev` in the add-property name field
+- **THEN** the first choice creates a new local declaration named `sev`, and the reader can move down to `#severity`
+- **WHEN** the reader selects `#severity` and reopens the viewer
+- **THEN** the entity owns an inline integer property named `severity`
+
+### Requirement: Confirm destructive edits in a modal
+
+A destructive edit requiring confirmation SHALL show a modal identifying the proposed change and its known effects.
+While the modal is open, input SHALL go to the confirmation. The reader SHALL be able to cancel before any write.
+
+#### Scenario: Cancel deletion of a project tag
+
+- **WHEN** the reader presses `d` on a project tag used in two places
+- **THEN** the modal names the tag and reports two uses
+- **WHEN** the reader cancels
+- **THEN** both uses and the tag definition remain available

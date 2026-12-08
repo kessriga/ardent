@@ -2,13 +2,17 @@ use super::*;
 use ardent_core::config::Config;
 use ardent_core::project_tags::{TagDraft, TagHost};
 use crossterm::event::KeyCode::{Char, Down, Enter, Esc};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
 
 #[derive(Default)]
 struct Host {
+    uses: Arc<AtomicUsize>,
     saved: Arc<Mutex<Vec<String>>>,
 }
 
@@ -62,10 +66,13 @@ impl TagHost for Host {
         Ok(())
     }
     fn tag_uses(&self, _: &str) -> io::Result<(usize, String)> {
-        Ok((3, "uses".into()))
+        let uses = self.uses.load(Ordering::Relaxed);
+        Ok((uses, uses.to_string()))
     }
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()> {
-        assert_eq!(revision, "uses");
+        if revision != self.tag_uses(name)?.1 {
+            return Err(io::Error::other("Tag uses changed."));
+        }
         self.saved
             .lock()
             .expect("writes")
@@ -106,6 +113,7 @@ fn load(path: &str) -> io::Result<Document> {
 
 fn browser() -> (Browser, Arc<Mutex<Vec<String>>>) {
     let host = Host::default();
+    host.uses.store(3, Ordering::Relaxed);
     let saved = host.saved.clone();
     let mut browser = Browser::new(files(None));
     browser.tag_host = Some(Box::new(host));
@@ -136,16 +144,69 @@ fn assign_from_outline_selects_existing_or_creates_the_shorter_name() {
         screen.contains("#reviewer") && screen.contains("Create #review"),
         "{screen}"
     );
-    key(&mut browser, Down);
+    assert!(
+        screen.find("Create #review") < screen.find("#reviewer"),
+        "{screen}"
+    );
     key(&mut browser, Enter);
     assert!(view(&browser).contains("type: #tag"));
+    key(&mut browser, Enter);
+    type_text(&mut browser, "t#review");
+    key(&mut browser, Down);
     key(&mut browser, Enter);
     type_text(&mut browser, "t#reviewer");
     key(&mut browser, Enter);
     assert_eq!(
         *saved.lock().expect("writes"),
-        ["review:tag:true", "assign reviewer"]
+        ["review:tag:true", "assign reviewer", "assign reviewer"]
     );
+}
+
+#[test]
+fn create_from_the_catalog_root_reveals_project_and_scrolls_to_the_last_child() {
+    let (mut browser, saved) = browser();
+    key(&mut browser, Char('T'));
+    assert!(!view(&browser).contains("#tagged"));
+    key(&mut browser, Char('o'));
+    let screen = view(&browser);
+    let last = screen.find("#tagged").expect("unfolded project tags");
+    let draft = screen.find("New tag:").expect("name input");
+    assert!(last < draft, "{screen}");
+    let short = snapshot(&browser, 110, 5).0.join("\n");
+    assert!(short.contains("New tag:"), "{short}");
+    key(&mut browser, Esc);
+    assert!(saved.lock().expect("writes").is_empty());
+}
+
+#[test]
+fn rename_has_a_visible_bar_at_the_edit_position() -> Result<(), std::convert::Infallible> {
+    use ratatui::{
+        Terminal,
+        backend::{Backend, TestBackend},
+        style::Modifier,
+    };
+    let (mut browser, writes) = browser();
+    for k in [Char('T'), Down, Down, Char('l'), Down, Char('e')] {
+        key(&mut browser, k);
+    }
+    assert!(browser.renaming_tag());
+    key(&mut browser, KeyCode::Left);
+    let mut terminal = Terminal::new(TestBackend::new(120, 25))?;
+    terminal.draw(|frame| {
+        crate::render::draw(frame, &browser);
+    })?;
+    let pos = terminal.backend_mut().get_cursor_position()?;
+    let cell = &terminal.backend().buffer()[pos];
+    assert_eq!(cell.symbol(), "e");
+    assert!(!cell.modifier.contains(Modifier::REVERSED));
+    key(&mut browser, Char('x'));
+    key(&mut browser, Enter);
+    assert!(!browser.renaming_tag());
+    assert_eq!(
+        *writes.lock().expect("writes"),
+        ["issue -> Some(\"issuxe\")"]
+    );
+    Ok(())
 }
 
 #[test]
@@ -203,6 +264,54 @@ fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
     assert_eq!(*saved.lock().expect("writes"), ["bug:issue:false"]);
     key(&mut browser, Esc);
     assert_eq!(browser.open_path(), Some("notes.md"));
+}
+
+#[test]
+fn delete_tag_modal_retains_focus_and_requires_the_updated_use_count() {
+    let (mut browser, saved) = browser();
+    let host = Host {
+        saved: saved.clone(),
+        ..Default::default()
+    };
+    let uses = host.uses.clone();
+    browser.tag_host = Some(Box::new(host));
+    key(&mut browser, Char('T'));
+    let page = browser
+        .opened
+        .as_mut()
+        .and_then(|file| match &mut file.screen {
+            Screen::Outline(page) => Some(page),
+            _ => None,
+        })
+        .expect("tag catalog outline");
+    let target = page
+        .document
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.label == "#issue")
+        .expect("issue tag")
+        .path
+        .clone();
+    page.tree.reveal(&page.document.outline, &target);
+    key(&mut browser, Char('d'));
+    let question = "Delete #issue? Used in 0 places.";
+    assert!(view(&browser).contains("Confirm deletion"));
+    assert_eq!(view(&browser).matches(question).count(), 1);
+    for command in [KeyCode::Tab, Char('q'), Down, Char('T')] {
+        key(&mut browser, command);
+        assert!(view(&browser).contains(question));
+    }
+    key(&mut browser, Esc);
+    assert!(!view(&browser).contains("Confirm deletion"));
+    assert!(saved.lock().expect("writes").is_empty());
+    key(&mut browser, Char('d'));
+    uses.store(1, Ordering::Relaxed);
+    key(&mut browser, Enter);
+    assert!(view(&browser).contains("Used in 1 place."));
+    assert!(saved.lock().expect("writes").is_empty());
+    key(&mut browser, Enter);
+    assert_eq!(*saved.lock().expect("writes"), ["issue -> None"]);
 }
 
 #[test]

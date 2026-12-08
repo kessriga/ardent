@@ -59,6 +59,12 @@
 - [ ] 6.2 At finalization, record the maintainer's passing `just check` after the final fix in TASK-47 before marking
       its verification item complete.
 
+## 7. Apply feedback from terminal testing
+
+- [x] 7.1 Put Create first, unfold Project and scroll to the new draft, and show the rename cursor.
+- [x] 7.2 Offer project properties in the name dropdown and copy the selected definition onto the current entity.
+- [x] 7.3 Use modal confirmations for destructive edits and verify cancellation and confirmation.
+
 ## Workflow follow-up
 
 - Reconcile the task-36 hierarchy delta with the final main spec before archiving TASK-47 in the implementation PR.

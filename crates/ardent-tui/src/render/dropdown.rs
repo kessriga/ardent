@@ -59,17 +59,20 @@ pub(crate) fn values(
 ) {
     let chosen = choices.selected();
     let values = choices.suggestions();
-    let empty = values.len() == 0;
-    let labels = values
-        .enumerate()
-        .map(|(index, value)| choice_line(choices.kind, value, index == chosen, orphans))
-        .chain(empty.then(|| {
-            if choices.prefix().is_empty() {
-                "No allowed values".into()
-            } else {
-                "No matches".into()
-            }
-        }));
+    let create = choices.creation_name();
+    let empty = create.is_none() && values.len() == 0;
+    let labels = create
+        .into_iter()
+        .map(|name| Line::raw(format!("Create {}", value_label(choices.kind, name))))
+        .chain(values.enumerate().map(|(index, value)| {
+            choice_line(
+                choices.kind,
+                value,
+                index + usize::from(create.is_some()) == chosen,
+                orphans,
+            )
+        }))
+        .chain(empty.then(|| choices.empty_message().into()));
     draw(
         frame,
         pane,

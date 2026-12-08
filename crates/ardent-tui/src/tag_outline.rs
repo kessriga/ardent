@@ -17,6 +17,7 @@ pub(crate) use draft::TagInput;
 
 /// Reserved document identifier for the project tag outline. A file path cannot contain NUL.
 pub const TAG_CATALOG: &str = "\0tags";
+const PROJECT_GROUP: &str = "Tags#Project";
 
 pub(super) struct PendingCatalog {
     target: Option<EditTarget>,
@@ -134,6 +135,10 @@ impl Page {
 }
 
 impl Browser {
+    pub(super) fn renaming_tag(&self) -> bool {
+        matches!(self.screen(), Some(Screen::Outline(page)) if page.tag_input.as_ref().is_some_and(|input| input.renaming()))
+    }
+
     pub(super) fn reading_tag_choices(&self) -> bool {
         self.pending_catalog
             .as_ref()
@@ -341,6 +346,9 @@ impl Browser {
                     .catalog_tag()
                     .ok_or_else(|| io::Error::other("Select a project tag."))?;
                 input.edit_definition(name, edit, host)?;
+            } else {
+                page.tree.reveal(&page.document.outline, PROJECT_GROUP);
+                page.tree.navigate(Action::Unfold);
             }
             page.tag_input = Some(Box::new(input));
             Ok(false)

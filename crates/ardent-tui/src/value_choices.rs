@@ -85,12 +85,20 @@ impl Default for ReferenceChoices {
     }
 }
 
+#[derive(PartialEq)]
+enum CreateRow {
+    Disabled,
+    Hidden,
+    Visible,
+}
+
 pub(crate) struct ValueChoices {
     pub(crate) kind: ValueType,
     values: Vec<String>,
     matches: Vec<usize>,
     selected: usize,
     prefix: String,
+    create_row: CreateRow,
 }
 
 impl crate::Document {
@@ -194,6 +202,7 @@ impl ValueChoices {
             values,
             selected,
             prefix: String::new(),
+            create_row: CreateRow::Disabled,
         }
     }
 
@@ -212,7 +221,37 @@ impl ValueChoices {
     }
 
     pub fn selected_value_index(&self) -> Option<usize> {
-        self.matches.get(self.selected).copied()
+        let index = self
+            .selected
+            .checked_sub(usize::from(self.creation_name().is_some()))?;
+        self.matches.get(index).copied()
+    }
+
+    pub fn offer_creation(&mut self, valid: bool) {
+        self.create_row = if valid {
+            CreateRow::Visible
+        } else {
+            CreateRow::Hidden
+        };
+    }
+
+    pub fn creation_name(&self) -> Option<&str> {
+        (self.create_row == CreateRow::Visible)
+            .then(|| self.prefix.strip_prefix('#').unwrap_or(&self.prefix))
+    }
+
+    pub fn empty_message(&self) -> &'static str {
+        if !self.prefix.is_empty() {
+            "No matches"
+        } else if self.create_row != CreateRow::Disabled {
+            "Type a name to create"
+        } else {
+            "No allowed values"
+        }
+    }
+
+    pub fn selected_creation(&self) -> Option<&str> {
+        self.creation_name().filter(|_| self.selected == 0)
     }
 
     pub fn prefix(&self) -> &str {
@@ -260,7 +299,8 @@ impl ValueChoices {
     }
 
     pub fn navigate(&mut self, key: KeyCode) -> bool {
-        let last = self.matches.len().saturating_sub(1);
+        let last =
+            (self.matches.len() + usize::from(self.creation_name().is_some())).saturating_sub(1);
         match key {
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => self.selected = (self.selected + 1).min(last),
