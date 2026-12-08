@@ -249,7 +249,7 @@ fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Resu
         (
             "view",
             FormatTag {
-                view_plugin: Some("view".into()),
+                view_plugin: Some("markdown-task".into()),
                 ..FormatTag::default()
             },
         ),
@@ -274,7 +274,18 @@ fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Resu
         .resolve_formats(formats, Default::default())
         .map_err(io::Error::other)?;
     let doc = Document::tag_catalog(catalog, Default::default(), Default::default());
-    for (group, prefix) in [("Format plugin demo", "demo"), ("View plugin view", "view")] {
+    let groups: Vec<_> = doc
+        .outline
+        .nodes
+        .iter()
+        .filter(|row| row.kind == "group")
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(groups, ["System", "Project", "Demo", "Markdown Task"]);
+    for (group, prefix) in [
+        ("Format plugin demo", "demo"),
+        ("View plugin markdown-task", "view"),
+    ] {
         let path = format!("Tags#{group}/");
         let labels: Vec<_> = doc
             .outline

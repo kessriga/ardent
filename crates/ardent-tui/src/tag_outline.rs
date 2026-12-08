@@ -51,14 +51,15 @@ impl Document {
         let mut outline = Outline::build("ardent", "Tags", &[], &[]);
         outline.nodes[0].fingerprint = TAG_CATALOG.into();
         for (source, mut entries) in groups {
-            let group = match source {
-                TagSource::Builtin => "Built-in".into(),
-                TagSource::Project => "Project".into(),
-                TagSource::Format(name) => format!("Format plugin {name}"),
-                TagSource::View(name) => format!("View plugin {name}"),
+            let (path, label) = match source {
+                TagSource::Builtin => ("Tags#Built-in".into(), "System".into()),
+                TagSource::Project => (PROJECT_GROUP.into(), "Project".into()),
+                TagSource::Format(name) => {
+                    (format!("Tags#Format plugin {name}"), group_label(name))
+                }
+                TagSource::View(name) => (format!("Tags#View plugin {name}"), group_label(name)),
             };
-            let path = format!("Tags#{group}");
-            outline.nodes.push(row(path.clone(), group, "group"));
+            outline.nodes.push(row(path.clone(), label, "group"));
             entries.sort_unstable();
             for (kind, id) in entries {
                 let marker = match kind {
@@ -114,6 +115,20 @@ impl Document {
             .first()
             .is_some_and(|node| node.type_tag == "ardent.file" && node.fingerprint == TAG_CATALOG)
     }
+}
+
+fn group_label(name: &str) -> String {
+    let mut label = String::with_capacity(name.len());
+    for c in name.chars() {
+        label.push(if c == '-' {
+            ' '
+        } else if label.is_empty() || label.ends_with(' ') {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        });
+    }
+    label
 }
 
 fn row(path: String, label: String, kind: &str) -> Node {

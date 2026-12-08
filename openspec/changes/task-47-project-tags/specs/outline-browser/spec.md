@@ -48,16 +48,16 @@ Enter.
 ### Requirement: Browse tags in the outline
 
 By default, `T` SHALL open the project's tag catalog in the outline pane. The outline SHALL show all available tags,
-including unused tags, under foldable Built-in, Project, format plugin and view plugin groups. Each plugin group SHALL
-identify the supplying package. Normal outline navigation and property inspection SHALL work on the corresponding rows.
-The reader SHALL be able to return to the source outline.
+including unused tags, under foldable System, Project, and plugin groups. Each plugin group SHALL display the supplying
+package name with dashes replaced by spaces and the first letter of each word capitalized. Normal outline navigation and
+property inspection SHALL work on the corresponding rows. The reader SHALL be able to return to the source outline.
 
 #### Scenario: Browse two packages with the same namespace
 
 - **WHEN** a reader opens Tags in a project with the Markdown format plugin, the markdown-task view plugin and an unused
   project tag
-- **THEN** expanding the format plugin shows `#markdown.checkbox`, expanding the view plugin shows `#markdown.task`, and
-  expanding Project shows the unused tag
+- **THEN** expanding Markdown shows `#markdown.checkbox`, expanding Markdown Task shows `#markdown.task`, and expanding
+  Project shows the unused tag
 - **AND** folding one group hides its rows while the other expanded groups remain visible
 
 #### Scenario: Distinguish project properties and actions by type
