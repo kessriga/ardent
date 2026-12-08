@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-08 00:40'
+updated_date: '2026-12-08 07:33'
 labels: []
 dependencies: []
 references:
@@ -96,6 +96,9 @@ through the terminal.
 
 Route browser errors to the bottom message bar and preserve action rows while a property save refreshes their
 availability. Check correction, paging and action changes.
+
+Repair action refresh and diagnostic selection, failed-dialog paging, typed Number defaults, plugin unset ranges and
+YAML sequence edits. Add regression tests and run the fast gate with the committed example fixture.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -187,4 +190,11 @@ Browser errors now appear in the bottom message bar, including errors from the p
 confirmations and agent dialogs. The viewer keeps the last action list visible during rediscovery and checks current
 availability before an action edit. A terminal check on item.2 rejected an invalid Integer minimum, accepted a
 correction and kept action rows populated throughout a count edit.
+
+All six review findings are fixed. Property renames and deletions preserve sibling YAML comments, and named child
+defaults save the permitted numeric representation. Unset waits for current action availability. Action errors follow
+the inspected node, and failed dialogs page through both errors and completed steps. Source plugins declare their
+delimiters and the host checks the editable value range. The TUI removed a Rust return type and visibility while
+preserving async and the function body. All 471 fast tests, the native guest and packaging tests, and all 16 strict
+OpenSpec checks passed. The maintainer owns the final just check.
 <!-- SECTION:NOTES:END -->
