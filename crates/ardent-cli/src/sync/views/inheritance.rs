@@ -492,7 +492,7 @@ tag-definitions:
             format_version: "1".into(),
         };
         let structure = Structure::new(stamp, outline.clone()).to_yaml()?;
-        layout::write_atomic(dir, &layout::structure_path(path), structure.as_bytes())?;
+        layout::write_atomic(dir, layout::structure_path(path), structure.as_bytes())?;
         Ok(outline)
     }
 

@@ -125,7 +125,7 @@ fn required_reference_list_repair_checks_the_whole_draft_before_writing()
     let mut view = ViewFile::from_yaml(TAGS)?;
     let entry = &mut view.entries[0];
     entry.fields.clear();
-    entry.properties.clear();
+    entry.properties = Default::default();
     entry
         .fields
         .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));

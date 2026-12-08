@@ -407,7 +407,7 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Pending {
-        Source(Receipt),
+        Source(Box<Receipt>),
         Property(property::Receipt),
     }
     let receipt = match yaml::read(text, 1).map_err(io::Error::other)? {
