@@ -276,6 +276,7 @@ pub(super) fn draw(
                 column,
                 choices,
                 &open.document.orphaned_references,
+                browser.dropdown_visible_rows,
             );
         }
     }
@@ -399,6 +400,7 @@ mod tests {
                 0,
                 &ValueChoices::from_values(ValueType::String, vec![], ""),
                 &Default::default(),
+                7,
             )
         })?;
         let cells = terminal.backend().buffer().content();
@@ -418,6 +420,7 @@ mod tests {
                 0,
                 &ValueChoices::from_values(ValueType::String, choices.to_vec(), "(empty)"),
                 &Default::default(),
+                7,
             )
         })?;
         let text: String = terminal
@@ -461,6 +464,7 @@ mod tests {
                         &choices[selected],
                     ),
                     &Default::default(),
+                    7,
                 )
             })?;
             let buffer = terminal.backend().buffer();

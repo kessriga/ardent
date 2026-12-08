@@ -9,6 +9,7 @@ use ardent_core::actions::{NodeEditRange, SourceActions};
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
+use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{Members, PropertyDefinition, TagDefinitions};
 use ardent_core::theme::Theme;
@@ -26,8 +27,10 @@ mod keymap;
 mod project_dialog;
 mod render;
 mod startup;
+mod tag_outline;
 mod terminal;
 mod tree;
+pub use tag_outline::TAG_CATALOG;
 mod value_choices;
 
 use editor::{PropertyCursor, PropertyList};
@@ -40,6 +43,7 @@ pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
 pub use value_choices::{PropertyUses, ReferenceChoices};
+pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Default)]
@@ -120,6 +124,8 @@ pub struct Document {
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
     /// Supplies live targets when a reference picker opens or its document refreshes.
     pub reference_choices: ReferenceChoices,
+    /// Loads tag names from every enabled package when an unrestricted tag picker opens.
+    pub tag_choices: Option<Arc<TagChoices>>,
     pub property_uses: PropertyUses,
     pub source_unsets: BTreeSet<(usize, String)>,
     /// Target paths marked orphaned by sync in view entries or project configuration.
@@ -153,6 +159,7 @@ struct Page {
     inspected_actions: instance_actions::Cache,
     cursor: Option<PropertyCursor>,
     create: Option<Box<create::Draft>>,
+    tag_input: Option<Box<tag_outline::TagInput>>,
     saved_selection: Option<SavedSelection>,
     reading: render::source::ReadingCursor,
     body_preview: Option<body::BodyText>,
@@ -169,6 +176,7 @@ impl Page {
             inspected_actions: Default::default(),
             cursor: None,
             create: None,
+            tag_input: None,
             saved_selection: None,
             scroll: 0,
             reading: Default::default(),
@@ -238,6 +246,7 @@ impl Page {
             self.inspected_actions
                 .restore_display(&mut previous.inspected_actions, &self.document);
             self.create = previous.create.take();
+            self.tag_input = previous.tag_input.take();
             self.restore_cursor(&mut previous);
         } else if previous
             .cursor
@@ -364,6 +373,7 @@ struct Browser {
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
+    before_tags: Option<OpenFile>,
     focus: Focus,
     last_right: Focus,
     minimized: Option<Focus>,
@@ -372,8 +382,10 @@ struct Browser {
     keymap_error: Option<String>,
     property_editor: PropertyEditor,
     message_hold: Duration,
+    dropdown_visible_rows: u16,
     confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
+    tag_host: Option<Box<dyn TagHost + Send>>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
@@ -393,6 +405,7 @@ impl Browser {
             list,
             startup: None,
             opened: None,
+            before_tags: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
             minimized: None,
@@ -400,9 +413,11 @@ impl Browser {
             keymap: Keymap::default(),
             keymap_error: None,
             property_editor: PropertyEditor::Standard,
+            dropdown_visible_rows: BrowserPreferences::default().dropdown_visible_rows.get(),
             message_hold: Duration::from_millis(BrowserPreferences::default().message_hold_ms),
             confirmation: None,
             closed_draft_message: None,
+            tag_host: None,
             actions: None,
             agent: None,
             dialog: None,
@@ -427,6 +442,7 @@ impl Browser {
         self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
+        self.before_tags = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
         self.focus = Focus::Explorer;
@@ -504,6 +520,10 @@ impl Browser {
         }
         self.list = list;
         if let Some(file) = self.opened.take() {
+            if file.path == TAG_CATALOG {
+                self.reload(file, None, load);
+                return;
+            }
             match self.list.file(&file.path) {
                 Some((_, error)) => {
                     let error = error.clone();
@@ -573,6 +593,7 @@ impl Browser {
             }
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
+            self.before_tags = None;
             self.opened = Some(OpenFile {
                 path: path.clone(),
                 screen: Screen::load(path, error.as_deref(), load, None),
@@ -731,6 +752,7 @@ fn action_browser(
     if discovering {
         browser.startup = Some(FormatWarmup::default());
     }
+    browser.tag_host = actions.project_tags();
     browser.actions = Some(Arc::new(Mutex::new(actions)));
     browser
 }
@@ -750,6 +772,7 @@ fn configured(
         Ok((map, prefs)) => {
             browser.keymap = map;
             browser.property_editor = prefs.property_editor;
+            browser.dropdown_visible_rows = prefs.dropdown_visible_rows.get();
             browser.message_hold = Duration::from_millis(prefs.message_hold_ms);
         }
         Err(error) => browser.keymap_error = Some(error),
@@ -804,6 +827,7 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),

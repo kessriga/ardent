@@ -1,0 +1,280 @@
+use std::error::Error;
+use std::fs;
+
+use ardent_core::layout;
+use ardent_core::structure::Structure;
+use ardent_core::view::ViewFile;
+
+use super::*;
+use crate::sync::Run;
+
+const SOURCE: &str = "# Read this\n";
+const CONFIG: &str = "schema: 1\nformats: {markdown: {}, rust: {}}\n";
+
+#[test]
+fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = dir.join(config::FILE_NAME);
+    let text = format!(
+        "{CONFIG}tag-definitions:\n  linked:\n    properties:\n      source: {{value-type: reference, required: true, target-tag: rust.file}}\n"
+    );
+    fs::write(&config, &text)?;
+    fs::write(temp.path().join("fresh.rs"), "fn ready() {}\n")?;
+    assert!(!dir.join(layout::structure_path("fresh.rs")).exists());
+    let current = project.catalog(&|| true)?;
+    let mut draft = TagDraft::new("related".into());
+    draft.type_tag = "linked".into();
+    draft
+        .fields
+        .insert("linked.source".into(), "@[notes.md]".into());
+    assert!(
+        project
+            .create_tag(&draft, &current.revision, None, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&config)?, text);
+    draft
+        .fields
+        .insert("linked.source".into(), "@[fresh.rs]".into());
+    project.create_tag(&draft, &current.revision, None, &|| true)?;
+    let saved = settings::project(&dir, &fs::read_to_string(&config)?, settings::Read::Browse)?;
+    assert_eq!(saved.refs.len(), 1);
+    assert_eq!(saved.refs[0].path, "fresh.rs");
+    assert_eq!(
+        saved
+            .tag_definitions
+            .local_tag_field("related", "linked.source")
+            .as_deref(),
+        Some("@[fresh.rs]")
+    );
+    Ok(())
+}
+
+fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    fs::create_dir(&dir)?;
+    fs::write(root.join("notes.md"), SOURCE)?;
+    fs::write(dir.join(config::FILE_NAME), CONFIG)?;
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for package in ["markdown", "rust"] {
+        let installed = dir.join("plugins").join(package);
+        fs::create_dir_all(&installed)?;
+        for file in ["plugin.yaml", "format.wasm"] {
+            fs::copy(release.join(package).join(file), installed.join(file))?;
+        }
+    }
+    let project = Project::new(root);
+    let report = sync::run_at(&project, Run::Browse { verify: None })
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("notes.md")),
+    )?)?;
+    let node = &structure.outline.nodes[0];
+    let target = EditTarget {
+        kind: EditKind::AssignedTags {
+            type_tag: node.type_tag.clone(),
+            fingerprint: node.fingerprint.clone(),
+            original: Vec::new(),
+            tags: Vec::new(),
+        },
+        file: "notes.md".into(),
+        node: node.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: String::new(),
+        field: "root.tags".into(),
+        row_name: "root.tags".into(),
+        original: String::new(),
+    };
+    Ok((temp, project, target))
+}
+
+#[test]
+fn create_and_assign_a_tag_typed_by_an_unused_plugin() -> Result<(), Box<dyn Error>> {
+    let (temp, project, target) = project()?;
+    fs::write(temp.path().join("unscanned.md"), "# Newly created\n")?;
+    let catalog = project.catalog(&|| true)?;
+    let mut draft = TagDraft::new("payload".into());
+    draft.type_tag = "rust.field".into();
+    draft
+        .fields
+        .insert("rust.field.declared-type".into(), "usize".into());
+    project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
+
+    let dir = temp.path().join(ARDENT_DIR);
+    let reopened = Project::new(temp.path());
+    let saved = reopened.catalog(&|| true)?.definitions;
+    assert_eq!(
+        saved
+            .inspect_tag("payload")
+            .and_then(|tag| tag.type_tag)
+            .as_deref(),
+        Some("rust.field")
+    );
+    assert_eq!(
+        saved
+            .local_tag_field("payload", "rust.field.declared-type")
+            .as_deref(),
+        Some("usize")
+    );
+    let view = ViewFile::from_yaml(&fs::read_to_string(
+        dir.join(view_path("notes.md", TAG_VIEW)),
+    )?)?;
+    assert_eq!(view.entries.len(), 1);
+    assert_eq!(
+        view.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["payload".into()])
+    );
+    assert_eq!(view.entries[0].anchor.link.path, target.node);
+    let path = dir.join(view_path("notes.md", TAG_VIEW));
+    let commented = format!("# existing assignment\n{}", fs::read_to_string(&path)?);
+    fs::write(&path, &commented)?;
+    let mut existing = target;
+    existing.entry = view.entries[0].id.clone().ok_or("missing assignment id")?;
+    if let EditKind::AssignedTags { original, .. } = &mut existing.kind {
+        original.push("payload".into());
+    }
+    reopened.assign_tag("payload", &existing)?;
+    assert_eq!(fs::read_to_string(path)?, commented);
+    assert_eq!(fs::read_to_string(temp.path().join("notes.md"))?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn invalid_drafts_stale_revisions_and_changed_targets_leave_both_files_untouched()
+-> Result<(), Box<dyn Error>> {
+    let (temp, project, mut target) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = dir.join(config::FILE_NAME);
+    let view = dir.join(view_path("notes.md", TAG_VIEW));
+    let draft = TagDraft::new("review".into());
+    let first = project.catalog(&|| true)?;
+
+    let mut incomplete = draft.clone();
+    incomplete.type_tag = "rust.field".into();
+    assert!(
+        project
+            .create_tag(&incomplete, &first.revision, Some(&target), &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&config)?, CONFIG);
+    assert!(!view.exists());
+
+    let changed = format!("{CONFIG}# concurrent edit\n");
+    fs::write(&config, &changed)?;
+    assert!(
+        project
+            .create_tag(&draft, &first.revision, Some(&target), &|| true)
+            .is_err()
+    );
+    let current = project.catalog(&|| true)?;
+    target.node.push_str("#gone");
+    assert!(
+        project
+            .create_tag(&draft, &current.revision, Some(&target), &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&config)?, changed);
+    assert!(!view.exists());
+    assert!(
+        !Project::new(temp.path())
+            .catalog(&|| true)?
+            .definitions
+            .contains_tag("review")
+    );
+    Ok(())
+}
+
+#[test]
+fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result<(), Box<dyn Error>>
+{
+    let (temp, project, _) = project()?;
+    let mut plain = TagDraft::new("plain".into());
+    plain.type_tag = "root".into();
+    let first = project.catalog(&|| true)?;
+    assert!(plain.required_fields(&first.definitions)?.is_empty());
+    project.create_tag(&plain, &first.revision, None, &|| true)?;
+
+    let mut flag = TagDraft::new("flag".into());
+    flag.type_tag = "property".into();
+    let current = project.catalog(&|| true)?;
+    let keys: Vec<_> = flag
+        .required_fields(&current.definitions)?
+        .into_iter()
+        .map(|field| field.declaration)
+        .collect();
+    assert!(keys.iter().any(|key| key == "property.value-type"));
+    assert!(!keys.iter().any(|key| key == "property.inherit-value"));
+    flag.fields = [
+        ("property.value-type".into(), "Boolean".into()),
+        ("property.inline".into(), "true".into()),
+        ("property.required".into(), "false".into()),
+    ]
+    .into();
+    project.create_tag(&flag, &current.revision, None, &|| true)?;
+
+    let mut derived = TagDraft::new("derived".into());
+    derived.type_tag = "flag".into();
+    let current = project.catalog(&|| true)?;
+    assert!(derived.required_fields(&current.definitions)?.is_empty());
+    project.create_tag(&derived, &current.revision, None, &|| true)?;
+    let reopened = Project::new(temp.path()).catalog(&|| true)?.definitions;
+    assert_eq!(
+        reopened
+            .inspect_tag("plain")
+            .and_then(|tag| tag.type_tag)
+            .as_deref(),
+        Some("root")
+    );
+    assert_eq!(
+        reopened
+            .inspect_tag("derived")
+            .and_then(|tag| tag.type_tag)
+            .as_deref(),
+        Some("flag")
+    );
+    assert_eq!(
+        reopened
+            .tag_property_value("derived", "property.inline")
+            .as_deref(),
+        Some("true")
+    );
+    assert!(
+        reopened
+            .local_tag_field("derived", "property.inline")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn deletion_rechecks_live_types_and_preserves_a_format_provided_value_without_cache()
+-> Result<(), Box<dyn Error>> {
+    let (temp, project, target) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = format!(
+        "{CONFIG}tag-definitions:\n  base: {{properties: {{rank: integer}}}}\n  issue: {{tags: [base]}}\ntag-extensions:\n  markdown.file: {{tags: [base]}}\n"
+    );
+    fs::write(dir.join(config::FILE_NAME), config)?;
+    let path = view_path(&target.file, TAG_VIEW);
+    let view = "schema: 1\nentries:\n  - id: '0000000000'\n    anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {tags: [issue], base.rank: 3}\n";
+    layout::write_atomic(&dir, &path, view.as_bytes())?;
+    fs::remove_file(dir.join(layout::structure_path(&target.file)))?;
+
+    let (count, revision) = project.tag_uses("issue")?;
+    assert_eq!(count, 1);
+    fs::write(temp.path().join(&target.file), "A different paragraph\n")?;
+    assert!(project.change_tag("issue", None, &revision).is_err());
+    assert_eq!(fs::read_to_string(dir.join(&path))?, view);
+    let (_, current) = project.tag_uses("issue")?;
+    project.change_tag("issue", None, &current)?;
+    let stored = ViewFile::from_yaml(&fs::read_to_string(dir.join(path))?)?;
+    assert_eq!(
+        stored.entries[0].fields["base.rank"],
+        FieldValue::Integer(3)
+    );
+    Ok(())
+}

@@ -204,6 +204,7 @@ mod tests {
         };
         let mut doc = Document {
             reference_choices: Default::default(),
+            tag_choices: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),

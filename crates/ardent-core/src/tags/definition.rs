@@ -425,8 +425,7 @@ impl TagDefinitions {
             .flat_map(|fields| fields.iter())
             .chain(self.all_tag_fields().flat_map(|(_, tag)| &tag.fields))
             .filter_map(|(key, value)| {
-                let (_, member) = self.project_property_source(key)?;
-                let kind = member.settings().0;
+                let kind = self.declared_property_definition(key)?.kind()?;
                 if kind == ValueType::Tag
                     && matches!(value, super::DeclarationValue::Text(tag) if tag.is_empty())
                 {

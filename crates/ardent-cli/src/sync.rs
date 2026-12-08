@@ -431,6 +431,11 @@ fn run_with_lock(
         &mut report.tag_definitions,
         match &mode {
             Run::Edit { target, .. }
+                if matches!(target.kind.writer(), EditKind::AssignedTags { .. }) =>
+            {
+                tag_definitions::Catalog::All
+            }
+            Run::Edit { target, .. }
                 if matches!(
                     target.kind,
                     EditKind::FixedChoices { .. }

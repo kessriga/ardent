@@ -55,7 +55,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     select(&mut browser, "> ⚬ inline: true", &load);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
-    for key in [Backspace, Backspace, Backspace, Backspace, Char('x')] {
+    for key in [Char('x'), Backspace, Char('t')] {
         press(&mut browser, key);
     }
     browser.handle_key(
@@ -85,7 +85,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     assert!(!browser.typing());
     assert!(screen(&browser).contains("> ⚬ inline: true"));
     press(&mut browser, Char('e'));
-    press(&mut browser, Char('k'));
+    press(&mut browser, KeyCode::Up);
     browser.handle_key(
         KeyEvent::from(Enter),
         &Paging::default(),
@@ -825,8 +825,7 @@ fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
             .expect("creation draft")
             .value_choices()
             .expect("type picker")
-            .options()
-            .0
+            .values()
             .to_vec()
     };
     let scalars = ["String", "Boolean", "Integer", "Number", "Tag", "Reference"];
@@ -1097,7 +1096,7 @@ tag-definitions:
         .as_ref()
         .expect("reference item");
     assert_eq!(
-        append.value_choices().expect("eligible items").options().0,
+        append.value_choices().expect("eligible items").values(),
         ["@[notes.md]"]
     );
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
@@ -1116,8 +1115,7 @@ tag-definitions:
         .expect("reference editor")
         .value_choices()
         .expect("eligible references")
-        .options()
-        .0;
+        .values();
     assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
     assert_eq!(attempts.load(Ordering::Relaxed), 3);

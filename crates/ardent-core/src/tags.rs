@@ -99,6 +99,9 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Package supplying a format declaration in the resolved catalog.
+    #[serde(skip)]
+    pub format_plugin: Option<String>,
     /// Enabled stored view that owns instance values of this declaration's local properties.
     #[serde(skip)]
     pub view_plugin: Option<String>,
@@ -177,6 +180,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            format_plugin: None,
             view_plugin: None,
             is_node: true,
             is_final: true,
@@ -241,6 +245,8 @@ impl ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(default = "default_tag_type", rename = "type")]
+    type_tag: String,
     #[serde(default, rename = "child-defaults")]
     child_defaults: ChildDefaults,
     #[serde(default)]
@@ -265,6 +271,19 @@ struct CustomTag {
     properties: Members,
     #[serde(flatten)]
     values: fields::TagFields,
+}
+
+fn default_tag_type() -> String {
+    TAG.to_owned()
+}
+
+/// Origin shown when grouping the resolved tag catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TagSource<'a> {
+    Builtin,
+    Project,
+    Format(&'a str),
+    View(&'a str),
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -551,6 +570,7 @@ impl TagDefinitions {
             .flat_map(|tag| &tag.tags)
             .chain(self.extensions.values().flat_map(|e| &e.tags))
             .map(TagReference::id)
+            .chain(self.custom.values().map(|tag| tag.type_tag.as_str()))
             .chain(self.extensions.keys().map(String::as_str))
             .chain(self.configured_tag_values())
             .filter(|&id| builtins::description(id).is_none() && !self.custom.contains_key(id))
@@ -672,8 +692,38 @@ impl TagDefinitions {
             .map(|tag| (tag.tags.as_slice(), &tag.properties))
     }
 
+    fn supplied_instance_member(
+        &self,
+        owner: &str,
+        name: &str,
+        key: &str,
+    ) -> Option<&MemberDefinition> {
+        self.formats
+            .get(owner)
+            .and_then(|tag| tag.properties.get(name))
+            .or_else(|| {
+                builtins::node_members(owner)
+                    .iter()
+                    .find_map(|(id, member)| (*id == key).then_some(member))
+            })
+    }
+
     pub fn assignable_tags(&self) -> impl Iterator<Item = &str> {
-        self.custom.keys().map(String::as_str)
+        self.tag_names()
+    }
+
+    pub fn tag_source(&self, id: &str) -> Option<TagSource<'_>> {
+        if builtins::description(id).is_some() {
+            return Some(TagSource::Builtin);
+        }
+        if self.custom.contains_key(id) {
+            return Some(TagSource::Project);
+        }
+        let tag = self.formats.get(id)?;
+        tag.view_plugin
+            .as_deref()
+            .map(TagSource::View)
+            .or_else(|| tag.format_plugin.as_deref().map(TagSource::Format))
     }
 
     /// The tag references available in the resolved project catalog.
@@ -696,7 +746,10 @@ impl TagDefinitions {
             || self.formats.contains_key(id)
     }
 
-    fn prototype_type(&self, id: &str) -> Option<&'static str> {
+    fn prototype_type(&self, id: &str) -> Option<&str> {
+        if let Some(tag) = self.custom.get(id) {
+            return Some(&tag.type_tag);
+        }
         if self.contains_tag(id) {
             declaration_type(id, self.formats.get(id))
         } else {
@@ -812,7 +865,9 @@ impl TagDefinitions {
                     _ => {}
                 }
             }
-            for prototype in self.declared_tag_refs(id).map(TagReference::id) {
+            for prototype in std::iter::once(tag.type_tag.as_str())
+                .chain(self.declared_tag_refs(id).map(TagReference::id))
+            {
                 if !self.custom.contains_key(prototype)
                     && builtins::description(prototype).is_none()
                     && !is_format_reference(prototype, &formats)
@@ -1142,19 +1197,18 @@ impl TagDefinitions {
             None => &[],
             _ => {
                 return Err(AssignmentError::Invalid(
-                    "tags must be a list of custom tag IDs".into(),
+                    "tags must be a list of tag IDs".into(),
                 ));
             }
         };
         let mut assignment = TagAssignment::default();
         let mut applied = BTreeSet::new();
         for id in ids {
-            let tag = self
-                .custom
-                .get(id)
-                .ok_or_else(|| AssignmentError::Invalid(format!("unknown custom tag {id:?}")))?;
+            if !self.contains_tag(id) {
+                return Err(AssignmentError::Invalid(format!("unknown tag {id:?}")));
+            }
             if applied.insert(id.as_str()) {
-                assignment.tags.push((id.clone(), tag.color));
+                assignment.tags.push((id.clone(), self.tag_color(id)));
             }
         }
         let mut declarations = self.node_members(type_tag, ids)?;
@@ -1168,17 +1222,13 @@ impl TagDefinitions {
                 continue;
             }
             // An unassigned tag's saved fields remain typed and are hidden until it is applied again.
-            let member = key
-                .rsplit_once('.')
-                .filter(|(owner, _)| {
-                    self.custom.contains_key(*owner)
-                        || self
-                            .custom
-                            .keys()
-                            .any(|tag| self.matches_tag(tag, &[], owner))
-                })
-                .and_then(|_| self.project_property_source(key))
+            let member = self
+                .project_property_source(key)
                 .map(|(_, member)| member)
+                .or_else(|| {
+                    let (owner, name) = key.rsplit_once('.')?;
+                    self.supplied_instance_member(owner, name, key)
+                })
                 .ok_or_else(|| {
                     AssignmentError::Invalid(format!("undeclared or read-only property {key:?}"))
                 })?;

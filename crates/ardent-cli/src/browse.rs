@@ -6,10 +6,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::project_tags::TagHost;
 use ardent_core::structure::{self, Structure};
 use ardent_format::MAX_SOURCE_BYTES;
 use ardent_tui::{BrowserUpdate, Document};
@@ -42,6 +43,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
     let observed = Cell::new(None);
     let save_project = project.clone();
+    let catalog_project = project.clone();
     let (saved_definitions, after_save) = mpsc::channel();
     let browse_conflicts = project.browse_conflicts.clone();
     ardent_tui::run_with_agent(
@@ -53,9 +55,24 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             if let Some(definitions) = after_save.try_iter().last() {
                 plugins.tag_definitions = definitions;
             }
-            open_document(&root, path, &mut plugins, |preview| {
+            if path == ardent_tui::TAG_CATALOG {
+                let catalog = catalog_project.catalog(&|| true)?;
+                let (references, uses) = property_services(&root, &plugins, &catalog.definitions);
+                return Ok(Document::tag_catalog(catalog, references, uses));
+            }
+            let mut document = open_document(&root, path, &mut plugins, |preview| {
                 observed.set(Some(preview))
-            })
+            })?;
+            let project = catalog_project.clone();
+            document.tag_choices = Some(Arc::new(move || {
+                Ok(project
+                    .catalog(&|| true)?
+                    .definitions
+                    .tag_names()
+                    .map(str::to_owned)
+                    .collect())
+            }));
+            Ok(document)
         },
         |open_path| {
             if open_path.is_none() {
@@ -65,39 +82,44 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 invalid_selector = update.invalid_selector;
                 return Ok(Some(BrowserUpdate::Theme(update.palette)));
             }
-            Ok(refresh.ready(open_path, observed.take())?.map(|event| {
-                let (update, startup) = match event {
-                    refresh::Event::StartupStatus(message) => {
-                        return BrowserUpdate::StartupStatus(message);
+            Ok(refresh
+                .ready(
+                    open_path.filter(|path| *path != ardent_tui::TAG_CATALOG),
+                    observed.take(),
+                )?
+                .map(|event| {
+                    let (update, startup) = match event {
+                        refresh::Event::StartupStatus(message) => {
+                            return BrowserUpdate::StartupStatus(message);
+                        }
+                        refresh::Event::Files(update, startup) => (update, startup),
+                        refresh::Event::Prepared { format, error } => {
+                            return BrowserUpdate::Prepared { format, error };
+                        }
+                    };
+                    failed = update.failed;
+                    let mut plugins = plugins.borrow_mut();
+                    plugins.sources = update.files.files.clone().into();
+                    plugins.formats = update.formats;
+                    plugins.views = update.views;
+                    browse_conflicts
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone_from(&update.conflicting_tag_nodes);
+                    plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
+                    plugins.authored_view_nodes = update.authored_view_nodes;
+                    plugins.orphaned_references = update.orphaned_references.into();
+                    plugins.tag_definitions = update.tag_definitions;
+                    plugins.compilation_dir = update.compilation_dir;
+                    themes.recheck();
+                    match startup {
+                        Some(formats) => BrowserUpdate::Startup {
+                            files: update.files,
+                            formats,
+                        },
+                        None => BrowserUpdate::Files(update.files),
                     }
-                    refresh::Event::Files(update, startup) => (update, startup),
-                    refresh::Event::Prepared { format, error } => {
-                        return BrowserUpdate::Prepared { format, error };
-                    }
-                };
-                failed = update.failed;
-                let mut plugins = plugins.borrow_mut();
-                plugins.sources = update.files.files.clone().into();
-                plugins.formats = update.formats;
-                plugins.views = update.views;
-                browse_conflicts
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone_from(&update.conflicting_tag_nodes);
-                plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
-                plugins.authored_view_nodes = update.authored_view_nodes;
-                plugins.orphaned_references = update.orphaned_references.into();
-                plugins.tag_definitions = update.tag_definitions;
-                plugins.compilation_dir = update.compilation_dir;
-                themes.recheck();
-                match startup {
-                    Some(formats) => BrowserUpdate::Startup {
-                        files: update.files,
-                        formats,
-                    },
-                    None => BrowserUpdate::Files(update.files),
-                }
-            }))
+                }))
         },
         move |target, value, active| {
             sync::views::save_edit_with_result(
@@ -130,6 +152,35 @@ fn user_preferences(user_dir: Option<&Path>) -> Result<BrowserPreferences, Strin
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BrowserPreferences::default()),
         Err(error) => Err(format!("{}: {error}", path.display())),
     }
+}
+
+fn property_services(
+    root: &Path,
+    plugins: &DocumentPlugins,
+    tag_definitions: &ardent_core::tags::TagDefinitions,
+) -> (ardent_tui::ReferenceChoices, ardent_tui::PropertyUses) {
+    let reference_choices = sync::views::reference_choices::for_document(
+        root.join(ARDENT_DIR),
+        plugins.sources.clone(),
+        tag_definitions.clone(),
+    );
+    let property_dir = root.join(ARDENT_DIR);
+    let inheritance_dir = property_dir.clone();
+    let choice_sources = plugins.sources.clone();
+    let inheritance_sources = plugins.sources.clone();
+    let inheritance_defs = tag_definitions.clone();
+    let uses = ardent_tui::PropertyUses::new(
+        move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
+        move |target| {
+            sync::views::inheritance::preview(
+                &inheritance_dir,
+                target,
+                &inheritance_sources,
+                &inheritance_defs,
+            )
+        },
+    );
+    (reference_choices, uses)
 }
 
 fn open_document(
@@ -283,30 +334,12 @@ fn load(
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     presentation.diagnostics.append(&mut tag_rows.diagnostics);
     let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
-    let reference_choices = sync::views::reference_choices::for_document(
-        root.join(ARDENT_DIR),
-        plugins.sources.clone(),
-        tag_definitions.clone(),
-    );
-    let property_dir = root.join(ARDENT_DIR);
-    let inheritance_dir = property_dir.clone();
-    let choice_sources = plugins.sources.clone();
-    let inheritance_sources = plugins.sources.clone();
-    let inheritance_defs = tag_definitions.clone();
+    let (reference_choices, property_uses) = property_services(root, plugins, &tag_definitions);
     let mut document = Document {
         source_unsets: details.unsets,
-        property_uses: ardent_tui::PropertyUses::new(
-            move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
-            move |target| {
-                sync::views::inheritance::preview(
-                    &inheritance_dir,
-                    target,
-                    &inheritance_sources,
-                    &inheritance_defs,
-                )
-            },
-        ),
+        property_uses,
         reference_choices,
+        tag_choices: None,
         orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),
         action_revision: plugins

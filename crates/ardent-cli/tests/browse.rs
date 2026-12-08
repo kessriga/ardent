@@ -348,14 +348,14 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.wait_selected_property("▸ @create-node")?;
     session.keys(b"qo")?;
     session.wait_screen(
-        &["child-type: rust.fn", "rust.doc-comment"],
+        &["child-type: #rust.fn", "rust.doc-comment"],
         &["+ rust.fn", "┌─Child type", "> rust.fn"],
     )?;
-    session.keys(b"h")?;
+    session.keys(b"\x1b[D")?;
     session.wait_screen(&["impl Engine"], &["child-type:"])?;
     session.keys(b"o")?;
-    session.wait_for("child-type: rust.fn")?;
-    session.keys(b"jkl")?;
+    session.wait_for("child-type: #rust.fn")?;
+    session.keys(b"rust.fn\r")?;
     session.wait_screen(
         &["rust.fn", "⚬ name:"],
         &["impl Engine properties", "child-type:"],
@@ -921,7 +921,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         &["─ @set-contents "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
-    session.keys(b"ej\r")?;
+    session.keys(b"e\x1b[B\r")?;
     session.wait_screen(
         &["fn reset properties", "⚬ show-when-empty: true"],
         &[
@@ -978,7 +978,7 @@ fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties(
     session.keys(b"qjp")?;
     session.wait_for("buffer properties")?;
     session.select_lower_property_row("> ▸ type:", "⚬ binding-mutable: false")?;
-    session.keys(b"ej\r")?;
+    session.keys(b"e\x1b[B\r")?;
     session.wait_screen(&["⚬ binding-mutable: true"], &["Editing", "Saving…"])?;
     assert_eq!(
         fs::read_to_string(&path)?,
@@ -1173,7 +1173,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.wait_for("⁘rust.vis-item.visibility properties")?;
     session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: true")?;
-    session.keys(b"ek\r")?;
+    session.keys(b"e\x1b[A\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
     session.keys(b"q\t")?;
     session.wait_screen(
@@ -1197,7 +1197,7 @@ fn edits_the_empty_visibility_setting_for_the_rust_function_property() -> io::Re
     session.keys(b"p")?;
     session.select_lower_property_row("▸ type:", "⚬ show-when-empty:")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
-    session.keys(b"ej\r")?;
+    session.keys(b"e\x1b[B\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
     session.keys(b"q")?;
     session.wait_screen(
@@ -1236,7 +1236,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     session.wait_for("⁘root.show-when-empty properties")?;
     session.keys(b"\x1b")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
-    session.keys(b"ej\r")?;
+    session.keys(b"e\x1b[B\r")?;
     session.wait_screen(&["> ⚬ show-when-empty: true"], &["Editing", "Saving…"])?;
     session.keys(b"ql")?;
     session.wait_screen(
@@ -1257,7 +1257,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     assert!(fs::read_to_string(&config)?.contains("root.show-when-empty: true"));
     open_generic_params_default(&mut reopened)?;
     reopened.wait_for("> ⚬ show-when-empty: true")?;
-    reopened.keys(b"ej\r")?;
+    reopened.keys(b"e\x1b[B\r")?;
     reopened.wait_screen(&["> ⚬ show-when-empty: false"], &["Editing", "Saving…"])?;
     reopened.keys(b"q")?;
     reopened.wait_screen(
@@ -2286,7 +2286,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     reopened.wait_for("> ⚬ review.priority: 2")?;
     reopened.keys(b"p")?;
     reopened.select_lower_property_row("▸ type:", "⚬ inline: true")?;
-    reopened.keys(b"ek\r")?;
+    reopened.keys(b"e\x1b[A\r")?;
     reopened.wait_until("save review.priority inline setting", |_| {
         fs::read_to_string(root.join(".ardent/config.yaml"))
             .ok()
@@ -2405,10 +2405,10 @@ fn edit_a_project_tag_reference_with_the_dropdown() -> io::Result<()> {
     };
     let mut session = open()?;
     session.keys(b"e")?;
-    session.wait_screen(&["Editing", "▸ route: urgent", "markdown.heading"], &[])?;
+    session.wait_screen(&["Editing", "▸ route: #urgent", "#markdown.heading"], &[])?;
     session.keys(b"j\x1b")?;
     session.wait_screen(&["▸ route: urgent"], &["Editing"])?;
-    session.keys(b"ej\r")?;
+    session.keys(b"e\x1b[B\r")?;
     session.wait_screen(&["▸ route: markdown.heading"], &["Editing", "Saving…"])?;
     session.keys(b"qq")?;
     session.wait_restored()?;

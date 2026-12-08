@@ -172,22 +172,12 @@ impl Draft {
                     .then(|| doc.reference_choices.load(&definition))
                     .transpose()
                     .map_err(|e| e.to_string())?;
-                ValueChoices::new(
-                    kind,
-                    references.as_deref(),
-                    false,
-                    &doc.tag_definitions,
-                    &text,
-                )
+                doc.edit_value_choices(kind, references.as_deref(), false, &text)
+                    .map_err(|error| error.to_string())?
             }
-            EditKind::AssignedTags { .. } => Some(ValueChoices::from_values(
-                ValueType::Tag,
-                doc.tag_definitions
-                    .assignable_tags()
-                    .map(str::to_owned)
-                    .collect(),
-                &text,
-            )),
+            EditKind::AssignedTags { .. } => doc
+                .edit_value_choices(ValueType::Tag, None, false, &text)
+                .map_err(|error| error.to_string())?,
             _ => self
                 .ordinary_item_choices(doc, &text)
                 .map_err(|e| e.to_string())?,

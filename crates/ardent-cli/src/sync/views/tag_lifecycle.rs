@@ -1,0 +1,313 @@
+//! Count typed uses of a project tag and publish the reviewed definition and assignment edits together.
+use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ardent_core::config::FILE_NAME;
+use ardent_core::layout;
+use ardent_core::outline::Outline;
+use ardent_core::structure::{self, Structure};
+use ardent_core::tags::{DISABLED_ACTIONS, TagDefinitions};
+use ardent_core::view::{FieldValue, ViewEntry};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
+
+use super::{files, read_regular, rename, reorder};
+use crate::sync::{self, Report, definition_edit, hash_part};
+use references::Edit;
+
+mod config;
+mod references;
+
+fn stale() -> io::Error {
+    io::Error::other("The tag or its uses changed. Review the current tag before editing it.")
+}
+
+type Writes = BTreeMap<PathBuf, (Option<String>, String)>;
+
+struct Snapshot {
+    config: String,
+    files: files::Files,
+    types: BTreeMap<String, String>,
+    revision: String,
+}
+
+impl Snapshot {
+    fn read(dir: &Path, report: &mut Report, name: &str) -> io::Result<Self> {
+        let config = definition_edit::read_config(&dir.join(FILE_NAME))?;
+        let files = rename::inventory(dir)?;
+        let mut hash = blake3::Hasher::new();
+        hash_part(&mut hash, name.as_bytes());
+        hash_part(&mut hash, config.as_bytes());
+        let mut catalog = DefaultHasher::new();
+        report.tag_definitions.hash(&mut catalog);
+        hash.update(&catalog.finish().to_le_bytes());
+        let mut types = BTreeMap::new();
+        let tracked: BTreeMap<_, _> = report
+            .tracked_files
+            .iter()
+            .map(|f| (f.path.as_str(), f.format))
+            .collect();
+        for (path, stored) in &files {
+            hash_part(&mut hash, path.as_os_str().as_encoded_bytes());
+            hash_part(
+                &mut hash,
+                stored.digest.as_ref().ok_or_else(stale)?.as_bytes(),
+            );
+            let file = path
+                .parent()
+                .and_then(|p| p.strip_prefix("views").ok())
+                .and_then(Path::to_str)
+                .ok_or_else(stale)?;
+            let file = file.replace(std::path::MAIN_SEPARATOR, "/");
+            let plugin = tracked
+                .get(file.as_str())
+                .and_then(|i| report.browse_formats.get_mut(*i));
+            let Some(outline) = source_outline(dir, &file, plugin, &mut hash)? else {
+                continue;
+            };
+            for node in outline.nodes {
+                hash_part(&mut hash, node.path.as_bytes());
+                hash_part(&mut hash, node.type_tag.as_bytes());
+                types.insert(node.path, node.type_tag);
+            }
+        }
+        Ok(Self {
+            config,
+            files,
+            types,
+            revision: hash.finalize().to_hex().to_string(),
+        })
+    }
+
+    fn change(
+        self,
+        dir: &Path,
+        defs: &TagDefinitions,
+        edit: &Edit<'_>,
+    ) -> io::Result<(Writes, usize)> {
+        let (updated, next, mut uses) = config::change(dir, &self.config, defs, edit)?;
+        let mut writes = Writes::new();
+        if self.config != updated {
+            writes.insert(FILE_NAME.into(), (Some(self.config), updated));
+        }
+        let literals = next.fixed_string_fields();
+        for (path, mut stored) in self.files {
+            let mut changed = false;
+            for entry in &mut stored.view.entries {
+                let mut previous = entry.clone();
+                let ty = self
+                    .types
+                    .get(&entry.anchor.link.path)
+                    .map_or("node", String::as_str);
+                change_entry(entry, defs, &next, ty, edit)?;
+                if *entry != previous {
+                    uses += previous
+                        .properties
+                        .iter()
+                        .filter(|(key, member)| entry.properties.get(*key) != Some(*member))
+                        .count();
+                    previous.properties.clone_from(&entry.properties);
+                    uses += usize::from(*entry != previous);
+                    if edit.new.is_none() && !entry.refs.is_empty() {
+                        let refs: BTreeMap<_, _> = std::mem::take(&mut entry.refs)
+                            .into_iter()
+                            .map(|r| (r.path.clone(), r))
+                            .collect();
+                        entry.capture_references(Some(&literals), |path| refs.get(path).cloned());
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                let bytes = read_regular(dir, &path)?;
+                if Some(structure::content_hash(&bytes)) != stored.digest {
+                    return Err(stale());
+                }
+                let candidate = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
+                writes.insert(
+                    path,
+                    (
+                        Some(String::from_utf8(bytes).map_err(io::Error::other)?),
+                        candidate,
+                    ),
+                );
+            }
+        }
+        Ok((writes, uses))
+    }
+}
+
+// A node's format type can supply a declaration independently of the tag being removed.
+fn source_outline(
+    dir: &Path,
+    name: &str,
+    plugin: Option<&mut FormatPlugin>,
+    review: &mut blake3::Hasher,
+) -> io::Result<Option<Outline>> {
+    let path = layout::structure_path(name);
+    let cached = match read_regular(dir, Path::new(&path)) {
+        Ok(bytes) => Some(
+            Structure::from_yaml(std::str::from_utf8(&bytes).map_err(io::Error::other)?)
+                .map_err(io::Error::other)?,
+        )
+        .filter(|s| s.outline.matches_source_path(name)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let Some(plugin) = plugin else {
+        return Ok(cached.map(|s| s.outline));
+    };
+    let root = dir.parent().ok_or_else(stale)?;
+    let source = read_regular(root, Path::new(name))?;
+    let digest = structure::content_hash(&source);
+    hash_part(review, digest.as_bytes());
+    let cached = cached.filter(|state| sync::built_by(&state.stamp, plugin));
+    if cached
+        .as_ref()
+        .is_some_and(|state| state.stamp.hash == digest)
+    {
+        return Ok(cached.map(|state| state.outline));
+    }
+    match plugin.outline(name, &source) {
+        Ok(outline) => Ok(Some(outline)),
+        // Sync retains the last valid structure when a source cannot be parsed.
+        Err(_) if cached.is_some() => Ok(cached.map(|state| state.outline)),
+        Err(error) => Err(io::Error::other(error)),
+    }
+}
+
+fn assignments(entry: &ViewEntry) -> &[String] {
+    match entry.fields.get("tags") {
+        Some(FieldValue::Texts(tags)) => tags,
+        _ => &[],
+    }
+}
+
+fn change_entry(
+    entry: &mut ViewEntry,
+    defs: &TagDefinitions,
+    next: &TagDefinitions,
+    ty: &str,
+    edit: &Edit<'_>,
+) -> io::Result<()> {
+    let before = assignments(entry).to_vec();
+    let after: Vec<_> = before
+        .iter()
+        .filter(|id| id.as_str() != edit.old)
+        .cloned()
+        .collect();
+    let lost = |key: &str| {
+        edit.new.is_none()
+            && key.rsplit_once('.').is_some_and(|(owner, _)| {
+                defs.matches_tag(ty, &before, owner) && !next.matches_tag(ty, &after, owner)
+            })
+    };
+    for (name, member) in entry.properties.clone().iter() {
+        let original = serde_json::to_value(member)?;
+        let mut updated = original.clone();
+        edit.member(&mut updated)?;
+        if updated != original {
+            entry
+                .properties
+                .insert(name.clone(), serde_json::from_value(updated)?);
+        }
+    }
+    let restricted = entry.fields.contains_key(DISABLED_ACTIONS);
+    for (key, value) in std::mem::take(&mut entry.fields) {
+        if lost(&key) {
+            continue;
+        }
+        let definition = defs.entry_property_definition(entry, &key);
+        let original = serde_json::to_value(&value)?;
+        let mut raw = original.clone();
+        if !edit.value(&key, definition, &mut raw) {
+            continue;
+        }
+        let key = if edit.maps_key(&key) {
+            edit.new_key(&key)
+        } else {
+            Some(key)
+        };
+        let value = if raw == original {
+            value
+        } else {
+            serde_json::from_value(raw)?
+        };
+        if let Some(key) = key
+            && entry.fields.insert(key.clone(), value).is_some()
+        {
+            return Err(io::Error::other(format!(
+                "A saved value already uses {key}"
+            )));
+        }
+    }
+    if restricted && !entry.fields.contains_key(DISABLED_ACTIONS) {
+        entry.disabled_action_candidates.clear();
+    }
+    let mut empty = BTreeSet::new();
+    for key in std::mem::take(&mut entry.owned_empty) {
+        if lost(&key) {
+            continue;
+        }
+        let key = if edit.maps_key(&key) {
+            edit.new_key(&key)
+        } else {
+            Some(key)
+        };
+        if let Some(key) = key
+            && (entry.fields.contains_key(&key) || !empty.insert(key.clone()))
+        {
+            return Err(io::Error::other(format!(
+                "A saved value already uses {key}"
+            )));
+        }
+    }
+    entry.owned_empty = empty;
+    Ok(())
+}
+
+pub(crate) fn preview(dir: &Path, report: &mut Report, name: &str) -> io::Result<(usize, String)> {
+    let snapshot = Snapshot::read(dir, report, name)?;
+    let revision = snapshot.revision.clone();
+    let (_, count) = snapshot.change(
+        dir,
+        &report.tag_definitions,
+        &Edit {
+            old: name,
+            new: None,
+        },
+    )?;
+    Ok((count, revision))
+}
+
+pub(crate) fn commit(
+    dir: &Path,
+    report: &mut Report,
+    name: &str,
+    replacement: Option<&str>,
+    revision: &str,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let snapshot = Snapshot::read(dir, report, name)?;
+    if snapshot.revision != revision {
+        return Err(stale());
+    }
+    let (writes, _) = snapshot.change(
+        dir,
+        &report.tag_definitions,
+        &Edit {
+            old: name,
+            new: replacement,
+        },
+    )?;
+    reorder::property::publish(dir, writes, active, || {
+        if Snapshot::read(dir, report, name)?.revision != revision {
+            return Err(stale());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests;

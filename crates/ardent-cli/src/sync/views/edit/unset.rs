@@ -27,6 +27,33 @@ pub(super) fn save(
     {
         return Ok(());
     }
+    let view = candidate(root, report, files, context, target, draft)?;
+    let path = view_path(&target.file, TAG_VIEW);
+    if !active() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "The edit closed.",
+        ));
+    }
+    let project = root.parent().ok_or_else(stale)?;
+    let source = super::read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&source)) {
+        return Err(stale());
+    }
+    files
+        .get_mut(&path)
+        .ok_or_else(stale)?
+        .save(root, &path, view)
+}
+
+pub(in crate::sync::views) fn candidate(
+    root: &Path,
+    report: &Report,
+    files: &mut files::Files,
+    context: &Context,
+    target: &EditTarget,
+    draft: &str,
+) -> io::Result<view::ViewFile> {
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let item = outline
         .nodes
@@ -74,18 +101,7 @@ pub(super) fn save(
     apply_to_entry(root, report, context, target, draft, entry)?;
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
-    if !active() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "The edit closed.",
-        ));
-    }
-    let project = root.parent().ok_or_else(stale)?;
-    let source = super::read_regular(project, Path::new(&target.file))?;
-    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&source)) {
-        return Err(stale());
-    }
-    stored.save(root, &path, view)
+    Ok(view)
 }
 
 fn apply_to_entry(

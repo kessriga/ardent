@@ -86,15 +86,15 @@ impl TagDefinitions {
                     PrimaryAction::SetContents => "@set-contents".into(),
                 }),
             "root.show-when-empty" => Some(self.visibility_from(type_tag, tags).value.to_string()),
-            _ if key == "tag.color" || self.project_property_source(key).is_some() => {
-                let value = self.prototype_field_value(type_tag, tags, key)?;
+            _ => {
+                let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
+                    return builtins::default_value(key).map(str::to_owned);
+                };
                 if key == "tag.color" {
-                    ValueType::String.display(&value)
-                } else {
-                    definition.kind()?.display(&value)
+                    return ValueType::String.display(&value);
                 }
+                definition.kind()?.display(&value)
             }
-            _ => builtins::default_value(key).map(str::to_owned),
         }
     }
 
@@ -199,6 +199,11 @@ impl TagDefinitions {
     pub fn use_format_metadata(&mut self, resolved: &Self) {
         self.formats.clone_from(&resolved.formats);
         self.deferred_tags.clone_from(&resolved.deferred_tags);
+    }
+
+    /// Validate a candidate project configuration against the already loaded plugin declarations.
+    pub fn resolve_with_metadata(&mut self, resolved: &Self) -> Result<(), String> {
+        self.resolve_formats(resolved.formats.clone(), resolved.deferred_tags.clone())
     }
 
     /// Primary source edit from the node type and its contributing tags. Per-node discovery verifies applicability.

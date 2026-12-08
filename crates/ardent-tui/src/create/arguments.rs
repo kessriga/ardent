@@ -96,7 +96,9 @@ impl Arguments {
             if choices.navigate(key) {
                 return self.choose();
             }
-            if !matches!(key, KeyCode::Tab | KeyCode::BackTab) {
+            if !matches!(key, KeyCode::Tab | KeyCode::BackTab)
+                || (!choices.prefix().is_empty() && choices.value().is_none())
+            {
                 return false;
             }
         }

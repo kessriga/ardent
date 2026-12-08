@@ -264,8 +264,8 @@ impl Draft {
         Some(match form.field {
             Field::Option => "Enter add value · Enter on empty save",
             Field::TargetTag => "Enter tag ID · Enter save",
-            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm",
-            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select",
+            Field::Restriction => "Ctrl+j/k or ↑/↓ choose · Enter confirm",
+            Field::Kind | Field::ItemKind => "Ctrl+j/k or ↑/↓ choose · Enter select",
             Field::Name => "Enter next",
         })
     }

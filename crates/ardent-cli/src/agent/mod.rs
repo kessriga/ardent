@@ -1,6 +1,7 @@
 //! The model can inspect the project and propose actions. Only a reader-approved plan holds an executor.
 mod codex;
 mod plan;
+mod tags;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -9,8 +10,9 @@ use ardent_core::actions::{
     ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION, PreviewRequest,
     PropertyBinding, SiblingPlacement,
 };
+use ardent_core::project_tags::{TagCatalog, TagHost};
 use ardent_core::tags::ActionVerb;
-use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent};
+use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, TAG_CATALOG};
 use serde_json::{Value, json};
 
 use crate::sync::{Project, SourceSnapshots, actions};
@@ -26,6 +28,7 @@ struct Response {
 #[serde(untagged, deny_unknown_fields)]
 enum Proposal {
     Plan(Plan),
+    CreateTag { create_tag: tags::Creation },
     Clarify { question: String },
 }
 
@@ -81,6 +84,17 @@ impl HostedAgent for Project {
         let response: Response = serde_json::from_str(&response).map_err(io::Error::other)?;
         let plan = match response.reply {
             Proposal::Plan(plan) => plan,
+            Proposal::CreateTag { create_tag } => {
+                let catalog = tools.tag_catalog()?;
+                let reviewed = create_tag.review(&catalog)?;
+                let project = self.clone();
+                let plan = AgentPlan::new(vec![reviewed.description()], move |feedback| {
+                    let name = reviewed.execute(&project, &|| feedback.active())?;
+                    feedback.report(format!("Created project tag #{name}"), None);
+                    Ok(())
+                })?;
+                return Ok(AgentReply::Plan(plan));
+            }
             Proposal::Clarify { question } if !question.trim().is_empty() => {
                 return Ok(AgentReply::Clarify {
                     question,
@@ -111,6 +125,22 @@ struct ProjectTools<'a> {
     snapshots: SourceSnapshots,
     feedback: &'a AgentFeedback,
     revisions: BTreeMap<String, String>,
+}
+
+impl ProjectTools<'_> {
+    fn tag_catalog(&mut self) -> io::Result<TagCatalog> {
+        let catalog = self.project.catalog(&|| self.feedback.active())?;
+        let observed = self
+            .revisions
+            .entry(TAG_CATALOG.into())
+            .or_insert_with(|| catalog.revision.clone());
+        if *observed != catalog.revision {
+            return Err(io::Error::other(
+                "Tags changed during planning. Review the current tag definitions.",
+            ));
+        }
+        Ok(catalog)
+    }
 }
 
 // A raw source read can precede action discovery, which also pins the format owner.
@@ -271,6 +301,14 @@ impl codex::Tools for ProjectTools<'_> {
                 let (outline, revision) = self.project.agent_outline(file, &bytes, &active)?;
                 observe(&mut self.revisions, file, &revision)?;
                 Ok(json!({"path":file,"revision":revision,"nodes":outline.nodes}))
+            }
+            "list_tags" => {
+                let catalog = self.tag_catalog()?;
+                Ok(json!({"types":catalog.definitions.tag_names().collect::<Vec<_>>()}))
+            }
+            "preview_tag" => {
+                let creation: tags::Creation = serde_json::from_value(args)?;
+                creation.preview(&self.tag_catalog()?)
             }
             "actions" => {
                 let node = argument("node_path")?;

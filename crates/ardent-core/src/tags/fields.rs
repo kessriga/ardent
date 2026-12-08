@@ -69,7 +69,7 @@ impl TagDefinitions {
                     let DeclarationValue::Text(marker) = item else {
                         return None;
                     };
-                    let member = self.project_property_source(key)?.1;
+                    let member = self.tag_value_member(owner, key)?;
                     if member.settings().0.choice_kind() != ValueType::Reference {
                         return None;
                     }
@@ -91,9 +91,18 @@ impl TagDefinitions {
     pub fn tag_field_kind(&self, owner: &str, key: &str) -> Option<ValueType> {
         self.tag_field_section(owner)?;
         let (declaring_tag, _) = key.rsplit_once('.')?;
-        let (_, member) = self.project_property_source(key)?;
+        let member = self.tag_value_member(owner, key)?;
         self.matches_tag(owner, &[], declaring_tag)
             .then(|| member.settings().0)
+    }
+
+    fn tag_value_member(&self, owner: &str, key: &str) -> Option<&MemberDefinition> {
+        if let Some((_, member)) = self.project_property_source(key) {
+            return Some(member);
+        }
+        self.custom.get(owner)?;
+        let (declaring_tag, name) = key.rsplit_once('.')?;
+        self.supplied_instance_member(declaring_tag, name, key)
     }
 
     pub fn owned_empty_tag_fields(&self, owner: &str) -> Option<&BTreeSet<String>> {
@@ -168,32 +177,43 @@ impl TagDefinitions {
             .filter(|(_, tag)| !tag.fields.is_empty() || !tag.owned_empty.is_empty())
         {
             let mut owners = BTreeSet::new();
-            // The hierarchy is checked first. Missing plugin metadata can defer reachability,
-            // but the project already supplies the declaration and its value constraints.
             let complete = self
                 .visit_prototypes(std::iter::once(id.as_str()), |owner| {
                     owners.insert(owner);
                 })
                 .is_ok();
+            // A project's type may reference a plugin whose declarations load after config parsing.
+            let deferred = |key: &str| {
+                !complete
+                    && self.custom.contains_key(id)
+                    && key
+                        .rsplit_once('.')
+                        .is_some_and(|(owner, _)| owner.contains('.') && !self.contains_tag(owner))
+            };
             for key in &tag.owned_empty {
                 let Some((owner, _)) = key.rsplit_once('.') else {
                     return Err(format!("{id}: invalid owned-empty key {key:?}"));
                 };
                 if tag.fields.contains_key(key)
                     || (complete && !owners.contains(owner))
-                    || self
-                        .project_property_source(key)
-                        .is_none_or(|(_, member)| member.property_definition().required)
+                    || (!deferred(key)
+                        && (self.tag_value_member(id, key).is_none()
+                            || self
+                                .declared_property_definition(key)
+                                .is_none_or(|definition| definition.required)))
                 {
                     return Err(format!("{id}: cannot mark {key:?} owned-empty"));
                 }
             }
             for (key, value) in &tag.fields {
-                let Some(((owner, _), (_, member))) =
-                    key.rsplit_once('.').zip(self.project_property_source(key))
+                let Some(((owner, _), member)) =
+                    key.rsplit_once('.').zip(self.tag_value_member(id, key))
                 else {
+                    if deferred(key) {
+                        continue;
+                    }
                     return Err(format!(
-                        "{id}: fields requires a qualified project member, found {key:?}"
+                        "{id}: fields requires a writable qualified property, found {key:?}"
                     ));
                 };
                 if complete && !owners.contains(owner) {

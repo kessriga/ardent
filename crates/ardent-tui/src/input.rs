@@ -53,6 +53,9 @@ impl Browser {
         if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
         }
+        if self.handle_tag_key(key, context, load) {
+            return false;
+        }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
             if matches!(context, Context::Properties | Context::Inspector)
                 && let Some(Screen::Outline(page)) =
@@ -62,6 +65,16 @@ impl Browser {
                 return false;
             }
             return true;
+        }
+        if context == Context::Editor
+            && self
+                .property_cursor()
+                .and_then(|cursor| cursor.draft.as_ref()?.value_choices())
+                .is_some()
+            && let Some(direction) = crate::value_choices::navigation_key(key)
+        {
+            self.edit_key(direction, submit);
+            return false;
         }
         let action = self.keymap.resolve(context, key);
         if action == Some(Action::ToggleHints) {
@@ -141,6 +154,9 @@ impl Browser {
                 match action {
                     _ if key.code == KeyCode::Esc && key.modifiers.is_empty() => {
                         cursor.inspections.pop();
+                        if cursor.inspections.is_empty() && page.document.is_tag_catalog() {
+                            page.cursor = None;
+                        }
                     }
                     Some(action @ (Action::PageUp | Action::PageDown)) => {
                         if cursor.error.is_some() {

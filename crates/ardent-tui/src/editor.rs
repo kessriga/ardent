@@ -311,8 +311,8 @@ impl Draft {
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        self.choices.is_none()
-            && matches!(
+        self.value_choices().is_some()
+            || matches!(
                 self.mode,
                 Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
             )
@@ -384,7 +384,7 @@ impl Draft {
                 &[hint, escape]
             }
             _ if self.value_choices().is_some() => {
-                &["j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
+                &["Ctrl+j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
             }
             _ if self.picker.is_some() => &["Enter preview/apply", "Esc cancel"],
             Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
@@ -780,20 +780,15 @@ impl Page {
             target.kind
             && let DeclarationField::ValueTypeSetting { setting, .. } = field
         {
-            return Ok(ValueChoices::new(
-                setting.value_type,
-                None,
-                false,
-                &doc.tag_definitions,
-                &target.original,
-            ));
+            return doc.edit_value_choices(setting.value_type, None, false, &target.original);
         }
         let Some((key, fallback)) = self.choice_declaration(target) else {
             return Ok(None);
         };
         let definition = doc
             .definition(&key)
-            .map(|d| doc.tag_definitions.resolve_member_choices(d));
+            .map(|d| doc.resolve_edit_definition(d))
+            .transpose()?;
         let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
             return Ok(None);
         };
@@ -811,17 +806,13 @@ impl Page {
                 .and_then(|d| d.allowed_values.as_deref())
         };
         let required = definition.as_ref().is_some_and(|d| d.required);
-        let Some(mut choices) = ValueChoices::new(
-            kind,
-            allowed,
-            required,
-            &doc.tag_definitions,
-            &target.original,
-        ) else {
+        let Some(mut choices) =
+            doc.edit_value_choices(kind, allowed, required, &target.original)?
+        else {
             return Ok(None);
         };
         if matches!(target.kind, EditKind::ChildDefault { local: Some(_), .. })
-            && choices.options().0.is_empty()
+            && choices.values().is_empty()
         {
             return Ok(Some(ValueChoices::from_values(
                 kind,
@@ -967,8 +958,8 @@ impl Page {
             let error = match self.edit_choices(&draft.target) {
                 Err(error) => Some(error.to_string()),
                 Ok(choices)
-                    if choices.as_ref().map(|c| c.options().0)
-                        != draft.choices.as_ref().map(|c| c.options().0) =>
+                    if choices.as_ref().map(|c| c.values())
+                        != draft.choices.as_ref().map(|c| c.values()) =>
                 {
                     Some("Allowed values changed. Reopen the property to choose again.".into())
                 }

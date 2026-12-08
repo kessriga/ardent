@@ -1109,6 +1109,43 @@ fn old_declaration_cache_cannot_grant_extensions_to_a_closed_format_tag() -> Tes
 }
 
 #[test]
+fn direct_plugin_assignment_reopens_without_a_configured_plugin_reference() -> TestResult {
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, ViewFile};
+    use std::fs;
+
+    let project = Project::new()?;
+    let source = "# Review this\n";
+    project.write("notes.md", source)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions: {urgent: {}}\n",
+    )?;
+    project.sync()?.assert_success();
+    let before = Structure::from_yaml(&project.structure("notes.md")?)?;
+    let root = before.outline.nodes.first().ok_or("missing file node")?;
+    let entry = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: notes.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [urgent, markdown.paragraph]}}\n",
+        root.fingerprint
+    );
+    let path = ".ardent/views/notes.md/@tags.yaml";
+    project.write(path, &entry)?;
+    for _ in 0..2 {
+        project.sync()?.assert_success();
+        let view = ViewFile::from_yaml(&fs::read_to_string(project.path(path))?)?;
+        assert_eq!(
+            view.entries[0].fields["tags"],
+            FieldValue::Texts(vec!["urgent".into(), "markdown.paragraph".into()])
+        );
+        assert!(view.entries[0].id.is_some());
+        let reopened = Structure::from_yaml(&project.structure("notes.md")?)?;
+        assert_eq!(reopened.outline.nodes[0].type_tag, root.type_tag);
+        assert_eq!(fs::read_to_string(project.path("notes.md"))?, source);
+    }
+    Ok(())
+}
+
+#[test]
 fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     use ardent_core::structure::Structure;
     use ardent_core::view::{FieldValue, Status, ViewFile};

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::FieldValue;
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync;
 
@@ -87,7 +87,47 @@ impl Default for ReferenceChoices {
 pub(crate) struct ValueChoices {
     pub(crate) kind: ValueType,
     values: Vec<String>,
+    matches: Vec<usize>,
     selected: usize,
+    prefix: String,
+}
+
+impl crate::Document {
+    pub(crate) fn resolve_edit_definition(
+        &self,
+        mut definition: PropertyDefinition,
+    ) -> io::Result<PropertyDefinition> {
+        if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
+            && definition.allowed_values.is_none()
+            && let Some(load) = &self.tag_choices
+        {
+            definition.allowed_values = Some(load()?.into_iter().map(FieldValue::Text).collect());
+            return Ok(definition);
+        }
+        Ok(self.tag_definitions.resolve_member_choices(definition))
+    }
+
+    pub(crate) fn edit_value_choices(
+        &self,
+        kind: ValueType,
+        allowed: Option<&[FieldValue]>,
+        required: bool,
+        current: &str,
+    ) -> io::Result<Option<ValueChoices>> {
+        if kind == ValueType::Tag
+            && allowed.is_none()
+            && let Some(load) = &self.tag_choices
+        {
+            return Ok(Some(ValueChoices::from_values(kind, load()?, current)));
+        }
+        Ok(ValueChoices::new(
+            kind,
+            allowed,
+            required,
+            &self.tag_definitions,
+            current,
+        ))
+    }
 }
 
 impl ValueChoices {
@@ -132,17 +172,48 @@ impl ValueChoices {
             .unwrap_or_default();
         Self {
             kind,
+            matches: (0..values.len()).collect(),
             values,
             selected,
+            prefix: String::new(),
         }
     }
 
-    pub fn options(&self) -> (&[String], usize) {
-        (&self.values, self.selected)
+    pub fn values(&self) -> &[String] {
+        &self.values
+    }
+
+    pub fn suggestions(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.matches
+            .iter()
+            .map(|&index| self.values[index].as_str())
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn selected_value_index(&self) -> Option<usize> {
+        self.matches.get(self.selected).copied()
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    pub fn field_label(&self) -> String {
+        if self.prefix.is_empty() {
+            self.value().map_or_else(String::new, |value| {
+                crate::render::dropdown::value_label(self.kind, value)
+            })
+        } else {
+            crate::render::printable(&self.prefix)
+        }
     }
 
     pub fn allow_clear(&mut self, current: &str) {
         if !self.values.is_empty() && !self.values.iter().any(String::is_empty) {
+            self.matches.push(self.values.len());
             self.values.push(String::new());
             if current.is_empty() {
                 self.selected = self.values.len() - 1;
@@ -151,7 +222,8 @@ impl ValueChoices {
     }
 
     pub fn value(&self) -> Option<&str> {
-        self.values.get(self.selected).map(String::as_str)
+        self.selected_value_index()
+            .map(|index| self.values[index].as_str())
     }
 
     pub fn value_for<'a>(&'a self, original: &'a str) -> Option<&'a str> {
@@ -170,22 +242,85 @@ impl ValueChoices {
     }
 
     pub fn navigate(&mut self, key: KeyCode) -> bool {
-        self.selected = match key {
-            KeyCode::Up | KeyCode::Char('k') => self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                (self.selected + 1).min(self.values.len().saturating_sub(1))
+        let last = self.matches.len().saturating_sub(1);
+        match key {
+            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down => self.selected = (self.selected + 1).min(last),
+            KeyCode::Home => self.selected = 0,
+            KeyCode::End => self.selected = last,
+            KeyCode::Char(c) if !c.is_control() => {
+                self.prefix.push(c);
+                self.filter();
             }
-            KeyCode::Home => 0,
-            KeyCode::End => self.values.len().saturating_sub(1),
+            KeyCode::Backspace => {
+                self.prefix.pop();
+                self.filter();
+            }
             _ => return false,
-        };
+        }
         true
+    }
+
+    fn filter(&mut self) {
+        let prefix = if self.kind == ValueType::Tag {
+            self.prefix.strip_prefix('#').unwrap_or(&self.prefix)
+        } else {
+            &self.prefix
+        };
+        self.matches.clear();
+        self.matches.extend(
+            self.values
+                .iter()
+                .enumerate()
+                .filter_map(|(index, value)| value.starts_with(prefix).then_some(index)),
+        );
+        self.selected = 0;
+    }
+}
+
+pub(crate) fn navigation_key(event: KeyEvent) -> Option<KeyCode> {
+    match (event.modifiers, event.code) {
+        (KeyModifiers::CONTROL, KeyCode::Char('j')) => Some(KeyCode::Down),
+        (KeyModifiers::CONTROL, KeyCode::Char('k')) => Some(KeyCode::Up),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrestricted_tag_picker_loads_other_packages_on_demand() -> io::Result<()> {
+        let mut doc = crate::tests::editing_document("")?;
+        doc.tag_choices = Some(Arc::new(|| Ok(vec!["other.field".into()])));
+        let choices = doc
+            .edit_value_choices(ValueType::Tag, None, true, "")?
+            .expect("tag choices");
+        assert_eq!(choices.values(), &["other.field"]);
+        for kind in [ValueType::Tag, ValueType::TagList] {
+            let definition = doc.resolve_edit_definition(PropertyDefinition::new(kind, false))?;
+            assert_eq!(
+                definition.allowed_values,
+                Some(vec![FieldValue::Text("other.field".into())])
+            );
+        }
+        doc.tag_choices = Some(Arc::new(|| Err(io::Error::other("catalog unavailable"))));
+        assert!(
+            doc.edit_value_choices(ValueType::Tag, None, true, "")
+                .is_err()
+        );
+        assert!(
+            doc.edit_value_choices(ValueType::Boolean, None, true, "")?
+                .is_some()
+        );
+        let fixed = [FieldValue::Text("root".into())];
+        let choices = doc
+            .edit_value_choices(ValueType::Tag, Some(&fixed), true, "")?
+            .expect("fixed choices");
+        assert_eq!(choices.values(), &["root"]);
+        Ok(())
+    }
 
     #[test]
     fn explicit_choices_override_type_defaults_even_when_empty() {
@@ -196,7 +331,7 @@ mod tests {
         };
         let choices = create(None);
         assert_eq!(
-            choices.options(),
+            (choices.values(), choices.selected()),
             (&[String::from("false"), String::from("true")][..], 1)
         );
         assert_eq!(
@@ -208,6 +343,31 @@ mod tests {
         empty.navigate(KeyCode::Down);
         assert_eq!(empty.value(), None);
         assert!(ValueChoices::new(ValueType::String, None, false, &tags, "").is_none());
+    }
+
+    #[test]
+    fn filter_full_tag_ids_and_reach_every_match() {
+        let tags: Vec<_> = (0..12)
+            .map(|i| format!("markdown.checkbox{i:02}"))
+            .collect();
+        for prefix in ["markdown.ch", "#markdown.ch"] {
+            let mut menu = ValueChoices::from_values(ValueType::Tag, tags.clone(), "");
+            for c in prefix.chars() {
+                assert!(menu.navigate(KeyCode::Char(c)));
+            }
+            assert_eq!(menu.suggestions().len(), 12);
+            assert_eq!(menu.field_label(), prefix);
+            menu.navigate(KeyCode::End);
+            assert_eq!(menu.value(), Some("markdown.checkbox11"));
+            for c in ['j', 'k'] {
+                menu.navigate(KeyCode::Char(c));
+                assert_eq!(menu.value(), None);
+                menu.navigate(KeyCode::Backspace);
+                assert_eq!(menu.value(), Some("markdown.checkbox00"));
+            }
+        }
+        let menu = ValueChoices::from_values(ValueType::Tag, tags, "");
+        assert_eq!(menu.field_label(), "#markdown.checkbox00");
     }
 
     #[test]

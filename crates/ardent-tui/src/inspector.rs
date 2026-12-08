@@ -260,6 +260,18 @@ impl Page {
         root: usize,
         folds: &Folds,
     ) -> Option<Inspection> {
+        if source.is_none() && self.document.is_tag_catalog() {
+            let id = self.catalog_tag()?;
+            return Some(Inspection {
+                title: format!("#{id}"),
+                subject: InspectionSubject::Tag(id.into()),
+                origin: InspectionOrigin::Fold(vec![id.into()]),
+                folds: Folds::default(),
+                fields: Vec::new(),
+                row: 0,
+                value: PropertyValue::default(),
+            });
+        }
         let rows = self.fold_rows(list, source, folds);
         let row = rows.get(folds.position(&rows, root))?;
         let (subject, fields) = match (kind, row.declared_child()) {
@@ -331,11 +343,17 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
+            if self.document.is_tag_catalog() && self.catalog_tag().is_none() {
+                return;
+            }
             self.inspected_actions.retry_failures();
             self.cursor = Some(PropertyCursor {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()
             });
+            if self.document.is_tag_catalog() {
+                self.open_inspection(InspectionKind::Tag);
+            }
             return;
         }
         self.open_inspection(InspectionKind::Property);

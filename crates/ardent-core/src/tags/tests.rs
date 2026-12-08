@@ -7,6 +7,95 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn chosen_types_resolve_required_fields_without_changing_node_identity()
+-> Result<(), Box<dyn Error>> {
+    let text = "schema: 1
+formats: {rust: {}}
+tag-definitions:
+  issue: {properties: {severity: {value-type: integer, required: true}}}
+  bug: {type: issue, fields: {issue.severity: 3}}
+  field: {type: rust.field, fields: {rust.field.declared-type: usize}}
+  derived-field: {type: field}
+  flag: {type: property, fields: {property.value-type: Boolean, property.inline: true}}
+  plain: {type: root}
+";
+    let format = FormatTag {
+        properties: [(
+            "declared-type".into(),
+            serde_saphyr::from_str("{value-type: string, required: true}")?,
+        )]
+        .into_iter()
+        .collect(),
+        ..Default::default()
+    };
+    let mut defs = Config::from_yaml(text)?.tag_definitions;
+    assert_eq!(defs.referenced_format_tags(), ["rust.field"].into());
+    defs.resolve_formats(
+        [("rust.field".into(), format.clone())].into(),
+        Default::default(),
+    )?;
+    assert_eq!(defs.prototype_type("issue"), Some("tag"));
+    assert_eq!(defs.prototype_type("bug"), Some("issue"));
+    assert_eq!(defs.prototype_type("plain"), Some("root"));
+    assert!(defs.matches_tag("field", &[], "node"));
+    assert_eq!(
+        defs.tag_property_value("derived-field", "rust.field.declared-type")
+            .as_deref(),
+        Some("usize")
+    );
+    assert_eq!(
+        defs.tag_field_kind("flag", "property.value-type"),
+        Some(ValueType::TypeReference)
+    );
+    assert_eq!(
+        defs.prototype_value("rust.field", &["bug".into()], "issue.severity")
+            .as_deref(),
+        Some("3")
+    );
+    assert!(
+        defs.assignment_for_type(
+            Some("rust.field"),
+            &Fields::from([(
+                "rust.field.declared-type".into(),
+                FieldValue::Text("other".into())
+            )])
+        )
+        .is_err()
+    );
+    for bad in [
+        text.replace("type: issue", "type: unknown"),
+        text.replace("issue: {properties:", "issue: {tags: [bug], properties:"),
+        text.replace("property.inline: true", "property.inline: 5"),
+        text.replace(
+            "type: property, fields:",
+            "type: property, owned-empty: [property.required], fields:",
+        ),
+    ] {
+        assert!(Config::from_yaml(&bad).is_err());
+    }
+    let bad = text.replace("declared-type: usize", "declared-type: 5");
+    let mixed = text.replace(
+        "type: property, fields:",
+        "type: property, tags: [rust.field], fields:",
+    );
+    let mut mixed_defs = Config::from_yaml(&mixed)?.tag_definitions;
+    mixed_defs.resolve_formats(
+        [("rust.field".into(), format.clone())].into(),
+        Default::default(),
+    )?;
+    assert_eq!(
+        mixed_defs.tag_field_kind("flag", "property.inline"),
+        Some(ValueType::Boolean)
+    );
+    let mut defs = Config::from_yaml(&bad)?.tag_definitions;
+    assert!(
+        defs.resolve_formats([("rust.field".into(), format)].into(), Default::default())
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn Error>> {
     let source = "schema: 1\ntag-definitions: {review: {color: '#abcdef', properties: {a: string, b: {value-type: string, inherit-value: false}}}}";
     let mut defs = Config::from_yaml(source)?.tag_definitions;
@@ -1166,10 +1255,14 @@ fn format_extensions_require_the_owner_permission_and_preserve_source_members()
             .value,
         "Ada"
     );
+    let detached = defs.assignment_for_type(Some("rust.trait"), &fields)?;
+    assert!(detached.properties.is_empty());
+    fields.insert("rust.fn.reviewer".into(), FieldValue::Flag(true));
     assert!(
         defs.assignment_for_type(Some("rust.trait"), &fields)
             .is_err()
     );
+    fields.insert("rust.fn.reviewer".into(), FieldValue::Text("Ada".into()));
     fields.insert("rust.fn.visibility".into(), FieldValue::Text("pub".into()));
     assert!(defs.assignment_for_type(Some("rust.fn"), &fields).is_err());
     Ok(())

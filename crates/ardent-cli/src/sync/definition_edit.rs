@@ -18,6 +18,7 @@ pub(in crate::sync) mod choice_yaml;
 mod declaration;
 mod member_order;
 pub(in crate::sync) mod rename_yaml;
+pub(in crate::sync) mod tag_yaml;
 
 use super::{Report, config_references, source, views};
 use crate::staging::Stage;
@@ -411,7 +412,7 @@ fn edit_computed(
     Ok(())
 }
 
-fn mapping_at<'a>(
+pub(in crate::sync) fn mapping_at<'a>(
     doc: &Document,
     section: &str,
     path: impl IntoIterator<Item = &'a str>,

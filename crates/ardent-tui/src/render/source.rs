@@ -259,6 +259,7 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),

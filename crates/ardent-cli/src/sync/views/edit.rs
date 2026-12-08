@@ -110,7 +110,7 @@ pub(crate) fn save_edit_with_result(
 
 mod local_declaration;
 mod stored;
-mod unset;
+pub(super) mod unset;
 
 fn stale() -> io::Error {
     io::Error::other(
@@ -264,7 +264,7 @@ pub(in crate::sync) fn commit(
     })
 }
 
-fn snapshot(
+pub(super) fn snapshot(
     root: &Path,
     report: &Report,
     plugins: &mut [ViewPlugin],

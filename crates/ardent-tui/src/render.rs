@@ -279,6 +279,25 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    if browser.open_path() == Some(crate::TAG_CATALOG)
+        && let Some(Screen::Outline(open)) = browser.screen()
+    {
+        let body = pane(frame, area, "Tags", browser.focus == Focus::Outline);
+        let body = if browser.focus == Focus::Outline {
+            pane_hints::draw(frame, body, browser)
+        } else {
+            body
+        };
+        outline_rows(
+            frame,
+            body,
+            open,
+            &browser.theme.colors,
+            None,
+            browser.dropdown_visible_rows,
+        );
+        return Paging::default();
+    }
     let title = browser.open_path().map_or_else(
         || "Outline".to_owned(),
         |path| format!("Outline  {}", printable(path)),
@@ -312,7 +331,14 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
-        outline_rows(frame, area, open, &browser.theme.colors, outline_cursor);
+        outline_rows(
+            frame,
+            area,
+            open,
+            &browser.theme.colors,
+            outline_cursor,
+            browser.dropdown_visible_rows,
+        );
         return Paging::default();
     }
     let minimized = browser.minimized;
@@ -339,7 +365,14 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         } else {
             body
         };
-        outline_rows(frame, body, open, &browser.theme.colors, outline_cursor);
+        outline_rows(
+            frame,
+            body,
+            open,
+            &browser.theme.colors,
+            outline_cursor,
+            browser.dropdown_visible_rows,
+        );
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
@@ -372,6 +405,7 @@ fn outline_rows(
     open: &Page,
     theme: &Theme,
     outline_cursor: Option<&PropertyCursor>,
+    dropdown_visible_rows: u16,
 ) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
@@ -392,6 +426,29 @@ fn outline_rows(
         });
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
+    if let Some(input) = &open.tag_input {
+        let position = node_position + 1;
+        let start = position.saturating_sub(height.saturating_sub(1));
+        let line = |(index, property)| {
+            outline_line(open, index, property, nodes.width, theme, focused_row)
+        };
+        let visible = rows()
+            .take(position)
+            .skip(start)
+            .map(line)
+            .chain(std::iter::once(Line::raw(input.label())))
+            .chain(rows().skip(position).map(line))
+            .take(height);
+        selected_list(frame, nodes, visible, position - start);
+        input.draw(
+            frame,
+            nodes,
+            position - start,
+            dropdown_visible_rows,
+            &open.document.orphaned_references,
+        );
+        return;
+    }
     if let Some(draft) = &open.create {
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
@@ -421,18 +478,7 @@ fn outline_rows(
             .chain(after)
             .take(height);
         selected_list(frame, nodes, visible, position - start);
-        if let Some((types, chosen)) = draft.type_choices() {
-            dropdown::draw(
-                frame,
-                nodes,
-                position - start,
-                column,
-                types
-                    .iter()
-                    .map(|kind| Line::raw(printable(&kind.child_type))),
-                Some(chosen),
-            );
-        } else if let Some(choices) = draft.value_choices() {
+        if let Some(choices) = draft.value_choices() {
             dropdown::values(
                 frame,
                 nodes,
@@ -440,6 +486,7 @@ fn outline_rows(
                 column,
                 choices,
                 &open.document.orphaned_references,
+                dropdown_visible_rows,
             );
         }
         return;
@@ -488,6 +535,7 @@ fn outline_rows(
             column,
             values,
             &open.document.orphaned_references,
+            dropdown_visible_rows,
         );
     }
 }
@@ -613,7 +661,7 @@ fn property_line(
             format!("{row_prefix}{}: ", printable(&property.name))
         };
         if let Some(choices) = draft.value_choices() {
-            let value = choices.value().map_or_else(String::new, dropdown::label);
+            let value = choices.field_label();
             return style.preview(&(label + &value), width.saturating_sub(2));
         }
         return editable_line(
@@ -899,6 +947,7 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
@@ -1005,7 +1054,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
         let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
-        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None, 7))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
@@ -1292,6 +1341,7 @@ mod tests {
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                tag_choices: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1344,6 +1394,7 @@ mod tests {
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                tag_choices: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1395,6 +1446,7 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
@@ -1418,6 +1470,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,
@@ -1453,6 +1506,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,
@@ -1480,6 +1534,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,

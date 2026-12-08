@@ -25,6 +25,14 @@ pub(crate) fn label(value: &str) -> String {
     }
 }
 
+pub(crate) fn value_label(kind: ValueType, value: &str) -> String {
+    if kind == ValueType::Tag && !value.is_empty() {
+        format!("#{}", label(value))
+    } else {
+        label(value)
+    }
+}
+
 pub(crate) fn choice_line(
     kind: ValueType,
     value: &str,
@@ -37,40 +45,50 @@ pub(crate) fn choice_line(
     {
         return line;
     }
-    Line::raw(label(value))
+    Line::raw(value_label(kind, value))
 }
 
-pub(super) fn values(
+pub(crate) fn values(
     frame: &mut Frame<'_>,
     pane: Rect,
     row: usize,
     column: usize,
     choices: &ValueChoices,
     orphans: &BTreeSet<String>,
+    visible_rows: u16,
 ) {
-    let (values, chosen) = choices.options();
+    let chosen = choices.selected();
+    let values = choices.suggestions();
+    let empty = values.len() == 0;
     let labels = values
-        .iter()
         .enumerate()
         .map(|(index, value)| choice_line(choices.kind, value, index == chosen, orphans))
-        .chain(values.is_empty().then(|| "No allowed values".into()));
+        .chain(empty.then(|| {
+            if choices.prefix().is_empty() {
+                "No allowed values".into()
+            } else {
+                "No matches".into()
+            }
+        }));
     draw(
         frame,
         pane,
         row,
         column,
         labels,
-        (!values.is_empty()).then_some(chosen),
+        (!empty).then_some(chosen),
+        visible_rows,
     );
 }
 
-pub(super) fn draw(
+pub(crate) fn draw(
     frame: &mut Frame<'_>,
     pane: Rect,
     row: usize,
     column: usize,
     labels: impl Iterator<Item = Line<'static>>,
     chosen: Option<usize>,
+    visible_rows: u16,
 ) {
     if pane.is_empty() {
         return;
@@ -83,7 +101,7 @@ pub(super) fn draw(
         .min(usize::from(pane.width - width)) as u16;
     let anchor = row.min(usize::from(pane.height - 1)) as u16;
     let below = pane.height - anchor - 1;
-    let wanted = labels.len().min(8) as u16;
+    let wanted = labels.len().min(usize::from(visible_rows)) as u16;
     let (top, height) = if below >= wanted || below >= anchor {
         ((anchor + 1).min(pane.height - 1), wanted.min(below.max(1)))
     } else {

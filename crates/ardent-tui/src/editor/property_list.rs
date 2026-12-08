@@ -35,7 +35,7 @@ impl Page {
         let Some(item_kind) = list_kind.item_type() else {
             return Ok(None);
         };
-        let mut definition = doc.tag_definitions.resolve_member_choices(definition);
+        let mut definition = doc.resolve_edit_definition(definition)?;
         if item_kind == ValueType::Reference {
             definition.allowed_values = Some(doc.reference_choices.load(&definition)?);
         }
@@ -66,13 +66,7 @@ impl Draft {
             .kind()
             .and_then(ValueType::item_type)
             .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-        Ok(ValueChoices::new(
-            kind,
-            definition.allowed_values.as_deref(),
-            false,
-            &doc.tag_definitions,
-            text,
-        ))
+        doc.edit_value_choices(kind, definition.allowed_values.as_deref(), false, text)
     }
 
     pub(super) fn ordinary_list_value(&self) -> Result<String, String> {

@@ -325,11 +325,13 @@ first assigned tag that inherits it, and `review.priority` under `#review`. Pres
 priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
-has type `tag` and its own RGB color. Both `urgent` and `review` declare `tags: [issue]`, so each inherits the integer
-`issue.priority`. The `review` tag declares a second integer called `priority`. In the property viewer, follow a tag’s
-`type` to see its prototype. A structural type such as `#rust.fn` has type `#node`. A mixin such as `#rust.vis-item` has
-type `#tag`. The type of `#node` is `#tag`, whose type is `#root`. Ardent follows both `type` and every entry in `tags`
-at each step. A property reached by two paths appears once.
+defaults to type `tag` and can supply its own RGB color. Set `type: issue` on a new project tag to inherit the
+properties of `#issue`. The type can name any existing tag, including a structural type such as `markdown.checkbox`.
+Ardent checks the type and additional tags together for cycles. Both `urgent` and `review` declare `tags: [issue]`, so
+each inherits the integer `issue.priority`. The `review` tag declares a second integer called `priority`. In the
+property viewer, follow a tag’s `type` to see its prototype. A structural type such as `#rust.fn` has type `#node`. A
+mixin such as `#rust.vis-item` has type `#tag`. The type of `#node` is `#tag`, whose type is `#root`. Ardent follows
+both `type` and every entry in `tags` at each step. A property reached by two paths appears once.
 
 Inspect `actions` on a tag to see the actions it declares or inherits. The `#tag` prototype supplies `@set-property`.
 The `#node` prototype also supplies `@create-node`, `@move-node` and `@delete-node`. To find which children you can
@@ -347,10 +349,11 @@ A tag can require named direct children. For example, `children: [review]` under
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
 leaves the source preview empty. A child required through more than one tag appears once.
 
-When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Use `j`/`k` or the arrow keys to move,
-Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list offers its choices in declaration
-order. An empty list permits any otherwise valid value. Required properties omit the empty string, and a Reference still
-needs an eligible target. The same rules apply when creating a node that requires the property.
+When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Type to filter choices by prefix. Use
+Ctrl+j/Ctrl+k or Down/Up to move, Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list
+offers its choices in declaration order. An empty list permits any otherwise valid value. Required properties omit the
+empty string, and a Reference still needs an eligible target. The same rules apply when creating a node that requires
+the property.
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
 you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
@@ -513,9 +516,23 @@ the picker prompts for each remaining unavailable item. Enter confirms each corr
 items are eligible. Esc cancels the draft. A String list displays marker-shaped text literally, even when the row is
 unfocused.
 
+Press `T` in the explorer or outline to browse all tags, including unused ones. Unfold Built-in, Project, or a plugin
+group to see its tags. Press `p` on a tag to open its properties. Press `o` to define a project tag, or `e` on a project
+tag to rename it. Press `T` or Esc in the tag outline to return to the source selection.
+
+On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
+`#reviewer` and `Create #review`. Select an existing tag and press Enter to assign it. Select Create to define and
+assign the new tag together. Press Enter to accept the default type `#tag`, or select another tag and fill in its
+required properties. Esc cancels the draft.
+
 Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
 shows their saved values again. Required tags continue to come from the node's declarations.
+
+Renaming a project tag in the tag outline updates its assignments, type links and saved property values. Deleting the
+definition with `d` shows how many other places use it and asks for confirmation. Confirming removes those links and the
+tag's saved values, including values hidden on nodes that once carried it. A tag whose type referred directly to the
+deleted tag gets type `#tag`. Creating a tag with the deleted name starts with fresh values.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
 optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers
@@ -652,8 +669,8 @@ outline selects the new function and the bottom bar confirms creation for one se
 function, select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows
 progress and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the
 name stays selected for correction. If the function was written but sync failed, fix the reported problem and press the
-Create child key again to retry sync. When a plugin offers several child types, move with `j`/`k` in the dropdown and
-press Enter or `l` to see which properties need values. The Rust plugin offers this action on inline modules and
+Create child key again to retry sync. When a plugin offers several child types, type part of the full tag name in the
+dropdown and press Enter to see which properties need values. The Rust plugin offers this action on inline modules and
 inherent implementations. An external declaration such as `mod morning;` has no body to edit. The two implementation
 types, `rust.inherent-impl` and `rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`.
 Inherent implementations and trait declarations offer functions, associated constants and associated types. On a trait
@@ -711,12 +728,12 @@ can also use `ardent action run NODE create-node rust.fn reset` to supply the va
 
 ### Create a field or a checkbox
 
-Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Use `j` and `k` or the arrow keys
-to highlight `rust.field`. Enter or `l` chooses it. Esc or `h` closes the dropdown. Enter the field name, press Tab,
-enter its declared type and press Enter to preview, then Enter to create. You can submit just the name first. The next
-form asks for the type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before
-confirming. On a tuple struct, the format supplies the name. When creating a union, the form identifies which name
-belongs to the union and which belongs to its first field.
+Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Type `rust.fi` or `#rust.fi` to
+highlight `#rust.field`. Enter selects it. Esc closes the dropdown. Enter the field name, press Tab, enter its declared
+type and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks for the
+type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On a tuple
+struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union and
+which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
 choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and
@@ -743,6 +760,10 @@ where `q` is ordinary text. During planning, `q` cancels the request.
 The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
 `root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
+
+To define a project tag, ask the agent to create `#bug` with type `#issue`. The agent can list tag types and preview the
+required properties. Review the proposed name, type and property values before approving. The new tag appears under
+Project in the tag outline. The request creates the definition without assigning it to the selected node.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. Read the steps in order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32`
@@ -908,6 +929,7 @@ schema: 1
 browser:
   property_editor: vim
   message_hold_ms: 1000
+  dropdown_visible_rows: 7
   keymap:
     focus:
       explorer: Ctrl+Left
@@ -916,6 +938,9 @@ browser:
     source:
       next: n
 ```
+
+`dropdown_visible_rows` sets the maximum number of suggestions shown at once. It defaults to seven and accepts positive
+integers up to 65535. A small pane shows fewer rows. Typing filters the full list and scrolling reaches every match.
 
 `message_hold_ms` sets how long the bottom bar shows a creation confirmation, in milliseconds. It defaults to 1000. Set
 it to 0 to hide confirmations. Validation errors stay visible while you correct them.
@@ -937,8 +962,8 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 | --- | --- |
 | `navigation` | `toggle_hints` |
 | `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
-| `explorer` | `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `move_sibling_up`, `move_sibling_down`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
+| `explorer` | `show_tags`, `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
+| `outline` | `show_tags`, `assign_tag`, `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `move_sibling_up`, `move_sibling_down`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
 | `properties` | `previous`, `next`, `fold`, `unfold`, `toggle_group`, `toggle_groups`, `show_tag`, `edit` |
 | `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
 
