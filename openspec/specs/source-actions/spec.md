@@ -58,7 +58,7 @@ invocation.
 
 - **WHEN** either caller asks what it can do at the same eligible impl and revision
 - **THEN** it can identify the verb `create-node`, required `child-type` selector and permitted value `rust.fn`
-- **AND** previewing that choice requests `root.name` on the new function with the Rust identifier and local name
+- **AND** previewing that choice requests `system.root.name` on the new function with the Rust identifier and local name
   constraints
 - **AND** inspecting the signature leaves source and authored project data unchanged
 
@@ -129,10 +129,10 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 
 ### Requirement: Edit a source node’s name or contents
 
-The `node.edit-action` default SHALL select the single-line `@set-property root.name` grant from `#root`. A format MAY
-select a granted source property or `set-contents` with a single-line or multiline editor. Discovery SHALL require an
-effective grant and a concrete edit offer. The host SHALL apply the requested text only at the granted range in the
-reviewed revision, preserve unrelated nodes and return the resulting node path.
+The `system.node.edit-action` default SHALL select the single-line `@set-property system.root.name` grant from
+`#system.root`. A format MAY select a granted source property or `set-contents` with a single-line or multiline editor.
+Discovery SHALL require an effective grant and a concrete edit offer. The host SHALL apply the requested text only at
+the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a Rust parameter name or type
 
@@ -151,7 +151,7 @@ reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a parameter name from its property
 
-- **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same
+- **WHEN** a reader edits a writable parameter’s `system.root.name` in the property viewer or an agent submits the same
   `set-property` action
 - **THEN** the host updates the identifier and returns the resulting node path
 
@@ -264,8 +264,8 @@ restrictions, arguments and supplied property values before publishing.
 #### Scenario: Select a child type before entering values
 
 - **WHEN** a caller supplies the `rust.field` selector on a struct with a written braced field list
-- **THEN** the action has all its arguments, and preview requests `root.name` and `rust.field.declared-type` on the
-  field
+- **THEN** the action has all its arguments, and preview requests `system.root.name` and `rust.field.declared-type` on
+  the field
 
 #### Scenario: A grant has no executable offer
 
@@ -295,7 +295,7 @@ validity before publishing a complete request.
 #### Scenario: Fill in two names during union creation
 
 - **WHEN** preview receives the union's name and its required first field still lacks a name and a type
-- **THEN** it requests only the first field's `root.name` and `rust.field.declared-type`
+- **THEN** it requests only the first field's `system.root.name` and `rust.field.declared-type`
 - **WHEN** the caller supplies both for that owner
 - **THEN** preview returns the verified candidate with the union's original name and writes nothing
 

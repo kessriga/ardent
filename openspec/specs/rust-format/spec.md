@@ -332,10 +332,10 @@ source range. Only the inherent subtype SHALL declare and support `create-node r
 
 ### Requirement: Create a named associated function
 
-Creating `rust.fn` SHALL require the new function's `root.name`. The Rust plugin SHALL validate the whole value as one
-Rust function identifier. For an eligible inherent implementation it SHALL insert a private associated function with the
-supplied name, no parameters, no explicit return type and an empty body. It SHALL reject a name already used by an
-explicit function or associated constant in the selected block.
+Creating `rust.fn` SHALL require the new function's `system.root.name`. The Rust plugin SHALL validate the whole value
+as one Rust function identifier. For an eligible inherent implementation it SHALL insert a private associated function
+with the supplied name, no parameters, no explicit return type and an empty body. It SHALL reject a name already used by
+an explicit function or associated constant in the selected block.
 
 #### Scenario: Insert into one of two inherent impls
 
@@ -460,7 +460,7 @@ this source form and validate its initialization values before writing.
 #### Scenario: Resolve required properties of a field
 
 - **WHEN** the reader chooses `rust.field` under a braced struct, union or braced variant
-- **THEN** preview requests the new field's `root.name` followed by `rust.field.declared-type`
+- **THEN** preview requests the new field's `system.root.name` followed by `rust.field.declared-type`
 - **WHEN** the parent is a tuple struct or tuple variant
 - **THEN** the format supplies the field's name and preview requests only `rust.field.declared-type`
 - **AND** an omitted type prevents completion. Invalid types, unexpected bindings and duplicate field names leave source
@@ -469,7 +469,8 @@ this source form and validate its initialization values before writing.
 #### Scenario: Initialize a union and its first field
 
 - **WHEN** a caller selects `rust.union` on an eligible parent
-- **THEN** preview requests `root.name` on the union, and `root.name` and `rust.field.declared-type` on its first field
+- **THEN** preview requests `system.root.name` on the union, and `system.root.name` and `rust.field.declared-type` on
+  its first field
 - **AND** completing the preview with those values produces one direct union child containing the named, typed field
 
 #### Scenario: Create in a delimited list
@@ -493,7 +494,7 @@ Qualification SHALL use the tag that declares the property.
 
 | Source form | Property |
 | --- | --- |
-| Function, module, struct, union, enum, trait, named field, static, const, type, variant, named generic, macro, single-identifier input | root.name |
+| Function, module, struct, union, enum, trait, named field, static, const, type, variant, named generic, macro, single-identifier input | system.root.name |
 | Declaration with its own legal visibility modifier | rust.vis-item.visibility |
 | Function or function signature | rust.fn.return-type |
 | Named or tuple field, static, const, type alias or assigned associated type, const generic, typed parameter including an explicitly typed receiver | declared-type on its declaring tag |
@@ -514,14 +515,14 @@ Qualification SHALL use the tag that declares the property.
 
 ### Requirement: Expose Rust documentation text as node content
 
-The Rust component SHALL supply a documentation comment’s text as `node.content`. It SHALL expose types such as
+The Rust component SHALL supply a documentation comment’s text as `system.node.content`. It SHALL expose types such as
 `rust.fn` and `rust.file` as structural types and `rust.vis-item` as a mixin.
 
 #### Scenario: Read a documented function
 
 - **WHEN** a function starts with `/// Reads the gauge.`
-- **THEN** its documentation comment supplies `Reads the gauge.` as `node.content` and the function leaves its own
-  `node.content` unset
+- **THEN** its documentation comment supplies `Reads the gauge.` as `system.node.content` and the function leaves its
+  own `system.node.content` unset
 
 ### Requirement: Reorder every source-backed Rust sibling sequence
 

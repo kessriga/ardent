@@ -97,8 +97,8 @@ actions for inspection, including the target, granting tags and required argumen
 
 ### Requirement: Edit a source node’s name or contents
 
-The default primary edit SHALL be the single-line `set-property name` action inherited from `#root`. A format MAY choose
-a granted source property as its primary edit, or choose `edit-contents` with a single-line or multiline editor.
+The default primary edit SHALL be the single-line `set-property name` action inherited from `#system.root`. A format MAY
+choose a granted source property as its primary edit, or choose `edit-contents` with a single-line or multiline editor.
 Discovery SHALL require an effective grant and an edit offered for the concrete node. The host SHALL apply only the
 requested text at the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node
 path.
@@ -120,7 +120,7 @@ path.
 
 #### Scenario: Change a parameter name from its property
 
-- **WHEN** a reader edits a writable parameter’s `root.name` in the property viewer or an agent submits the same
+- **WHEN** a reader edits a writable parameter’s `system.root.name` in the property viewer or an agent submits the same
   `set-property` action
 - **THEN** the host updates the identifier and returns the resulting node path
 

@@ -23,13 +23,38 @@ node’s type, path, label, kind and fingerprint.
 
 ### Requirement: Built-in tag hierarchy
 
-The type of `#system.node` SHALL be `#system.tag`, whose type is `#system.root`. The root SHALL have no type. Structural
-format types, including file types, SHALL have type `#system.node`. Format mixins, `#system.action`, `#system.argument`
-and `#system.property` SHALL have type `#system.tag`. Each project tag SHALL have one type, defaulting to `#system.tag`.
-Any existing tag SHALL be available as the type of a new project tag. Each declaration MAY list other prototypes in
-`tags`. Resolution SHALL follow the type and all contributing tags. Every inheritance path SHALL end at `#system.root`.
-The `#system.tag` prototype SHALL declare `system.tag.color`, `system.tag.actions` and `system.tag.children`. A project
-tag MAY omit its color.
+`#system.root` SHALL have no type. Its direct subtype is `#system.tag`, which declares `system.tag.color`,
+`system.tag.actions` and `system.tag.children`. Format mixins, `#system.node`, `#system.action`, `#system.argument` and
+`#system.property` have type `#system.tag`. Structural format types, including file types, have type `#system.node`.
+Resolution SHALL follow the type and all contributing `tags`. Every inheritance path SHALL end at `#system.root`.
+
+#### Scenario: Validate a project tag declaration
+
+- **WHEN** a project declares `urgent` with the default type and a valid color
+- **THEN** it can label a node, while the definitions of `system.root`, `system.tag` and `markdown.checkbox` require no
+  color value
+- **AND** a node carrying `urgent` uses that tag's color for its suffix without acquiring a color value of its own
+
+#### Scenario: Reject an invalid hierarchy
+
+- **WHEN** a project redefines a reserved tag, references an unknown type or prototype, introduces a cycle through type
+  or tags, or supplies an invalid color
+- **THEN** Ardent identifies the offending declaration and reason and preserves the authored YAML
+
+## ADDED Requirements
+
+### Requirement: Choose the type of a project tag
+
+A project tag SHALL have one type. The reader MAY choose any existing tag as its type. Omitting the type selects
+`#system.tag`. A project tag MAY omit its color and list additional contributing prototypes in `tags`.
+
+#### Scenario: Create a project hierarchy
+
+- **WHEN** a reader creates `#bug` with type `#issue`, which declares a required `severity` with no default
+- **THEN** creation requests that value, the reader can inspect it after reopening, and the type link opens `#issue`
+- **AND** a different new tag may choose a structural type such as `#markdown.checkbox` or the built-in `#system.root`
+
+### Requirement: Reserve the system tag namespace
 
 Ardent SHALL reserve the `system` namespace and allow project tags to use the six short names independently. Built-in
 member IDs SHALL use their full owner ID. A project migration SHALL rewrite references to the old built-ins while
@@ -39,27 +64,6 @@ preserving unrelated text.
 
 - **WHEN** a reader defines a project tag called `node` after migrating an existing project
 - **THEN** `#node` identifies that project tag and all migrated references to the built-in still identify `#system.node`
-
-#### Scenario: Validate a project tag declaration
-
-- **WHEN** a project declares `urgent` with the default type and a valid color
-- **THEN** it can label a node, while the definitions of `system.root`, `system.tag` and `markdown.checkbox` require no
-  color value
-- **AND** a node carrying `urgent` uses that tag's color for its suffix without acquiring a color value of its own
-
-#### Scenario: Create a project hierarchy
-
-- **WHEN** a reader creates `#bug` with type `#issue`, which declares a required `severity` with no default
-- **THEN** creation requests that value, the reader can inspect it after reopening, and the type link opens `#issue`
-- **AND** a different new tag may choose a structural type such as `#markdown.checkbox` or the built-in `#system.root`
-
-#### Scenario: Reject an invalid hierarchy
-
-- **WHEN** a project redefines a reserved tag, references an unknown type or prototype, introduces a cycle through type
-  or tags, or supplies an invalid color
-- **THEN** Ardent identifies the offending declaration and reason and preserves the authored YAML
-
-## ADDED Requirements
 
 ### Requirement: Rename a project tag by identity
 

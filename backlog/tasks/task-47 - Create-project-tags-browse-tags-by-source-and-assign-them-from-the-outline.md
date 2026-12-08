@@ -1,17 +1,17 @@
 ---
 id: TASK-47
 title: 'Create project tags, browse tags by source, and assign them from the outline'
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 20:22'
+updated_date: '2026-12-08 21:47'
 labels: []
 dependencies:
   - TASK-44
 references:
   - openspec/specs/node-tags/spec.md
-  - openspec/changes/task-47-project-tags
+  - openspec/changes/archive/2026-12-09-task-47-project-tags
 type: feature
 ordinal: 47000
 ---
@@ -35,12 +35,12 @@ already exist and where they come from. TASK-44 lets readers declare properties 
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -132,3 +132,19 @@ and selecting a project property inherited through tags copied its Integer decla
 After all five fixes, just check-fast passed 522 tests and strict OpenSpec validation passed all 16 items. The
 maintainer will run the final just check.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Project tags can be created, assigned, renamed and deleted in the outline. The tag browser groups definitions by source
+and shows their direct properties. Searchable pickers support qualified names and independent property copies. The
+migration moves host tags into the system namespace and frees their former names for projects.
+
+The maintainer delegated the final just check. It passed after the last fix, including Rust formatting, Clippy, all
+1,019 workspace tests, the workspace build and all 11 recipe tests. The full suite caught a regression when ardent init
+changed the enabled plugins. The fix preserves authored configuration while validating the namespaces derived from the
+new selection.
+
+Archived the completed OpenSpec change and verified that all 16 requirements from its four capability deltas match the
+main specs. Strict validation passed all 15 remaining OpenSpec items.
+<!-- SECTION:FINAL_SUMMARY:END -->

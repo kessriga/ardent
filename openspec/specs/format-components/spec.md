@@ -106,9 +106,10 @@ inline row.
 
 #### Scenario: Read a mixin alongside a structural type
 
-- **WHEN** a component declares `vis-item` with `[#tag]` and `fn` with `[#node, vis-item]`
-- **THEN** the host resolves their types as `#tag` and `#node` and lists only `vis-item` as an additional tag on `fn`
-- **AND** the host uses `#node` for the file type and for declarations that omit a marker
+- **WHEN** a component declares `vis-item` with `[#system.tag]` and `fn` with `[#system.node, vis-item]`
+- **THEN** the host resolves their types as `#system.tag` and `#system.node` and lists only `vis-item` as an additional
+  tag on `fn`
+- **AND** the host uses `#system.node` for the file type and for declarations that omit a marker
 
 #### Scenario: A format uses a separate tag namespace
 
@@ -266,12 +267,13 @@ file.
 For each supported parent, child type and revision, the format SHALL identify the proposed node and any required
 descendants, their applicable declarations, source constraints and values it can supply. The host SHALL resolve missing
 values against qualified properties on their draft owners. It SHALL reject ambiguous or malformed descriptions before
-offering an executable creation. A creation signature MAY bind a String input to the inherited `node.content` property.
+offering an executable creation. A creation signature MAY bind a String input to the inherited `system.node.content`
+property.
 
 #### Scenario: Resolve a source content input
 
 - **WHEN** a bundled format offers an input for written text previously exposed as a local `text` property
-- **THEN** the input is named `content` and binds to `node.content` on its draft owner
+- **THEN** the input is named `content` and binds to `system.node.content` on its draft owner
 - **AND** an earlier component with a declared format-local `text` binding keeps its own input name and declaration
 
 #### Scenario: Create the same field tag in two source forms

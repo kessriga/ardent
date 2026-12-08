@@ -56,7 +56,7 @@
 - [x] 6.1 During implementation and review, run `just check-fast` after code or test-input changes, including the last
       fix. Format changed Markdown with `just fmt-md`, validate OpenSpec with `openspec validate --all --strict` and
       read the updated task through Backlog.
-- [ ] 6.2 At finalization, record the maintainer's passing `just check` after the final fix in TASK-47 before marking
+- [x] 6.2 At finalization, record the maintainer's passing `just check` after the final fix in TASK-47 before marking
       its verification item complete.
 
 ## 7. Apply feedback from terminal testing
@@ -82,7 +82,7 @@
 - [x] 9.2 Qualify built-in tags, property keys and plugin declarations with `system.` and release the old short names.
 - [x] 9.3 Provide a project migration and verify preservation of unrelated values and handling of conflicts.
 
-## Workflow follow-up
+## Finalization
 
-- Reconcile the task-36 hierarchy delta with the final main spec before archiving TASK-47 in the implementation PR.
-- Validate the archived specs and record the final outcome in Backlog.
+- Reconciled the TASK-36 hierarchy delta with the final node-tags specification.
+- The maintainer delegated the full `just check`. All 1,019 workspace tests and all 11 recipe tests passed.

@@ -3,10 +3,10 @@
 ### Requirement: Store visibility defaults and values
 
 Project tag definitions and tag extensions MAY supply a Boolean `show-when-empty` default. A stored tag assignment MAY
-supply `root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a Boolean and
-preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an individual format
-property under the declaring tag's `property-overrides`. The override changes presentation even if the tag forbids
-custom properties.
+supply `system.root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a
+Boolean and preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an
+individual format property under the declaring tag's `property-overrides`. The override changes presentation even if the
+tag forbids custom properties.
 
 #### Scenario: Show empty parameter lists in one project
 
