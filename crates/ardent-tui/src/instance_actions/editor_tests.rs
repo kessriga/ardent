@@ -92,6 +92,34 @@ fn open_instance_action(browser: &mut Browser) {
 }
 
 #[test]
+fn action_diagnostics_follow_the_selected_node() {
+    let mut browser = Browser::new(files(None));
+    browser.enter(&|_| crate::tests::editing_document("tomorrow"));
+    let page = page_mut(&mut browser);
+    let path = page.document.outline.nodes[page.tree.selected].path.clone();
+    page.inspected_actions
+        .failures
+        .insert(path, "discovery failed".into());
+    assert!(
+        browser
+            .messages()
+            .any(|message| message == "discovery failed")
+    );
+    press(&mut browser, &[KeyCode::Down]);
+    assert!(
+        !browser
+            .messages()
+            .any(|message| message == "discovery failed")
+    );
+    press(&mut browser, &[KeyCode::Up]);
+    assert!(
+        browser
+            .messages()
+            .any(|message| message == "discovery failed")
+    );
+}
+
+#[test]
 fn refreshed_action_rows_stay_visible_until_the_current_offers_arrive() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);
@@ -190,6 +218,17 @@ fn losing_an_action_choice_cancels_its_declaration_draft() {
     select(&mut browser, "visibility");
     press(&mut browser, &[Char('p')]);
     select(&mut browser, "description");
+    browser.refresh(files(None), &load);
+    assert!(browser.edit_key(Char('x'), |_, _, _| unreachable!(
+        "cached row submitted an unset"
+    )));
+    set_offers(&mut browser, true);
+    let mut submitted = false;
+    browser.edit_key(Char('x'), |_, _, _| {
+        submitted = true;
+        Err(io::Error::other("unset rejected"))
+    });
+    assert!(submitted);
     press(&mut browser, &[Char('e'), Char('x')]);
     let cursor = browser.property_cursor().expect("property viewer");
     let draft = cursor.draft.as_ref().expect("declaration editor");

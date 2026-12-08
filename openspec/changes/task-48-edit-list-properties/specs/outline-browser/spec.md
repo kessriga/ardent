@@ -19,6 +19,17 @@ names and mark files with scan errors.
 - **WHEN** the reader submits a minimum above the maximum in the property viewer
 - **THEN** the message bar explains the error and the viewer keeps the bound selected for correction
 
+#### Scenario: Read a failed agent run
+
+- **WHEN** the error fills several pages and the dialog lists several pages of completed steps
+- **THEN** Page Down reaches the end of the error and then the last completed step
+- **AND** Page Up can return to the start of both
+
+#### Scenario: Leave a node with a rejected action
+
+- **WHEN** the reader selects another node
+- **THEN** the message bar shows action diagnostics for the newly selected node
+
 ### Requirement: Use a fixed Vim preset for property values
 
 For text input, the Vim property editors SHALL open a blank field in Insert and a nonempty field in Normal. The editor
@@ -173,7 +184,7 @@ return to its row in the modal when the target still exists.
 
 - **WHEN** saving a property refreshes the selected node and the browser has already loaded its actions
 - **THEN** the viewer keeps displaying those actions until discovery returns the current list
-- **AND** an edit to an action waits for current availability
+- **AND** saving or unsetting through a cached action waits for current availability
 
 #### Scenario: Show a formula error once
 

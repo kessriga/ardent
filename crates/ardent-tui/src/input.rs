@@ -389,6 +389,7 @@ impl Browser {
             more,
             width: 32,
             first_row: None,
+            ..Paging::default()
         };
         self.handle_key(KeyEvent::from(key), &frame, load, |_, _, _| {
             Err(io::Error::other("no save callback in navigation test"))

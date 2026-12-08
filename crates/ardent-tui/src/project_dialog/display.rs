@@ -165,12 +165,14 @@ impl Dialog {
         for line in &mut lines {
             *line = review_text(line);
         }
-        let rows = lines
-            .iter()
-            .flat_map(|s| render::wrapped(s, width))
-            .skip(scroll)
-            .map(Line::from);
-        render::page(frame, history, rows)
+        let (rows, paging) = wrapped_page(
+            &lines.join("\n"),
+            width,
+            usize::from(history.height),
+            scroll,
+        );
+        frame.render_widget(Paragraph::new(rows), history);
+        paging
     }
 }
 
@@ -203,6 +205,9 @@ pub(super) fn wrapped_page(
     height: usize,
     scroll: usize,
 ) -> (Vec<Line<'static>>, Paging) {
+    if width == 0 || height == 0 {
+        return (Vec::new(), Paging::default());
+    }
     let mut first_row = scroll;
     let mut lines = render::wrapped(text, width).skip(first_row).peekable();
     // A resize can put the old page beyond the end of the text.
@@ -216,6 +221,7 @@ pub(super) fn wrapped_page(
         width,
         first_row: Some(first_row),
         more: lines.next().is_some(),
+        ..Paging::default()
     };
     (visible, paging)
 }

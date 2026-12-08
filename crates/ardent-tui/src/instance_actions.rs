@@ -213,13 +213,18 @@ impl Cache {
         }
     }
 
-    pub(super) fn diagnostics(&self) -> impl Iterator<Item = &str> {
-        self.failures.values().map(String::as_str).chain(
-            self.entries
-                .values()
-                .flatten()
-                .filter_map(|action| action.rejection.as_deref()),
-        )
+    pub(super) fn diagnostics(&self, path: &str) -> impl Iterator<Item = &str> {
+        self.failures
+            .get(path)
+            .map(String::as_str)
+            .into_iter()
+            .chain(
+                self.entries
+                    .get(path)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|action| action.rejection.as_deref()),
+            )
     }
 
     fn get(&self, path: &str) -> InstanceActions<'_> {

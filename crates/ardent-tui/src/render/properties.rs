@@ -362,6 +362,7 @@ impl PropertyValue {
                 page_height: 1,
                 more,
                 first_row: Some(start),
+                ..Paging::default()
             },
         )
     }

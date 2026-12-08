@@ -503,6 +503,14 @@ impl Folds {
         Some(&self.selected[..i])
     }
 
+    pub(crate) fn selected_child_node(&self) -> Option<&str> {
+        self.selected
+            .windows(2)
+            .rev()
+            .find(|pair| pair[0].starts_with("@children/"))
+            .map(|pair| pair[1].as_str())
+    }
+
     pub(crate) fn selected_action_child(&self) -> Option<&str> {
         self.action_parent()?.last().map(String::as_str)
     }

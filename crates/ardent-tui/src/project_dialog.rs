@@ -61,6 +61,7 @@ pub(super) struct Dialog {
     input: Arguments,
     log: Vec<String>,
     pub(super) scroll: usize,
+    pub(super) error_scroll: usize,
     pub(super) minimized: bool,
     worker: Option<Worker>,
     lifetime: Option<Arc<()>>,
@@ -73,7 +74,12 @@ impl Dialog {
             Stage::Available(list) => list.selected_problem()?,
             _ => return None,
         };
-        Some((message, self.scroll))
+        Some((message, self.error_scroll))
+    }
+
+    fn reset_scroll(&mut self) {
+        self.scroll = 0;
+        self.error_scroll = 0;
     }
 
     fn command(&self) -> Action {
@@ -101,6 +107,7 @@ impl Dialog {
             },
             log: Vec::new(),
             scroll: 0,
+            error_scroll: 0,
             minimized: false,
             worker: None,
             lifetime: Some(Arc::new(())),
@@ -126,7 +133,7 @@ impl Dialog {
         }
         self.log.push(status.into());
         self.stage = Stage::Waiting;
-        self.scroll = 0;
+        self.reset_scroll();
         match thread::Builder::new()
             .name("outline-dialog".into())
             .spawn(move || {
@@ -178,7 +185,7 @@ impl Dialog {
         self.stage = Stage::Failed(
             "The selected action is no longer available. Reopen the action list.".into(),
         );
-        self.scroll = 0;
+        self.reset_scroll();
     }
 
     fn target_revision<'a>(&self, opened: Option<&'a OpenFile>) -> Option<&'a str> {
@@ -289,7 +296,7 @@ impl Dialog {
             .result
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Project worker stopped")));
-        self.scroll = 0;
+        self.reset_scroll();
         self.stage = match result {
             Ok(next) => next,
             Err(error) => {
@@ -435,7 +442,7 @@ impl Browser {
                     action @ (Action::Next | Action::Previous | Action::Fold | Action::Unfold),
                 ) => {
                     list.navigate(action);
-                    dialog.scroll = 0;
+                    dialog.reset_scroll();
                     return true;
                 }
                 Some(Action::PageDown) => KeyCode::PageDown.into(),
@@ -473,19 +480,27 @@ impl Browser {
             }
             return true;
         }
+        let history_start = paging.first_row.unwrap_or(dialog.scroll);
+        if let Some(error) = &paging.dialog_error {
+            match (key.code, error.next) {
+                (KeyCode::PageDown, Some(next)) => {
+                    dialog.error_scroll = next;
+                    return true;
+                }
+                (KeyCode::PageUp, _) if history_start == 0 || paging.page_height == 0 => {
+                    dialog.error_scroll = error.previous;
+                    return true;
+                }
+                _ => {}
+            }
+        }
         match key.code {
             KeyCode::PageUp => {
-                dialog.scroll = paging
-                    .first_row
-                    .unwrap_or(dialog.scroll)
-                    .saturating_sub(paging.page_height.max(1));
+                dialog.scroll = history_start.saturating_sub(paging.page_height);
                 return true;
             }
             KeyCode::PageDown if paging.more => {
-                dialog.scroll = paging
-                    .first_row
-                    .unwrap_or(dialog.scroll)
-                    .saturating_add(paging.page_height.max(1));
+                dialog.scroll = history_start.saturating_add(paging.page_height);
                 return true;
             }
             _ => {}
@@ -515,7 +530,7 @@ impl Browser {
                     }
                     Invocation::Delete => {
                         dialog.stage = Stage::ConfirmDelete;
-                        dialog.scroll = 0;
+                        dialog.reset_scroll();
                         return true;
                     }
                     Invocation::Create { parent, child_type } => {

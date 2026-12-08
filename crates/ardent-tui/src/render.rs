@@ -35,16 +35,30 @@ pub(super) struct Paging {
     pub width: usize,
     pub first_row: Option<usize>,
     pub more: bool,
+    pub dialog_error: Option<ErrorPage>,
+}
+
+pub(super) struct ErrorPage {
+    pub previous: usize,
+    pub next: Option<usize>,
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
-        let bar_page = status_paging.filter(|_| dialog.problem().is_some());
-        let scroll = if bar_page.is_some() { 0 } else { dialog.scroll };
-        let dialog_page = dialog.draw(frame, area, browser, scroll);
-        return bar_page.unwrap_or(dialog_page);
+        let mut dialog_page = dialog.draw(frame, area, browser, dialog.scroll);
+        dialog_page.dialog_error =
+            status_paging
+                .filter(|_| dialog.problem().is_some())
+                .map(|page| {
+                    let start = page.first_row.unwrap_or(dialog.error_scroll);
+                    ErrorPage {
+                        previous: start.saturating_sub(page.page_height),
+                        next: page.more.then(|| start.saturating_add(page.page_height)),
+                    }
+                });
+        return dialog_page;
     }
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
@@ -734,6 +748,7 @@ pub(super) fn page(
         first_row: None,
         page_height,
         more: rows.next().is_some(),
+        ..Paging::default()
     }
 }
 

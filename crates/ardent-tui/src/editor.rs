@@ -64,6 +64,19 @@ pub(super) struct PropertyCursor {
 }
 
 impl PropertyCursor {
+    pub(super) fn inspected_node(&self) -> Option<&str> {
+        self.inspections
+            .iter()
+            .rev()
+            .find_map(|entry| {
+                entry
+                    .folds
+                    .selected_child_node()
+                    .or_else(|| entry.node_path())
+            })
+            .or_else(|| self.folds.selected_child_node())
+    }
+
     fn instance_action_path<'a>(&'a self, outline_selection: &'a str) -> Option<&'a str> {
         let (folds, owner) = self
             .inspections
@@ -1477,8 +1490,8 @@ impl Browser {
             page.cursor = Some(cursor);
             return false;
         }
-        if key == KeyCode::Enter
-            && cursor.draft.is_some()
+        if ((key == KeyCode::Enter && cursor.draft.is_some())
+            || (key == KeyCode::Char('x') && cursor.draft.is_none()))
             && cursor
                 .instance_action_path(&page.document.outline.nodes[node].path)
                 .is_some_and(|path| !page.action_restriction_ready(path))

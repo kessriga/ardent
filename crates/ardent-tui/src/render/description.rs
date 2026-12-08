@@ -94,6 +94,7 @@ pub(crate) fn description_page(
             page_height: height,
             first_row: Some(start),
             more: visible.next().is_some(),
+            ..Paging::default()
         },
     )
 }

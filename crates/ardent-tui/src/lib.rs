@@ -450,7 +450,17 @@ impl Browser {
                 self.screen()
                     .into_iter()
                     .filter_map(|screen| match screen {
-                        Screen::Outline(page) => Some(page.inspected_actions.diagnostics()),
+                        Screen::Outline(page) => {
+                            let selected = &page.document.outline.nodes[page.tree.selected].path;
+                            let inspected = page
+                                .cursor
+                                .as_ref()
+                                .and_then(|cursor| cursor.inspected_node());
+                            Some(
+                                page.inspected_actions
+                                    .diagnostics(inspected.unwrap_or(selected)),
+                            )
+                        }
                         Screen::Unavailable { .. } => None,
                     })
                     .flatten(),

@@ -1040,3 +1040,40 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         assert_eq!(browser.open_path(), Some("notes.md"));
     }
 }
+
+#[test]
+fn paging_a_failed_run_reaches_the_last_completed_step() {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+    browser.enter(&load);
+    press(&mut browser, Char('g'));
+    for message in [
+        "failed".into(),
+        format!("{}End of error", "long error message ".repeat(100)),
+    ] {
+        let dialog = browser.dialog.as_mut().expect("agent");
+        let long = message.contains("End of error");
+        dialog.stage = Stage::Failed(message);
+        dialog.reset_scroll();
+        dialog.log = (0..35).map(|i| format!("finished step {i}")).collect();
+        let mut reached_last = false;
+        let mut read_error = false;
+        for _ in 0..50 {
+            let (rows, paging) = snapshot(&browser, 60, 12);
+            let text = rows.join("\n");
+            read_error |= text.contains("End of error");
+            reached_last |= text.contains("finished step 34");
+            if reached_last {
+                break;
+            }
+            browser.dialog_key(KeyCode::PageDown.into(), &paging);
+        }
+        assert!(reached_last && (!long || read_error));
+        for _ in 0..50 {
+            let (_, paging) = snapshot(&browser, 70, 14);
+            browser.dialog_key(KeyCode::PageUp.into(), &paging);
+        }
+        let dialog = browser.dialog.as_ref().expect("agent");
+        assert_eq!((dialog.scroll, dialog.error_scroll), (0, 0));
+    }
+}
