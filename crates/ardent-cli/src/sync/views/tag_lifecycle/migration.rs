@@ -166,8 +166,25 @@ fn render_view(original: &str, before: &ViewFile, after: &ViewFile) -> io::Resul
             .get(index)
             .and_then(|entry| entry.as_mapping().cloned())
             .ok_or_else(stale)?;
-        let old_json = serde_json::to_value(old)?;
-        let new_json = serde_json::to_value(new)?;
+        let mut old_json = serde_json::to_value(old)?;
+        let mut new_json = serde_json::to_value(new)?;
+        if old.owned_empty != new.owned_empty {
+            // The in-memory set is sorted; each YAML item's comment belongs to its authored position.
+            let keys = source
+                .as_mapping()
+                .and_then(|map| map.get("owned-empty"))
+                .and_then(YamlValue::as_sequence)
+                .ok_or_else(stale)?
+                .iter()
+                .map(|value| value.as_str().ok_or_else(stale))
+                .collect::<io::Result<Vec<_>>>()?;
+            old_json["owned-empty"] = keys.into();
+            new_json["owned-empty"] = old_json["owned-empty"].clone();
+            for_each_name(|edit| {
+                edit.empty(&mut new_json["owned-empty"]);
+                Ok(())
+            })?;
+        }
         definition_edit::tag_yaml::patch_map(
             &doc,
             &mapping,
@@ -319,6 +336,45 @@ entries:
         assert_eq!(entry["owned-empty"], json!(["system.root.description"]));
         assert_eq!(run(project.path())?, 0);
         assert_eq!(fs::read_to_string(dir.join(VIEW))?, view);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_preserves_comments_styles_and_aliases_on_sequence_items() -> io::Result<()> {
+        let project = tempfile::tempdir()?;
+        let dir = project.path().join(ARDENT_DIR);
+        fs::create_dir(&dir)?;
+        let config = r#"schema: 1
+tag-definitions:
+  status: {description: &label "status"}
+  example:
+    tags:
+      - 'property'  # upgraded prototype
+      - *label      # project prototype
+"#;
+        let view = r#"schema: 1
+entries:
+  - anchor: {path: a.md, fingerprint: '0000000000000000', status: confirmed}
+    fields:
+      tags:
+        - 'node'   # migrated assignment
+        - "status" # unchanged assignment
+    owned-empty:
+      - status.note       # project property first
+      - 'root.description' # migrated property second
+"#;
+        fs::write(dir.join(FILE_NAME), config)?;
+        layout::write_atomic(&dir, VIEW, view.as_bytes())?;
+        assert_eq!(run(project.path())?, 2);
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME))?,
+            config.replace("'property'", "'system.property'")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(VIEW))?,
+            view.replace("'node'", "'system.node'")
+                .replace("'root.description'", "'system.root.description'")
+        );
         Ok(())
     }
 

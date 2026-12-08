@@ -3,9 +3,9 @@ use std::io;
 
 use ardent_core::yaml;
 use serde_json::{Map, Value};
-use yaml_edit::{Document, Mapping, YamlFile, YamlValue};
+use yaml_edit::{Document, Mapping, ScalarValue, YamlFile, YamlNode, YamlValue};
 
-use super::{local_mapping, mapping_at, member_order};
+use super::{mapping_at, member_order};
 use crate::config_edit;
 
 fn invalid() -> io::Error {
@@ -49,25 +49,74 @@ pub(in crate::sync) fn patch_map(
             mapping.remove(key.as_str());
             continue;
         };
-        if let (Some(a), Some(b)) = (previous.as_object(), next.as_object()) {
-            let child = original
-                .as_mapping()
-                .and_then(|values| values.get(key))
-                .ok_or_else(invalid)?;
-            let local = local_mapping(doc, mapping, key, child)?;
-            patch_map(doc, &local, child, a, b)?;
-        } else {
-            config_edit::detach_aliases(doc, mapping, key, || {
-                yaml_value(previous).map_err(|e| e.to_string())
-            })
-            .map_err(io::Error::other)?;
-            mapping.set(key.as_str(), yaml_value(next)?);
-        }
+        let source = original
+            .as_mapping()
+            .and_then(|values| values.get(key))
+            .ok_or_else(invalid)?;
+        patch_value(doc, mapping.get(key), source, previous, next, &|value| {
+            mapping.set(key, value);
+            mapping.get(key)
+        })?;
     }
     for (key, value) in after.iter().filter(|(k, _)| !before.contains_key(*k)) {
         mapping.set(key.as_str(), yaml_value(value)?);
     }
     Ok(())
+}
+
+// Only materialize an alias or merged value when the edited use needs its own contents.
+fn patch_value(
+    doc: &Document,
+    node: Option<YamlNode>,
+    source: &YamlValue,
+    before: &Value,
+    after: &Value,
+    replace: &dyn Fn(&YamlValue) -> Option<YamlNode>,
+) -> io::Result<()> {
+    config_edit::detach_value_aliases(doc, node.clone(), || Ok(source.clone()))
+        .map_err(io::Error::other)?;
+    match (before, after) {
+        (Value::Object(old), Value::Object(new)) => {
+            let map = node
+                .and_then(|n| n.as_mapping().cloned())
+                .or_else(|| replace(source).and_then(|n| n.as_mapping().cloned()))
+                .ok_or_else(invalid)?;
+            patch_map(doc, &map, source, old, new)
+        }
+        (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
+            let seq = node
+                .and_then(|n| n.as_sequence().cloned())
+                .or_else(|| replace(source).and_then(|n| n.as_sequence().cloned()))
+                .ok_or_else(invalid)?;
+            let originals = source.as_sequence().ok_or_else(invalid)?;
+            for (index, (a, b)) in old.iter().zip(new).enumerate() {
+                if a != b {
+                    patch_value(
+                        doc,
+                        seq.get(index),
+                        originals.get(index).ok_or_else(invalid)?,
+                        a,
+                        b,
+                        &|value| {
+                            seq.set(index, value);
+                            seq.get(index)
+                        },
+                    )?;
+                }
+            }
+            Ok(())
+        }
+        (_, Value::String(text)) if let Some(YamlNode::Scalar(scalar)) = &node => {
+            let value = ScalarValue::with_style(text, ScalarValue::from_scalar(scalar).style());
+            if scalar.is_block() {
+                replace(&value.into()).ok_or_else(invalid)?;
+            } else {
+                scalar.set_value(&value.to_yaml_string());
+            }
+            Ok(())
+        }
+        _ => replace(&yaml_value(after)?).map(|_| ()).ok_or_else(invalid),
+    }
 }
 
 pub(in crate::sync) fn render(
