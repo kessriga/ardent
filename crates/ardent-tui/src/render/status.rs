@@ -157,6 +157,9 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
             )
         });
     }
+    if browser.reading_tag_choices() {
+        return Some(("Loading tag choices… Esc cancels.".into(), 0, false));
+    }
     if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
         && let Some(cursor) = browser.property_cursor()
         && let Some(error) = &cursor.error

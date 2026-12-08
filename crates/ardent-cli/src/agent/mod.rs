@@ -10,7 +10,7 @@ use ardent_core::actions::{
     ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION, PreviewRequest,
     PropertyBinding, SiblingPlacement,
 };
-use ardent_core::project_tags::{TagCatalog, TagHost};
+use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
 use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, TAG_CATALOG};
 use serde_json::{Value, json};
@@ -85,8 +85,7 @@ impl HostedAgent for Project {
         let plan = match response.reply {
             Proposal::Plan(plan) => plan,
             Proposal::CreateTag { create_tag } => {
-                let catalog = tools.tag_catalog()?;
-                let reviewed = create_tag.review(&catalog)?;
+                let reviewed = tools.check_tag(create_tag)?.review()?;
                 let project = self.clone();
                 let plan = AgentPlan::new(vec![reviewed.description()], move |feedback| {
                     let name = reviewed.execute(&project, &|| feedback.active())?;
@@ -128,18 +127,23 @@ struct ProjectTools<'a> {
 }
 
 impl ProjectTools<'_> {
-    fn tag_catalog(&mut self) -> io::Result<TagCatalog> {
-        let catalog = self.project.catalog(&|| self.feedback.active())?;
+    fn check_tag(&mut self, creation: tags::Creation) -> io::Result<tags::Preview> {
+        let preview = creation.check(self.project, &|| self.feedback.active())?;
+        self.observe_tags(&preview.revision)?;
+        Ok(preview)
+    }
+
+    fn observe_tags(&mut self, revision: &str) -> io::Result<()> {
         let observed = self
             .revisions
             .entry(TAG_CATALOG.into())
-            .or_insert_with(|| catalog.revision.clone());
-        if *observed != catalog.revision {
+            .or_insert_with(|| revision.to_owned());
+        if observed != revision {
             return Err(io::Error::other(
                 "Tags changed during planning. Review the current tag definitions.",
             ));
         }
-        Ok(catalog)
+        Ok(())
     }
 }
 
@@ -303,12 +307,13 @@ impl codex::Tools for ProjectTools<'_> {
                 Ok(json!({"path":file,"revision":revision,"nodes":outline.nodes}))
             }
             "list_tags" => {
-                let catalog = self.tag_catalog()?;
+                let catalog = self.project.catalog(&|| self.feedback.active())?;
+                self.observe_tags(&catalog.revision)?;
                 Ok(json!({"types":catalog.definitions.tag_names().collect::<Vec<_>>()}))
             }
             "preview_tag" => {
                 let creation: tags::Creation = serde_json::from_value(args)?;
-                creation.preview(&self.tag_catalog()?)
+                self.check_tag(creation)?.response()
             }
             "actions" => {
                 let node = argument("node_path")?;

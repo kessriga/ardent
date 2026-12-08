@@ -3,6 +3,7 @@ use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ardent_core::actions::DraftProperty;
 use ardent_core::config;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
@@ -13,8 +14,13 @@ use ardent_core::view::FieldValue;
 use ardent_format::MAX_SOURCE_BYTES;
 use yaml_edit::{ScalarValue, YamlFile};
 
+use super::reference_choices::CreationChoices;
 use super::{edit, files, read_regular, reorder, tag_lifecycle, view_path};
-use crate::sync::{self, Project, Report, actions::discovery, definition_edit, settings};
+use crate::sync::{
+    self, Project, Report, TagEditLock,
+    actions::{self, discovery},
+    definition_edit, settings,
+};
 
 fn revision(schema: &TagDefinitions, config: &str) -> String {
     let mut hash = DefaultHasher::new();
@@ -109,6 +115,55 @@ fn add_assignment(
 }
 
 impl Project {
+    pub(crate) fn tag_choices(&self) -> io::Result<Vec<String>> {
+        let _lock = actions::try_project_lock(&self.root.join(ARDENT_DIR))?;
+        Ok(discovery::full_catalog(self, &|| true)?
+            .tag_definitions
+            .tag_names()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub(crate) fn preview_tag(
+        &self,
+        draft: &TagDraft,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(String, Vec<DraftProperty>)> {
+        let dir = self.root.join(ARDENT_DIR);
+        let _lock = sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let mut report = discovery::full_catalog(self, active)?;
+        let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
+        let revision = revision(&report.tag_definitions, &config);
+        let (mut required, _) = self.tag_fields(draft, &mut report, active)?;
+        required.retain(|field| !draft.fields.contains_key(&field.declaration));
+        Ok((revision, required))
+    }
+
+    fn tag_fields(
+        &self,
+        draft: &TagDraft,
+        report: &mut Report,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(Vec<DraftProperty>, Option<CreationChoices>)> {
+        let mut required = draft.required_fields(&report.tag_definitions)?;
+        let references = discovery::tag_creation_references(self, report, &required, active)?;
+        if let Some(references) = &references {
+            references
+                .apply(&mut required, &report.tag_definitions)
+                .map_err(io::Error::other)?;
+        }
+        for (key, value) in &draft.fields {
+            let field = required
+                .iter()
+                .find(|field| &field.declaration == key)
+                .ok_or_else(|| io::Error::other(format!("Unexpected tag creation field {key}")))?;
+            if field.parse_value(value).is_none() {
+                return Err(io::Error::other(format!("Ineligible value for {key}")));
+            }
+        }
+        Ok((required, references))
+    }
+
     fn save_tag(
         &self,
         name: &str,
@@ -117,7 +172,12 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let _lock = match self.tag_edit_lock {
+            TagEditLock::Try => actions::try_project_lock(&dir)?,
+            TagEditLock::Wait => {
+                sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?
+            }
+        };
         reorder::recover(&self.root)?;
         let mut report = discovery::full_catalog(self, active)?;
         let original = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
@@ -127,27 +187,7 @@ impl Project {
                 return Err(stale());
             }
             let values = draft.values(&report.tag_definitions)?;
-            let mut required = draft.required_fields(&report.tag_definitions)?;
-            let references =
-                discovery::tag_creation_references(self, &mut report, &required, active)?;
-            if let Some(references) = &references {
-                references
-                    .apply(&mut required, &report.tag_definitions)
-                    .map_err(io::Error::other)?;
-                for field in &required {
-                    if draft
-                        .fields
-                        .get(&field.declaration)
-                        .and_then(|text| field.parse_value(text))
-                        .is_none()
-                    {
-                        return Err(io::Error::other(format!(
-                            "Ineligible value for {}",
-                            field.declaration
-                        )));
-                    }
-                }
-            }
+            let (_, references) = self.tag_fields(draft, &mut report, active)?;
             let text = insert_tag(&original, draft, values)?;
             let config =
                 settings::project(&dir, &text, settings::Read::Browse).map_err(io::Error::other)?;
@@ -179,7 +219,11 @@ impl Project {
                 return Err(stale());
             }
             Ok(())
-        })
+        })?;
+        if let Some(saved) = &self.saved_tag_definitions {
+            let _ = saved.send(report.tag_definitions);
+        }
+        Ok(())
     }
 }
 
@@ -208,12 +252,12 @@ impl TagHost for Project {
     }
     fn tag_uses(&self, name: &str) -> io::Result<(usize, String)> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, &|| true).map_err(|e| io::Error::other(e.to_string()))?;
+        let _lock = actions::try_project_lock(&dir)?;
         tag_lifecycle::preview(&dir, &mut discovery::full_catalog(self, &|| true)?, name)
     }
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, &|| true).map_err(|e| io::Error::other(e.to_string()))?;
+        let _lock = actions::try_project_lock(&dir)?;
         reorder::recover(&self.root)?;
         tag_lifecycle::commit(
             &dir,

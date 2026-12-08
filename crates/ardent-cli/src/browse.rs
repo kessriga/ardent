@@ -10,7 +10,6 @@ use std::sync::{Arc, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::project_tags::TagHost;
 use ardent_core::structure::{self, Structure};
 use ardent_format::MAX_SOURCE_BYTES;
 use ardent_tui::{BrowserUpdate, Document};
@@ -24,6 +23,7 @@ mod details;
 mod properties;
 mod refresh;
 mod source_edits;
+mod tag_catalog;
 mod theme;
 mod watch;
 
@@ -44,7 +44,11 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let observed = Cell::new(None);
     let save_project = project.clone();
     let catalog_project = project.clone();
+    let catalog_read = RefCell::new(tag_catalog::CatalogRead::default());
     let (saved_definitions, after_save) = mpsc::channel();
+    let mut actions = project.clone();
+    actions.saved_tag_definitions = Some(saved_definitions.clone());
+    actions.tag_edit_lock = sync::TagEditLock::Try;
     let browse_conflicts = project.browse_conflicts.clone();
     ardent_tui::run_with_agent(
         None,
@@ -56,7 +60,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 plugins.tag_definitions = definitions;
             }
             if path == ardent_tui::TAG_CATALOG {
-                let catalog = catalog_project.catalog(&|| true)?;
+                let catalog = catalog_read.borrow_mut().load(&catalog_project)?;
                 let (references, uses) = property_services(&root, &plugins, &catalog.definitions);
                 return Ok(Document::tag_catalog(catalog, references, uses));
             }
@@ -64,17 +68,17 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 observed.set(Some(preview))
             })?;
             let project = catalog_project.clone();
-            document.tag_choices = Some(Arc::new(move || {
-                Ok(project
-                    .catalog(&|| true)?
-                    .definitions
-                    .tag_names()
-                    .map(str::to_owned)
-                    .collect())
-            }));
+            document.tag_choices = Some(Arc::new(move || project.tag_choices()));
             Ok(document)
         },
         |open_path| {
+            if open_path == Some(ardent_tui::TAG_CATALOG) {
+                if catalog_read.borrow_mut().poll() {
+                    return Ok(Some(BrowserUpdate::TagCatalogReady));
+                }
+            } else {
+                catalog_read.borrow_mut().cancel();
+            }
             if open_path.is_none() {
                 plugins.borrow_mut().clear();
             }
@@ -132,7 +136,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 },
             )
         },
-        (project.clone(), project),
+        (actions, project),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE

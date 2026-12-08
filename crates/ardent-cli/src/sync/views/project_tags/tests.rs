@@ -25,9 +25,17 @@ fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Bo
     let current = project.catalog(&|| true)?;
     let mut draft = TagDraft::new("related".into());
     draft.type_tag = "linked".into();
+    let (review, missing) = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(review, current.revision);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(
+        missing[0].allowed_values,
+        Some(vec![FieldValue::Text("@[fresh.rs]".into())])
+    );
     draft
         .fields
         .insert("linked.source".into(), "@[notes.md]".into());
+    assert!(project.preview_tag(&draft, &|| true).is_err());
     assert!(
         project
             .create_tag(&draft, &current.revision, None, &|| true)
@@ -37,6 +45,9 @@ fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Bo
     draft
         .fields
         .insert("linked.source".into(), "@[fresh.rs]".into());
+    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    assert!(!dir.join(layout::structure_path("fresh.rs")).exists());
+    assert_eq!(fs::read_to_string(&config)?, text);
     project.create_tag(&draft, &current.revision, None, &|| true)?;
     let saved = settings::project(&dir, &fs::read_to_string(&config)?, settings::Read::Browse)?;
     assert_eq!(saved.refs.len(), 1);
@@ -93,8 +104,54 @@ fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>>
 }
 
 #[test]
+fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(), Box<dyn Error>> {
+    let (temp, mut project, target) = project()?;
+    project.tag_edit_lock = TagEditLock::Try;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = dir.join(config::FILE_NAME);
+    let original = fs::read_to_string(&config)?;
+    let catalog = project.catalog(&|| true)?;
+    let draft = TagDraft::new("review".into());
+
+    let lock = sync::lock(&dir).map_err(|error| io::Error::other(error.to_string()))?;
+    let (release, released) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _ = released.recv_timeout(std::time::Duration::from_secs(3));
+        drop(lock);
+    });
+
+    for attempt in [
+        project.tag_choices().map(|_| ()),
+        project.tag_uses("review").map(|_| ()),
+        project.change_tag("review", None, &catalog.revision),
+        project.assign_tag("rust.fn", &target),
+        project.create_tag(&draft, &catalog.revision, Some(&target), &|| true),
+    ] {
+        let error = attempt.expect_err("the reader must regain control while the project is busy");
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(error.to_string().contains("Retry"));
+    }
+    assert_eq!(fs::read_to_string(&config)?, original);
+    let view = dir.join(view_path(&target.file, TAG_VIEW));
+    assert!(!view.exists());
+    release.send(())?;
+    holder.join().expect("lock holder");
+
+    project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
+    assert!(project.tag_choices()?.iter().any(|id| id == "review"));
+    let saved = ViewFile::from_yaml(&fs::read_to_string(view)?)?;
+    assert_eq!(
+        saved.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["review".into()])
+    );
+    Ok(())
+}
+
+#[test]
 fn create_and_assign_a_tag_typed_by_an_unused_plugin() -> Result<(), Box<dyn Error>> {
-    let (temp, project, target) = project()?;
+    let (temp, mut project, target) = project()?;
+    let (saved, after_save) = std::sync::mpsc::channel();
+    project.saved_tag_definitions = Some(saved);
     fs::write(temp.path().join("unscanned.md"), "# Newly created\n")?;
     let catalog = project.catalog(&|| true)?;
     let mut draft = TagDraft::new("payload".into());
@@ -103,6 +160,8 @@ fn create_and_assign_a_tag_typed_by_an_unused_plugin() -> Result<(), Box<dyn Err
         .fields
         .insert("rust.field.declared-type".into(), "usize".into());
     project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
+    let immediate = after_save.try_recv()?;
+    assert!(immediate.contains_tag("payload") && immediate.contains_tag("rust.field"));
 
     let dir = temp.path().join(ARDENT_DIR);
     let reopened = Project::new(temp.path());
@@ -138,7 +197,20 @@ fn create_and_assign_a_tag_typed_by_an_unused_plugin() -> Result<(), Box<dyn Err
         original.push("payload".into());
     }
     reopened.assign_tag("payload", &existing)?;
-    assert_eq!(fs::read_to_string(path)?, commented);
+    assert_eq!(fs::read_to_string(&path)?, commented);
+
+    project.assign_tag("rust.fn", &existing)?;
+    let immediate = after_save.try_recv()?;
+    let assigned = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    assert_eq!(
+        immediate
+            .assignment_for_type(Some("markdown.file"), &assigned.entries[0].fields)?
+            .tags
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["payload", "rust.fn"]
+    );
     assert_eq!(fs::read_to_string(temp.path().join("notes.md"))?, SOURCE);
     Ok(())
 }

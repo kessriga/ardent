@@ -1411,14 +1411,9 @@ impl Browser {
                 page.saved_selection = saved;
                 page.cursor = None;
             }
+            page.added_property = added;
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);
-            }
-            if let Some(target) = added
-                && let Some(Screen::Outline(page)) =
-                    self.opened.as_mut().map(|file| &mut file.screen)
-            {
-                page.select_added_declaration(&target);
             }
         }
         true

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 10:04'
+updated_date: '2026-12-08 12:12'
 labels: []
 dependencies:
   - TASK-44
@@ -54,10 +54,15 @@ dropdown completion, outline creation and assignment, rename and deletion, and a
 
 <!-- SECTION:NOTES:BEGIN -->
 Terminal checks covered browsing an unused tag, adding its property, assigning it to a heading, and creating #review
-alongside #reviewer. Reopening kept the assignments and the heading showed the new property. Hosted-agent approval,
-dismissal and stale review were exercised in a terminal fixture. Rename and counted deletion preserved source text and
-repaired dependent types. The maintainer will run the final just check.
+alongside #reviewer. Reopening kept the assignments and the heading showed the new property. Rename and counted deletion
+preserved source text and repaired dependent types.
 
-Final just check-fast passed with 151 core, 254 TUI, 15 CLI tag and journal tests, and 72 fast integration tests. Strict
-OpenSpec validation passed all 16 items. The full gate and OpenSpec archive are pending.
+Review regressions cover property retention when an anchor moves, ambiguous moves, required lists of tags, and names
+reserved by plugins. Hosted preview and review validate reference eligibility before approval, and a #property draft
+reports its required fields. Terminal checks confirmed that cancellation during a project lock writes nothing, buffered
+input stays with its original node, and a cross-format tag appears on the first redraw.
+
+After review, just check-fast passed 152 core tests, 257 terminal UI tests, 18 CLI tests and 72 fast integration tests.
+Strict OpenSpec validation passed all 16 items. The maintainer will run the final just check before the OpenSpec
+archive.
 <!-- SECTION:NOTES:END -->

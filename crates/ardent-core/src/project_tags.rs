@@ -5,7 +5,6 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::DraftProperty;
-use crate::config::valid_property_name;
 use crate::properties::EditTarget;
 use crate::tags::{TagDefinitions, ValueType};
 use crate::view::FieldValue;
@@ -38,14 +37,10 @@ impl TagDraft {
         }
     }
 
-    pub fn valid_name(name: &str) -> bool {
-        name.split('.').all(valid_property_name)
-    }
-
     pub fn required_fields(&self, defs: &TagDefinitions) -> io::Result<Vec<DraftProperty>> {
-        if !Self::valid_name(&self.name) || defs.contains_tag(&self.name) {
+        if !defs.can_create_tag(&self.name) {
             return Err(io::Error::other(format!(
-                "Invalid or already used tag name: {}",
+                "Invalid, reserved or already used tag name: {}",
                 self.name
             )));
         }
@@ -136,4 +131,57 @@ pub trait TagHost {
     fn assign_tag(&self, name: &str, target: &EditTarget) -> io::Result<()>;
     fn tag_uses(&self, name: &str) -> io::Result<(usize, String)>;
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ConfigScope;
+
+    #[test]
+    fn first_tag_draft_respects_enabled_package_namespaces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let text = "schema: 1\nformats: {parser: {}, missing: {}}\nviews: {checklist: {}}\n";
+        let namespace = |package: &str| match package {
+            "parser" => Some("markdown".into()),
+            "checklist" => Some("tasks".into()),
+            _ => None,
+        };
+        let defs = ConfigScope::Project
+            .parse_with_namespaces(text, &namespace)?
+            .tag_definitions;
+        for id in [
+            "root",
+            "markdown.new",
+            "markdown.nested.new",
+            "missing.new",
+            "tasks.new",
+            "bad..name",
+        ] {
+            assert!(!defs.can_create_tag(id), "{id}");
+            assert!(
+                TagDraft::new(id.into()).required_fields(&defs).is_err(),
+                "{id}"
+            );
+            let candidate = format!("{text}tag-definitions: {{{id}: {{}}}}\n");
+            assert!(
+                ConfigScope::Project
+                    .parse_with_namespaces(&candidate, &namespace)
+                    .is_err(),
+                "{id}"
+            );
+        }
+        for id in ["markdown", "parser.new", "mine.deep.new"] {
+            let draft = TagDraft::new(id.into());
+            assert!(draft.values(&defs)?.is_empty(), "{id}");
+            let candidate = format!("{text}tag-definitions: {{{id}: {{}}}}\n");
+            assert!(
+                ConfigScope::Project
+                    .parse_with_namespaces(&candidate, &namespace)
+                    .is_ok(),
+                "{id}"
+            );
+        }
+        Ok(())
+    }
 }

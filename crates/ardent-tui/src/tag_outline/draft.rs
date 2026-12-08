@@ -101,7 +101,7 @@ impl TagInput {
             .prefix()
             .strip_prefix('#')
             .unwrap_or(choices.prefix());
-        TagDraft::valid_name(name) && !self.catalog.definitions.contains_tag(name)
+        self.catalog.definitions.can_create_tag(name)
     }
 
     pub(crate) fn label(&self) -> String {
@@ -110,6 +110,14 @@ impl TagInput {
             Field::Name(text) => format!("New tag: {text}"),
             Field::Type(choices) => {
                 format!("#{} · type: {}", self.draft.name, choices.field_label())
+            }
+            Field::Property { field, text, .. }
+                if field.value_type.item_type().is_some() && text.is_empty() =>
+            {
+                format!(
+                    "{} · {}: enter a JSON array",
+                    self.draft.name, field.declaration
+                )
             }
             Field::Property {
                 field,
@@ -264,6 +272,11 @@ impl TagInput {
                 text,
             } => {
                 let new_name = text.strip_prefix('#').unwrap_or(text);
+                if new_name != name && !self.catalog.definitions.can_create_tag(new_name) {
+                    return Err(io::Error::other(format!(
+                        "Invalid, reserved or already used tag name: {new_name}"
+                    )));
+                }
                 host.change_tag(name, Some(new_name), revision)?;
                 self.draft.name = new_name.to_owned();
                 return Ok(true);
@@ -310,28 +323,21 @@ impl TagInput {
                     .insert(field.declaration.clone(), value.into());
             }
         }
-        if let Some(field) = self
+        if let Some(mut field) = self
             .draft
             .required_fields(&self.catalog.definitions)?
             .into_iter()
             .find(|f| !self.draft.fields.contains_key(&f.declaration))
         {
-            let mut allowed = field.allowed_values.clone();
             if field.value_type == ValueType::Reference {
                 let def = self
                     .catalog
                     .definitions
                     .property_definition(&field.declaration)
                     .ok_or_else(|| io::Error::other("Missing declaration"))?;
-                allowed = Some(doc.reference_choices.load(&def)?);
+                field.allowed_values = Some(doc.reference_choices.load(&def)?);
             }
-            let choices = ValueChoices::new(
-                field.value_type,
-                allowed.as_deref(),
-                true,
-                &self.catalog.definitions,
-                "",
-            );
+            let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, "");
             self.field = Field::Property {
                 field,
                 text: String::new(),

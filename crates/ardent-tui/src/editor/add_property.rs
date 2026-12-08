@@ -120,7 +120,7 @@ impl Page {
         self.declaration_target(cursor).is_ok()
     }
 
-    pub(super) fn select_added_declaration(&mut self, target: &EditTarget) {
+    pub(crate) fn select_added_declaration(&mut self, target: &EditTarget) {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };

@@ -18,6 +18,11 @@ pub(crate) use draft::TagInput;
 /// Reserved document identifier for the project tag outline. A file path cannot contain NUL.
 pub const TAG_CATALOG: &str = "\0tags";
 
+pub(super) struct PendingCatalog {
+    target: Option<EditTarget>,
+    keys: Vec<KeyEvent>,
+}
+
 impl Document {
     pub fn tag_catalog(
         catalog: TagCatalog,
@@ -108,6 +113,14 @@ impl Page {
             .strip_prefix('#')
     }
 
+    fn assign_from(&mut self, doc: Document, target: EditTarget) {
+        let catalog = TagCatalog {
+            definitions: doc.tag_definitions,
+            revision: doc.action_revision,
+        };
+        self.tag_input = Some(Box::new(TagInput::new(catalog, Some(target))));
+    }
+
     fn assignment_target(&self) -> io::Result<EditTarget> {
         let node = self.tree.selected;
         self.document
@@ -121,6 +134,52 @@ impl Page {
 }
 
 impl Browser {
+    pub(super) fn reading_tag_choices(&self) -> bool {
+        self.pending_catalog
+            .as_ref()
+            .is_some_and(|request| request.target.is_some())
+    }
+
+    pub(super) fn tag_catalog_ready(
+        &mut self,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> Vec<KeyEvent> {
+        let pending = self.pending_catalog.take();
+        if self.open_path() == Some(TAG_CATALOG) {
+            if let Some(file) = self.opened.take() {
+                self.reload(file, None, load);
+            }
+            return pending
+                .filter(|_| matches!(self.screen(), Some(Screen::Outline(_))))
+                .map_or_else(Vec::new, |request| request.keys);
+        }
+        let Some(PendingCatalog {
+            target: Some(target),
+            keys,
+        }) = pending
+        else {
+            return Vec::new();
+        };
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
+            return Vec::new();
+        };
+        if page.assignment_target().ok().as_ref() != Some(&target) {
+            self.closed_draft_message =
+                Some("The selected node changed. Reopen tag assignment.".into());
+            return Vec::new();
+        }
+        match load(TAG_CATALOG) {
+            Ok(doc) => {
+                page.assign_from(doc, target);
+                keys
+            }
+            Err(err) => {
+                self.closed_draft_message = Some(err.to_string());
+                Vec::new()
+            }
+        }
+    }
+
     fn toggle_tags(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> io::Result<()> {
         if self.open_path() == Some(TAG_CATALOG) {
             self.opened = None;
@@ -136,10 +195,24 @@ impl Browser {
                 Focus::Explorer
             };
         } else {
-            let page = Page::new(load(TAG_CATALOG)?)?;
+            let screen = match load(TAG_CATALOG) {
+                Ok(doc) => Screen::Outline(Page::new(doc)?),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    self.pending_catalog = Some(PendingCatalog {
+                        target: None,
+                        keys: Vec::new(),
+                    });
+                    Screen::Unavailable {
+                        message: err.to_string(),
+                        scroll: 0,
+                        previous: None,
+                    }
+                }
+                Err(err) => return Err(err),
+            };
             self.before_tags = self.opened.replace(OpenFile {
                 path: TAG_CATALOG.into(),
-                screen: Screen::Outline(page),
+                screen,
             });
             self.focus = Focus::Outline;
             self.last_right = Focus::Outline;
@@ -157,6 +230,22 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, event);
+        if let Some(request) = &mut self.pending_catalog {
+            let opening = request.target.is_none();
+            if event.code == KeyCode::Esc
+                || opening
+                    && request.keys.is_empty()
+                    && (event.code == KeyCode::Char('q') || action == Some(Action::BrowseTags))
+            {
+                self.pending_catalog = None;
+                if opening && let Err(err) = self.toggle_tags(load) {
+                    self.closed_draft_message = Some(err.to_string());
+                }
+            } else {
+                request.keys.push(event);
+            }
+            return true;
+        }
         let catalog = self.open_path() == Some(TAG_CATALOG);
         if self.property_cursor().is_some() || self.dialog.as_ref().is_some_and(|d| !d.minimized) {
             return false;
@@ -228,21 +317,26 @@ impl Browser {
             if let Some(input) = page.tag_input.as_mut() {
                 return input.confirm(&page.document, host);
             }
-            let target = if !catalog {
-                Some(page.assignment_target()?)
-            } else {
-                None
-            };
-            let snapshot = if catalog {
-                TagCatalog {
-                    definitions: page.document.tag_definitions.clone(),
-                    revision: page.document.action_revision.clone(),
+            if !catalog {
+                let target = page.assignment_target()?;
+                match load(TAG_CATALOG) {
+                    Ok(doc) => page.assign_from(doc, target),
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        self.pending_catalog = Some(PendingCatalog {
+                            target: Some(target),
+                            keys: Vec::new(),
+                        });
+                    }
+                    Err(err) => return Err(err),
                 }
-            } else {
-                host.catalog(&|| true)?
+                return Ok(false);
+            }
+            let snapshot = TagCatalog {
+                definitions: page.document.tag_definitions.clone(),
+                revision: page.document.action_revision.clone(),
             };
-            let mut input = TagInput::new(snapshot, target);
-            if catalog && let Some(edit @ (Action::Edit | Action::Delete)) = action {
+            let mut input = TagInput::new(snapshot, None);
+            if let Some(edit @ (Action::Edit | Action::Delete)) = action {
                 let name = page
                     .catalog_tag()
                     .ok_or_else(|| io::Error::other("Select a project tag."))?;
@@ -253,16 +347,12 @@ impl Browser {
         })();
         match result {
             Ok(true) => {
-                let created = page.tag_input.take().map(|input| input.submitted_name());
+                let submitted = page.tag_input.take().map(|input| input.submitted_name());
+                if catalog && let Some(name) = submitted.filter(|n| !n.is_empty()) {
+                    page.select_created(format!("Tags#Project/{name}"));
+                }
                 if let Some(opened) = self.opened.take() {
                     self.reload(opened, None, load);
-                }
-                if catalog
-                    && let Some(name) = created.filter(|n| !n.is_empty())
-                    && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
-                {
-                    page.tree
-                        .reveal(&page.document.outline, &format!("Tags#Project/{name}"));
                 }
             }
             Err(e) => {

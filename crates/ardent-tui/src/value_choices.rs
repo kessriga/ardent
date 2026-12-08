@@ -3,6 +3,7 @@
 use std::io;
 use std::sync::Arc;
 
+use ardent_core::actions::DraftProperty;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::FieldValue;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -131,6 +132,23 @@ impl crate::Document {
 }
 
 impl ValueChoices {
+    pub(crate) fn for_creation_field(
+        field: &DraftProperty,
+        definitions: &TagDefinitions,
+        current: &str,
+    ) -> Option<Self> {
+        if field.value_type.item_type().is_some() {
+            return None;
+        }
+        Self::new(
+            field.value_type,
+            field.allowed_values.as_deref(),
+            field.required,
+            definitions,
+            current,
+        )
+    }
+
     pub fn new(
         kind: ValueType,
         allowed: Option<&[FieldValue]>,

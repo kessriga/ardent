@@ -80,6 +80,8 @@ pub enum BrowserUpdate {
         error: Option<String>,
     },
     Theme(BrowserTheme),
+    /// A background read of the project tag catalog can now be displayed.
+    TagCatalogReady,
 }
 
 impl FileList {
@@ -161,6 +163,7 @@ struct Page {
     create: Option<Box<create::Draft>>,
     tag_input: Option<Box<tag_outline::TagInput>>,
     saved_selection: Option<SavedSelection>,
+    added_property: Option<EditTarget>,
     reading: render::source::ReadingCursor,
     body_preview: Option<body::BodyText>,
     /// Offset in wrapped terminal rows within the selected node's source range.
@@ -178,6 +181,7 @@ impl Page {
             create: None,
             tag_input: None,
             saved_selection: None,
+            added_property: None,
             scroll: 0,
             reading: Default::default(),
             body_preview: None,
@@ -268,6 +272,9 @@ impl Page {
         if let Some(saved) = previous.saved_selection.take() {
             self.select_saved(saved);
         }
+        if let Some(target) = previous.added_property.take() {
+            self.select_added_declaration(&target);
+        }
     }
 
     fn select_created(&mut self, path: String) {
@@ -321,9 +328,16 @@ impl Screen {
     ) -> Self {
         let result = match error {
             Some(message) => Err(message.to_owned()),
-            None => load(path)
-                .and_then(Page::new)
-                .map_err(|err| err.to_string()),
+            None => match load(path) {
+                Err(err) if path == TAG_CATALOG && err.kind() == io::ErrorKind::WouldBlock => {
+                    return previous.unwrap_or_else(|| Screen::Unavailable {
+                        message: err.to_string(),
+                        scroll: 0,
+                        previous: None,
+                    });
+                }
+                result => result.and_then(Page::new).map_err(|err| err.to_string()),
+            },
         };
         let previous = match previous {
             Some(Screen::Unavailable {
@@ -374,6 +388,7 @@ struct Browser {
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
     before_tags: Option<OpenFile>,
+    pending_catalog: Option<tag_outline::PendingCatalog>,
     focus: Focus,
     last_right: Focus,
     minimized: Option<Focus>,
@@ -406,6 +421,7 @@ impl Browser {
             startup: None,
             opened: None,
             before_tags: None,
+            pending_catalog: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
             minimized: None,
@@ -443,6 +459,7 @@ impl Browser {
         self.diagnostic_scroll = 0;
         self.opened = None;
         self.before_tags = None;
+        self.pending_catalog = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
         self.focus = Focus::Explorer;
@@ -483,7 +500,11 @@ impl Browser {
             )
     }
 
-    fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
+    fn apply(
+        &mut self,
+        update: BrowserUpdate,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> Vec<crossterm::event::KeyEvent> {
         match update {
             BrowserUpdate::StartupStatus(message) => {
                 if let Some(startup) = &mut self.startup {
@@ -496,6 +517,7 @@ impl Browser {
             }
             BrowserUpdate::Prepared { format, error } => self.format_prepared(&format, error, load),
             BrowserUpdate::Files(files) => self.refresh(files, load),
+            BrowserUpdate::TagCatalogReady => return self.tag_catalog_ready(load),
             BrowserUpdate::Theme(theme) => {
                 if self.theme.diagnostic != theme.diagnostic {
                     self.diagnostic_scroll = 0;
@@ -503,6 +525,7 @@ impl Browser {
                 self.theme = theme;
             }
         }
+        Vec::new()
     }
 
     fn refresh(&mut self, list: FileList, load: &impl Fn(&str) -> io::Result<Document>) {
@@ -594,6 +617,7 @@ impl Browser {
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
             self.before_tags = None;
+            self.pending_catalog = None;
             self.opened = Some(OpenFile {
                 path: path.clone(),
                 screen: Screen::load(path, error.as_deref(), load, None),

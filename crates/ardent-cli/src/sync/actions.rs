@@ -210,7 +210,7 @@ fn tracked(report: &Report, file: &str) -> io::Result<()> {
     }
 }
 
-fn try_project_lock(dir: &Path) -> io::Result<File> {
+pub(super) fn try_project_lock(dir: &Path) -> io::Result<File> {
     let (_, file) =
         super::open_project_lock(dir).map_err(|error| io::Error::other(error.to_string()))?;
     file.try_lock().map_err(|error| match error {

@@ -16,11 +16,15 @@ fn catalog() -> TagCatalog {
     TagCatalog {
         definitions: Config::from_yaml(
             "schema: 1
+formats: {markdown: {}}
 tag-definitions:
   reviewer: {}
   issue:
     properties:
-      priority: {value-type: integer, required: true}",
+      priority: {value-type: integer, required: true}
+  tagged:
+    properties:
+      labels: {value-type: list<tag>, required: true}",
         )
         .expect("catalog fixture")
         .tag_definitions,
@@ -145,6 +149,26 @@ fn assign_from_outline_selects_existing_or_creates_the_shorter_name() {
 }
 
 #[test]
+fn create_suggestion_respects_package_names_and_required_lists_accept_json() {
+    let (mut browser, saved) = browser();
+    type_text(&mut browser, "t#markdown.new");
+    let screen = view(&browser);
+    assert!(
+        screen.contains("No matches") && !screen.contains("Create #markdown.new"),
+        "{screen}"
+    );
+    key(&mut browser, Esc);
+    type_text(&mut browser, "t#sample");
+    key(&mut browser, Enter);
+    type_text(&mut browser, "tagged");
+    key(&mut browser, Enter);
+    assert!(view(&browser).contains("tagged.labels: enter a JSON array"));
+    type_text(&mut browser, r#"["reviewer","issue"]"#);
+    key(&mut browser, Enter);
+    assert_eq!(*saved.lock().expect("writes"), ["sample:tagged:true"]);
+}
+
+#[test]
 fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
     let (mut browser, saved) = browser();
     key(&mut browser, Char('T'));
@@ -179,4 +203,76 @@ fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
     assert_eq!(*saved.lock().expect("writes"), ["bug:issue:false"]);
     key(&mut browser, Esc);
     assert_eq!(browser.open_path(), Some("notes.md"));
+}
+
+#[test]
+fn pending_catalog_can_close_and_inline_assignment_replays_typed_input() {
+    fn ready(browser: &mut Browser) {
+        for event in browser.apply(crate::BrowserUpdate::TagCatalogReady, &load) {
+            key(browser, event.code);
+        }
+    }
+    let (mut browser, saved) = browser();
+    let pending = |path: &str| {
+        if path == TAG_CATALOG {
+            return Err(io::Error::from(io::ErrorKind::WouldBlock));
+        }
+        load(path)
+    };
+    browser.key(Char('T'), 25, false, &pending);
+    assert_eq!(browser.open_path(), Some(TAG_CATALOG));
+    browser.key(Esc, 25, false, &pending);
+    ready(&mut browser);
+    assert_eq!(browser.open_path(), Some("notes.md"));
+    for c in "t#reviewer".chars() {
+        browser.key(Char(c), 25, false, &pending);
+    }
+    assert!(browser.reading_tag_choices());
+    browser.key(Enter, 25, false, &pending);
+    ready(&mut browser);
+    assert_eq!(*saved.lock().expect("writes"), ["assign reviewer"]);
+    browser.key(Char('T'), 25, false, &pending);
+    for c in "jjljp".chars() {
+        browser.key(Char(c), 25, false, &pending);
+    }
+    ready(&mut browser);
+    assert!(view(&browser).contains("#issue properties"));
+    key(&mut browser, Esc);
+    key(&mut browser, Esc);
+    browser.key(Char('t'), 25, false, &pending);
+    browser.key(Esc, 25, false, &pending);
+    ready(&mut browser);
+    assert!(!browser.reading_tag_choices());
+    assert_eq!(*saved.lock().expect("writes"), ["assign reviewer"]);
+}
+
+#[test]
+fn buffered_assignment_cannot_retarget_a_replaced_node() {
+    let (mut browser, writes) = browser();
+    let pending = |_: &str| Err(io::Error::from(io::ErrorKind::WouldBlock));
+    for c in "t#reviewer".chars() {
+        browser.key(Char(c), 25, false, &pending);
+    }
+    browser.key(Enter, 25, false, &pending);
+    browser.refresh(files(None), &|path| {
+        let mut doc = load(path)?;
+        if let EditKind::AssignedTags { fingerprint, .. } =
+            &mut doc.edits.get_mut(&(0, 0)).expect("assignment").kind
+        {
+            *fingerprint = "replacement".into();
+        }
+        Ok(doc)
+    });
+    assert!(
+        browser
+            .apply(crate::BrowserUpdate::TagCatalogReady, &load)
+            .is_empty()
+    );
+    assert!(
+        browser
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("node changed"))
+    );
+    assert!(writes.lock().expect("writes").is_empty());
 }

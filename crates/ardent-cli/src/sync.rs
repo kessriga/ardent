@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, mpsc};
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
@@ -117,6 +117,12 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TagEditLock {
+    Wait,
+    Try,
+}
+
 /// The project and the format instances shared by its sync, preview and action workers.
 #[derive(Clone)]
 pub(crate) struct Project {
@@ -124,6 +130,8 @@ pub(crate) struct Project {
     formats: Arc<FormatSession>,
     pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
     pub(crate) positions: views::identity::Snapshot,
+    pub(crate) saved_tag_definitions: Option<mpsc::Sender<TagDefinitions>>,
+    pub(crate) tag_edit_lock: TagEditLock,
 }
 
 impl Project {
@@ -133,6 +141,8 @@ impl Project {
             formats: Arc::default(),
             browse_conflicts: Arc::default(),
             positions: Default::default(),
+            saved_tag_definitions: None,
+            tag_edit_lock: TagEditLock::Wait,
         }
     }
 }

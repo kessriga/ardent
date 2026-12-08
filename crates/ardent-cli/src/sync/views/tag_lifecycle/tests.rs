@@ -219,3 +219,61 @@ fn renaming_a_merged_tag_preserves_the_other_definitions() -> Result<(), Box<dyn
     );
     Ok(())
 }
+
+#[test]
+fn deletion_follows_a_moved_anchor_and_rejects_an_ambiguous_move() -> Result<(), Box<dyn Error>> {
+    use crate::sync::{Project, Run};
+    use ardent_core::project_tags::TagHost;
+
+    let temp = tempdir()?;
+    let root = temp.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  base: {properties: {rank: integer}}\n  issue: {tags: [base]}\ntag-extensions:\n  markdown.paragraph: {tags: [base]}\n";
+    fs::create_dir(&dir)?;
+    fs::write(dir.join(FILE_NAME), config)?;
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown");
+    let installed = dir.join("plugins/markdown");
+    fs::create_dir_all(&installed)?;
+    for name in ["plugin.yaml", "format.wasm"] {
+        fs::copy(package.join(name), installed.join(name))?;
+    }
+    fs::write(root.join("a.md"), "# First\n\nKeep my rank.\n")?;
+    let project = Project::new(root);
+    let synced = sync::run_at(&project, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(synced.errors.is_empty(), "{:?}", synced.errors);
+    let cached = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("a.md")),
+    )?)?;
+    let paragraph = cached
+        .outline
+        .nodes
+        .iter()
+        .find(|n| n.type_tag == "markdown.paragraph")
+        .ok_or("missing paragraph")?;
+    let saved = format!(
+        "schema: 1\nentries:\n  - id: '0000000000'\n    anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [issue], base.rank: 3}}\n",
+        paragraph.path, paragraph.fingerprint
+    );
+    layout::write_atomic(&dir, TAGS, saved.as_bytes())?;
+    fs::write(root.join("a.md"), "# First\n")?;
+    fs::write(root.join("b.md"), "# Second\n\nKeep my rank.\n")?;
+    let (_, revision) = project.tag_uses("issue")?;
+
+    fs::write(root.join("c.md"), "# Third\n\nKeep my rank.\n")?;
+    assert!(project.change_tag("issue", None, &revision).is_err());
+    let error = project
+        .tag_uses("issue")
+        .expect_err("ambiguous fingerprint");
+    assert!(error.to_string().contains("Resolve its anchor"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(FILE_NAME))?, config);
+    assert_eq!(fs::read_to_string(dir.join(TAGS))?, saved);
+
+    fs::remove_file(root.join("c.md"))?;
+    let (_, revision) = project.tag_uses("issue")?;
+    project.change_tag("issue", None, &revision)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAGS))?)?;
+    assert_eq!(view.entries[0].fields["base.rank"], FieldValue::Integer(3));
+    assert_eq!(view.entries[0].fields["tags"], FieldValue::Texts(vec![]));
+    Ok(())
+}

@@ -1,9 +1,12 @@
 //! A project tag proposal becomes writable only through the reader's approved plan.
 use std::io;
 
-use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
+use ardent_core::actions::DraftProperty;
+use ardent_core::project_tags::{TagDraft, TagHost};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::sync::Project;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,26 +46,42 @@ impl Creation {
         Ok(draft)
     }
 
-    pub(super) fn preview(self, catalog: &TagCatalog) -> io::Result<Value> {
+    pub(super) fn check(self, project: &Project, active: &dyn Fn() -> bool) -> io::Result<Preview> {
         let draft = self.into_draft()?;
-        let required = draft.required_fields(&catalog.definitions)?;
-        let missing: Vec<_> = required
-            .iter()
-            .filter(|field| !draft.fields.contains_key(&field.declaration))
-            .collect();
-        if !missing.is_empty() {
-            return Ok(json!({"outstanding": missing}));
+        let (revision, outstanding) = project.preview_tag(&draft, active)?;
+        Ok(Preview {
+            draft,
+            revision,
+            outstanding,
+        })
+    }
+}
+
+pub(super) struct Preview {
+    draft: TagDraft,
+    pub(super) revision: String,
+    outstanding: Vec<DraftProperty>,
+}
+
+impl Preview {
+    pub(super) fn response(&self) -> io::Result<Value> {
+        if self.outstanding.is_empty() {
+            Ok(json!({"complete": self.draft}))
+        } else {
+            Ok(json!({"outstanding": serde_json::to_value(&self.outstanding)?}))
         }
-        draft.values(&catalog.definitions)?;
-        Ok(json!({"complete": draft}))
     }
 
-    pub(super) fn review(self, catalog: &TagCatalog) -> io::Result<Reviewed> {
-        let draft = self.into_draft()?;
-        draft.values(&catalog.definitions)?;
+    pub(super) fn review(self) -> io::Result<Reviewed> {
+        if let Some(field) = self.outstanding.first() {
+            return Err(io::Error::other(format!(
+                "{} is required",
+                field.declaration
+            )));
+        }
         Ok(Reviewed {
-            draft,
-            revision: catalog.revision.clone(),
+            draft: self.draft,
+            revision: self.revision,
         })
     }
 }
@@ -102,7 +121,6 @@ impl Reviewed {
 mod tests {
     use super::*;
     use crate::agent::{Proposal, Response};
-    use crate::sync::Project;
     use std::fs;
 
     fn proposal(input: Value) -> io::Result<Creation> {
@@ -124,22 +142,32 @@ mod tests {
         let source = dir.path().join("a.rs");
         fs::write(&source, "fn demo() {}\n")?;
         let project = Project::new(dir.path());
-        let catalog = project.catalog(&|| true)?;
+        let check = |input| proposal(input)?.check(&project, &|| true);
+        let property = check(json!({"name":"flag","type":"property"}))?.response()?;
+        let fields = property["outstanding"]
+            .as_array()
+            .expect("required property fields");
+        assert!(
+            fields
+                .iter()
+                .any(|field| field["declaration"] == "property.value-type"
+                    && field["value_type"] == "TypeReference")
+        );
         let default = json!({"name":"later","type":null,"fields":[]});
-        let cancelled = proposal(default.clone())?.review(&catalog)?;
+        let cancelled = check(default.clone())?.review()?;
         assert!(cancelled.description().contains("type #tag"));
         drop(cancelled);
         let missing = json!({"name":"bug","type":"issue","fields":[]});
-        let preview = proposal(missing.clone())?.preview(&catalog)?;
+        let preview = check(missing.clone())?.response()?;
         assert_eq!(preview["outstanding"][0]["declaration"], "issue.severity");
-        assert!(proposal(missing)?.review(&catalog).is_err());
+        assert!(check(missing)?.review().is_err());
         let complete = json!({"name":"bug","type":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
-        let approve = || proposal(complete.clone())?.review(&catalog);
+        let approve = || check(complete.clone())?.review();
         assert!(approve()?.description().contains(r#"issue.severity = "3""#));
         assert!(approve()?.execute(&project, &|| false).is_err());
         assert_eq!(fs::read_to_string(&config)?, before);
         let replay = approve()?;
-        let stale = proposal(json!({"name":"unrelated"}))?.review(&catalog)?;
+        let stale = check(json!({"name":"unrelated"}))?.review()?;
         assert_eq!(approve()?.execute(&project, &|| true)?, "bug");
         let saved = fs::read_to_string(&config)?;
         assert!(project.catalog(&|| true)?.definitions.contains_tag("bug"));
@@ -148,11 +176,8 @@ mod tests {
         assert!(replay.execute(&project, &|| true).is_err());
         assert!(stale.execute(&project, &|| true).is_err());
         assert_eq!(fs::read_to_string(&config)?, saved);
-        let fresh = project.catalog(&|| true)?;
         assert_eq!(
-            proposal(default)?
-                .review(&fresh)?
-                .execute(&project, &|| true)?,
+            check(default)?.review()?.execute(&project, &|| true)?,
             "later"
         );
         Ok(())

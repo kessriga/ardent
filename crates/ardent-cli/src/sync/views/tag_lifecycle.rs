@@ -8,11 +8,11 @@ use ardent_core::config::FILE_NAME;
 use ardent_core::layout;
 use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{DISABLED_ACTIONS, TagDefinitions};
-use ardent_core::view::{FieldValue, ViewEntry};
+use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
+use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
-use super::{files, read_regular, rename, reorder};
+use super::{files, read_regular, rename, reorder, resolve};
 use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
@@ -28,7 +28,8 @@ type Writes = BTreeMap<PathBuf, (Option<String>, String)>;
 struct Snapshot {
     config: String,
     files: files::Files,
-    types: BTreeMap<String, String>,
+    outlines: BTreeMap<String, Outline>,
+    complete: bool,
     revision: String,
 }
 
@@ -42,7 +43,9 @@ impl Snapshot {
         let mut catalog = DefaultHasher::new();
         report.tag_definitions.hash(&mut catalog);
         hash.update(&catalog.finish().to_le_bytes());
-        let mut types = BTreeMap::new();
+        let mut outlines = BTreeMap::new();
+        let mut moved = false;
+        let mut complete = report.outlines_complete;
         let tracked: BTreeMap<_, _> = report
             .tracked_files
             .iter()
@@ -63,19 +66,51 @@ impl Snapshot {
             let plugin = tracked
                 .get(file.as_str())
                 .and_then(|i| report.browse_formats.get_mut(*i));
-            let Some(outline) = source_outline(dir, &file, plugin, &mut hash)? else {
-                continue;
-            };
-            for node in outline.nodes {
+            let outline = plugin
+                .map(|plugin| source_outline(dir, &file, plugin, &mut hash))
+                .transpose()?;
+            let paths: BTreeSet<_> = outline
+                .iter()
+                .flat_map(|o| &o.nodes)
+                .map(|n| &n.path)
+                .collect();
+            moved |= stored
+                .view
+                .entries
+                .iter()
+                .any(|e| !paths.contains(&e.anchor.link.path));
+            if let Some(outline) = outline {
+                outlines.insert(file, outline);
+            }
+        }
+        // A missing anchor can move into a tracked source with no tag view of its own.
+        if moved {
+            for (file, format) in tracked {
+                if outlines.contains_key(file) {
+                    continue;
+                }
+                let plugin = report.browse_formats.get_mut(format).ok_or_else(stale)?;
+                match source_outline(dir, file, plugin, &mut hash) {
+                    Ok(outline) => {
+                        outlines.insert(file.to_owned(), outline);
+                    }
+                    Err(_) => complete = false,
+                }
+            }
+        }
+        hash.update(&[u8::from(complete)]);
+        for outline in outlines.values() {
+            for node in &outline.nodes {
                 hash_part(&mut hash, node.path.as_bytes());
                 hash_part(&mut hash, node.type_tag.as_bytes());
-                types.insert(node.path, node.type_tag);
+                hash_part(&mut hash, node.fingerprint.as_bytes());
             }
         }
         Ok(Self {
             config,
             files,
-            types,
+            outlines,
+            complete,
             revision: hash.finalize().to_hex().to_string(),
         })
     }
@@ -92,14 +127,15 @@ impl Snapshot {
             writes.insert(FILE_NAME.into(), (Some(self.config), updated));
         }
         let literals = next.fixed_string_fields();
+        let index = AnchorIndex::new(self.outlines.iter().map(|(file, o)| (file.as_str(), o)));
         for (path, mut stored) in self.files {
             let mut changed = false;
             for entry in &mut stored.view.entries {
                 let mut previous = entry.clone();
-                let ty = self
-                    .types
-                    .get(&entry.anchor.link.path)
-                    .map_or("node", String::as_str);
+                let mut link = entry.anchor.link.clone();
+                let ty = resolve::anchor(&index, &mut link, self.complete)
+                    .filter(|_| link.status == Status::Confirmed)
+                    .and_then(|_| index.node_type(&link.path));
                 change_entry(entry, defs, &next, ty, edit)?;
                 if *entry != previous {
                     uses += previous
@@ -142,9 +178,9 @@ impl Snapshot {
 fn source_outline(
     dir: &Path,
     name: &str,
-    plugin: Option<&mut FormatPlugin>,
+    plugin: &mut FormatPlugin,
     review: &mut blake3::Hasher,
-) -> io::Result<Option<Outline>> {
+) -> io::Result<Outline> {
     let path = layout::structure_path(name);
     let cached = match read_regular(dir, Path::new(&path)) {
         Ok(bytes) => Some(
@@ -155,25 +191,19 @@ fn source_outline(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    let Some(plugin) = plugin else {
-        return Ok(cached.map(|s| s.outline));
-    };
     let root = dir.parent().ok_or_else(stale)?;
     let source = read_regular(root, Path::new(name))?;
     let digest = structure::content_hash(&source);
     hash_part(review, digest.as_bytes());
     let cached = cached.filter(|state| sync::built_by(&state.stamp, plugin));
-    if cached
-        .as_ref()
-        .is_some_and(|state| state.stamp.hash == digest)
-    {
-        return Ok(cached.map(|state| state.outline));
-    }
-    match plugin.outline(name, &source) {
-        Ok(outline) => Ok(Some(outline)),
+    match cached {
+        Some(state) if state.stamp.hash == digest => Ok(state.outline),
         // Sync retains the last valid structure when a source cannot be parsed.
-        Err(_) if cached.is_some() => Ok(cached.map(|state| state.outline)),
-        Err(error) => Err(io::Error::other(error)),
+        prior => plugin.outline(name, &source).or_else(|error| {
+            prior
+                .map(|s| s.outline)
+                .ok_or_else(|| io::Error::other(error))
+        }),
     }
 }
 
@@ -188,7 +218,7 @@ fn change_entry(
     entry: &mut ViewEntry,
     defs: &TagDefinitions,
     next: &TagDefinitions,
-    ty: &str,
+    ty: Option<&str>,
     edit: &Edit<'_>,
 ) -> io::Result<()> {
     let before = assignments(entry).to_vec();
@@ -197,11 +227,28 @@ fn change_entry(
         .filter(|id| id.as_str() != edit.old)
         .cloned()
         .collect();
-    let lost = |key: &str| {
-        edit.new.is_none()
-            && key.rsplit_once('.').is_some_and(|(owner, _)| {
-                defs.matches_tag(ty, &before, owner) && !next.matches_tag(ty, &after, owner)
-            })
+    let lost = |key: &str| -> io::Result<bool> {
+        let Some((owner, _)) = key.rsplit_once('.') else {
+            return Ok(false);
+        };
+        if edit.new.is_some() || owner == edit.old {
+            return Ok(false);
+        }
+        let loses =
+            |ty| defs.matches_tag(ty, &before, owner) && !next.matches_tag(ty, &after, owner);
+        if let Some(ty) = ty {
+            return Ok(loses(ty));
+        }
+        let generic = loses(NODE);
+        if defs.tag_names().any(|id| {
+            matches!(defs.tag_source(id), Some(TagSource::Format(_))) && loses(id) != generic
+        }) {
+            return Err(io::Error::other(format!(
+                "Cannot determine whether {} still supplies {key}. Resolve its anchor before deleting the tag.",
+                entry.anchor.link.path
+            )));
+        }
+        Ok(generic)
     };
     for (name, member) in entry.properties.clone().iter() {
         let original = serde_json::to_value(member)?;
@@ -215,7 +262,7 @@ fn change_entry(
     }
     let restricted = entry.fields.contains_key(DISABLED_ACTIONS);
     for (key, value) in std::mem::take(&mut entry.fields) {
-        if lost(&key) {
+        if lost(&key)? {
             continue;
         }
         let definition = defs.entry_property_definition(entry, &key);
@@ -247,7 +294,7 @@ fn change_entry(
     }
     let mut empty = BTreeSet::new();
     for key in std::mem::take(&mut entry.owned_empty) {
-        if lost(&key) {
+        if lost(&key)? {
             continue;
         }
         let key = if edit.maps_key(&key) {

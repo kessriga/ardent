@@ -85,6 +85,8 @@ pub struct TagDefinitions {
     formats: BTreeMap<String, FormatTag>,
     #[serde(skip)]
     deferred_tags: BTreeSet<String>,
+    #[serde(skip)]
+    package_namespaces: BTreeSet<String>,
 }
 
 /// One tag application at a declaration site. The same tag may be optional at another site.
@@ -550,6 +552,19 @@ enum PrototypeEdges {
 }
 
 impl TagDefinitions {
+    fn valid_project_tag_name(&self, id: &str) -> bool {
+        builtins::description(id).is_none()
+            && id.split('.').all(valid_property_name)
+            && !id
+                .split_once('.')
+                .is_some_and(|(namespace, _)| self.package_namespaces.contains(namespace))
+    }
+
+    /// Whether a new project declaration can use this name in the current package catalog.
+    pub fn can_create_tag(&self, id: &str) -> bool {
+        self.valid_project_tag_name(id) && !self.contains_tag(id)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.custom.is_empty() && self.extensions.is_empty()
     }
@@ -820,11 +835,15 @@ impl TagDefinitions {
         Some(definition)
     }
 
-    pub(crate) fn validate<'a>(
-        &self,
-        formats: impl Iterator<Item = &'a String>,
+    pub(crate) fn validate(
+        &mut self,
+        namespaces: impl Iterator<Item = String>,
     ) -> Result<(), String> {
-        let formats: BTreeSet<_> = formats.map(String::as_str).collect();
+        self.package_namespaces = namespaces.collect();
+        if self.is_empty() {
+            return Ok(());
+        }
+        let formats: BTreeSet<_> = self.package_namespaces.iter().map(String::as_str).collect();
         self.validate_extensions(&formats)?;
         if let Some(tag) = self
             .configured_tag_values()
@@ -833,12 +852,7 @@ impl TagDefinitions {
             return Err(format!("unknown tag reference {tag:?}"));
         }
         for (id, tag) in &self.custom {
-            if builtins::description(id).is_some()
-                || !id.split('.').all(valid_property_name)
-                || id
-                    .split_once('.')
-                    .is_some_and(|(ns, _)| formats.contains(ns))
-            {
+            if !self.valid_project_tag_name(id) {
                 return Err(format!("invalid or reserved tag {id:?}"));
             }
             if let Some(name) = tag

@@ -250,22 +250,20 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             check_plugin_name(name)?;
         }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
-        if !config.tag_definitions.is_empty() {
-            if scope == ConfigScope::User {
-                return Err(ConfigError::InvalidTags(
-                    "tags belong in project configuration".into(),
-                ));
-            }
-            let namespaces: Vec<_> = config
+        if scope == ConfigScope::Project {
+            let namespaces = config
                 .formats
                 .keys()
                 .map(|name| namespace(name).unwrap_or_else(|| name.clone()))
-                .chain(config.views.keys().filter_map(|name| namespace(name)))
-                .collect();
+                .chain(config.views.keys().filter_map(|name| namespace(name)));
             config
                 .tag_definitions
-                .validate(namespaces.iter())
+                .validate(namespaces)
                 .map_err(ConfigError::InvalidTags)?;
+        } else if !config.tag_definitions.is_empty() {
+            return Err(ConfigError::InvalidTags(
+                "tags belong in project configuration".into(),
+            ));
         }
         if !config.refs.is_empty() {
             if scope == ConfigScope::User {
